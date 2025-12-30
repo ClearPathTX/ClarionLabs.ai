@@ -1,0 +1,660 @@
+"""
+Authentication API routes for user registration, login, and token management
+"""
+from datetime import datetime, timedelta
+from typing import Optional, List
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.orm import Session
+from loguru import logger
+
+from app.db.session import get_app_db
+from app.models.sqlalchemy_models import User, FacilityService
+from app.core.security import (
+    get_password_hash,
+    verify_password,
+    create_access_token,
+    get_current_user,
+    get_current_active_user
+)
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+# Pydantic models for request/response
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=100)
+    full_name: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class Token(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+    user: dict
+
+
+class UserResponse(BaseModel):
+    id: int
+    email: str
+    full_name: Optional[str]
+    is_active: bool
+    role: str = "admin"
+    allowed_campaign_ids: Optional[list] = None
+    allowed_customer_ids: Optional[list] = None
+    created_at: datetime
+    last_login: Optional[datetime]
+
+    class Config:
+        from_attributes = True
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8, max_length=100)
+
+
+@router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
+async def register(
+    user_data: UserRegister,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Register a new user account.
+
+    - **email**: Valid email address (must be unique)
+    - **password**: Minimum 8 characters
+    - **full_name**: Optional display name
+    """
+    try:
+        # Check if user already exists
+        existing_user = db.query(User).filter(User.email == user_data.email).first()
+        if existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already registered"
+            )
+
+        # Create new user
+        hashed_password = get_password_hash(user_data.password)
+        new_user = User(
+            email=user_data.email,
+            hashed_password=hashed_password,
+            full_name=user_data.full_name,
+            is_active=True,
+            is_superuser=False
+        )
+
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+
+        logger.info(f"New user registered: {new_user.email} (ID: {new_user.id})")
+
+        # Create access token
+        access_token_expires = timedelta(days=7)
+        access_token = create_access_token(
+            data={"sub": new_user.id, "email": new_user.email},
+            expires_delta=access_token_expires
+        )
+
+        return Token(
+            access_token=access_token,
+            token_type="bearer",
+            expires_in=int(access_token_expires.total_seconds()),
+            user={
+                "id": new_user.id,
+                "email": new_user.email,
+                "full_name": new_user.full_name,
+                "is_active": new_user.is_active,
+                "role": getattr(new_user, 'role', 'admin'),
+                "allowed_campaign_ids": getattr(new_user, 'allowed_campaign_ids', None),
+                "allowed_customer_ids": getattr(new_user, 'allowed_customer_ids', None)
+            }
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error registering user: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to register user"
+        )
+
+
+@router.post("/login", response_model=Token)
+async def login(
+    credentials: UserLogin,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Authenticate user and return JWT token.
+
+    - **email**: User's email address
+    - **password**: User's password
+    """
+    try:
+        logger.info(f"Login attempt for email: {credentials.email}")
+
+        # Find user by email
+        user = db.query(User).filter(User.email == credentials.email).first()
+
+        if not user:
+            logger.warning(f"User not found: {credentials.email}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        logger.info(f"User found: {user.email} (ID: {user.id}), is_active: {user.is_active}")
+
+        # Verify password
+        if not verify_password(credentials.password, user.hashed_password):
+            logger.warning(f"Password verification failed for user: {credentials.email}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        # Check if user is active
+        if not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Inactive user account"
+            )
+
+        # Update last login
+        user.last_login = datetime.utcnow()
+        db.commit()
+
+        logger.info(f"User logged in: {user.email} (ID: {user.id})")
+
+        # Create access token
+        access_token_expires = timedelta(days=7)
+        access_token = create_access_token(
+            data={"sub": user.id, "email": user.email},
+            expires_delta=access_token_expires
+        )
+
+        return Token(
+            access_token=access_token,
+            token_type="bearer",
+            expires_in=int(access_token_expires.total_seconds()),
+            user={
+                "id": user.id,
+                "email": user.email,
+                "full_name": user.full_name,
+                "is_active": user.is_active,
+                "role": getattr(user, 'role', 'admin'),
+                "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
+                "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
+            }
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error during login: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Login failed"
+        )
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_current_user_info(
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Get current authenticated user's information.
+    Requires valid JWT token in Authorization header.
+    """
+    return UserResponse.from_orm(current_user)
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_current_user(
+    full_name: Optional[str] = None,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Update current user's profile information.
+    """
+    try:
+        if full_name is not None:
+            current_user.full_name = full_name
+            current_user.updated_at = datetime.utcnow()
+            db.commit()
+            db.refresh(current_user)
+            logger.info(f"User profile updated: {current_user.email}")
+
+        return UserResponse.from_orm(current_user)
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error updating user profile: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update profile"
+        )
+
+
+@router.post("/change-password")
+async def change_password(
+    password_data: PasswordChange,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Change current user's password.
+    """
+    try:
+        # Verify current password
+        if not verify_password(password_data.current_password, current_user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Current password is incorrect"
+            )
+
+        # Update password
+        current_user.hashed_password = get_password_hash(password_data.new_password)
+        current_user.updated_at = datetime.utcnow()
+        db.commit()
+
+        logger.info(f"Password changed for user: {current_user.email}")
+
+        return {"message": "Password changed successfully"}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error changing password: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to change password"
+        )
+
+
+@router.post("/logout")
+async def logout(
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Logout endpoint (client should discard the JWT token).
+    Since JWTs are stateless, the client is responsible for deleting the token.
+    """
+    logger.info(f"User logged out: {current_user.email}")
+    return {"message": "Successfully logged out"}
+
+
+@router.delete("/me")
+async def delete_account(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Delete current user's account and all associated data.
+    This will cascade delete all conversations and messages.
+    """
+    try:
+        user_email = current_user.email
+        db.delete(current_user)
+        db.commit()
+
+        logger.warning(f"User account deleted: {user_email}")
+
+        return {"message": "Account deleted successfully"}
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error deleting account: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to delete account"
+        )
+
+
+# =============================================================================
+# FACILITY SETTINGS (for B.E.N. Insurance Eligibility)
+# =============================================================================
+
+class FacilitySettings(BaseModel):
+    """Facility/Provider settings for insurance eligibility checks"""
+    facility_name: Optional[str] = Field(None, max_length=255, description="Legal business name")
+    facility_npi: Optional[str] = Field(None, min_length=10, max_length=10, pattern=r'^\d{10}$', description="10-digit NPI")
+    facility_taxonomy: Optional[str] = Field(None, max_length=20, description="Provider taxonomy code (e.g., 261QR0405X)")
+    facility_address: Optional[str] = Field(None, max_length=500, description="Full facility address")
+    facility_phone: Optional[str] = Field(None, max_length=20, description="Contact phone number")
+    facility_tax_id: Optional[str] = Field(None, max_length=20, description="Tax ID / EIN (optional)")
+    facility_service_codes: Optional[List[str]] = Field(None, description="Service type codes offered (e.g., BJ, AI, MH)")
+
+
+class FacilitySettingsResponse(BaseModel):
+    """Response for facility settings"""
+    facility_name: Optional[str] = None
+    facility_npi: Optional[str] = None
+    facility_taxonomy: Optional[str] = None
+    facility_address: Optional[str] = None
+    facility_phone: Optional[str] = None
+    facility_tax_id: Optional[str] = None
+    facility_service_codes: Optional[List[str]] = None
+    is_configured: bool = False  # True if at least NPI is set
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/facility-settings", response_model=FacilitySettingsResponse)
+async def get_facility_settings(
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Get current user's facility/provider settings for insurance eligibility checks.
+    """
+    return FacilitySettingsResponse(
+        facility_name=current_user.facility_name,
+        facility_npi=current_user.facility_npi,
+        facility_taxonomy=current_user.facility_taxonomy,
+        facility_address=current_user.facility_address,
+        facility_phone=current_user.facility_phone,
+        facility_tax_id=current_user.facility_tax_id,
+        facility_service_codes=current_user.facility_service_codes,
+        is_configured=bool(current_user.facility_npi)
+    )
+
+
+@router.put("/facility-settings", response_model=FacilitySettingsResponse)
+async def update_facility_settings(
+    settings: FacilitySettings,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Update current user's facility/provider settings for insurance eligibility checks.
+
+    These settings are used when making eligibility requests to insurance payers.
+    The NPI (National Provider Identifier) is required for accurate network status checks.
+
+    Common taxonomy codes for behavioral health:
+    - 261QR0405X: Residential Treatment Facility, Mental Illness
+    - 261QR0404X: Residential Treatment Facility, Substance Abuse
+    - 261QM0801X: Mental Health Clinic
+    - 324500000X: Substance Abuse Rehabilitation Facility
+    - 323P00000X: Psychiatric Residential Treatment Facility
+    """
+    try:
+        # Update fields if provided
+        if settings.facility_name is not None:
+            current_user.facility_name = settings.facility_name
+        if settings.facility_npi is not None:
+            current_user.facility_npi = settings.facility_npi
+        if settings.facility_taxonomy is not None:
+            current_user.facility_taxonomy = settings.facility_taxonomy
+        if settings.facility_address is not None:
+            current_user.facility_address = settings.facility_address
+        if settings.facility_phone is not None:
+            current_user.facility_phone = settings.facility_phone
+        if settings.facility_tax_id is not None:
+            current_user.facility_tax_id = settings.facility_tax_id
+        if settings.facility_service_codes is not None:
+            current_user.facility_service_codes = settings.facility_service_codes
+
+        current_user.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(current_user)
+
+        logger.info(f"Facility settings updated for user: {current_user.email}")
+
+        return FacilitySettingsResponse(
+            facility_name=current_user.facility_name,
+            facility_npi=current_user.facility_npi,
+            facility_taxonomy=current_user.facility_taxonomy,
+            facility_address=current_user.facility_address,
+            facility_phone=current_user.facility_phone,
+            facility_tax_id=current_user.facility_tax_id,
+            facility_service_codes=current_user.facility_service_codes,
+            is_configured=bool(current_user.facility_npi)
+        )
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error updating facility settings: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to update facility settings"
+        )
+
+
+# =============================================================================
+# FACILITY SERVICE RATES (for cost estimation)
+# =============================================================================
+
+class FacilityServiceCreate(BaseModel):
+    """Create a new facility service with rate"""
+    service_code: str = Field(..., max_length=10, description="EDI service type code (BJ, AI, MH, etc.)")
+    service_name: str = Field(..., max_length=100, description="Human readable name")
+    service_category: str = Field(..., description="Category: residential, detox, php, iop, outpatient")
+    daily_rate: float = Field(..., gt=0, description="Daily rate in dollars")
+    typical_stay_days: Optional[int] = Field(None, gt=0, description="Typical length of stay")
+    min_stay_days: Optional[int] = Field(None, gt=0, description="Minimum recommended stay")
+    max_stay_days: Optional[int] = Field(None, gt=0, description="Maximum typical stay")
+    is_active: bool = Field(True, description="Is this service currently offered?")
+    requires_prior_auth: bool = Field(True, description="Does this typically require prior auth?")
+
+
+class FacilityServiceUpdate(BaseModel):
+    """Update a facility service"""
+    service_name: Optional[str] = Field(None, max_length=100)
+    service_category: Optional[str] = None
+    daily_rate: Optional[float] = Field(None, gt=0)
+    typical_stay_days: Optional[int] = Field(None, gt=0)
+    min_stay_days: Optional[int] = Field(None, gt=0)
+    max_stay_days: Optional[int] = Field(None, gt=0)
+    is_active: Optional[bool] = None
+    requires_prior_auth: Optional[bool] = None
+
+
+class FacilityServiceResponse(BaseModel):
+    """Facility service response"""
+    id: str
+    service_code: str
+    service_name: str
+    service_category: str
+    daily_rate: float
+    typical_stay_days: Optional[int] = None
+    min_stay_days: Optional[int] = None
+    max_stay_days: Optional[int] = None
+    is_active: bool
+    requires_prior_auth: bool
+
+    class Config:
+        from_attributes = True
+
+
+# Default services for behavioral health facilities
+DEFAULT_SERVICES = [
+    {"service_code": "BJ", "service_name": "Residential Treatment", "service_category": "residential", "typical_stay_days": 30, "min_stay_days": 14, "max_stay_days": 90},
+    {"service_code": "AI", "service_name": "Detox", "service_category": "detox", "typical_stay_days": 7, "min_stay_days": 3, "max_stay_days": 14},
+    {"service_code": "82", "service_name": "PHP (Partial Hospitalization)", "service_category": "php", "typical_stay_days": 21, "min_stay_days": 10, "max_stay_days": 45},
+    {"service_code": "AJ", "service_name": "IOP (Intensive Outpatient)", "service_category": "iop", "typical_stay_days": 42, "min_stay_days": 21, "max_stay_days": 90},
+    {"service_code": "A7", "service_name": "Outpatient Therapy", "service_category": "outpatient", "typical_stay_days": None, "min_stay_days": None, "max_stay_days": None},
+]
+
+
+@router.get("/facility-services", response_model=List[FacilityServiceResponse])
+async def get_facility_services(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Get all facility services with rates for the current user.
+    """
+    services = db.query(FacilityService).filter(
+        FacilityService.user_id == current_user.id
+    ).order_by(FacilityService.service_category, FacilityService.service_name).all()
+
+    return [FacilityServiceResponse.model_validate(s) for s in services]
+
+
+@router.post("/facility-services", response_model=FacilityServiceResponse)
+async def create_facility_service(
+    service: FacilityServiceCreate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Create a new facility service with rate.
+    """
+    import uuid
+
+    # Check for duplicate service code
+    existing = db.query(FacilityService).filter(
+        FacilityService.user_id == current_user.id,
+        FacilityService.service_code == service.service_code
+    ).first()
+
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Service with code {service.service_code} already exists"
+        )
+
+    new_service = FacilityService(
+        id=str(uuid.uuid4()),
+        user_id=current_user.id,
+        service_code=service.service_code,
+        service_name=service.service_name,
+        service_category=service.service_category,
+        daily_rate=service.daily_rate,
+        typical_stay_days=service.typical_stay_days,
+        min_stay_days=service.min_stay_days,
+        max_stay_days=service.max_stay_days,
+        is_active=service.is_active,
+        requires_prior_auth=service.requires_prior_auth,
+    )
+    db.add(new_service)
+    db.commit()
+    db.refresh(new_service)
+
+    logger.info(f"Facility service created: {service.service_code} for user {current_user.email}")
+
+    return FacilityServiceResponse.model_validate(new_service)
+
+
+@router.put("/facility-services/{service_id}", response_model=FacilityServiceResponse)
+async def update_facility_service(
+    service_id: str,
+    update: FacilityServiceUpdate,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Update a facility service.
+    """
+    service = db.query(FacilityService).filter(
+        FacilityService.id == service_id,
+        FacilityService.user_id == current_user.id
+    ).first()
+
+    if not service:
+        raise HTTPException(status_code=404, detail="Service not found")
+
+    if update.service_name is not None:
+        service.service_name = update.service_name
+    if update.service_category is not None:
+        service.service_category = update.service_category
+    if update.daily_rate is not None:
+        service.daily_rate = update.daily_rate
+    if update.typical_stay_days is not None:
+        service.typical_stay_days = update.typical_stay_days
+    if update.min_stay_days is not None:
+        service.min_stay_days = update.min_stay_days
+    if update.max_stay_days is not None:
+        service.max_stay_days = update.max_stay_days
+    if update.is_active is not None:
+        service.is_active = update.is_active
+    if update.requires_prior_auth is not None:
+        service.requires_prior_auth = update.requires_prior_auth
+
+    db.commit()
+    db.refresh(service)
+
+    return FacilityServiceResponse.model_validate(service)
+
+
+@router.delete("/facility-services/{service_id}")
+async def delete_facility_service(
+    service_id: str,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Delete a facility service.
+    """
+    service = db.query(FacilityService).filter(
+        FacilityService.id == service_id,
+        FacilityService.user_id == current_user.id
+    ).first()
+
+    if not service:
+        raise HTTPException(status_code=404, detail="Service not found")
+
+    db.delete(service)
+    db.commit()
+
+    return {"status": "deleted", "service_id": service_id}
+
+
+@router.post("/facility-services/initialize-defaults")
+async def initialize_default_services(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Initialize default behavioral health services for a facility.
+    Rates must be set by the user.
+    """
+    import uuid
+
+    created = []
+    for svc in DEFAULT_SERVICES:
+        # Check if already exists
+        existing = db.query(FacilityService).filter(
+            FacilityService.user_id == current_user.id,
+            FacilityService.service_code == svc["service_code"]
+        ).first()
+
+        if not existing:
+            new_service = FacilityService(
+                id=str(uuid.uuid4()),
+                user_id=current_user.id,
+                service_code=svc["service_code"],
+                service_name=svc["service_name"],
+                service_category=svc["service_category"],
+                daily_rate=0.0,  # Must be configured by user
+                typical_stay_days=svc["typical_stay_days"],
+                min_stay_days=svc["min_stay_days"],
+                max_stay_days=svc["max_stay_days"],
+                is_active=False,  # Inactive until rate is configured
+                requires_prior_auth=True,
+            )
+            db.add(new_service)
+            created.append(svc["service_code"])
+
+    db.commit()
+
+    logger.info(f"Initialized {len(created)} default services for user {current_user.email}")
+
+    return {"message": f"Created {len(created)} default services", "created": created}

@@ -1,0 +1,122 @@
+i need you to write an article for "Forward Recovery" it has to be written as if its from their perspective, the facility is a drug and alcohol treatment center. this article will be used for their blog page. the article needs to be at least 900 or maximum up to 1,500 words long. 
+
+their website is the following, use it for reference as to what they offer to add to the article: [https://forwardrecovery.com](https://forwardrecovery.com/)
+
+the topic needs to be about this focus keyword [rehabs that allow smoking]. 
+Title: Rehab Facility That Allows Smoking or Vaping E-Cigarettes
+SERP Title: Rehab Facility That Allows Smoking or Vaping E-Cigarettes
+
+I need you to include the following hyperlinked Sources:
+
+https://pubmed.ncbi.nlm.nih.gov/11475474
+https://pmc.ncbi.nlm.nih.gov/articles/PMC4536174
+https://www.aafp.org/pubs/afp/issues/1998/0415/p1879.html
+https://www.dshs.wa.gov/sites/default/files/BHSIA/dbh/documents/COTobaccoToolkit.pdf
+
+Provide the sources in this format:
+
+[1] Fine, A. H. (2006). Incorporating animal-assisted therapy into psychotherapy. In A. H. Fine (Ed.) Handbook on animal-assisted therapy: Theoretical foundations and guidelines for practice (2nd ed.) (167-206). San Diego, CA: Academic Press. - https://psycnet.apa.org/record/2006-20284-009
+
+Instructions:
+
+Content structure:
+
+Introduction: Start with a simple and engaging hook that captures the essence of the topic.
+
+the 40% of sentences must contain transition words.
+Do not make the article sections too bulky.
+Do not start the introduction with “Picture this:”
+Make sure there are no repetitive sentence beginnings.
+
+Body:
+
+Incorporate the provided frequently asked questions (FAQs) and secondary keywords/questions seamlessly into the content.
+
+Develop each section thoroughly, ensuring it, adds value and depth to the readers understanding.
+
+Wear appropriate, include tables to present data or comparisons clearly.
+
+Conclusion: summarize key insights and encourage reader engagement with a compelling call to action.
+
+1. Writing style:
+
+ Adopt a natural, organic tone, similar to GQ magazine by adhering to the following refined characteristics:
+
+Sophisticated yet accessible language: use elevated vocabulary without being overly complex. Ensure clarity and ability by balancing sophisticated terms with simpler ones.
+
+Conversational and relatable tone: right, as if engaging in one to one on one conversation with the reader use second person pronouns like “you” to create intimacy and relatability.
+
+Stylish and trend conscious: Use vivid descriptions to help readers, visualize concepts and settings.
+
+Witty and clever insights: incorporate, subtle humor, and clever, and analogies to keep the content engaging and interesting.
+
+Anecdotal and storytelling elements: include relevant anecdotes or personal insights to illustrate points, enhancing engagement, and memorability.
+
+Authoritative yet approachable: demonstrate expertise and deep knowledge of the subject matter, while maintaining a friendly and approachable tone.
+
+Attention to detail and aesthetics: ensure descriptions are precise and detailed, reflecting, a keen sense of style and alignment with GQ’s aesthetic.
+
+Example of desired tone:
+
+“In the vibrant streets of Milan, where timeless elegance intertwines with cutting-edge fashion, a new wave of designers is redefining what it means to dress with purpose. It’s not merely about the threads you wear—it’s about crafting a statement that speaks volumes without saying a word.”
+
+1. SEO optimization:
+
+Integrate the main keyword and secondary keywords naturally throughout the text.
+
+Utilize a headings and subheadings with keywords where appropriate.
+
+Craft a compelling meta description (155 characters maximum) That includes the main keyword smoothly in it.
+
+1.  EEAT compliance (Experience, expertise, authoritativeness, trustworthiness):
+
+Demonstrate experience and expertise by providing accurate and detailed information.
+
+Establish authoritativeness by referencing credible sources and including quotes from experts (if applicable).
+
+1. Content Variety:
+
+Suggest where to insert relevant images to enhance visual appeal and support the content. (e.g., “insert image of [description] here”).
+
+Include tables to organize complex information or data for better comprehension.
+
+1. Additional Guidelines:
+
+Target audience: Write for **[Individuals struggling with addiction who are seeking help from a rehab facility that allows smoking of tobacco or vapes]**.
+
+Originality: Ensure the content is original free of plagiarism and not AI-detectable.
+
+Formatting: use proper formatting with short paragraphs, bullet points, and numbered lists where appropriate.
+
+Tone consistency: maintain the GQ-style tone consistently throughout the article.
+
+Language and local: Use [American English/British English] and Ensure cultural relevance to **[The United States of America]**.
+
+Information provided:
+
+Main keyword/Question: [Nicotine and Alcohol]
+
+include 5 Frequently asked questions for this topic. 
+
+I also need to add to our call to action button 2 short sentences for this article. provide me with 10 examples
+
+Objective:
+
+Create a blog post that not only informs, but also engages and resonates with the reader, positioning the content as a valuable resource that stands out in search engine results. 
+
+Include the following secondary keywords to sections in ways that make sense throughout the article, if a keyword doesn’t make sense or doesn’t flow with the article do not include it. use the keywords provided in the csv: 
+
+i have titles and subheadings id also like for you to include to structure the content please include them as well:
+
+Do Rehab Centers Allow Smoking Cigarettes?
+Do Rehab Centers Allow Vaping E-Cigarettes?
+Do Rehab Centers Allow Smoking Marijuana?
+Should I Consider Quitting Smoking or Vaping During Recovery Treatment?
+What If I Want To Quit Smoking or Vaping While in Rehab?
+Options for Quitting Nicotine in Rehab
+How to Find Rehab Centers Near Me That Allow Smoking or Vaping E-Cigarettes
+Questions to Ask the Facility About Smoking
+Smoking May Affect Recovery
+Smoking Cessation May Increase Recovery Success.
+Health Risks of Smoking in Rehab
+Does Insurance Cover Alcohol and Drug Rehab Treatment?

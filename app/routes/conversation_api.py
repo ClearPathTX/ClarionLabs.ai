@@ -1,0 +1,440 @@
+"""
+API routes for conversation history management
+"""
+from datetime import datetime
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+from sqlalchemy import desc, or_, func
+
+from app.db.session import get_app_db
+from app.models.sqlalchemy_models import Conversation, Message, User
+from app.core.security import get_current_active_user
+from loguru import logger
+
+router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+
+# Pydantic models for request/response
+class MessageCreate(BaseModel):
+    role: str
+    content: str
+    data_summary: Optional[dict] = None
+    error: bool = False
+
+
+class MessageResponse(BaseModel):
+    id: int
+    role: str
+    content: str
+    data_summary: Optional[dict] = None
+    error: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ConversationCreate(BaseModel):
+    title: str
+    messages: Optional[List[MessageCreate]] = []
+
+
+class ConversationUpdate(BaseModel):
+    title: Optional[str] = None
+    is_pinned: Optional[bool] = None
+    is_archived: Optional[bool] = None
+    tags: Optional[List[str]] = None
+
+
+class ConversationResponse(BaseModel):
+    id: int
+    title: str
+    user_id: Optional[int] = None
+    is_pinned: bool
+    is_archived: bool
+    tags: List[str]
+    created_at: datetime
+    updated_at: datetime
+    message_count: int
+
+    class Config:
+        from_attributes = True
+
+
+class ConversationDetailResponse(ConversationResponse):
+    messages: List[MessageResponse]
+
+
+# Helper function to generate conversation title from first message
+def generate_title(content: str, max_length: int = 60) -> str:
+    """Generate a title from the first user message"""
+    # Remove extra whitespace
+    title = " ".join(content.split())
+
+    # Truncate if too long
+    if len(title) > max_length:
+        title = title[:max_length].rsplit(' ', 1)[0] + "..."
+
+    return title or "New Conversation"
+
+
+@router.get("/", response_model=List[ConversationResponse])
+async def get_conversations(
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user),
+    include_archived: bool = False,
+    search: Optional[str] = None,
+    limit: int = Query(50, le=100),
+    offset: int = 0
+):
+    """
+    Get list of conversations for the current authenticated user with optional filtering
+    """
+    try:
+        query = db.query(
+            Conversation,
+            func.count(Message.id).label('message_count')
+        ).outerjoin(Message).group_by(Conversation.id)
+
+        # Filter by current user's ID (enforce user isolation)
+        query = query.filter(Conversation.user_id == current_user.id)
+
+        # Filter archived conversations
+        if not include_archived:
+            query = query.filter(Conversation.is_archived == False)
+
+        # Search in title
+        if search:
+            query = query.filter(Conversation.title.ilike(f"%{search}%"))
+
+        # Order by pinned first, then by updated_at
+        query = query.order_by(
+            desc(Conversation.is_pinned),
+            desc(Conversation.updated_at)
+        )
+
+        # Apply pagination
+        conversations = query.limit(limit).offset(offset).all()
+
+        # Format response
+        result = []
+        for conv, msg_count in conversations:
+            conv_dict = {
+                "id": conv.id,
+                "title": conv.title,
+                "user_id": conv.user_id,
+                "is_pinned": conv.is_pinned,
+                "is_archived": conv.is_archived,
+                "tags": conv.tags or [],
+                "created_at": conv.created_at,
+                "updated_at": conv.updated_at,
+                "message_count": msg_count
+            }
+            result.append(ConversationResponse(**conv_dict))
+
+        return result
+
+    except Exception as e:
+        logger.error(f"Error fetching conversations: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{conversation_id}", response_model=ConversationDetailResponse)
+async def get_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Get a specific conversation with all its messages (only if owned by current user)
+    """
+    try:
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id  # Enforce user isolation
+        ).first()
+
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Get messages ordered by creation time
+        messages = db.query(Message).filter(
+            Message.conversation_id == conversation_id
+        ).order_by(Message.created_at).all()
+
+        # Format response
+        conv_dict = {
+            "id": conversation.id,
+            "title": conversation.title,
+            "user_id": conversation.user_id,
+            "is_pinned": conversation.is_pinned,
+            "is_archived": conversation.is_archived,
+            "tags": conversation.tags or [],
+            "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at,
+            "message_count": len(messages),
+            "messages": [MessageResponse.from_orm(msg) for msg in messages]
+        }
+
+        return ConversationDetailResponse(**conv_dict)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching conversation {conversation_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/", response_model=ConversationDetailResponse)
+async def create_conversation(
+    conversation_data: ConversationCreate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Create a new conversation with optional initial messages for the current user
+    """
+    try:
+        # Auto-generate title if it's "New Conversation" and we have messages
+        title = conversation_data.title
+        if title == "New Conversation" and conversation_data.messages:
+            # Find first user message
+            first_user_msg = next(
+                (msg for msg in conversation_data.messages if msg.role == "user"),
+                None
+            )
+            if first_user_msg:
+                title = generate_title(first_user_msg.content)
+
+        # Create conversation for current user
+        conversation = Conversation(
+            title=title,
+            user_id=current_user.id,  # Use authenticated user's ID
+            tags=[]
+        )
+        db.add(conversation)
+        db.flush()  # Get the ID without committing
+
+        # Add messages if provided
+        messages = []
+        for msg_data in conversation_data.messages:
+            message = Message(
+                conversation_id=conversation.id,
+                role=msg_data.role,
+                content=msg_data.content,
+                data_summary=msg_data.data_summary,
+                error=msg_data.error
+            )
+            db.add(message)
+            messages.append(message)
+
+        db.commit()
+        db.refresh(conversation)
+
+        # Format response
+        conv_dict = {
+            "id": conversation.id,
+            "title": conversation.title,
+            "user_id": conversation.user_id,
+            "is_pinned": conversation.is_pinned,
+            "is_archived": conversation.is_archived,
+            "tags": conversation.tags or [],
+            "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at,
+            "message_count": len(messages),
+            "messages": [MessageResponse.from_orm(msg) for msg in messages]
+        }
+
+        return ConversationDetailResponse(**conv_dict)
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error creating conversation: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.patch("/{conversation_id}", response_model=ConversationResponse)
+async def update_conversation(
+    conversation_id: int,
+    update_data: ConversationUpdate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Update conversation metadata (title, pinned status, archived status, tags) for current user
+    """
+    try:
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id  # Enforce user isolation
+        ).first()
+
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Update fields if provided
+        if update_data.title is not None:
+            conversation.title = update_data.title
+        if update_data.is_pinned is not None:
+            conversation.is_pinned = update_data.is_pinned
+        if update_data.is_archived is not None:
+            conversation.is_archived = update_data.is_archived
+        if update_data.tags is not None:
+            conversation.tags = update_data.tags
+
+        conversation.updated_at = datetime.utcnow()
+
+        db.commit()
+        db.refresh(conversation)
+
+        # Get message count
+        message_count = db.query(func.count(Message.id)).filter(
+            Message.conversation_id == conversation_id
+        ).scalar()
+
+        conv_dict = {
+            "id": conversation.id,
+            "title": conversation.title,
+            "user_id": conversation.user_id,
+            "is_pinned": conversation.is_pinned,
+            "is_archived": conversation.is_archived,
+            "tags": conversation.tags or [],
+            "created_at": conversation.created_at,
+            "updated_at": conversation.updated_at,
+            "message_count": message_count or 0
+        }
+
+        return ConversationResponse(**conv_dict)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error updating conversation {conversation_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/{conversation_id}")
+async def delete_conversation(
+    conversation_id: int,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Delete a conversation and all its messages (only if owned by current user)
+    """
+    try:
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id  # Enforce user isolation
+        ).first()
+
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Delete conversation (messages will be cascade deleted)
+        db.delete(conversation)
+        db.commit()
+
+        return {"message": "Conversation deleted successfully"}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error deleting conversation {conversation_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/{conversation_id}/messages", response_model=MessageResponse)
+async def add_message(
+    conversation_id: int,
+    message_data: MessageCreate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Add a new message to an existing conversation (only if owned by current user)
+    """
+    try:
+        # Check if conversation exists and belongs to current user
+        conversation = db.query(Conversation).filter(
+            Conversation.id == conversation_id,
+            Conversation.user_id == current_user.id  # Enforce user isolation
+        ).first()
+
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+
+        # Create message
+        message = Message(
+            conversation_id=conversation_id,
+            role=message_data.role,
+            content=message_data.content,
+            data_summary=message_data.data_summary,
+            error=message_data.error
+        )
+        db.add(message)
+
+        # Update conversation timestamp
+        conversation.updated_at = datetime.utcnow()
+
+        db.commit()
+        db.refresh(message)
+
+        return MessageResponse.from_orm(message)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error adding message to conversation {conversation_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/search/messages")
+async def search_messages(
+    query: str,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user),
+    limit: int = Query(20, le=100)
+):
+    """
+    Search for messages across all conversations for the current user
+    """
+    try:
+        # Build query - filter by current user's conversations only
+        search_query = db.query(Message, Conversation).join(
+            Conversation, Message.conversation_id == Conversation.id
+        ).filter(
+            Message.content.ilike(f"%{query}%"),
+            Conversation.user_id == current_user.id  # Enforce user isolation
+        )
+
+        # Exclude archived conversations
+        search_query = search_query.filter(Conversation.is_archived == False)
+
+        # Order by recency
+        search_query = search_query.order_by(desc(Message.created_at))
+
+        # Limit results
+        results = search_query.limit(limit).all()
+
+        # Format response
+        formatted_results = []
+        for message, conversation in results:
+            formatted_results.append({
+                "message": MessageResponse.from_orm(message),
+                "conversation": {
+                    "id": conversation.id,
+                    "title": conversation.title
+                }
+            })
+
+        return formatted_results
+
+    except Exception as e:
+        logger.error(f"Error searching messages: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

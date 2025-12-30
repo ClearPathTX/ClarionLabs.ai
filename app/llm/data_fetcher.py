@@ -1,0 +1,1666 @@
+"""
+Enhanced Data Fetcher - Active Tables Only
+
+Intelligently fetches data from 4 active database tables based on query context:
+1. GoogleAdsData - Campaign & ad group metrics, ROAS, conversions
+2. KeywordPerformance - Keyword quality scores, bids, performance
+3. CallLevelData - Call tracking, transcripts, demographics
+4. CRMEnhancement - Lead status, admissions, VOB verification
+
+Note: campaign_performance and conversion_actions tables are not used (empty/no data).
+"""
+
+from typing import Dict, List, Optional, Any
+from datetime import datetime, date as date_type
+from sqlalchemy.orm import Session
+from sqlalchemy import func, and_
+from loguru import logger
+
+from app.models.sqlalchemy_models import (
+    KeywordPerformance,
+    GoogleAdsData,
+    CallLevelData,
+    CRMEnhancement,
+    CampaignPerformance,
+    SearchTermPerformance,
+    AdGroupPerformance,
+    AdsPerformance,
+    ConversionAction,
+    SearchTermKeywordRecommendation,
+    SearchTermNegativeKeywordRecommendation
+)
+
+
+class EnhancedDataFetcher:
+    """
+    Fetches data from all database tables based on query requirements.
+
+    Automatically determines which tables to query based on:
+    - Metrics requested (ROAS, leads, calls, quality scores, etc.)
+    - Query type (campaign, keyword, call analysis, etc.)
+    """
+
+    def __init__(self, db: Session):
+        """Initialize the data fetcher."""
+        self.db = db
+        logger.info("EnhancedDataFetcher initialized")
+
+    async def fetch_comprehensive_data(
+        self,
+        campaign_ids: Optional[List[int]] = None,
+        start_date: date_type = None,
+        end_date: date_type = None,
+        metrics_focus: List[str] = None,
+        filters: Optional[Dict] = None,
+        aggregation: str = 'average',
+        dimensions: List[str] = None,
+        comparisons: List[Dict] = None
+    ) -> Dict[str, Any]:
+        """
+        Fetch data from all relevant tables with enhanced filtering and aggregations.
+
+        Args:
+            campaign_ids: Optional campaign IDs to filter
+            start_date: Start date for data
+            end_date: End date for data
+            metrics_focus: Which metrics are requested (determines tables)
+            filters: Enhanced filters from query parser (states, ZIP codes, keywords, outcomes, duration thresholds)
+            aggregation: Aggregation type ('average', 'median', 'max', 'min', 'total', 'count')
+            dimensions: List of dimensions to group by (['state', 'keyword', 'landing_page', 'outcome'])
+            comparisons: Comparison operators for top_n limiting
+
+        Returns:
+            Dictionary with data from all relevant tables
+        """
+        result = {}
+
+        # Determine which tables to query based on metrics
+        tables_needed = self._determine_tables_needed(metrics_focus)
+
+        logger.info(f"Fetching data from tables: {tables_needed}")
+        if filters:
+            logger.info(f"Applying enhanced filters: {filters}")
+        if aggregation:
+            logger.info(f"Aggregation type: {aggregation}")
+        if dimensions:
+            logger.info(f"Dimensions (GROUP BY): {dimensions}")
+        if comparisons:
+            logger.info(f"Comparisons: {comparisons}")
+
+        # Fetch from each table
+        if 'campaign_performance' in tables_needed:
+            result['campaign_performance'] = await self.fetch_campaign_performance(
+                campaign_ids, start_date, end_date
+            )
+
+            # FALLBACK: If campaign_performance is empty, try google_ads_data
+            if not result['campaign_performance'] and campaign_ids:
+                logger.warning(
+                    f"campaign_performance returned no data for campaign_ids={campaign_ids}, "
+                    f"falling back to google_ads_data"
+                )
+                # Always fetch google_ads_data as fallback when campaign_performance is empty
+                return_ad_groups = 'ad_groups' in (metrics_focus or [])
+                google_ads_result = await self.fetch_google_ads_data(
+                    campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
+                )
+                if google_ads_result:
+                    logger.info(f"✅ Fallback successful: retrieved {len(google_ads_result)} records from google_ads_data")
+                    result['google_ads_data'] = google_ads_result
+
+        if 'google_ads_data' in tables_needed:
+            # Check if ad_groups metric is requested
+            return_ad_groups = 'ad_groups' in (metrics_focus or [])
+            result['google_ads_data'] = await self.fetch_google_ads_data(
+                campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
+            )
+
+        if 'keyword_performance' in tables_needed:
+            result['keyword_performance'] = await self.fetch_keyword_performance(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'search_term_performance' in tables_needed:
+            result['search_term_performance'] = await self.fetch_search_term_performance(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'ad_group_performance' in tables_needed:
+            result['ad_group_performance'] = await self.fetch_ad_group_performance(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'ads_performance' in tables_needed:
+            result['ads_performance'] = await self.fetch_ads_performance(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'conversion_actions' in tables_needed:
+            result['conversion_actions'] = await self.fetch_conversion_actions(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'call_data' in tables_needed:
+            result['call_data'] = await self.fetch_call_data(
+                campaign_ids, start_date, end_date,
+                filters=filters,
+                aggregation=aggregation,
+                dimensions=dimensions,
+                comparisons=comparisons
+            )
+
+        if 'crm_data' in tables_needed:
+            result['crm_data'] = await self.fetch_crm_data(
+                campaign_ids, start_date, end_date
+            )
+
+        # Fetch day-of-week aggregated data if dimension is requested
+        if dimensions and 'day_of_week' in dimensions:
+            logger.info("Fetching day-of-week aggregated data from ad_group_performance")
+            result['day_of_week_performance'] = await self.fetch_day_of_week_performance(
+                campaign_ids, start_date, end_date
+            )
+
+        # Aggregate data by dimensions if specified (e.g., "by campaign")
+        if dimensions and 'campaign' in dimensions:
+            logger.info(f"Aggregating campaign_performance data by campaign dimension")
+            if 'campaign_performance' in result and result['campaign_performance']:
+                result['campaign_performance'] = self._aggregate_by_campaign(
+                    result['campaign_performance'], aggregation or 'average'
+                )
+                logger.info(f"Aggregated to {len(result['campaign_performance'])} campaign-level records")
+
+        # Fetch search term recommendations if that metric is requested
+        if 'keyword_recommendations' in (metrics_focus or []):
+            result['search_term_keyword_recommendations'] = await self.fetch_search_term_keyword_recommendations(
+                campaign_ids=campaign_ids,
+                limit=50
+            )
+
+        if 'negative_keywords' in (metrics_focus or []):
+            result['search_term_negative_recommendations'] = await self.fetch_search_term_negative_recommendations(
+                campaign_ids=campaign_ids,
+                limit=50
+            )
+
+        # Calculate cross-table metrics
+        result['summary'] = self._calculate_comprehensive_summary(result)
+
+        return result
+
+    async def fetch_search_term_keyword_recommendations(
+        self,
+        campaign_ids: Optional[List[int]] = None,
+        limit: int = 50
+    ) -> List[Dict]:
+        """
+        Fetch recommended keywords to add from Search Term Keyword Optimizer.
+
+        Returns top keyword opportunities ranked by opportunity_score.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info(f"FETCHING SEARCH_TERM_KEYWORD_RECOMMENDATIONS (limit={limit})")
+
+            query = self.db.query(SearchTermKeywordRecommendation).filter(
+                SearchTermKeywordRecommendation.confidence >= 70
+            ).order_by(
+                SearchTermKeywordRecommendation.opportunity_score.desc()
+            )
+
+            if campaign_ids:
+                query = query.filter(SearchTermKeywordRecommendation.campaign_id.in_(campaign_ids))
+
+            recommendations = query.limit(limit).all()
+
+            logger.info(f"  ✅ Retrieved {len(recommendations)} keyword opportunity recommendations")
+
+            result = [
+                {
+                    'search_term': r.search_term,
+                    'campaign_id': r.campaign_id,
+                    'campaign_name': r.campaign_name,
+                    'opportunity_score': float(r.opportunity_score) if r.opportunity_score else 0,
+                    'confidence': float(r.confidence) if r.confidence else 0,
+                    'estimated_monthly_impact': float(r.estimated_monthly_impact) if r.estimated_monthly_impact else 0,
+                    'conversion_rate': float(r.conversion_rate) if r.conversion_rate else 0,
+                    'avg_cpa': float(r.avg_cpa) if r.avg_cpa else 0,
+                    'search_volume': r.search_volume or 0,
+                    'status': r.status or 'pending',
+                    'created_at': r.created_at.isoformat() if r.created_at else None,
+                    'baseline_category': getattr(r, 'baseline_category', 'emerging')
+                }
+                for r in recommendations
+            ]
+
+            logger.info("=" * 80)
+            return result
+
+        except Exception as e:
+            logger.error(f"Error fetching search term keyword recommendations: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_search_term_negative_recommendations(
+        self,
+        campaign_ids: Optional[List[int]] = None,
+        limit: int = 50
+    ) -> List[Dict]:
+        """
+        Fetch recommended negative keywords to block.
+
+        Returns top negative keyword opportunities ranked by risk_score.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info(f"FETCHING SEARCH_TERM_NEGATIVE_RECOMMENDATIONS (limit={limit})")
+
+            query = self.db.query(SearchTermNegativeKeywordRecommendation).filter(
+                SearchTermNegativeKeywordRecommendation.confidence >= 70
+            ).order_by(
+                SearchTermNegativeKeywordRecommendation.risk_score.desc()
+            )
+
+            if campaign_ids:
+                query = query.filter(SearchTermNegativeKeywordRecommendation.campaign_id.in_(campaign_ids))
+
+            recommendations = query.limit(limit).all()
+
+            logger.info(f"  ✅ Retrieved {len(recommendations)} negative keyword recommendations")
+
+            result = [
+                {
+                    'search_term': r.search_term,
+                    'campaign_id': r.campaign_id,
+                    'campaign_name': r.campaign_name,
+                    'risk_score': float(r.risk_score) if r.risk_score else 0,
+                    'confidence': float(r.confidence) if r.confidence else 0,
+                    'estimated_monthly_savings': float(r.estimated_monthly_savings) if r.estimated_monthly_savings else 0,
+                    'waste_amount': float(r.waste_amount) if r.waste_amount else 0,
+                    'clicks_wasted': r.clicks_wasted or 0,
+                    'conversions_lost': r.conversions_lost or 0,
+                    'avg_cpa': float(r.avg_cpa) if r.avg_cpa else 0,
+                    'status': r.status or 'pending',
+                    'created_at': r.created_at.isoformat() if r.created_at else None
+                }
+                for r in recommendations
+            ]
+
+            logger.info("=" * 80)
+            return result
+
+        except Exception as e:
+            logger.error(f"Error fetching search term negative recommendations: {str(e)}")
+            self.db.rollback()
+            return []
+
+    def _determine_tables_needed(self, metrics_focus: List[str]) -> List[str]:
+        """
+        Determine which database tables to query based on metrics requested.
+
+        Returns list of table names to query.
+        """
+        if not metrics_focus:
+            # Default: query all active tables
+            return ['campaign_performance', 'google_ads_data', 'keyword_performance', 'call_data', 'crm_data']
+
+        tables = set()
+
+        # Map metrics to tables
+        metric_table_map = {
+            'performance': ['campaign_performance', 'google_ads_data', 'call_data', 'crm_data'],
+            'conversions': ['campaign_performance', 'conversion_actions', 'crm_data'],
+            'cost': ['campaign_performance', 'google_ads_data'],
+            'budget': ['campaign_performance'],
+            'roas': ['campaign_performance', 'google_ads_data'],
+            'clicks': ['campaign_performance', 'google_ads_data', 'keyword_performance'],
+            'impressions': ['campaign_performance', 'google_ads_data'],
+            'impression_share': ['campaign_performance'],
+            'ctr': ['campaign_performance', 'google_ads_data'],
+            'quality': ['keyword_performance'],
+            'keywords': ['keyword_performance'],
+            'search_terms': ['search_term_performance'],
+            'negative_keywords': ['search_term_performance'],  # Negative keyword analysis needs search terms
+            'keyword_recommendations': ['search_term_performance'],  # Finding new keywords from search terms
+            'ad_groups': ['ad_group_performance', 'google_ads_data'],
+            'ad_copy': ['ads_performance'],
+            'ads': ['ads_performance'],
+            'calls': ['call_data'],
+            'leads': ['crm_data'],
+            'admissions': ['crm_data'],
+        }
+
+        for metric in metrics_focus:
+            if metric in metric_table_map:
+                tables.update(metric_table_map[metric])
+
+        # Always include campaign_performance as base (most comprehensive)
+        tables.add('campaign_performance')
+
+        # For better insights, always include call_data
+        tables.add('call_data')
+
+        return list(tables)
+
+    async def fetch_google_ads_data(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        return_ad_groups: bool = False
+    ) -> List[Dict]:
+        """Fetch campaign/ad group data from google_ads_data table.
+
+        Args:
+            campaign_ids: Optional list of campaign IDs to filter
+            start_date: Start date for filtering
+            end_date: End date for filtering
+            return_ad_groups: If True, return raw ad group level data instead of aggregating by campaign
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info(f"FETCHING GOOGLE_ADS_DATA (ad_groups={return_ad_groups})")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(GoogleAdsData).filter(
+                GoogleAdsData.date >= start_date,
+                GoogleAdsData.date <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(GoogleAdsData.campaign_id.in_(campaign_ids))
+
+            google_ads_data = query.all()
+
+            logger.info(f"  ✅ Retrieved {len(google_ads_data)} rows from google_ads_data")
+
+            # If ad group data requested, aggregate by ad_group_id
+            if return_ad_groups:
+                ad_groups_dict = {}
+                for row in google_ads_data:
+                    ag_id = row.ad_group_id
+                    if ag_id not in ad_groups_dict:
+                        ad_groups_dict[ag_id] = {
+                            'ad_group_id': ag_id,
+                            'ad_group_name': row.ad_group_name,
+                            'campaign_id': row.campaign_id,
+                            'campaign_name': row.campaign_name,
+                            'impressions': 0,
+                            'clicks': 0,
+                            'conversions': 0.0,
+                            'conversion_value': 0.0,
+                            'cost': 0.0,
+                            'engagements': 0,
+                            'max_ctr': 0.0,  # Track maximum CTR seen
+                        }
+
+                    # Aggregate metrics
+                    ad_groups_dict[ag_id]['impressions'] += row.impressions or 0
+                    ad_groups_dict[ag_id]['clicks'] += row.clicks or 0
+                    ad_groups_dict[ag_id]['conversions'] += float(row.conversions) if row.conversions else 0
+                    ad_groups_dict[ag_id]['conversion_value'] += float(row.conversion_value) if row.conversion_value else 0
+                    # Note: Cost will be fetched from KeywordPerformance table (actual cost data)
+                    ad_groups_dict[ag_id]['engagements'] += row.engagements or 0
+
+                    # Track maximum CTR from all daily records
+                    if row.click_through_rate:
+                        ad_groups_dict[ag_id]['max_ctr'] = max(
+                            ad_groups_dict[ag_id]['max_ctr'],
+                            float(row.click_through_rate)
+                        )
+
+                # Fetch actual costs from GoogleAdsData (average_cost_per_click * clicks) for each ad group
+                logger.info("  💰 Fetching actual costs from GoogleAdsData for ad groups...")
+                for ag_id in ad_groups_dict.keys():
+                    # Calculate cost as sum of (average_cost_per_click * clicks) for each day
+                    total_cost_result = self.db.query(
+                        func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks)
+                    ).filter(
+                        GoogleAdsData.ad_group_id == ag_id,
+                        GoogleAdsData.date >= start_date,
+                        GoogleAdsData.date <= end_date
+                    ).scalar()
+
+                    if total_cost_result:
+                        ad_groups_dict[ag_id]['cost'] = float(total_cost_result)
+                        logger.info(f"    Ad Group {ag_id}: ${ad_groups_dict[ag_id]['cost']:,.2f}")
+
+                # Calculate final metrics for each ad group
+                result = []
+                for ag in ad_groups_dict.values():
+                    # Calculate overall CTR from aggregated clicks and impressions
+                    ctr = 0.0
+                    if ag['impressions'] > 0:
+                        ctr = (ag['clicks'] / ag['impressions']) * 100  # Convert to percentage
+
+                    # Calculate CPA
+                    cpa = 0.0
+                    if ag['conversions'] > 0:
+                        cpa = ag['cost'] / ag['conversions']
+
+                    # Calculate ROAS
+                    roas = 0.0
+                    if ag['cost'] > 0:
+                        roas = ag['conversion_value'] / ag['cost']
+
+                    result.append({
+                        'ad_group_id': ag['ad_group_id'],
+                        'ad_group_name': ag['ad_group_name'],
+                        'campaign_id': ag['campaign_id'],
+                        'campaign_name': ag['campaign_name'],
+                        'impressions': ag['impressions'],
+                        'clicks': ag['clicks'],
+                        'conversions': ag['conversions'],
+                        'conversion_value': ag['conversion_value'],
+                        'cost': ag['cost'],
+                        'ctr': ctr,
+                        'cpa': cpa,
+                        'roas': roas,
+                    })
+
+                logger.info(f"  📊 Returning {len(result)} aggregated ad group records")
+                logger.info("=" * 80)
+                return result
+
+            # Otherwise, group by campaign_id and aggregate metrics
+            campaigns_dict = {}
+            for row in google_ads_data:
+                cid = row.campaign_id
+                if cid not in campaigns_dict:
+                    campaigns_dict[cid] = {
+                        'campaign_id': cid,
+                        'campaign_name': row.campaign_name,
+                        'campaign_status': 'ACTIVE',  # GoogleAdsData doesn't have status
+                        'campaign_type': 'SEARCH',  # Default assumption
+                        'date': row.date.isoformat() if row.date else None,
+                        'impressions': 0,
+                        'clicks': 0,
+                        'conversions': 0.0,
+                        'cost': 0.0,
+                        'conversion_value': 0.0,
+                        'ctr': 0.0,
+                        'cpa': 0.0,
+                        'roas': 0.0,
+                        'conversion_rate': 0.0,
+                        'engagement_rate': 0.0,
+                        'search_impression_share': 0.0,
+                    }
+
+                # Aggregate metrics
+                campaigns_dict[cid]['impressions'] += row.impressions or 0
+                campaigns_dict[cid]['clicks'] += row.clicks or 0
+                campaigns_dict[cid]['conversions'] += float(row.conversions) if row.conversions else 0
+                campaigns_dict[cid]['conversion_value'] += float(row.conversion_value) if row.conversion_value else 0
+                # Note: Cost will be fetched from KeywordPerformance table (actual cost data)
+                # GoogleAdsData doesn't have accurate cost column
+                campaigns_dict[cid]['engagements'] = row.engagements or 0
+
+                # Use averages for rates
+                if row.click_through_rate:
+                    campaigns_dict[cid]['ctr'] = float(row.click_through_rate)
+                if row.conversions_from_interactions_rate:
+                    campaigns_dict[cid]['conversion_rate'] = float(row.conversions_from_interactions_rate)
+                if row.return_on_ad_spend:
+                    campaigns_dict[cid]['roas'] = float(row.return_on_ad_spend)
+                if row.engagement_rate:
+                    campaigns_dict[cid]['engagement_rate'] = float(row.engagement_rate)
+                if row.search_impression_share:
+                    campaigns_dict[cid]['search_impression_share'] = float(row.search_impression_share)
+
+            # Fetch actual costs from GoogleAdsData (average_cost_per_click * clicks)
+            logger.info("  💰 Fetching actual costs from GoogleAdsData...")
+            for cid in campaigns_dict.keys():
+                # Calculate cost as sum of (average_cost_per_click * clicks) for each day
+                total_cost_result = self.db.query(
+                    func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks)
+                ).filter(
+                    GoogleAdsData.campaign_id == cid,
+                    GoogleAdsData.date >= start_date,
+                    GoogleAdsData.date <= end_date
+                ).scalar()
+
+                if total_cost_result:
+                    campaigns_dict[cid]['cost'] = float(total_cost_result)
+                    logger.info(f"    Campaign {cid}: ${campaigns_dict[cid]['cost']:,.2f}")
+
+            # Calculate and log totals
+            result = list(campaigns_dict.values())
+            if result:
+                total_impressions = sum(c['impressions'] for c in result)
+                total_clicks = sum(c['clicks'] for c in result)
+                total_conversions = sum(c['conversions'] for c in result)
+                total_cost = sum(c['cost'] for c in result)
+
+                logger.info(f"  📊 Aggregated {len(campaigns_dict)} campaigns:")
+                logger.info(f"    - Total Impressions: {total_impressions:,}")
+                logger.info(f"    - Total Clicks: {total_clicks:,}")
+                logger.info(f"    - Total Conversions: {total_conversions}")
+                logger.info(f"    - Total Cost: ${total_cost:,.2f}")
+                logger.info("=" * 80)
+
+            return result
+
+        except Exception as e:
+            logger.error(f"Error fetching from google_ads_data: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_keyword_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 500
+    ) -> List[Dict]:
+        """Fetch keyword performance data aggregated by keyword text.
+
+        IMPORTANT: This now aggregates metrics across all dates for each keyword,
+        giving accurate totals (cost, conversions, clicks) instead of daily snapshots.
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING KEYWORD_PERFORMANCE (AGGREGATED)")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            # First, fetch all keyword data for the date range
+            query = self.db.query(KeywordPerformance).filter(
+                KeywordPerformance.date >= start_date,
+                KeywordPerformance.date <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
+
+            all_keywords = query.all()
+
+            logger.info(f"  Retrieved {len(all_keywords)} raw keyword rows")
+
+            # Aggregate by keyword_text + match_type + campaign_id
+            keyword_aggregates = {}
+            for k in all_keywords:
+                # Create unique key for each keyword variant
+                key = (k.keyword_text, k.match_type, k.campaign_id)
+
+                if key not in keyword_aggregates:
+                    keyword_aggregates[key] = {
+                        'campaign_id': k.campaign_id,
+                        'campaign_name': k.campaign_name,
+                        'ad_group_name': k.ad_group_name,
+                        'keyword_text': k.keyword_text,
+                        'match_type': k.match_type,
+                        'quality_score': k.quality_score,  # Use most recent
+                        'keyword_status': k.keyword_status,
+                        'impressions': 0,
+                        'clicks': 0,
+                        'conversions': 0.0,
+                        'cost_micros': 0,
+                        'conversion_value': 0.0,
+                    }
+
+                # Aggregate metrics
+                keyword_aggregates[key]['impressions'] += k.impressions or 0
+                keyword_aggregates[key]['clicks'] += k.clicks or 0
+                keyword_aggregates[key]['conversions'] += float(k.conversions) if k.conversions else 0
+                keyword_aggregates[key]['cost_micros'] += k.cost_micros or 0
+                keyword_aggregates[key]['conversion_value'] += float(k.conversion_value) if k.conversion_value else 0
+
+                # Update quality score to most recent non-null value
+                if k.quality_score:
+                    keyword_aggregates[key]['quality_score'] = k.quality_score
+
+            # Calculate derived metrics and format results
+            results = []
+            for key, data in keyword_aggregates.items():
+                cost = data['cost_micros'] / 1_000_000
+                clicks = data['clicks']
+                impressions = data['impressions']
+                conversions = data['conversions']
+
+                # Calculate derived metrics
+                ctr = (clicks / impressions * 100) if impressions > 0 else 0
+                avg_cpc = cost / clicks if clicks > 0 else 0
+                cpa = cost / conversions if conversions > 0 else None
+                conversion_rate = (conversions / clicks * 100) if clicks > 0 else 0
+
+                results.append({
+                    'campaign_id': data['campaign_id'],
+                    'campaign_name': data['campaign_name'],
+                    'ad_group_name': data['ad_group_name'],
+                    'keyword_text': data['keyword_text'],
+                    'match_type': data['match_type'],
+                    'quality_score': data['quality_score'],
+                    'keyword_status': data['keyword_status'],
+                    'impressions': impressions,
+                    'clicks': clicks,
+                    'conversions': round(conversions, 2),
+                    'cost': round(cost, 2),
+                    'cost_per_conversion': round(cpa, 2) if cpa else None,
+                    'ctr': round(ctr, 2),
+                    'conversion_rate': round(conversion_rate, 2),
+                    'average_cpc': round(avg_cpc, 2),
+                })
+
+            # Sort by cost DESC to show highest spend keywords first
+            results.sort(key=lambda x: x['cost'], reverse=True)
+
+            # Apply limit
+            results = results[:limit]
+
+            # Log top keywords for debugging
+            if results:
+                total_cost = sum(r['cost'] for r in results)
+                logger.info(f"  📊 Aggregated to {len(results)} unique keywords")
+                logger.info(f"  💰 Total keyword cost: ${total_cost:,.2f}")
+                for kw in results[:5]:
+                    logger.info(f"    - {kw['keyword_text']}: ${kw['cost']:,.2f} ({kw['conversions']} conv)")
+
+            logger.info("=" * 80)
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching keyword performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_call_data(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 500,
+        filters: Optional[Dict] = None,
+        aggregation: str = 'average',
+        dimensions: List[str] = None,
+        comparisons: List[Dict] = None
+    ) -> Dict:
+        """
+        Fetch call tracking data with enhanced filtering, aggregations, and grouping.
+
+        Args:
+            campaign_ids: Optional campaign IDs to filter
+            start_date: Start date for data
+            end_date: End date for data
+            limit: Maximum number of calls to return
+            filters: Enhanced filters from query parser:
+                - states: List of state abbreviations (e.g., ['FL', 'CA'])
+                - zip_codes: List of ZIP codes
+                - keywords: List of keywords
+                - outcomes: List of call outcomes (e.g., ['completed', 'qualified'])
+                - duration_min: Minimum call duration in seconds
+                - duration_max: Maximum call duration in seconds
+            aggregation: Aggregation type ('average', 'median', 'max', 'min', 'total', 'count')
+            dimensions: List of dimensions to group by (['state', 'keyword', 'landing_page', 'outcome', 'city', 'zip_code'])
+            comparisons: Comparison operators for top_n limiting
+
+        Returns:
+            Dictionary with call data and metrics
+        """
+        try:
+            # Build base query with date filters
+            query = self.db.query(CallLevelData).filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+
+            # Apply enhanced filters from parsed query
+            if filters:
+                # State filter
+                if filters.get('states'):
+                    query = query.filter(CallLevelData.state.in_(filters['states']))
+                    logger.info(f"Filtering by states: {filters['states']}")
+
+                # ZIP code filter
+                if filters.get('zip_codes'):
+                    query = query.filter(CallLevelData.zip_code.in_(filters['zip_codes']))
+                    logger.info(f"Filtering by ZIP codes: {filters['zip_codes']}")
+
+                # Keyword filter
+                if filters.get('keywords'):
+                    query = query.filter(CallLevelData.keyword.in_(filters['keywords']))
+                    logger.info(f"Filtering by keywords: {filters['keywords']}")
+
+                # Outcome filter
+                if filters.get('outcomes'):
+                    query = query.filter(CallLevelData.call_outcome.in_(filters['outcomes']))
+                    logger.info(f"Filtering by outcomes: {filters['outcomes']}")
+
+                # Duration filters (from comparison operators)
+                if filters.get('duration_min') is not None:
+                    query = query.filter(CallLevelData.call_duration_seconds >= filters['duration_min'])
+                    logger.info(f"Filtering by min duration: {filters['duration_min']}s")
+
+                if filters.get('duration_max') is not None:
+                    query = query.filter(CallLevelData.call_duration_seconds <= filters['duration_max'])
+                    logger.info(f"Filtering by max duration: {filters['duration_max']}s")
+
+            # Determine top_n limit from comparisons
+            top_n_limit = None
+            if comparisons:
+                for comparison in comparisons:
+                    if comparison.get('operator') == 'top_n':
+                        top_n_limit = comparison.get('value', limit)
+                        logger.info(f"Applying top_n limit: {top_n_limit}")
+                        break
+
+            # Handle dynamic grouping by dimensions
+            if dimensions and len(dimensions) > 0:
+                logger.info(f"Building dynamic aggregation query with dimensions: {dimensions}")
+                return await self._fetch_aggregated_call_data(
+                    query, dimensions, aggregation, top_n_limit or limit, start_date, end_date
+                )
+
+            # No grouping - fetch individual calls
+            calls = query.limit(top_n_limit or limit).all()
+
+            # Calculate call metrics
+            total_calls = len(calls)
+            total_duration = sum(c.call_duration_seconds or 0 for c in calls)
+            avg_duration = total_duration / total_calls if total_calls > 0 else 0
+
+            # Group by outcome
+            outcomes = {}
+            for call in calls:
+                outcome = call.call_outcome or 'Unknown'
+                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+
+            # Demographics
+            gender_dist = {}
+            age_groups = {'18-24': 0, '25-34': 0, '35-44': 0, '45-54': 0, '55+': 0, 'Unknown': 0}
+
+            for call in calls:
+                # Gender distribution
+                gender = call.caller_gender or 'Unknown'
+                gender_dist[gender] = gender_dist.get(gender, 0) + 1
+
+                # Age distribution
+                age = call.caller_age
+                if age:
+                    if age < 25:
+                        age_groups['18-24'] += 1
+                    elif age < 35:
+                        age_groups['25-34'] += 1
+                    elif age < 45:
+                        age_groups['35-44'] += 1
+                    elif age < 55:
+                        age_groups['45-54'] += 1
+                    else:
+                        age_groups['55+'] += 1
+                else:
+                    age_groups['Unknown'] += 1
+
+            # State-level aggregation for accurate call time analysis
+            state_query = self.db.query(
+                CallLevelData.state,
+                func.count(CallLevelData.call_id).label('call_count'),
+                func.avg(CallLevelData.call_duration_seconds).label('avg_duration_seconds'),
+                func.sum(CallLevelData.call_duration_seconds).label('total_duration_seconds')
+            ).filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date,
+                CallLevelData.state.isnot(None)  # Exclude null states
+            )
+
+            if campaign_ids:
+                state_query = state_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+
+            state_metrics_raw = state_query.group_by(CallLevelData.state).all()
+
+            # Format state metrics sorted by average duration (descending)
+            state_metrics = [
+                {
+                    'state': row.state,
+                    'call_count': row.call_count,
+                    'avg_duration_seconds': round(row.avg_duration_seconds, 2) if row.avg_duration_seconds else 0,
+                    'total_duration_seconds': row.total_duration_seconds or 0
+                }
+                for row in state_metrics_raw
+            ]
+            # Sort by average duration descending
+            state_metrics.sort(key=lambda x: x['avg_duration_seconds'], reverse=True)
+
+            # City-level aggregation for geographic insights
+            city_query = self.db.query(
+                CallLevelData.city,
+                CallLevelData.state,
+                func.count(CallLevelData.call_id).label('call_count'),
+                func.avg(CallLevelData.call_duration_seconds).label('avg_duration_seconds')
+            ).filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date,
+                CallLevelData.city.isnot(None),
+                CallLevelData.state.isnot(None)
+            )
+
+            if campaign_ids:
+                city_query = city_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+
+            city_metrics_raw = city_query.group_by(
+                CallLevelData.city,
+                CallLevelData.state
+            ).order_by(
+                func.count(CallLevelData.call_id).desc()
+            ).limit(20).all()
+
+            city_metrics = [
+                {
+                    'city': row.city,
+                    'state': row.state,
+                    'call_count': row.call_count,
+                    'avg_duration_seconds': round(row.avg_duration_seconds, 2) if row.avg_duration_seconds else 0
+                }
+                for row in city_metrics_raw
+            ]
+
+            return {
+                'total_calls': total_calls,
+                'total_duration_seconds': total_duration,
+                'average_duration_seconds': round(avg_duration, 2),
+                'call_outcomes': outcomes,
+                'gender_distribution': gender_dist,
+                'age_distribution': age_groups,
+                'state_metrics': state_metrics,  # NEW: State-level call duration analysis
+                'city_metrics': city_metrics,    # NEW: City-level call analysis
+                'calls': [
+                    {
+                        'call_id': c.call_id,
+                        'campaign_id': c.campaign_id,
+                        'datetime': c.call_datetime.isoformat() if c.call_datetime else None,
+                        'duration_seconds': c.call_duration_seconds,
+                        'outcome': c.call_outcome,
+                        'gender': c.caller_gender,
+                        'age': c.caller_age,
+                        'city': c.city,
+                        'state': c.state,
+                    }
+                    for c in calls[:50]  # Sample of calls
+                ]
+            }
+
+        except Exception as e:
+            logger.error(f"Error fetching call data: {str(e)}")
+            self.db.rollback()
+            return {}
+
+    async def _fetch_aggregated_call_data(
+        self,
+        base_query,
+        dimensions: List[str],
+        aggregation: str,
+        limit: int,
+        start_date: date_type,
+        end_date: date_type
+    ) -> Dict:
+        """
+        Fetch call data with dynamic GROUP BY and aggregation support.
+
+        Supports:
+        - Dimensions: state, keyword, landing_page, outcome, city, zip_code, campaign
+        - Aggregations: average, median, max, min, total, count
+        """
+        from sqlalchemy import desc, asc, text
+
+        # Map dimension names to CallLevelData columns
+        dimension_column_map = {
+            'state': CallLevelData.state,
+            'keyword': CallLevelData.keyword,
+            'landing_page': CallLevelData.landing_page_url,
+            'outcome': CallLevelData.call_outcome,
+            'city': CallLevelData.city,
+            'zip_code': CallLevelData.zip_code,
+            'campaign': CallLevelData.campaign_id,
+        }
+
+        # Build GROUP BY columns
+        group_columns = []
+        for dim in dimensions:
+            if dim in dimension_column_map:
+                group_columns.append(dimension_column_map[dim])
+            else:
+                logger.warning(f"Unknown dimension: {dim}, skipping")
+
+        if not group_columns:
+            logger.error("No valid group columns found, returning empty result")
+            return {}
+
+        # Build aggregation expressions
+        if aggregation == 'median':
+            # Use PostgreSQL PERCENTILE_CONT for median calculation
+            # PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY call_duration_seconds)
+            agg_expr = func.percentile_cont(0.5).within_group(
+                CallLevelData.call_duration_seconds
+            ).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = desc
+        elif aggregation == 'max':
+            agg_expr = func.max(CallLevelData.call_duration_seconds).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = desc
+        elif aggregation == 'min':
+            agg_expr = func.min(CallLevelData.call_duration_seconds).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = asc
+        elif aggregation == 'total':
+            agg_expr = func.sum(CallLevelData.call_duration_seconds).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = desc
+        elif aggregation == 'count':
+            agg_expr = func.count(CallLevelData.call_id).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = desc
+        else:  # average (default)
+            agg_expr = func.avg(CallLevelData.call_duration_seconds).label('aggregated_value')
+            order_column = 'aggregated_value'
+            order_direction = desc
+
+        # Build the aggregation query
+        agg_query = self.db.query(
+            *group_columns,
+            agg_expr,
+            func.count(CallLevelData.call_id).label('call_count')
+        )
+
+        # Apply the same filters as base_query
+        # Extract filters from base_query.whereclause
+        if hasattr(base_query, 'whereclause') and base_query.whereclause is not None:
+            agg_query = agg_query.filter(base_query.whereclause)
+        else:
+            # Manually apply date and campaign filters
+            agg_query = agg_query.filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date
+            )
+
+        # Group by dimensions
+        agg_query = agg_query.group_by(*group_columns)
+
+        # Order by aggregated value (descending for most aggregations)
+        agg_query = agg_query.order_by(order_direction(text(order_column)))
+
+        # Apply limit
+        agg_query = agg_query.limit(limit)
+
+        # Execute query
+        results = agg_query.all()
+
+        logger.info(f"Aggregated query returned {len(results)} rows")
+
+        # Format results based on dimensions
+        aggregated_data = []
+        for row in results:
+            row_dict = {}
+            for i, dim in enumerate(dimensions):
+                if dim in dimension_column_map:
+                    row_dict[dim] = row[i]
+            row_dict['aggregated_value'] = round(float(row.aggregated_value), 2) if row.aggregated_value else 0
+            row_dict['call_count'] = row.call_count
+            aggregated_data.append(row_dict)
+
+        # Calculate completion rate if outcome is a dimension
+        if 'outcome' in dimensions:
+            total_calls_in_results = sum(r['call_count'] for r in aggregated_data)
+            for row_dict in aggregated_data:
+                row_dict['percentage'] = round(row_dict['call_count'] / total_calls_in_results * 100, 2) if total_calls_in_results > 0 else 0
+
+        # Build response
+        return {
+            'aggregation_type': aggregation,
+            'dimensions': dimensions,
+            'aggregated_data': aggregated_data,
+            'total_groups': len(aggregated_data),
+            'aggregation_description': f"{aggregation} of call_duration_seconds grouped by {', '.join(dimensions)}"
+        }
+
+    async def fetch_crm_data(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type
+    ) -> Dict:
+        """Fetch CRM/lead data."""
+        try:
+            query = self.db.query(CRMEnhancement).filter(
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+
+            leads = query.all()
+
+            total_leads = len(leads)
+            vob_verified = sum(1 for l in leads if l.vob_verified)
+            admitted = sum(1 for l in leads if l.admitted)
+
+            # Status distribution
+            status_dist = {}
+            for lead in leads:
+                status = lead.status or 'Unknown'
+                status_dist[status] = status_dist.get(status, 0) + 1
+
+            return {
+                'total_leads': total_leads,
+                'vob_verified': vob_verified,
+                'vob_verification_rate': round(vob_verified / total_leads * 100, 2) if total_leads > 0 else 0,
+                'admitted': admitted,
+                'admission_rate': round(admitted / total_leads * 100, 2) if total_leads > 0 else 0,
+                'status_distribution': status_dist,
+                'leads_per_campaign': self._group_by_campaign(leads)
+            }
+
+        except Exception as e:
+            logger.error(f"Error fetching CRM data: {str(e)}")
+            self.db.rollback()
+            return {}
+
+    def _group_by_campaign(self, leads: List) -> Dict:
+        """Group leads by campaign."""
+        by_campaign = {}
+        for lead in leads:
+            campaign_name = lead.campaign_name or 'Unknown'
+            if campaign_name not in by_campaign:
+                by_campaign[campaign_name] = 0
+            by_campaign[campaign_name] += 1
+        return by_campaign
+
+    def _calculate_comprehensive_summary(self, data: Dict) -> Dict:
+        """Calculate summary metrics across all tables."""
+        summary = {}
+
+        # Campaign metrics (from campaign_performance OR google_ads_data)
+        campaigns = None
+        if 'campaign_performance' in data and data['campaign_performance']:
+            campaigns = data['campaign_performance']
+        elif 'google_ads_data' in data and data['google_ads_data']:
+            campaigns = data['google_ads_data']
+
+        if campaigns:
+            summary['total_impressions'] = sum(c.get('impressions', 0) for c in campaigns)
+            summary['total_clicks'] = sum(c.get('clicks', 0) for c in campaigns)
+            summary['total_cost'] = round(sum(c.get('cost', 0) for c in campaigns), 2)
+            summary['total_conversions'] = sum(c.get('conversions', 0) for c in campaigns)
+            summary['total_conversion_value'] = round(sum(c.get('conversion_value', 0) for c in campaigns), 2)
+
+            if summary['total_impressions'] > 0:
+                summary['overall_ctr'] = round(summary['total_clicks'] / summary['total_impressions'] * 100, 2)
+            if summary['total_cost'] > 0:
+                summary['overall_roas'] = round(summary['total_conversion_value'] / summary['total_cost'], 2)
+            if summary['total_conversions'] > 0:
+                summary['overall_cpa'] = round(summary['total_cost'] / summary['total_conversions'], 2)
+
+        # Call metrics
+        if 'call_data' in data and data['call_data']:
+            summary['total_calls'] = data['call_data'].get('total_calls', 0)
+            summary['avg_call_duration'] = data['call_data'].get('average_duration_seconds', 0)
+
+        # CRM metrics
+        if 'crm_data' in data and data['crm_data']:
+            summary['total_leads'] = data['crm_data'].get('total_leads', 0)
+            summary['admission_rate'] = data['crm_data'].get('admission_rate', 0)
+            summary['vob_verification_rate'] = data['crm_data'].get('vob_verification_rate', 0)
+
+        # Keyword metrics
+        if 'keyword_performance' in data and data['keyword_performance']:
+            keywords = data['keyword_performance']
+            quality_scores = [k['quality_score'] for k in keywords if k['quality_score']]
+            if quality_scores:
+                summary['avg_quality_score'] = round(sum(quality_scores) / len(quality_scores), 1)
+
+        return summary
+
+    async def fetch_campaign_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 100
+    ) -> List[Dict]:
+        """Fetch comprehensive campaign performance data."""
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING CAMPAIGN_PERFORMANCE")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(CampaignPerformance).filter(
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.date <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
+
+            campaigns = query.order_by(CampaignPerformance.date.desc()).limit(limit).all()
+
+            logger.info(f"  ✅ Retrieved {len(campaigns)} rows from campaign_performance")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'campaign_id': c.campaign_id,
+                    'campaign_name': c.campaign_name,
+                    'campaign_status': c.campaign_status,
+                    'campaign_type': c.campaign_type,
+                    'date': c.date.isoformat() if c.date else None,
+                    'budget_amount': float(c.campaign_budget_amount) if c.campaign_budget_amount else 0,
+                    'budget_type': c.campaign_budget_type,
+                    'bid_strategy_type': c.bidding_strategy_type,
+                    'impressions': c.impressions or 0,
+                    'clicks': c.clicks or 0,
+                    'cost': float(c.cost_micros / 1_000_000) if c.cost_micros else 0,
+                    'conversions': float(c.conversions) if c.conversions else 0,
+                    'conversion_value': float(c.conversion_value) if c.conversion_value else 0,
+                    'ctr': float(c.click_through_rate) if c.click_through_rate else 0,
+                    'cpa': float(c.cost_per_conversion) if c.cost_per_conversion else 0,
+                    'roas': float(c.roas) if c.roas else 0,
+                    # Complete impression share metrics (all 5)
+                    'search_impression_share': float(c.search_impression_share) if c.search_impression_share else 0,
+                    'search_top_impression_share': float(c.search_top_impression_share) if c.search_top_impression_share else 0,
+                    'search_absolute_top_impression_share': float(c.search_absolute_top_impression_share) if c.search_absolute_top_impression_share else 0,
+                    'top_impression_percentage': float(c.top_impression_percentage) if c.top_impression_percentage else 0,
+                    'absolute_top_impression_percentage': float(c.absolute_top_impression_percentage) if c.absolute_top_impression_percentage else 0,
+                    'optimization_score': float(c.optimization_score) if c.optimization_score else 0,
+                }
+                for c in campaigns
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching campaign performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_search_term_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 500
+    ) -> List[Dict]:
+        """
+        Fetch search term performance data aggregated by unique search term.
+
+        IMPORTANT: This method now properly:
+        1. Filters by ad_network_type = 'SEARCH' (excludes Search Partners)
+        2. Aggregates metrics across all dates for each unique search term
+        3. Returns accurate totals (cost, conversions, clicks) instead of daily snapshots
+
+        The number of unique search terms will vary based on the date range:
+        - 30 days: fewer unique terms
+        - 90 days: more unique terms (e.g., ~8,154 for Forward Recovery Sep 22 - Dec 8)
+        """
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING SEARCH_TERM_PERFORMANCE (AGGREGATED)")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            # Fetch all search term data with SEARCH network filter (exclude Search Partners)
+            query = self.db.query(SearchTermPerformance).filter(
+                SearchTermPerformance.date >= start_date,
+                SearchTermPerformance.date <= end_date,
+                SearchTermPerformance.ad_network_type == 'SEARCH'  # KEY FILTER: Match dashboard
+            )
+
+            if campaign_ids:
+                query = query.filter(SearchTermPerformance.campaign_id.in_(campaign_ids))
+
+            all_search_terms = query.all()
+
+            logger.info(f"  Retrieved {len(all_search_terms)} raw rows from search_term_performance")
+            logger.info(f"  Filter: ad_network_type = 'SEARCH' (excluding Search Partners)")
+
+            # Aggregate by unique search_term + campaign_id
+            search_term_aggregates = {}
+            for s in all_search_terms:
+                # Create unique key for each search term per campaign
+                key = (s.search_term, s.campaign_id)
+
+                if key not in search_term_aggregates:
+                    search_term_aggregates[key] = {
+                        'campaign_id': s.campaign_id,
+                        'campaign_name': s.campaign_name,
+                        'search_term': s.search_term,
+                        'keyword_text': s.keyword_text,  # Use most recent
+                        'search_term_match_type': s.search_term_match_type,
+                        'keyword_match_type': s.keyword_match_type,
+                        'impressions': 0,
+                        'clicks': 0,
+                        'cost_micros': 0,
+                        'conversions': 0.0,
+                        'conversion_value': 0.0,
+                        'days_appeared': 0,
+                    }
+
+                # Aggregate metrics
+                search_term_aggregates[key]['impressions'] += s.impressions or 0
+                search_term_aggregates[key]['clicks'] += s.clicks or 0
+                search_term_aggregates[key]['cost_micros'] += s.cost_micros or 0
+                search_term_aggregates[key]['conversions'] += float(s.conversions) if s.conversions else 0
+                search_term_aggregates[key]['conversion_value'] += float(s.conversions_value) if s.conversions_value else 0
+                search_term_aggregates[key]['days_appeared'] += 1
+
+                # Update keyword text to most recent non-null value
+                if s.keyword_text:
+                    search_term_aggregates[key]['keyword_text'] = s.keyword_text
+
+            # Calculate derived metrics and format results
+            results = []
+            for key, data in search_term_aggregates.items():
+                cost = data['cost_micros'] / 1_000_000
+                clicks = data['clicks']
+                impressions = data['impressions']
+                conversions = data['conversions']
+                conversion_value = data['conversion_value']
+
+                # Calculate derived metrics
+                ctr = (clicks / impressions * 100) if impressions > 0 else 0
+                cpa = cost / conversions if conversions > 0 else None
+                conversion_rate = (conversions / clicks * 100) if clicks > 0 else 0
+
+                results.append({
+                    'campaign_id': data['campaign_id'],
+                    'campaign_name': data['campaign_name'],
+                    'search_term': data['search_term'],
+                    'keyword_text': data['keyword_text'],
+                    'search_term_match_type': data['search_term_match_type'],
+                    'keyword_match_type': data['keyword_match_type'],
+                    'impressions': impressions,
+                    'clicks': clicks,
+                    'cost': round(cost, 2),
+                    'conversions': round(conversions, 2),
+                    'conversion_value': round(conversion_value, 2),
+                    'ctr': round(ctr, 2),
+                    'cpa': round(cpa, 2) if cpa else None,
+                    'conversion_rate': round(conversion_rate, 2),
+                    'days_appeared': data['days_appeared'],
+                })
+
+            # Sort by cost DESC to show highest spend search terms first
+            results.sort(key=lambda x: x['cost'], reverse=True)
+
+            # Apply limit
+            results = results[:limit]
+
+            # Log summary for debugging
+            if results:
+                unique_terms = len(search_term_aggregates)
+                total_cost = sum(r['cost'] for r in results)
+                total_clicks = sum(r['clicks'] for r in results)
+                total_conversions = sum(r['conversions'] for r in results)
+
+                logger.info(f"  📊 Aggregated to {unique_terms} unique search terms")
+                logger.info(f"  💰 Total cost: ${total_cost:,.2f}")
+                logger.info(f"  🖱️ Total clicks: {total_clicks:,}")
+                logger.info(f"  ✅ Total conversions: {total_conversions:.1f}")
+
+                # Show top 5 for debugging
+                logger.info(f"  Top 5 by cost:")
+                for st in results[:5]:
+                    logger.info(f"    - '{st['search_term']}': ${st['cost']:,.2f} ({st['conversions']} conv)")
+
+            logger.info("=" * 80)
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching search term performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_ad_group_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 200
+    ) -> List[Dict]:
+        """Fetch ad group performance data."""
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING AD_GROUP_PERFORMANCE")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(AdGroupPerformance).filter(
+                AdGroupPerformance.date >= start_date,
+                AdGroupPerformance.date <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(AdGroupPerformance.campaign_id.in_(campaign_ids))
+
+            ad_groups = query.order_by(
+                AdGroupPerformance.conversions.desc().nullslast()
+            ).limit(limit).all()
+
+            logger.info(f"  ✅ Retrieved {len(ad_groups)} rows from ad_group_performance")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'campaign_id': ag.campaign_id,
+                    'campaign_name': ag.campaign_name,
+                    'ad_group_id': ag.ad_group_id,
+                    'ad_group_name': ag.ad_group_name,
+                    'ad_group_status': ag.ad_group_status,
+                    'date': ag.date.isoformat() if ag.date else None,
+                    'target_roas': float(ag.target_roas) if ag.target_roas else None,
+                    'impressions': ag.impressions or 0,
+                    'clicks': ag.clicks or 0,
+                    'cost': float(ag.cost_micros / 1_000_000) if ag.cost_micros else 0,
+                    'conversions': float(ag.conversions) if ag.conversions else 0,
+                    'conversion_value': float(ag.conversion_value) if ag.conversion_value else 0,
+                    'ctr': float(ag.click_through_rate) if ag.click_through_rate else 0,
+                    'cpa': float(ag.cost_per_conversion) if ag.cost_per_conversion else None,
+                    'roas': float(ag.roas) if ag.roas else 0,
+                    'device': ag.device,
+                    'day_of_week': ag.day_of_week,
+                }
+                for ag in ad_groups
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching ad group performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_ads_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        limit: int = 200
+    ) -> List[Dict]:
+        """Fetch individual ad performance data."""
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING ADS_PERFORMANCE")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(AdsPerformance).filter(
+                AdsPerformance.date >= start_date,
+                AdsPerformance.date <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(AdsPerformance.campaign_id.in_(campaign_ids))
+
+            ads = query.order_by(
+                AdsPerformance.conversions.desc().nullslast()
+            ).limit(limit).all()
+
+            logger.info(f"  ✅ Retrieved {len(ads)} rows from ads_performance")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'campaign_id': ad.campaign_id,
+                    'campaign_name': ad.campaign_name,
+                    'ad_id': ad.ad_id,
+                    'ad_type': ad.ad_type,
+                    'ad_status': ad.ad_status,
+                    'ad_strength': ad.ad_strength,
+                    'headline': ad.text_ad_headline,
+                    'description_1': ad.text_ad_description_1,
+                    'description_2': ad.text_ad_description_2,
+                    'date': ad.date.isoformat() if ad.date else None,
+                    'impressions': ad.impressions or 0,
+                    'clicks': ad.clicks or 0,
+                    'cost': float(ad.cost_micros / 1_000_000) if ad.cost_micros else 0,
+                    'conversions': float(ad.conversions) if ad.conversions else 0,
+                    'conversion_value': float(ad.conversion_value) if ad.conversion_value else 0,
+                    'ctr': float(ad.click_through_rate) if ad.click_through_rate else 0,
+                    'cpa': float(ad.cost_per_conversion) if ad.cost_per_conversion else None,
+                    'device': ad.device,
+                }
+                for ad in ads
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching ads performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    async def fetch_conversion_actions(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type
+    ) -> List[Dict]:
+        """Fetch conversion actions data."""
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING CONVERSION_ACTIONS")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(ConversionAction).filter(
+                ConversionAction.date >= start_date,
+                ConversionAction.date <= end_date
+            )
+
+            # Note: conversion_actions doesn't have campaign_id filter in some schemas
+            # Remove this filter if it causes issues
+            if campaign_ids and hasattr(ConversionAction, 'campaign_id'):
+                query = query.filter(ConversionAction.campaign_id.in_(campaign_ids))
+
+            conversions = query.all()
+
+            logger.info(f"  ✅ Retrieved {len(conversions)} rows from conversion_actions")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'conversion_action_id': c.conversion_action_id,
+                    'conversion_action_name': c.conversion_action_name,
+                    'conversion_action_category': c.conversion_action_category,
+                    'conversion_action_type': c.conversion_action_type,
+                    'conversion_action_origin': c.conversion_action_origin,
+                    'primary_for_goal': c.primary_for_goal,
+                    'counting_type': c.counting_type,
+                    'attribution_model': c.attribution_model,
+                    'date': c.date.isoformat() if c.date else None,
+                    'all_conversions': float(c.all_conversions) if c.all_conversions else 0,
+                    'all_conversions_value': float(c.all_conversions_value) if c.all_conversions_value else 0,
+                }
+                for c in conversions
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching conversion actions: {str(e)}")
+            self.db.rollback()  # Rollback failed transaction
+            return []
+
+    async def fetch_day_of_week_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type
+    ) -> List[Dict]:
+        """
+        Fetch campaign performance aggregated by day of week.
+        Uses ad_group_performance table which has day_of_week column.
+        """
+        try:
+            from sqlalchemy import func
+
+            logger.info("=" * 80)
+            logger.info("FETCHING DAY-OF-WEEK PERFORMANCE")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+            if campaign_ids:
+                logger.info(f"  Campaign IDs: {campaign_ids}")
+
+            query = self.db.query(
+                AdGroupPerformance.day_of_week,
+                func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+                func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+                func.sum(AdGroupPerformance.cost_micros).label('total_cost'),
+                func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+                func.sum(AdGroupPerformance.conversion_value).label('total_conv_value')
+            ).filter(
+                AdGroupPerformance.date >= start_date,
+                AdGroupPerformance.date <= end_date,
+                AdGroupPerformance.day_of_week.isnot(None)
+            )
+
+            if campaign_ids:
+                query = query.filter(AdGroupPerformance.campaign_id.in_(campaign_ids))
+
+            query = query.group_by(AdGroupPerformance.day_of_week)
+
+            results = query.all()
+
+            logger.info(f"  ✅ Retrieved day-of-week data for {len(results)} days")
+            logger.info("=" * 80)
+
+            # Define day order for sorting
+            day_order = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY']
+
+            # Convert to dictionaries and calculate metrics
+            data = []
+            for row in results:
+                total_cost = float(row.total_cost or 0) / 1_000_000  # Convert micros to dollars
+                total_clicks = int(row.total_clicks or 0)
+                total_impressions = int(row.total_impressions or 0)
+                total_conversions = float(row.total_conversions or 0)
+                total_conv_value = float(row.total_conv_value or 0)
+
+                data.append({
+                    "day": row.day_of_week,
+                    "clicks": total_clicks,
+                    "impressions": total_impressions,
+                    "cost": round(total_cost, 2),
+                    "conversions": round(total_conversions, 2),
+                    "conversion_value": round(total_conv_value, 2),
+                    "ctr": round((total_clicks / total_impressions * 100), 2) if total_impressions > 0 else 0,
+                    "conversion_rate": round((total_conversions / total_clicks * 100), 2) if total_clicks > 0 else 0,
+                    "cpc": round((total_cost / total_clicks), 2) if total_clicks > 0 else 0,
+                    "roas": round((total_conv_value / total_cost), 2) if total_cost > 0 else 0
+                })
+
+            # Sort by day order
+            data.sort(key=lambda x: day_order.index(x['day']) if x['day'] in day_order else 999)
+
+            return data
+
+        except Exception as e:
+            logger.error(f"Error fetching day-of-week performance: {str(e)}")
+            self.db.rollback()
+            return []
+
+    def _aggregate_by_campaign(self, records: List[Dict], aggregation: str = 'average') -> List[Dict]:
+        """
+        Aggregate daily campaign records into campaign-level summaries.
+        Used when dimensions=['campaign'] is specified.
+
+        Args:
+            records: List of daily campaign performance records
+            aggregation: Type of aggregation ('average', 'sum', 'total')
+
+        Returns:
+            List of aggregated campaign-level records
+        """
+        from collections import defaultdict
+
+        campaigns = defaultdict(lambda: {
+            'clicks': [],
+            'impressions': [],
+            'cost': [],
+            'conversions': [],
+            'conversion_value': [],
+            'search_impression_share': [],
+            'search_top_impression_share': [],
+            'search_absolute_top_impression_share': [],
+            'top_impression_percentage': [],
+            'absolute_top_impression_percentage': [],
+            'campaign_name': None,
+            'campaign_id': None
+        })
+
+        # Group records by campaign_id
+        for record in records:
+            campaign_id = record.get('campaign_id')
+            if not campaign_id:
+                continue
+
+            camp = campaigns[campaign_id]
+
+            # Store campaign identifiers
+            if not camp['campaign_name']:
+                camp['campaign_name'] = record.get('campaign_name')
+                camp['campaign_id'] = campaign_id
+
+            # Collect values for aggregation
+            camp['clicks'].append(record.get('clicks', 0))
+            camp['impressions'].append(record.get('impressions', 0))
+            camp['cost'].append(record.get('cost', 0))
+            camp['conversions'].append(record.get('conversions', 0))
+            camp['conversion_value'].append(record.get('conversion_value', 0))
+
+            # Impression share fields
+            sis = record.get('search_impression_share', 0)
+            if sis > 0:
+                camp['search_impression_share'].append(sis)
+
+            stis = record.get('search_top_impression_share', 0)
+            if stis > 0:
+                camp['search_top_impression_share'].append(stis)
+
+            satis = record.get('search_absolute_top_impression_share', 0)
+            if satis > 0:
+                camp['search_absolute_top_impression_share'].append(satis)
+
+            tip = record.get('top_impression_percentage', 0)
+            if tip > 0:
+                camp['top_impression_percentage'].append(tip)
+
+            atip = record.get('absolute_top_impression_percentage', 0)
+            if atip > 0:
+                camp['absolute_top_impression_percentage'].append(atip)
+
+        # Aggregate values
+        aggregated = []
+        for campaign_id, data in campaigns.items():
+            total_clicks = sum(data['clicks'])
+            total_impressions = sum(data['impressions'])
+            total_cost = sum(data['cost'])
+            total_conversions = sum(data['conversions'])
+            total_conv_value = sum(data['conversion_value'])
+
+            # Average impression share values (only non-zero values)
+            avg_sis = sum(data['search_impression_share']) / len(data['search_impression_share']) if data['search_impression_share'] else 0
+            avg_stis = sum(data['search_top_impression_share']) / len(data['search_top_impression_share']) if data['search_top_impression_share'] else 0
+            avg_satis = sum(data['search_absolute_top_impression_share']) / len(data['search_absolute_top_impression_share']) if data['search_absolute_top_impression_share'] else 0
+            avg_tip = sum(data['top_impression_percentage']) / len(data['top_impression_percentage']) if data['top_impression_percentage'] else 0
+            avg_atip = sum(data['absolute_top_impression_percentage']) / len(data['absolute_top_impression_percentage']) if data['absolute_top_impression_percentage'] else 0
+
+            aggregated.append({
+                'campaign_id': campaign_id,
+                'campaign_name': data['campaign_name'],
+                'clicks': total_clicks,
+                'impressions': total_impressions,
+                'cost': round(total_cost, 2),
+                'conversions': round(total_conversions, 2),
+                'conversion_value': round(total_conv_value, 2),
+                'ctr': round((total_clicks / total_impressions * 100), 2) if total_impressions > 0 else 0,
+                'conversion_rate': round((total_conversions / total_clicks * 100), 2) if total_clicks > 0 else 0,
+                'cpc': round((total_cost / total_clicks), 2) if total_clicks > 0 else 0,
+                'cost_per_conversion': round((total_cost / total_conversions), 2) if total_conversions > 0 else 0,
+                'roas': round((total_conv_value / total_cost), 2) if total_cost > 0 else 0,
+                # Impression share metrics (averaged)
+                'search_impression_share': round(avg_sis, 6),
+                'search_top_impression_share': round(avg_stis, 6),
+                'search_absolute_top_impression_share': round(avg_satis, 6),
+                'top_impression_percentage': round(avg_tip, 6),
+                'absolute_top_impression_percentage': round(avg_atip, 6),
+                'data_points': len(data['clicks'])
+            })
+
+        # Sort by impressions descending
+        aggregated.sort(key=lambda x: x['impressions'], reverse=True)
+
+        return aggregated

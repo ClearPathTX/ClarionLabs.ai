@@ -1,0 +1,2309 @@
+from datetime import datetime
+
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
+    Index, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from sqlalchemy.orm import relationship, backref
+from app.db.session import Base
+
+
+class User(Base):
+    """User accounts for authentication and conversation ownership"""
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    full_name = Column(String(255), nullable=True)
+    is_active = Column(Boolean, default=True, index=True)
+    is_superuser = Column(Boolean, default=False)
+    role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
+    allowed_campaign_ids = Column(JSONB, default=list, nullable=True)  # List of campaign IDs client can access (null = all for employees)
+    allowed_customer_ids = Column(JSONB, default=list, nullable=True)  # List of customer IDs (facilities) client can access
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_login = Column(DateTime, nullable=True)
+
+    # Facility/Provider info for insurance eligibility checks (B.E.N.)
+    facility_name = Column(String(255), nullable=True)  # Legal business name
+    facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
+    facility_taxonomy = Column(String(20), nullable=True)  # Provider taxonomy code (e.g., 261QR0405X)
+    facility_address = Column(String(500), nullable=True)  # Full address
+    facility_phone = Column(String(20), nullable=True)  # Contact phone
+    facility_tax_id = Column(String(20), nullable=True)  # Tax ID / EIN (optional)
+    facility_service_codes = Column(ARRAY(String), nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
+
+    # Relationship to conversations
+    conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
+    facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_user_email_active', 'email', 'is_active'),
+        Index('ix_user_role', 'role'),
+    )
+
+
+class FacilityService(Base):
+    """
+    Facility service offerings with rates for cost estimation.
+
+    Each facility can configure their services and daily rates,
+    which are used to calculate estimated patient costs based on
+    insurance eligibility responses.
+    """
+    __tablename__ = "facility_services"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Service identification
+    service_code = Column(String(10), nullable=False)  # EDI service type code (BJ, AI, MH, etc.)
+    service_name = Column(String(100), nullable=False)  # Human readable name
+    service_category = Column(String(50), nullable=False)  # residential, detox, php, iop, outpatient
+
+    # Rates
+    daily_rate = Column(Float, nullable=False)  # Daily rate in dollars
+
+    # Typical stay info (for estimation)
+    typical_stay_days = Column(Integer, nullable=True)  # Average length of stay
+    min_stay_days = Column(Integer, nullable=True)  # Minimum recommended stay
+    max_stay_days = Column(Integer, nullable=True)  # Maximum typical stay
+
+    # Settings
+    is_active = Column(Boolean, default=True)  # Is this service currently offered?
+    requires_prior_auth = Column(Boolean, default=True)  # Does this typically require prior auth?
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship
+    user = relationship("User", back_populates="facility_services")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'service_code', name='uix_facility_service_user_code'),
+    )
+
+
+class CRMEnhancement(Base):
+    __tablename__ = "crm_enhancement"
+
+    id = Column(Integer, primary_key=True, index=True)
+    lead_id = Column(String, index=True)
+    gclid = Column(String, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String, index=True)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String, index=True)
+    status = Column(String, index=True)
+    lead_created_at = Column(DateTime)
+    vob_verified = Column(Boolean)
+    admitted = Column(Boolean)
+    created_at = Column(DateTime, default=datetime.now)
+    rate = Column(Float)
+    vob_status = Column(String)
+    lead_source = Column(String)
+
+
+class GoogleAdsData(Base):
+    __tablename__ = "google_ads_data"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String)
+    clicks = Column(Integer)
+    impressions = Column(Integer)
+    click_through_rate = Column(Double)
+    average_cost_per_click = Column(Double)
+    conversions = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    conversion_value = Column(Double)
+    return_on_ad_spend = Column(Double)
+    engagement_rate = Column(Double)
+    engagements = Column(Integer)
+    search_impression_share = Column(Double)
+    search_top_impression_share = Column(Double)
+    search_absolute_top_impression_share = Column(Double)
+    lost_impression_share_rank = Column(Double)
+    top_impression_percentage = Column(Double)
+    absolute_top_impression_percentage = Column(Double)
+    date = Column(DateTime)
+
+
+class CallLevelData(Base):
+    __tablename__ = "call_level_data"
+
+    gclid = Column(String, index=True)
+    call_id = Column(BigInteger, primary_key=True, index=True)
+    caller_phone = Column(String)
+    call_datetime = Column(DateTime, index=True)
+    call_duration_seconds = Column(Integer)
+    transcript = Column(Text)
+    call_outcome = Column(String)
+    caller_age = Column(Integer)
+    caller_gender = Column(String)
+    city = Column(String)
+    state = Column(String)
+    zip_code = Column(String)
+    campaign_id = Column(BigInteger, index=True)
+    ad_group_id = Column(BigInteger, index=True)
+    keyword = Column(String)
+    landing_page_url = Column(String)
+
+
+class ConversionAction(Base):
+    """Tracks Google Ads conversion actions"""
+    __tablename__ = "conversion_actions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, index=True)
+    conversion_action_id = Column(BigInteger, index=True)
+    conversion_action_name = Column(String, index=True)
+    conversion_action_category = Column(String, index=True)
+    conversion_action_type = Column(String)
+    conversion_action_origin = Column(String)
+    primary_for_goal = Column(Boolean)
+    counting_type = Column(String)
+    attribution_model = Column(String)
+    all_conversions = Column(Double)
+    all_conversions_value = Column(Double)
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
+
+    __table_args__ = (
+        Index('idx_conversion_action_date', 'conversion_action_id', 'date'),
+        Index('idx_conversion_action_name', 'conversion_action_name', 'date'),
+        Index('idx_conversion_category', 'conversion_action_category', 'date'),
+    )
+
+
+class CampaignPerformance(Base):
+    __tablename__ = 'campaign_performance'
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    campaign_status = Column(String, index=True)
+    campaign_type = Column(String)
+    campaign_budget_amount = Column(BigInteger)
+    campaign_budget_name = Column(String)
+    campaign_budget_type = Column(String)
+    optimization_score = Column(Double)
+    bidding_strategy_type = Column(String)
+    clicks = Column(BigInteger)
+    impressions = Column(BigInteger)
+    interactions = Column(BigInteger)
+    interaction_rate = Column(Double)
+    cost_micros = Column(BigInteger)
+    average_cpm = Column(Double)
+    average_cpc = Column(Double)
+    average_cost = Column(Double)
+    average_cpv = Column(Double)
+    conversions = Column(Double)
+    conversion_value = Column(Double)
+    conversion_rate = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    value_per_conversion = Column(Double)
+    roas = Column(Double)
+    engagement_rate = Column(Double)
+    engagements = Column(BigInteger)
+    search_impression_share = Column(Double)
+    search_top_impression_share = Column(Double)
+    search_absolute_top_impression_share = Column(Double)
+    top_impression_percentage = Column(Double)
+    absolute_top_impression_percentage = Column(Double)
+    click_through_rate = Column(Double)
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_campaign_perf_customer_date', 'customer_id', 'date'),
+        Index('ix_campaign_perf_campaign_date', 'campaign_id', 'date'),
+        Index('ix_campaign_perf_type_date', 'campaign_type', 'date'),
+    )
+
+
+class KeywordPerformance(Base):
+    __tablename__ = "keyword_performance"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(String, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String)
+    keyword_text = Column(String, index=True)
+    match_type = Column(String, index=True)
+    keyword_status = Column(String)
+    quality_score = Column(Integer)
+    creative_quality_score = Column(String)
+    post_click_quality_score = Column(String)
+    search_predicted_ctr = Column(String)
+    max_cpc_bid_micros = Column(BigInteger)
+    first_page_cpc_micros = Column(BigInteger)
+    top_of_page_cpc_micros = Column(BigInteger)
+    clicks = Column(Integer)
+    impressions = Column(Integer)
+    click_through_rate = Column(Double)
+    average_cost_per_click = Column(Double)
+    cost_micros = Column(BigInteger)
+    conversions = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    conversion_value = Column(Double)
+    search_impression_share = Column(Double)
+    search_top_impression_share = Column(Double)
+    search_absolute_top_impression_share = Column(Double)
+    top_impression_percentage = Column(Double)
+    absolute_top_impression_percentage = Column(Double)
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_keyword_perf_customer_date', 'customer_id', 'date'),
+        Index('ix_keyword_perf_campaign_date', 'campaign_id', 'date'),
+        Index('ix_keyword_perf_quality', 'quality_score', 'date'),
+        Index('ix_keyword_perf_text_customer', 'keyword_text', 'customer_id'),
+    )
+
+
+class Conversation(Base):
+    """Stores chat conversation sessions"""
+    __tablename__ = "conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(500), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    is_pinned = Column(Boolean, default=False, index=True)
+    is_archived = Column(Boolean, default=False, index=True)
+    tags = Column(JSONB, default=list)  # Array of tags for categorization
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="conversations")
+    messages = relationship("Message", back_populates="conversation", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_conversation_user_created', 'user_id', 'created_at'),
+        Index('ix_conversation_pinned_created', 'is_pinned', 'created_at'),
+    )
+
+
+class Message(Base):
+    """Stores individual messages within conversations"""
+    __tablename__ = "messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
+    role = Column(String(20), nullable=False)  # 'user' or 'assistant'
+    content = Column(Text, nullable=False)
+    data_summary = Column(JSONB, nullable=True)  # Stores the data_summary from AI responses
+    recommendations = Column(JSONB, nullable=True)  # Stores recommendations given in this message
+    error = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # Relationship to conversation
+    conversation = relationship("Conversation", back_populates="messages")
+
+    __table_args__ = (
+        Index('ix_message_conversation_created', 'conversation_id', 'created_at'),
+        Index('ix_message_role', 'role', 'created_at'),
+    )
+
+
+class UserEmailPreference(Base):
+    """Stores user email addresses for notifications"""
+    __tablename__ = "user_email_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    email = Column(String(255), nullable=False)
+    is_primary = Column(Boolean, default=False)
+    is_verified = Column(Boolean, default=False)
+    verification_token = Column(String(100), nullable=True)
+    email_notifications_enabled = Column(Boolean, default=True)
+    campaign_alerts_enabled = Column(Boolean, default=True)
+    weekly_digest_enabled = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_email_pref_user_primary', 'user_id', 'is_primary'),
+    )
+
+
+class CampaignAlert(Base):
+    """Stores campaign alert rules and thresholds"""
+    __tablename__ = "campaign_alerts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    campaign_id = Column(BigInteger, nullable=True, index=True)  # Null = all campaigns
+    campaign_name = Column(String, nullable=True)
+    alert_type = Column(String(50), nullable=False, index=True)  # 'cost', 'conversions', 'ctr', 'roas', etc.
+    threshold_value = Column(Double, nullable=False)
+    comparison_operator = Column(String(10), nullable=False)  # '>', '<', '>=', '<=', '='
+    is_active = Column(Boolean, default=True, index=True)
+    notification_method = Column(String(20), default='both')  # 'email', 'in_app', 'both'
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_alert_user_active', 'user_id', 'is_active'),
+        Index('ix_alert_campaign_type', 'campaign_id', 'alert_type'),
+    )
+
+
+class Notification(Base):
+    """Stores in-app notifications for users"""
+    __tablename__ = "notifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    title = Column(String(255), nullable=False)
+    message = Column(Text, nullable=False)
+    notification_type = Column(String(50), nullable=False, index=True)  # 'campaign_alert', 'system', 'info'
+    severity = Column(String(20), default='info')  # 'info', 'warning', 'critical'
+    is_read = Column(Boolean, default=False, index=True)
+    related_campaign_id = Column(BigInteger, nullable=True, index=True)
+    related_alert_id = Column(Integer, ForeignKey('campaign_alerts.id', ondelete='SET NULL'), nullable=True)
+    extra_data = Column(JSONB, nullable=True)  # Additional data like metric values, comparisons (renamed from metadata to avoid conflict)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    read_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index('ix_notification_user_read', 'user_id', 'is_read', 'created_at'),
+        Index('ix_notification_type_created', 'notification_type', 'created_at'),
+    )
+
+
+class SearchTermPerformance(Base):
+    """Tracks actual user search terms and their performance"""
+    __tablename__ = "search_term_performance"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String)
+    keyword_criterion_id = Column(BigInteger)
+    keyword_text = Column(String, index=True)
+    keyword_match_type = Column(String)
+    search_term = Column(String, index=True)  # What user actually searched
+    search_term_match_type = Column(String, index=True)
+    impressions = Column(BigInteger)
+    clicks = Column(BigInteger)
+    click_through_rate = Column(Double)
+    cost_micros = Column(BigInteger)
+    conversions = Column(Double)
+    conversions_value = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    conversion_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    all_conversions = Column(Double)
+    all_conversions_value = Column(Double)
+    average_cost = Column(Double)
+    average_cpc = Column(Double)
+    average_cpm = Column(Double)
+    engagements = Column(BigInteger)
+    engagement_rate = Column(Double)
+    interactions = Column(BigInteger)
+    interaction_rate = Column(Double)
+    device = Column(String, index=True)
+    ad_network_type = Column(String, index=True)  # SEARCH or SEARCH_PARTNERS - indexed for filtering
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_search_term_perf_campaign_date', 'campaign_id', 'date'),
+        Index('ix_search_term_text', 'search_term', 'date'),
+        Index('ix_search_term_keyword', 'keyword_text', 'search_term'),
+        Index('ix_search_term_network_campaign', 'ad_network_type', 'campaign_id', 'date'),  # For SEARCH filter queries
+    )
+
+
+class AdGroupPerformance(Base):
+    """Detailed ad group performance metrics"""
+    __tablename__ = "ad_group_performance"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String, index=True)
+    ad_group_status = Column(String, index=True)
+    ad_group_type = Column(String)
+    target_roas = Column(BigInteger)
+    effective_target_roas = Column(BigInteger)
+    optimized_targeting_enabled = Column(Boolean)
+    clicks = Column(BigInteger)
+    impressions = Column(BigInteger)
+    cost_micros = Column(BigInteger)
+    click_through_rate = Column(Double)
+    average_cpc = Column(Double)
+    average_cpm = Column(Double)
+    average_cost = Column(Double)
+    conversions = Column(Double)
+    conversion_value = Column(Double)
+    conversion_rate = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    value_per_conversion = Column(Double)
+    all_conversions = Column(Double)
+    all_conversions_value = Column(Double)
+    roas = Column(Double)
+    engagements = Column(BigInteger)
+    engagement_rate = Column(Double)
+    interactions = Column(BigInteger)
+    interaction_rate = Column(Double)
+    search_impression_share = Column(Double)
+    search_top_impression_share = Column(Double)
+    search_absolute_top_impression_share = Column(Double)
+    search_rank_lost_impression_share = Column(Double)
+    top_impression_percentage = Column(Double)
+    absolute_top_impression_percentage = Column(Double)
+    device = Column(String, index=True)
+    day_of_week = Column(String, index=True)
+    ad_network_type = Column(String)
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_ad_group_perf_campaign_date', 'campaign_id', 'date'),
+        Index('ix_ad_group_perf_status_date', 'ad_group_status', 'date'),
+    )
+
+
+class AdsPerformance(Base):
+    """Individual ad performance metrics"""
+    __tablename__ = "ads_performance"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, index=True)
+    campaign_id = Column(BigInteger, index=True)
+    campaign_name = Column(String)
+    ad_group_id = Column(BigInteger, index=True)
+    ad_group_name = Column(String)
+    ad_id = Column(BigInteger, index=True)
+    ad_type = Column(String, index=True)
+    ad_status = Column(String, index=True)
+    ad_strength = Column(String)
+    text_ad_headline = Column(String)
+    text_ad_description_1 = Column(String)
+    text_ad_description_2 = Column(String)
+    clicks = Column(BigInteger)
+    impressions = Column(BigInteger)
+    cost_micros = Column(BigInteger)
+    click_through_rate = Column(Double)
+    average_cpc = Column(Double)
+    average_cpm = Column(Double)
+    conversions = Column(Double)
+    conversion_value = Column(Double)
+    conversion_rate = Column(Double)
+    conversions_from_interactions_rate = Column(Double)
+    cost_per_conversion = Column(Double)
+    value_per_conversion = Column(Double)
+    all_conversions = Column(Double)
+    all_conversions_value = Column(Double)
+    roas = Column(Integer)
+    engagements = Column(BigInteger)
+    engagement_rate = Column(Double)
+    interactions = Column(BigInteger)
+    interaction_rate = Column(Double)
+    device = Column(String, index=True)
+    date = Column(DateTime, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_ads_perf_campaign_date', 'campaign_id', 'date'),
+        Index('ix_ads_perf_ad_id_date', 'ad_id', 'date'),
+        Index('ix_ads_perf_status_date', 'ad_status', 'date'),
+    )
+
+
+class SearchTermKeywordRecommendation(Base):
+    """Recommendations for search terms that should become keywords"""
+    __tablename__ = "search_term_keyword_recommendations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(Integer, nullable=False, index=True)
+    campaign_name = Column(String(255), nullable=False)
+    search_term = Column(String(500), nullable=False, index=True)
+
+    # Scoring
+    opportunity_score = Column(Float, nullable=False)  # 0-100
+    confidence = Column(Float, nullable=False)  # 0-100
+
+    # Performance metrics
+    conversions = Column(Integer, default=0)
+    cost = Column(Float, default=0.0)
+    ctr = Column(Float, default=0.0)
+    cpa = Column(Float, default=0.0)
+    volume = Column(Integer, default=0)
+
+    # Recommendation details
+    recommended_match_type = Column(String(50))  # exact, phrase, broad
+    estimated_monthly_impact = Column(Float, default=0.0)  # Revenue impact
+
+    # Tracking
+    status = Column(String(50), default='pending', index=True)  # pending, implemented, rejected, archived
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    implemented_date = Column(DateTime, nullable=True)
+    measured_date = Column(DateTime, nullable=True)
+
+    # Results tracking
+    actual_impact = Column(Float, nullable=True)
+    user_notes = Column(Text, nullable=True)
+
+    __table_args__ = (
+        Index('ix_search_keyword_campaign_date', 'campaign_id', 'created_at'),
+        Index('ix_search_keyword_term', 'search_term'),
+        Index('ix_search_keyword_status', 'status'),
+    )
+
+
+class SearchTermNegativeKeywordRecommendation(Base):
+    """Recommendations for search terms that should be negative keywords"""
+    __tablename__ = "search_term_negative_recommendations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(Integer, nullable=False, index=True)
+    campaign_name = Column(String(255), nullable=False)
+    search_term = Column(String(500), nullable=False, index=True)
+
+    # Scoring
+    risk_score = Column(Float, nullable=False)  # 0-100
+    confidence = Column(Float, nullable=False)  # 0-100
+
+    # Performance metrics
+    clicks = Column(Integer, default=0)
+    cost = Column(Float, default=0.0)
+    conversions = Column(Integer, default=0)
+
+    # Recommendation details
+    reason = Column(String(100))  # no_conversions, high_cpa, wrong_intent, low_conversion_rate
+    recommended_match_type = Column(String(50))  # exact, phrase, broad
+    estimated_monthly_savings = Column(Float, default=0.0)
+
+    # Tracking
+    status = Column(String(50), default='pending', index=True)  # pending, implemented, rejected, archived
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    implemented_date = Column(DateTime, nullable=True)
+    measured_date = Column(DateTime, nullable=True)
+
+    # Results tracking
+    actual_savings = Column(Float, nullable=True)
+    user_notes = Column(Text, nullable=True)
+
+    __table_args__ = (
+        Index('ix_search_negative_campaign_date', 'campaign_id', 'created_at'),
+        Index('ix_search_negative_term', 'search_term'),
+        Index('ix_search_negative_status', 'status'),
+    )
+
+
+# =============================================================================
+# TEAM MESSAGING MODELS
+# =============================================================================
+
+class DirectMessage(Base):
+    """1:1 direct messages between users"""
+    __tablename__ = "direct_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    sender_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    recipient_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    read_at = Column(DateTime, nullable=True)  # NULL = unread
+    deleted_by_sender = Column(Boolean, default=False)
+    deleted_by_recipient = Column(Boolean, default=False)
+
+    # Relationships
+    sender = relationship("User", foreign_keys=[sender_id], backref="sent_direct_messages")
+    recipient = relationship("User", foreign_keys=[recipient_id], backref="received_direct_messages")
+
+    __table_args__ = (
+        Index('ix_dm_sender_recipient_created', 'sender_id', 'recipient_id', 'created_at'),
+        Index('ix_dm_recipient_unread', 'recipient_id', 'read_at'),
+    )
+
+
+class ConversationShare(Base):
+    """Shared AI conversations between users"""
+    __tablename__ = "conversation_shares"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
+    shared_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    shared_with_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    permission_level = Column(String(20), default='read')  # 'read' or 'read_write'
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    read_at = Column(DateTime, nullable=True)  # When recipient first viewed
+
+    # Relationships
+    conversation = relationship("Conversation", backref="shares")
+    shared_by = relationship("User", foreign_keys=[shared_by_user_id], backref="shared_conversations")
+    shared_with = relationship("User", foreign_keys=[shared_with_user_id], backref="received_shared_conversations")
+
+    __table_args__ = (
+        Index('ix_share_recipient_created', 'shared_with_user_id', 'created_at'),
+        UniqueConstraint('conversation_id', 'shared_with_user_id', name='uq_share_conv_user'),
+    )
+
+
+class ChatRoom(Base):
+    """Group chat rooms for team messaging"""
+    __tablename__ = "chat_rooms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    is_private = Column(Boolean, default=True)  # Private = invite only
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    creator = relationship("User", backref="created_chat_rooms")
+    members = relationship("ChatRoomMember", back_populates="room", cascade="all, delete-orphan")
+    messages = relationship("ChatRoomMessage", back_populates="room", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_chat_rooms_updated_at', 'updated_at'),
+    )
+
+
+class ChatRoomMember(Base):
+    """Membership in chat rooms"""
+    __tablename__ = "chat_room_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    role = Column(String(20), default='member')  # 'admin' or 'member'
+    joined_at = Column(DateTime, default=datetime.utcnow)
+    last_read_at = Column(DateTime, nullable=True)  # Track what they've read
+
+    # Relationships
+    room = relationship("ChatRoom", back_populates="members")
+    user = relationship("User", backref="chat_room_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('room_id', 'user_id', name='uq_room_member'),
+    )
+
+
+class ChatRoomMessage(Base):
+    """Messages within chat rooms"""
+    __tablename__ = "chat_room_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, index=True)
+    sender_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    edited_at = Column(DateTime, nullable=True)
+    is_deleted = Column(Boolean, default=False)
+
+    # Relationships
+    room = relationship("ChatRoom", back_populates="messages")
+    sender = relationship("User", backref="chat_room_messages")
+
+    __table_args__ = (
+        Index('ix_room_msg_room_created', 'room_id', 'created_at'),
+    )
+
+
+# =============================================================================
+# LEAD PROSPECTOR MODELS
+# =============================================================================
+
+class ProspectorSearch(Base):
+    """Stores lead prospector search sessions"""
+    __tablename__ = "prospector_searches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    search_name = Column(String(255), nullable=True)  # Optional name for the search
+    location = Column(String(500), nullable=False)  # City, address, or coordinates
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+    radius_meters = Column(Integer, default=10000)  # Search radius
+    business_type = Column(String(255), nullable=False)  # e.g., "chiropractor", "dentist"
+    keyword = Column(String(255), nullable=True)  # Additional search keyword
+    total_found = Column(Integer, default=0)  # Total businesses found
+    no_website_count = Column(Integer, default=0)  # Businesses without websites
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # Relationships
+    user = relationship("User", backref="prospector_searches")
+    prospects = relationship("Prospect", back_populates="search", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_prospector_search_user_created', 'user_id', 'created_at'),
+    )
+
+
+class Prospect(Base):
+    """Stores individual business prospects from Google Places"""
+    __tablename__ = "prospects"
+
+    id = Column(Integer, primary_key=True, index=True)
+    search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Google Places data
+    place_id = Column(String(255), nullable=False, index=True)  # Google Place ID
+    name = Column(String(500), nullable=False)
+    formatted_address = Column(String(1000), nullable=True)
+    phone = Column(String(50), nullable=True)
+    website = Column(String(1000), nullable=True)  # NULL = no website (hot lead!)
+    has_website = Column(Boolean, default=False, index=True)
+
+    # Location
+    latitude = Column(Float, nullable=True)
+    longitude = Column(Float, nullable=True)
+
+    # Business info
+    business_status = Column(String(50), nullable=True)  # OPERATIONAL, CLOSED, etc.
+    rating = Column(Float, nullable=True)
+    user_ratings_total = Column(Integer, nullable=True)
+    types = Column(JSONB, nullable=True)  # Business types from Google
+
+    # Lead status tracking
+    lead_status = Column(String(50), default='new', index=True)  # new, contacted, qualified, converted, not_interested
+    notes = Column(Text, nullable=True)
+    contacted_at = Column(DateTime, nullable=True)
+    converted_at = Column(DateTime, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    search = relationship("ProspectorSearch", back_populates="prospects")
+
+    __table_args__ = (
+        Index('ix_prospect_search_has_website', 'search_id', 'has_website'),
+        Index('ix_prospect_place_id', 'place_id'),
+        Index('ix_prospect_lead_status', 'lead_status', 'created_at'),
+        UniqueConstraint('search_id', 'place_id', name='uq_search_place'),
+    )
+
+
+# =============================================================================
+# GOOGLE ADS CHANGE EVENTS (Marketing DB - google_ads_change_events)
+# =============================================================================
+
+class GoogleAdsChangeEvent(Base):
+    """
+    Google Ads change history from the marketing database.
+
+    This is the primary source of change data synced directly from Google Ads API.
+    Contains detailed change information including old/new resource JSON.
+    """
+    __tablename__ = "google_ads_change_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(BigInteger, nullable=True, index=True)
+    resource_name = Column(String(500), nullable=False)
+    change_resource_name = Column(String(500), nullable=False)
+    change_date_time = Column(DateTime(timezone=True), nullable=False, index=True)
+    campaign_resource_name = Column(String(500), nullable=False)
+    ad_group_resource_name = Column(String(500), nullable=False)
+    asset_resource_name = Column(String(500), nullable=False)
+    change_resource_type = Column(String(100), nullable=False, index=True)
+    resource_change_operation = Column(String(50), nullable=False, index=True)
+    user_email = Column(String(255), nullable=True, index=True)
+    client_type = Column(String(100), nullable=True)
+    changed_fields = Column(JSONB, nullable=True)
+    old_resource_json = Column(JSONB, nullable=True)
+    new_resource_json = Column(JSONB, nullable=True)
+    synced_at = Column(DateTime(timezone=True), nullable=False)
+
+    # Denormalized for easier querying
+    campaign_id = Column(BigInteger, nullable=True, index=True)
+    campaign_name = Column(String(255), nullable=True)
+    ad_group_id = Column(BigInteger, nullable=True, index=True)
+    ad_group_name = Column(String(255), nullable=True)
+    asset_id = Column(BigInteger, nullable=True)
+    asset_name = Column(String(255), nullable=True)
+
+    __table_args__ = (
+        Index('ix_gads_change_customer_date', 'customer_id', 'change_date_time'),
+        Index('ix_gads_change_type_date', 'change_resource_type', 'change_date_time'),
+        Index('ix_gads_change_campaign', 'campaign_id', 'change_date_time'),
+    )
+
+
+# =============================================================================
+# CHANGE EVENTS (App DB - legacy table, kept for backward compatibility)
+# =============================================================================
+
+class ChangeEvent(Base):
+    """
+    Legacy change events table in app database.
+
+    NOTE: Prefer using GoogleAdsChangeEvent from marketing DB for change history.
+    This table is kept for backward compatibility with existing ML features.
+    """
+    __tablename__ = "change_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Google Ads identifiers (existing columns)
+    resource_name = Column(String(500), nullable=False, index=True)  # Google Ads resource identifier
+    customer_id = Column(String(50), nullable=True, index=True)  # Google Ads customer ID (string in existing table)
+
+    # Change metadata (existing columns)
+    change_date_time = Column(DateTime, nullable=False, index=True)  # When the change was made
+    user_email = Column(String(255), nullable=True, index=True)  # Who made the change
+    client_type = Column(String(100), nullable=True, index=True)  # How: 'GOOGLE_ADS_WEB_CLIENT', 'GOOGLE_ADS_RECOMMENDATIONS', 'API', etc.
+
+    # What was changed (existing columns)
+    change_resource_type = Column(String(100), nullable=True, index=True)  # 'CAMPAIGN', 'AD_GROUP', 'AD_GROUP_CRITERION', 'CAMPAIGN_BUDGET', etc.
+    change_resource_name = Column(String(500), nullable=True)  # Human-readable name of changed resource
+    operation = Column(String(50), nullable=True, index=True)  # 'CREATE', 'UPDATE', 'REMOVE'
+
+    # Change details (existing column)
+    changes = Column(JSONB, nullable=True)  # Array of change objects with old/new values
+
+    # Timestamps (existing column)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # ==========================================================================
+    # NEW COLUMNS FOR ML LEARNING (to be added via migration)
+    # ==========================================================================
+
+    # Related entities for easier querying
+    campaign_id = Column(BigInteger, nullable=True, index=True)
+    campaign_name = Column(String(255), nullable=True)
+    ad_group_id = Column(BigInteger, nullable=True, index=True)
+    ad_group_name = Column(String(255), nullable=True)
+
+    # For linking to recommendations that triggered this change
+    recommendation_feedback_id = Column(Integer, ForeignKey('recommendation_feedback.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Outcome tracking (populated later by background job)
+    performance_before = Column(JSONB, nullable=True)  # Metrics 7 days before change
+    performance_after = Column(JSONB, nullable=True)  # Metrics 7 days after change
+    impact_measured = Column(Boolean, default=False, index=True)
+    impact_score = Column(Double, nullable=True)  # -1 to 1, calculated from before/after comparison
+
+    # Updated timestamp
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index('ix_change_events_customer_date', 'customer_id', 'change_date_time'),
+        Index('ix_change_events_resource_type_date', 'change_resource_type', 'change_date_time'),
+    )
+
+
+# =============================================================================
+# TASK MANAGEMENT SYSTEM (App DB - clearpath_app_db)
+# =============================================================================
+
+class Task(Base):
+    """
+    Task management with inbox-first workflow.
+
+    Status flow: inbox -> active -> done
+    Buckets: today, upcoming, someday (for active tasks)
+
+    Designed for future Fireflies.ai integration - tasks can come from
+    manual entry or AI-extracted action items from meetings.
+    """
+    __tablename__ = "tasks"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Core task data
+    task_text = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)  # Optional longer description
+
+    # Status: inbox (AI suggested / needs review), active (user confirmed), done (completed)
+    status = Column(String(20), default='inbox', nullable=False, index=True)
+
+    # Bucket for active tasks: today, upcoming, someday
+    bucket = Column(String(20), default='today', nullable=False, index=True)
+
+    # Optional priority: low, medium, high (never required)
+    priority = Column(String(20), nullable=True, index=True)
+
+    # Due date (optional)
+    due_date = Column(Date, nullable=True, index=True)
+
+    # Time tracking
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    completed_at = Column(DateTime, nullable=True, index=True)
+
+    # Source tracking (for future Fireflies integration)
+    # source: manual, fireflies, ai, email, etc.
+    source = Column(String(50), default='manual', nullable=False, index=True)
+    source_id = Column(String(255), nullable=True)  # e.g., fireflies_meeting_id
+    source_context = Column(Text, nullable=True)  # Context from meeting, etc.
+
+    # For AI-extracted tasks: confidence score (0.0 - 1.0)
+    confidence_score = Column(Float, nullable=True)
+
+    # Assignee (for team tasks - nullable for personal tasks)
+    assignee_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Recurring task support
+    is_recurring = Column(Boolean, default=False)
+    recurrence_rule = Column(String(100), nullable=True)  # e.g., 'daily', 'weekly', 'monthly'
+    parent_task_id = Column(Integer, ForeignKey('tasks.id', ondelete='SET NULL'), nullable=True)
+
+    # Soft delete support
+    is_deleted = Column(Boolean, default=False, index=True)
+    deleted_at = Column(DateTime, nullable=True)
+
+    # Relationships
+    user = relationship("User", foreign_keys=[user_id], backref="tasks")
+    assignee = relationship("User", foreign_keys=[assignee_id], backref="assigned_tasks")
+    tags = relationship("TaskTag", back_populates="task", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_task_user_status', 'user_id', 'status', 'is_deleted'),
+        Index('ix_task_user_bucket', 'user_id', 'bucket', 'is_deleted'),
+        Index('ix_task_due_date', 'due_date', 'status'),
+        Index('ix_task_source', 'source', 'created_at'),
+    )
+
+
+class TaskTag(Base):
+    """Optional tags for tasks (flat, no hierarchy)"""
+    __tablename__ = "task_tags"
+
+    id = Column(Integer, primary_key=True, index=True)
+    task_id = Column(Integer, ForeignKey('tasks.id', ondelete='CASCADE'), nullable=False, index=True)
+    tag_name = Column(String(100), nullable=False, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationship
+    task = relationship("Task", back_populates="tags")
+
+    __table_args__ = (
+        UniqueConstraint('task_id', 'tag_name', name='uq_task_tag'),
+        Index('ix_task_tag_name', 'tag_name'),
+    )
+
+
+# =============================================================================
+# WEBSITE BUILDER MODELS
+# =============================================================================
+
+class Website(Base):
+    """
+    Website projects for the Website Builder feature.
+
+    Each website can have multiple pages and assets.
+    Only ClearPath employees can create websites (enforced in API).
+    """
+    __tablename__ = "websites"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Basic info
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+
+    # Template used (null = blank canvas)
+    template_id = Column(String(50), nullable=True)  # e.g., 'marketing', 'portfolio', 'business'
+
+    # Theme configuration
+    theme_config = Column(JSONB, nullable=True, default=dict)  # colors, fonts, etc.
+
+    # Optional custom domain (Vercel subdomain used by default)
+    domain = Column(String(255), nullable=True)
+
+    # Status
+    status = Column(String(50), default='draft', nullable=False, index=True)  # draft, published, archived
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", backref="websites")
+    pages = relationship("WebsitePage", back_populates="website", cascade="all, delete-orphan", order_by="WebsitePage.order")
+    assets = relationship("WebsiteAsset", back_populates="website", cascade="all, delete-orphan")
+    deployments = relationship("WebsiteDeployment", back_populates="website", cascade="all, delete-orphan", order_by="WebsiteDeployment.created_at.desc()")
+
+    __table_args__ = (
+        Index('ix_website_user_status', 'user_id', 'status'),
+        Index('ix_website_created', 'created_at'),
+    )
+
+
+class WebsitePage(Base):
+    """
+    Individual pages within a website.
+
+    Each page has a path (URL), order in navigation, and sections (JSONB).
+    """
+    __tablename__ = "website_pages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Page info
+    name = Column(String(255), nullable=False)  # Display name, e.g., "Home", "About Us"
+    path = Column(String(255), nullable=False)  # URL path, e.g., "/", "/about"
+    order = Column(Integer, default=0, nullable=False)  # Order in navigation
+
+    # Page content - array of section configurations
+    # Each section: { type, id, content, settings }
+    sections = Column(JSONB, nullable=False, default=list)
+
+    # SEO metadata
+    seo_meta = Column(JSONB, nullable=True, default=dict)  # title, description, og_image, etc.
+
+    # Whether to show in navigation
+    show_in_nav = Column(Boolean, default=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship
+    website = relationship("Website", back_populates="pages")
+
+    __table_args__ = (
+        Index('ix_website_page_website_order', 'website_id', 'order'),
+        UniqueConstraint('website_id', 'path', name='uq_website_page_path'),
+    )
+
+
+class WebsiteAsset(Base):
+    """
+    Assets (images, files) used in websites.
+
+    Images from Freepik/Unsplash are downloaded and stored locally.
+    """
+    __tablename__ = "website_assets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # File info
+    filename = Column(String(255), nullable=False)
+    original_filename = Column(String(255), nullable=True)  # Original name from source
+    file_path = Column(String(1000), nullable=False)  # Local storage path
+    file_size = Column(Integer, nullable=True)  # Size in bytes
+    mime_type = Column(String(100), nullable=True)  # e.g., 'image/jpeg'
+
+    # Source tracking
+    source = Column(String(50), nullable=False, index=True)  # 'upload', 'freepik', 'unsplash'
+    original_url = Column(String(2000), nullable=True)  # URL from Freepik/Unsplash
+    source_id = Column(String(255), nullable=True)  # ID from source API
+    attribution = Column(String(500), nullable=True)  # Required attribution text
+
+    # Optional metadata
+    alt_text = Column(String(500), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    # Relationship
+    website = relationship("Website", back_populates="assets")
+
+    __table_args__ = (
+        Index('ix_website_asset_website_source', 'website_id', 'source'),
+    )
+
+
+class WebsiteDeployment(Base):
+    """
+    Deployment history for websites.
+
+    Tracks GitHub repo creation and Vercel deployments.
+    """
+    __tablename__ = "website_deployments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # GitHub info
+    github_repo = Column(String(255), nullable=True)  # e.g., 'username/repo-name'
+    github_url = Column(String(500), nullable=True)
+    commit_sha = Column(String(40), nullable=True)
+
+    # Vercel info
+    vercel_project_id = Column(String(255), nullable=True)
+    vercel_deployment_id = Column(String(255), nullable=True)
+
+    # URLs
+    preview_url = Column(String(500), nullable=True)  # Vercel preview URL
+    production_url = Column(String(500), nullable=True)  # Production URL
+
+    # Status
+    status = Column(String(50), default='pending', nullable=False, index=True)  # pending, building, live, failed
+    error_message = Column(Text, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    deployed_at = Column(DateTime, nullable=True)  # When deployment went live
+
+    # Relationship
+    website = relationship("Website", back_populates="deployments")
+
+    __table_args__ = (
+        Index('ix_website_deployment_status', 'website_id', 'status'),
+        Index('ix_website_deployment_created', 'created_at'),
+    )
+
+
+class GeneratedMedia(Base):
+    """Store generated videos and images from Runway ML and DALL-E"""
+    __tablename__ = "generated_media"
+
+    id = Column(String(36), primary_key=True, index=True)  # UUID
+    media_type = Column(String(20), nullable=False, index=True)  # 'image' or 'video'
+    filename = Column(String(255), nullable=False, unique=True)  # Local filename
+    local_path = Column(String(512), nullable=False)  # Full path on disk
+    external_url = Column(String(2048), nullable=True)  # Original URL from Runway/OpenAI (backup)
+    prompt = Column(Text, nullable=False)  # Enhanced prompt used
+    original_prompt = Column(Text, nullable=True)  # Original user prompt
+    style_preset = Column(String(50), nullable=True)
+    mood_tone = Column(String(50), nullable=True)
+    video_length = Column(Integer, nullable=True)  # Duration in seconds (for videos)
+    file_size_bytes = Column(BigInteger, nullable=True)  # Size of downloaded file
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    downloaded_at = Column(DateTime, nullable=True)  # When file was downloaded
+
+    __table_args__ = (
+        Index('ix_generated_media_type', 'media_type'),
+        Index('ix_generated_media_created', 'created_at'),
+        Index('ix_generated_media_filename', 'filename'),
+    )
+
+
+# =============================================================================
+# META (FACEBOOK/INSTAGRAM) ADS MODELS
+# Matches existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily, etc.
+# =============================================================================
+
+class MetaAdsAccount(Base):
+    """Meta Ads accounts"""
+    __tablename__ = "meta_ads_accounts"
+
+    account_id = Column(String(50), primary_key=True, index=True)
+    name = Column(String(500), nullable=True)
+    currency = Column(String(10), nullable=True)
+    timezone_name = Column(String(100), nullable=True)
+    timezone_offset_hours = Column(Integer, nullable=True)
+    account_status = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_synced_at = Column(DateTime, nullable=True)
+
+
+class MetaAdsCampaign(Base):
+    """Meta Ads campaigns from Facebook/Instagram"""
+    __tablename__ = "meta_ads_campaigns"
+
+    campaign_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    name = Column(String(500), nullable=False)
+    objective = Column(String(100), nullable=True)
+    status = Column(String(50), nullable=False, index=True)
+    effective_status = Column(String(50), nullable=True)
+    special_ad_categories = Column(JSONB, nullable=True)
+    daily_budget = Column(BigInteger, nullable=True)
+    lifetime_budget = Column(BigInteger, nullable=True)
+    meta_created_time = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MetaAdsAdSet(Base):
+    """Meta Ads - ad sets with targeting info"""
+    __tablename__ = "meta_ads_ad_sets"
+
+    adset_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    campaign_id = Column(String(50), nullable=False, index=True)
+    name = Column(String(500), nullable=False)
+    status = Column(String(50), nullable=False, index=True)
+    effective_status = Column(String(50), nullable=True)
+    optimization_goal = Column(String(100), nullable=True)
+    billing_event = Column(String(100), nullable=True)
+    destination_type = Column(String(100), nullable=True)
+    targeting = Column(JSONB, nullable=True)  # Contains geo_locations, interests, etc.
+    meta_created_time = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MetaAdsCreative(Base):
+    """Meta Ads - creative content with CTA and landing page info"""
+    __tablename__ = "meta_ads_creatives"
+
+    creative_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    name = Column(String(255), nullable=True)
+    headline = Column(String(500), nullable=True)
+    body = Column(Text, nullable=True)
+    cta_type = Column(String(50), nullable=True, index=True)
+    link_url = Column(Text, nullable=True)
+    link_destination_display_url = Column(String(255), nullable=True)
+    image_hash = Column(String(100), nullable=True, index=True)
+    video_id = Column(String(50), nullable=True, index=True)
+    thumbnail_url = Column(Text, nullable=True)
+    creative_type = Column(String(50), nullable=True)
+    object_story_spec = Column(JSONB, nullable=True)
+    asset_feed_spec = Column(JSONB, nullable=True)
+    actor_id = Column(String(50), nullable=True)
+    instagram_actor_id = Column(String(50), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MetaAdsImage(Base):
+    """Meta Ads - images downloaded from Meta and stored in S3"""
+    __tablename__ = "meta_ads_images"
+
+    image_hash = Column(String(64), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    s3_path = Column(Text, nullable=True)
+    original_url = Column(Text, nullable=True)
+    name = Column(String(255), nullable=True)
+    width = Column(Integer, nullable=True)
+    height = Column(Integer, nullable=True)
+    meta_created_time = Column(DateTime, nullable=True)
+    downloaded_at = Column(DateTime, nullable=True)
+    download_status = Column(String(20), nullable=True, index=True)  # 'success', 'failed', 'pending'
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class MetaAdsAd(Base):
+    """Meta Ads - individual ads"""
+    __tablename__ = "meta_ads_ads"
+
+    ad_id = Column(String(50), primary_key=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    campaign_id = Column(String(50), nullable=False, index=True)
+    adset_id = Column(String(50), nullable=True, index=True)
+    creative_id = Column(String(50), nullable=True)
+    name = Column(String(500), nullable=False)
+    status = Column(String(50), nullable=False, index=True)
+    effective_status = Column(String(50), nullable=True)
+    # Media fields for S3 image/video lookup
+    image_hash = Column(String(64), nullable=True, index=True)
+    video_id = Column(String(50), nullable=True, index=True)
+    media_type = Column(String(20), nullable=True)  # 'image', 'video', 'carousel'
+    meta_created_time = Column(DateTime, nullable=True)
+    meta_updated_time = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MetaAdsInsightsDaily(Base):
+    """Daily performance metrics for Meta Ads"""
+    __tablename__ = "meta_ads_insights_daily"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ad_id = Column(String(50), nullable=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    campaign_id = Column(String(50), nullable=False, index=True)
+    adset_id = Column(String(50), nullable=True, index=True)
+    date = Column(DateTime, nullable=False, index=True)
+
+    # Spend & reach metrics
+    impressions = Column(BigInteger, default=0)
+    reach = Column(BigInteger, default=0)
+    frequency = Column(Float, default=0)
+    spend = Column(Float, default=0)
+
+    # Engagement metrics
+    clicks = Column(BigInteger, default=0)
+    unique_clicks = Column(BigInteger, default=0)
+    inline_link_clicks = Column(BigInteger, default=0)
+    unique_inline_link_clicks = Column(BigInteger, default=0)
+    ctr = Column(Float, default=0)
+    unique_ctr = Column(Float, default=0)
+    inline_link_click_ctr = Column(Float, default=0)
+    cpc = Column(Float, default=0)
+    cpm = Column(Float, default=0)
+    cost_per_unique_click = Column(Float, default=0)
+    cost_per_unique_inline_link_click = Column(Float, default=0)
+
+    # Actions stored as JSONB
+    actions = Column(JSONB, nullable=True)
+    action_values = Column(JSONB, nullable=True)
+    cost_per_action_type = Column(JSONB, nullable=True)
+    conversions = Column(JSONB, nullable=True)
+    conversion_values = Column(JSONB, nullable=True)
+
+    # Video metrics as JSONB
+    video_play_actions = Column(JSONB, nullable=True)
+    video_p25_watched = Column(JSONB, nullable=True)
+    video_p50_watched = Column(JSONB, nullable=True)
+    video_p75_watched = Column(JSONB, nullable=True)
+    video_p100_watched = Column(JSONB, nullable=True)
+    video_thruplay = Column(JSONB, nullable=True)
+    video_avg_time_watched = Column(JSONB, nullable=True)
+    video_continuous_2sec = Column(JSONB, nullable=True)
+    cost_per_thruplay = Column(JSONB, nullable=True)
+
+    # Quality rankings
+    quality_ranking = Column(String(50), nullable=True)
+    engagement_rate_ranking = Column(String(50), nullable=True)
+    conversion_rate_ranking = Column(String(50), nullable=True)
+
+    estimated_ad_recall_lift = Column(Float, nullable=True)
+    estimated_ad_recallers = Column(BigInteger, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class MetaAdsInsightsDemographics(Base):
+    """Demographic performance breakdown for Meta Ads"""
+    __tablename__ = "meta_ads_insights_demographics"
+
+    id = Column(Integer, primary_key=True, index=True)
+    ad_id = Column(String(50), nullable=True, index=True)
+    account_id = Column(String(50), nullable=False, index=True)
+    campaign_id = Column(String(50), nullable=True, index=True)
+    adset_id = Column(String(50), nullable=True, index=True)
+    date = Column(DateTime, nullable=False, index=True)
+
+    # Demographic dimensions
+    age = Column(String(20), nullable=True, index=True)
+    gender = Column(String(20), nullable=True, index=True)
+
+    # Metrics
+    impressions = Column(BigInteger, default=0)
+    reach = Column(BigInteger, default=0)
+    spend = Column(Float, default=0)
+    clicks = Column(BigInteger, default=0)
+    inline_link_clicks = Column(BigInteger, default=0)
+    actions = Column(JSONB, nullable=True)
+    cost_per_action_type = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# =============================================================================
+# B.E.N. (BENEFITS ELIGIBILITY NAVIGATOR) MODELS
+# =============================================================================
+
+class BenPayer(Base):
+    """Reference table of supported insurance payers for B.E.N."""
+    __tablename__ = "ben_payers"
+
+    id = Column(String(50), primary_key=True)  # Stedi payer ID (e.g., "AETNA", "BCBS")
+    name = Column(String(255), nullable=False)  # Display name
+    alternate_names = Column(JSONB, nullable=True)  # Other names this payer goes by
+    eligibility_supported = Column(Boolean, default=True)  # Supports 270/271 eligibility checks
+    claims_supported = Column(Boolean, default=False)  # Supports claims submission
+    enrollment_required = Column(Boolean, default=False)  # Requires enrollment before use
+    notes = Column(Text, nullable=True)  # Payer-specific notes
+    logo_url = Column(String(500), nullable=True)  # Payer logo URL
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class BenPatient(Base):
+    """Patient demographics for insurance eligibility verification"""
+    __tablename__ = "ben_patients"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    lead_id = Column(String(36), nullable=True, index=True)  # FK to CRM leads (optional)
+
+    # Demographics (required for eligibility check)
+    first_name = Column(String(100), nullable=False)
+    last_name = Column(String(100), nullable=False)
+    date_of_birth = Column(Date, nullable=False)
+    gender = Column(String(10), nullable=True)  # M, F, U
+
+    # Optional identifiers
+    ssn_last_four = Column(String(4), nullable=True)  # Last 4 of SSN
+
+    # Contact info
+    phone = Column(String(20), nullable=True)
+    email = Column(String(255), nullable=True)
+
+    # Address
+    address_line1 = Column(String(255), nullable=True)
+    address_line2 = Column(String(255), nullable=True)
+    city = Column(String(100), nullable=True)
+    state = Column(String(2), nullable=True)  # State code (e.g., "FL")
+    zip_code = Column(String(10), nullable=True)
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by = Column(String(36), nullable=True)  # User who created the record
+
+    # Relationships
+    policies = relationship("BenInsurancePolicy", back_populates="patient", cascade="all, delete-orphan")
+    eligibility_checks = relationship("BenEligibilityCheck", back_populates="patient", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_ben_patient_name', 'last_name', 'first_name'),
+        Index('ix_ben_patient_dob', 'date_of_birth'),
+    )
+
+
+class BenInsurancePolicy(Base):
+    """Insurance policy/card information for patients"""
+    __tablename__ = "ben_insurance_policies"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    patient_id = Column(String(36), ForeignKey('ben_patients.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Payer info
+    payer_id = Column(String(50), ForeignKey('ben_payers.id'), nullable=True)  # Stedi payer ID
+    payer_name = Column(String(255), nullable=False)  # Insurance company name
+
+    # Card info (as written on insurance card)
+    member_id = Column(String(100), nullable=False)  # Member/subscriber ID
+    group_number = Column(String(100), nullable=True)
+    plan_name = Column(String(255), nullable=True)
+    plan_type = Column(String(50), nullable=True)  # PPO, HMO, EPO, POS, etc.
+
+    # Subscriber info (if patient is dependent)
+    subscriber_relationship = Column(String(20), default='self')  # self, spouse, child, other
+    subscriber_first_name = Column(String(100), nullable=True)
+    subscriber_last_name = Column(String(100), nullable=True)
+    subscriber_dob = Column(Date, nullable=True)
+
+    # Policy dates
+    policy_start_date = Column(Date, nullable=True)
+    policy_end_date = Column(Date, nullable=True)
+
+    # Priority
+    is_primary = Column(Boolean, default=True)  # Primary vs secondary insurance
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    patient = relationship("BenPatient", back_populates="policies")
+    payer = relationship("BenPayer")
+    eligibility_checks = relationship("BenEligibilityCheck", back_populates="policy", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_ben_policy_payer', 'payer_id'),
+        Index('ix_ben_policy_member', 'member_id'),
+    )
+
+
+class BenEligibilityCheck(Base):
+    """
+    VOB requests and responses with summary fields for fast UI access.
+
+    Hybrid approach:
+    - Raw JSON for complete data preservation
+    - Summary fields for fast queries
+    - Normalized benefits in separate table for drill-down
+    """
+    __tablename__ = "ben_eligibility_checks"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    patient_id = Column(String(36), ForeignKey('ben_patients.id', ondelete='CASCADE'), nullable=False, index=True)
+    policy_id = Column(String(36), ForeignKey('ben_insurance_policies.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Request info
+    requested_by = Column(String(36), nullable=True)  # User who ran the check
+    service_type_codes = Column(ARRAY(Text), nullable=True)  # STCs requested (e.g., ["MH", "AI", "30"])
+    date_of_service = Column(Date, nullable=True)  # Proposed treatment date
+
+    # Provider/Facility info used in request (for accurate network determination)
+    provider_npi_used = Column(String(10), nullable=True)  # NPI sent in 270 request
+    provider_name_used = Column(String(255), nullable=True)  # Facility name sent
+    provider_taxonomy_used = Column(String(20), nullable=True)  # Taxonomy code sent
+
+    # Stedi tracking
+    stedi_eligibility_search_id = Column(String(255), nullable=True, index=True)
+    stedi_trace_id = Column(String(255), nullable=True)
+
+    # Raw request/response (never lose data)
+    request_payload = Column(JSONB, nullable=True)  # Raw 270 request JSON
+    response_payload = Column(JSONB, nullable=True)  # Raw 271 response JSON
+
+    # Status
+    status = Column(String(20), nullable=False, default='pending', index=True)  # pending, success, error, timeout
+    error_code = Column(String(20), nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    # =========================================================================
+    # SUMMARY FIELDS (computed on save for fast UI access)
+    # =========================================================================
+
+    # Coverage status
+    is_active = Column(Boolean, nullable=True)  # Is coverage currently active?
+    coverage_status = Column(String(50), nullable=True)  # Active, Inactive, Unknown
+    plan_name = Column(String(255), nullable=True)  # Plan name from response
+    plan_type = Column(String(50), nullable=True)  # PPO, HMO, etc.
+    plan_begin_date = Column(Date, nullable=True)
+    plan_end_date = Column(Date, nullable=True)
+
+    # Subscriber info from response
+    subscriber_name = Column(String(255), nullable=True)
+    subscriber_member_id = Column(String(100), nullable=True)
+    subscriber_group_number = Column(String(100), nullable=True)
+    subscriber_address = Column(JSONB, nullable=True)
+    subscriber_dob_from_response = Column(Date, nullable=True)
+    subscriber_gender_from_response = Column(String(10), nullable=True)
+    subscriber_phone = Column(String(30), nullable=True)  # Phone from 271 response
+    subscriber_email = Column(String(255), nullable=True)  # Email from 271 response
+
+    # Dependent info
+    dependent_name = Column(String(255), nullable=True)
+    dependent_relationship = Column(String(50), nullable=True)
+    dependent_dob_from_response = Column(Date, nullable=True)
+
+    # Payer info from response
+    payer_name_from_response = Column(String(255), nullable=True)
+    payer_id_from_response = Column(String(100), nullable=True)
+    payer_contact_info = Column(JSONB, nullable=True)
+
+    # Additional plan details
+    plan_number = Column(String(100), nullable=True)
+    group_number_from_response = Column(String(100), nullable=True)
+    group_name = Column(String(255), nullable=True)
+    plan_description = Column(Text, nullable=True)
+    plan_network_id = Column(String(100), nullable=True)
+    plan_network_description = Column(String(255), nullable=True)
+    eligibility_begin_date = Column(Date, nullable=True)
+    eligibility_end_date = Column(Date, nullable=True)
+
+    # Individual deductible (in-network)
+    ind_deductible_total = Column(Float, nullable=True)
+    ind_deductible_met = Column(Float, nullable=True)
+    ind_deductible_remaining = Column(Float, nullable=True)
+
+    # Family deductible (in-network)
+    fam_deductible_total = Column(Float, nullable=True)
+    fam_deductible_met = Column(Float, nullable=True)
+    fam_deductible_remaining = Column(Float, nullable=True)
+
+    # Individual out-of-pocket max (in-network)
+    ind_oop_max = Column(Float, nullable=True)
+    ind_oop_met = Column(Float, nullable=True)
+    ind_oop_remaining = Column(Float, nullable=True)
+
+    # Family out-of-pocket max (in-network)
+    fam_oop_max = Column(Float, nullable=True)
+    fam_oop_met = Column(Float, nullable=True)
+    fam_oop_remaining = Column(Float, nullable=True)
+
+    # Copay/coinsurance (general)
+    copay_amount = Column(Float, nullable=True)
+    coinsurance_percent = Column(Integer, nullable=True)  # e.g., 20 for 20%
+
+    # Mental Health specific (if returned)
+    mh_copay = Column(Float, nullable=True)
+    mh_coinsurance_percent = Column(Integer, nullable=True)
+    mh_inpatient_days_allowed = Column(Integer, nullable=True)
+    mh_inpatient_days_used = Column(Integer, nullable=True)
+    mh_inpatient_days_remaining = Column(Integer, nullable=True)
+    mh_outpatient_visits_allowed = Column(Integer, nullable=True)
+    mh_outpatient_visits_used = Column(Integer, nullable=True)
+    mh_outpatient_visits_remaining = Column(Integer, nullable=True)
+
+    # Substance Abuse specific (if returned)
+    sa_copay = Column(Float, nullable=True)
+    sa_coinsurance_percent = Column(Integer, nullable=True)
+    sa_inpatient_days_allowed = Column(Integer, nullable=True)
+    sa_inpatient_days_used = Column(Integer, nullable=True)
+    sa_inpatient_days_remaining = Column(Integer, nullable=True)
+    sa_detox_days_allowed = Column(Integer, nullable=True)
+    sa_detox_days_used = Column(Integer, nullable=True)
+    sa_detox_days_remaining = Column(Integer, nullable=True)
+
+    # Out-of-Network Deductibles
+    ind_deductible_oon_total = Column(Float, nullable=True)
+    ind_deductible_oon_met = Column(Float, nullable=True)
+    ind_deductible_oon_remaining = Column(Float, nullable=True)
+    fam_deductible_oon_total = Column(Float, nullable=True)
+    fam_deductible_oon_met = Column(Float, nullable=True)
+    fam_deductible_oon_remaining = Column(Float, nullable=True)
+
+    # Out-of-Network OOP Max
+    ind_oop_oon_max = Column(Float, nullable=True)
+    ind_oop_oon_met = Column(Float, nullable=True)
+    ind_oop_oon_remaining = Column(Float, nullable=True)
+    fam_oop_oon_max = Column(Float, nullable=True)
+    fam_oop_oon_met = Column(Float, nullable=True)
+    fam_oop_oon_remaining = Column(Float, nullable=True)
+
+    # Out-of-Network Copay/Coinsurance
+    copay_oon_amount = Column(Float, nullable=True)
+    coinsurance_oon_percent = Column(Integer, nullable=True)
+    mh_copay_oon = Column(Float, nullable=True)
+    mh_coinsurance_oon_percent = Column(Integer, nullable=True)
+    sa_copay_oon = Column(Float, nullable=True)
+    sa_coinsurance_oon_percent = Column(Integer, nullable=True)
+
+    # Out-of-Network Day/Visit Limits
+    mh_inpatient_days_oon_allowed = Column(Integer, nullable=True)
+    mh_inpatient_days_oon_remaining = Column(Integer, nullable=True)
+    mh_outpatient_visits_oon_allowed = Column(Integer, nullable=True)
+    mh_outpatient_visits_oon_remaining = Column(Integer, nullable=True)
+    sa_inpatient_days_oon_allowed = Column(Integer, nullable=True)
+    sa_inpatient_days_oon_remaining = Column(Integer, nullable=True)
+    sa_detox_days_oon_allowed = Column(Integer, nullable=True)
+    sa_detox_days_oon_remaining = Column(Integer, nullable=True)
+
+    # Hospital/Facility Copays
+    hospital_inpatient_copay = Column(Float, nullable=True)
+    hospital_inpatient_coinsurance = Column(Integer, nullable=True)
+    hospital_outpatient_copay = Column(Float, nullable=True)
+    hospital_outpatient_coinsurance = Column(Integer, nullable=True)
+    urgent_care_copay = Column(Float, nullable=True)
+    er_copay = Column(Float, nullable=True)
+
+    # Pharmacy Benefits
+    pharmacy_deductible = Column(Float, nullable=True)
+    pharmacy_deductible_remaining = Column(Float, nullable=True)
+    rx_generic_copay = Column(Float, nullable=True)
+    rx_brand_copay = Column(Float, nullable=True)
+    rx_specialty_copay = Column(Float, nullable=True)
+    rx_mail_order_copay = Column(Float, nullable=True)
+    pbm_name = Column(String(255), nullable=True)
+    pbm_phone = Column(String(50), nullable=True)
+    pbm_member_id = Column(String(100), nullable=True)
+    drug_formulary_number = Column(String(100), nullable=True)
+
+    # Carve-outs
+    mh_carveout_name = Column(String(255), nullable=True)
+    mh_carveout_phone = Column(String(50), nullable=True)
+    mh_carveout_member_id = Column(String(100), nullable=True)
+    sa_carveout_name = Column(String(255), nullable=True)
+    sa_carveout_phone = Column(String(50), nullable=True)
+    sa_carveout_member_id = Column(String(100), nullable=True)
+
+    # Lifetime/Annual Limits
+    lifetime_max = Column(Float, nullable=True)
+    lifetime_remaining = Column(Float, nullable=True)
+    annual_benefit_max = Column(Float, nullable=True)
+    annual_benefit_remaining = Column(Float, nullable=True)
+
+    # Residential/PHP/IOP
+    residential_days_allowed = Column(Integer, nullable=True)
+    residential_days_used = Column(Integer, nullable=True)
+    residential_days_remaining = Column(Integer, nullable=True)
+    residential_copay = Column(Float, nullable=True)
+    residential_coinsurance = Column(Integer, nullable=True)
+    php_days_allowed = Column(Integer, nullable=True)
+    php_days_remaining = Column(Integer, nullable=True)
+    php_copay = Column(Float, nullable=True)
+    iop_days_allowed = Column(Integer, nullable=True)
+    iop_days_remaining = Column(Integer, nullable=True)
+    iop_copay = Column(Float, nullable=True)
+
+    # Medicare/Medicaid
+    medicare_part = Column(String(10), nullable=True)
+    medicare_mbi = Column(String(50), nullable=True)
+    medicaid_recipient_id = Column(String(100), nullable=True)
+    is_medicare = Column(Boolean, nullable=True, default=False)
+    is_medicaid = Column(Boolean, nullable=True, default=False)
+    is_managed_care = Column(Boolean, nullable=True, default=False)
+
+    # Coordination of Benefits
+    cob_indicator = Column(String(50), nullable=True)
+    other_insurance_info = Column(JSONB, nullable=True)
+
+    # Authorization
+    prior_auth_required = Column(Boolean, nullable=True)
+    prior_auth_phone = Column(String(20), nullable=True)
+    referral_required = Column(Boolean, nullable=True)
+
+    # Pre-computed UI-friendly summary (for quick display)
+    summary_json = Column(JSONB, nullable=True)
+
+    # Payer notes/messages
+    payer_notes = Column(Text, nullable=True)
+
+    # Team features
+    assigned_to = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    priority = Column(String(20), default='normal')  # urgent, high, normal, low
+    tags = Column(ARRAY(Text), default=[])
+    internal_notes = Column(Text, nullable=True)
+    workflow_status = Column(String(30), default='new')  # new, in_review, pending_auth, approved, denied, completed
+    due_date = Column(Date, nullable=True)
+    last_activity_at = Column(DateTime, default=datetime.utcnow)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    response_received_at = Column(DateTime, nullable=True)
+
+    # Relationships
+    patient = relationship("BenPatient", back_populates="eligibility_checks")
+    policy = relationship("BenInsurancePolicy", back_populates="eligibility_checks")
+    benefits = relationship("BenBenefit", back_populates="eligibility_check", cascade="all, delete-orphan")
+    history = relationship("BenCheckHistory", back_populates="eligibility_check", cascade="all, delete-orphan")
+    notes = relationship("BenCheckNote", back_populates="eligibility_check", cascade="all, delete-orphan")
+    assignee = relationship("User", foreign_keys=[assigned_to])
+
+    __table_args__ = (
+        Index('ix_ben_check_status', 'status'),
+        Index('ix_ben_check_created', 'created_at'),
+        Index('ix_ben_check_workflow_status', 'workflow_status'),
+        Index('ix_ben_check_priority', 'priority'),
+    )
+
+
+class BenBenefit(Base):
+    """
+    Normalized storage of benefitsInformation array entries.
+
+    Each row represents one benefit entry from the 271 response.
+    Allows drill-down into specific benefit details.
+    """
+    __tablename__ = "ben_benefits"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Benefit identification
+    code = Column(String(10), nullable=True, index=True)  # Benefit type code (C=Deductible, A=Co-Insurance, B=Co-Payment)
+    name = Column(String(100), nullable=True)  # Human-readable name
+
+    # Service type
+    service_type_codes = Column(ARRAY(Text), nullable=True)  # Array of STCs this applies to (e.g., ["MH", "30"])
+    service_types = Column(ARRAY(Text), nullable=True)  # Human-readable service types
+
+    # Coverage level
+    coverage_level_code = Column(String(10), nullable=True)  # IND, FAM, EMP, etc.
+    coverage_level = Column(String(50), nullable=True)  # Individual, Family, Employee, etc.
+
+    # Network status
+    in_plan_network_indicator = Column(String(5), nullable=True)  # Y, N, U, W
+    is_in_network = Column(Boolean, nullable=True, index=True)  # Computed from indicator
+
+    # Benefit values
+    benefit_amount = Column(Float, nullable=True)  # Dollar amount (copay, deductible, etc.)
+    benefit_percent = Column(Float, nullable=True)  # Percentage (coinsurance)
+    benefit_quantity = Column(Integer, nullable=True)  # Quantity (days, visits)
+    benefit_quantity_qualifier = Column(String(10), nullable=True)  # DY=Days, VS=Visits, etc.
+
+    # Time period
+    time_qualifier_code = Column(String(10), nullable=True)  # 23=Calendar Year, 32=Lifetime, etc.
+    time_qualifier = Column(String(50), nullable=True)  # Human-readable time period
+
+    # Authorization
+    auth_or_cert_indicator = Column(String(5), nullable=True)  # Y, N, U (prior auth required?)
+
+    # Additional info from response
+    additional_info = Column(ARRAY(Text), nullable=True)  # Array of additional text messages
+
+    # Related entities (provider contacts, etc.)
+    related_entities = Column(JSONB, nullable=True)  # JSON array of related entities
+
+    # Raw benefit entry (for debugging)
+    raw_benefit = Column(JSONB, nullable=True)
+
+    # Additional benefit details
+    plan_coverage = Column(String(255), nullable=True)  # Plan name from benefit
+    insurance_type_code = Column(String(10), nullable=True)  # PR=PPO, HM=HMO, etc.
+    insurance_type = Column(String(100), nullable=True)  # Human readable insurance type
+    description = Column(Text, nullable=True)  # Benefit description
+    message_text = Column(Text, nullable=True)  # Payer message
+    benefits_date_info = Column(JSONB, nullable=True)  # Benefit-specific dates
+
+    # Place of service (from eligibilityAdditionalInformation)
+    place_of_service = Column(String(100), nullable=True)  # e.g., "Inpatient Hospital"
+    place_of_service_code = Column(String(10), nullable=True, index=True)  # CMS POS code (e.g., "21")
+
+    # Enhanced entity info
+    entity_address = Column(JSONB, nullable=True)  # Full address JSON
+    entity_fax = Column(String(50), nullable=True)
+    entity_contact_name = Column(String(255), nullable=True)  # e.g., "AUTHORIZATION DEPARTMENT"
+    entity_npi = Column(String(20), nullable=True)
+    entity_taxonomy = Column(String(20), nullable=True)  # Provider taxonomy code
+
+    # Human readable quantity qualifier
+    benefit_quantity_qualifier_name = Column(String(100), nullable=True)  # e.g., "Days", "Visits"
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationship
+    eligibility_check = relationship("BenEligibilityCheck", back_populates="benefits")
+
+    __table_args__ = (
+        Index('ix_ben_benefit_code', 'code'),
+    )
+
+
+class BenCheckHistory(Base):
+    """Audit log of eligibility check activity"""
+    __tablename__ = "ben_check_history"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
+    action = Column(String(50), nullable=False, index=True)  # created, retried, viewed, exported, etc.
+    performed_by = Column(String(36), nullable=True)  # User who performed the action
+    details = Column(JSONB, nullable=True)  # Additional action details
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationship
+    eligibility_check = relationship("BenEligibilityCheck", back_populates="history")
+
+
+class BenCheckNote(Base):
+    """Team notes/comments on eligibility checks for collaboration"""
+    __tablename__ = "ben_check_notes"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    content = Column(Text, nullable=False)
+    note_type = Column(String(20), default='comment')  # comment, system, alert, resolution
+    is_pinned = Column(Boolean, default=False)
+    parent_note_id = Column(String(36), ForeignKey('ben_check_notes.id', ondelete='CASCADE'), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    eligibility_check = relationship("BenEligibilityCheck", back_populates="notes")
+    user = relationship("User")
+    replies = relationship("BenCheckNote", backref=backref("parent", remote_side="BenCheckNote.id"))
+
+
+# =============================================================================
+# AI OUTBOUND CALLING SYSTEM MODELS
+# HIPAA Compliant: All PHI stored locally, Vapi configured with hipaaEnabled
+# =============================================================================
+
+class OutboundFacility(Base):
+    """Treatment facilities with their own AI assistants and transfer numbers"""
+    __tablename__ = "outbound_facilities"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    name = Column(String(255), nullable=False)
+    location = Column(String(255), nullable=True)
+
+    # Transfer settings
+    transfer_phone = Column(String(20), nullable=False)
+    transfer_hours_start = Column(String(10), default='10:00')  # TIME as string for SQLAlchemy
+    transfer_hours_end = Column(String(10), default='20:00')
+    transfer_timezone = Column(String(50), default='America/New_York')
+
+    # Vapi assistant for this facility
+    vapi_assistant_id = Column(String(255), nullable=True)
+
+    # Status
+    is_active = Column(Boolean, default=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    assistants = relationship("VapiAssistant", back_populates="facility")
+    calls = relationship("OutboundCall", back_populates="facility")
+    configs = relationship("OutboundCallConfig", back_populates="facility")
+    callbacks = relationship("OutboundCallback", back_populates="facility")
+    daily_stats = relationship("OutboundDailyStat", back_populates="facility")
+
+
+class OutboundPhoneNumber(Base):
+    """National phone number pool for local presence (matched to lead's area code)"""
+    __tablename__ = "outbound_phone_numbers"
+
+    id = Column(String(36), primary_key=True)  # UUID
+
+    # Vapi phone number info
+    vapi_phone_number_id = Column(String(255), nullable=False)
+    phone_number = Column(String(20), nullable=False)
+
+    # Location info for matching
+    area_code = Column(String(10), nullable=False, index=True)
+    state = Column(String(2), nullable=True, index=True)
+    city = Column(String(100), nullable=True)
+
+    # Usage tracking
+    calls_today = Column(Integer, default=0)
+    calls_total = Column(Integer, default=0)
+    last_used_at = Column(DateTime, nullable=True)
+    last_reset_at = Column(DateTime, default=datetime.utcnow)
+
+    # Limits
+    max_calls_per_day = Column(Integer, default=200)
+
+    # Status
+    is_active = Column(Boolean, default=True, index=True)
+    flagged_as_spam = Column(Boolean, default=False)
+    flagged_at = Column(DateTime, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    calls = relationship("OutboundCall", back_populates="outbound_phone")
+    call_attempts = relationship("OutboundCallAttempt", back_populates="outbound_phone")
+
+    __table_args__ = (
+        Index('ix_phone_numbers_area_code_active', 'area_code', 'is_active'),
+        Index('ix_phone_numbers_usage', 'calls_today', 'is_active'),
+    )
+
+
+class VapiAssistant(Base):
+    """AI assistant configurations (managed via API, stored locally for HIPAA)"""
+    __tablename__ = "vapi_assistants"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    vapi_assistant_id = Column(String(255), nullable=True, unique=True, index=True)
+
+    # Basic info
+    name = Column(String(255), nullable=False)
+    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Script Configuration
+    system_prompt = Column(Text, nullable=False)
+    first_message = Column(Text, nullable=False)
+
+    # Voice Settings
+    voice_provider = Column(String(50), default='11labs')
+    voice_id = Column(String(100), default='jennifer')
+
+    # Call Settings
+    recording_enabled = Column(Boolean, default=True)
+    transcription_enabled = Column(Boolean, default=True)
+    max_duration_seconds = Column(Integer, default=600)
+
+    # HIPAA Settings
+    hipaa_enabled = Column(Boolean, default=True)
+
+    # Transfer Settings
+    transfer_phone = Column(String(20), nullable=True)
+    transfer_message = Column(Text, default="I'm transferring you to our admissions team now. Please hold.")
+
+    # Qualification Schema (JSON)
+    qualification_questions = Column(JSONB, nullable=True)
+    qualification_criteria = Column(JSONB, nullable=True)
+
+    # Analysis schema for structured data extraction
+    analysis_schema = Column(JSONB, nullable=True)
+
+    # Status
+    is_active = Column(Boolean, default=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    facility = relationship("OutboundFacility", back_populates="assistants")
+    configs = relationship("OutboundCallConfig", back_populates="vapi_assistant")
+
+
+class OutboundCallConfig(Base):
+    """Configuration for Google Sheet polling and call settings"""
+    __tablename__ = "outbound_call_configs"
+
+    id = Column(String(36), primary_key=True)  # UUID
+
+    # Config scope
+    google_sheet_id = Column(String(255), nullable=True, unique=True, index=True)
+    google_sheet_name = Column(String(255), default='Sheet1')
+    name = Column(String(255), nullable=False)
+
+    # Facility assignment
+    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True)
+
+    # Vapi settings
+    vapi_assistant_id = Column(String(36), ForeignKey('vapi_assistants.id', ondelete='SET NULL'), nullable=True)
+
+    # Retry settings
+    max_attempts = Column(Integer, default=7)
+    retry_intervals = Column(ARRAY(Integer), default=[0, 15, 45, 60, 120, 240, 480])  # Minutes
+
+    # Calling hours
+    calling_hours_start = Column(String(10), default='10:00')
+    calling_hours_end = Column(String(10), default='20:00')
+    calling_timezone = Column(String(50), default='America/New_York')
+
+    # Throttling settings
+    max_concurrent_calls = Column(Integer, default=10)
+    calls_per_minute = Column(Integer, default=15)
+    stagger_seconds = Column(Integer, default=20)
+    batch_size = Column(Integer, default=100)
+
+    # Polling settings
+    poll_interval_minutes = Column(Integer, default=3)
+
+    # Sheet column mapping (JSON)
+    column_mapping = Column(JSONB, default={
+        "phone_column": "Phone",
+        "name_column": "Name",
+        "email_column": "Email",
+        "status_column": "Status",
+        "attempts_column": "Attempts",
+        "last_call_column": "Last Call",
+        "next_call_column": "Next Call",
+        "outcome_column": "Outcome",
+        "notes_column": "Notes",
+        "campaign_column": "Campaign",
+        "facility_column": "Facility"
+    })
+
+    # Active/inactive
+    is_active = Column(Boolean, default=True, index=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    facility = relationship("OutboundFacility", back_populates="configs")
+    vapi_assistant = relationship("VapiAssistant", back_populates="configs")
+
+
+class OutboundCall(Base):
+    """
+    Main table tracking outbound call campaigns for leads.
+    HIPAA: Stores PHI locally (not on Vapi servers)
+    """
+    __tablename__ = "outbound_calls"
+
+    id = Column(String(36), primary_key=True)  # UUID
+
+    # Lead source info (from Google Sheet)
+    google_sheet_id = Column(String(255), nullable=False, index=True)
+    sheet_row_number = Column(Integer, nullable=False)
+    lead_source = Column(String(100), default='google_sheet')
+
+    # Lead contact info (PHI - stored locally for HIPAA)
+    lead_phone = Column(String(20), nullable=False, index=True)
+    lead_name = Column(String(255), nullable=True)
+    lead_email = Column(String(255), nullable=True)
+
+    # Lead metadata from sheet
+    lead_metadata = Column(JSONB, nullable=True)
+    campaign_name = Column(String(255), nullable=True)
+    ad_name = Column(String(255), nullable=True)
+
+    # Facility assignment
+    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Call status
+    status = Column(String(50), nullable=False, default='pending', index=True)
+    # pending, queued, calling, completed, transferred, no_answer, voicemail,
+    # failed, max_attempts, do_not_call, callback_scheduled
+
+    attempt_count = Column(Integer, default=0)
+    max_attempts = Column(Integer, default=7)
+
+    # Scheduling
+    next_call_at = Column(DateTime, nullable=True, index=True)
+    last_call_at = Column(DateTime, nullable=True)
+
+    # Phone number used
+    outbound_phone_id = Column(String(36), ForeignKey('outbound_phone_numbers.id'), nullable=True)
+
+    # Vapi tracking
+    vapi_call_id = Column(String(255), nullable=True, index=True)
+    vapi_assistant_id = Column(String(255), nullable=True)
+
+    # Outcome (PHI - stored locally for HIPAA)
+    qualified = Column(Boolean, nullable=True)
+    qualification_reason = Column(Text, nullable=True)
+    disposition = Column(String(50), nullable=True)  # qualified, not_qualified, callback, wrong_number, etc.
+
+    # Transfer info
+    transferred = Column(Boolean, default=False)
+    transfer_phone = Column(String(20), nullable=True)
+    transfer_timestamp = Column(DateTime, nullable=True)
+    transfer_status = Column(String(50), nullable=True)  # success, failed, declined
+
+    # Call content (PHI - stored locally for HIPAA)
+    call_summary = Column(Text, nullable=True)
+    call_transcript = Column(Text, nullable=True)
+    call_recording_url = Column(Text, nullable=True)  # Stored in our S3, not Vapi
+    call_duration_seconds = Column(Integer, nullable=True)
+
+    # Analysis results (from Vapi webhook)
+    analysis_results = Column(JSONB, nullable=True)
+
+    # User assignment (optional)
+    assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    # Priority (for callbacks)
+    priority = Column(String(20), default='normal')  # high, normal, low
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    facility = relationship("OutboundFacility", back_populates="calls")
+    outbound_phone = relationship("OutboundPhoneNumber", back_populates="calls")
+    assignee = relationship("User", backref="assigned_outbound_calls")
+    attempts = relationship("OutboundCallAttempt", back_populates="call", cascade="all, delete-orphan")
+    callbacks = relationship("OutboundCallback", back_populates="call", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_calls_sheet', 'google_sheet_id', 'sheet_row_number'),
+        Index('ix_calls_next', 'next_call_at'),
+        Index('ix_calls_priority_status', 'priority', 'status', 'next_call_at'),
+    )
+
+
+class OutboundCallAttempt(Base):
+    """Individual call attempt records (HIPAA compliant - local storage)"""
+    __tablename__ = "outbound_call_attempts"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Attempt info
+    attempt_number = Column(Integer, nullable=False)
+
+    # Phone number used
+    outbound_phone_id = Column(String(36), ForeignKey('outbound_phone_numbers.id'), nullable=True)
+    phone_number_used = Column(String(20), nullable=True)
+
+    # Vapi tracking
+    vapi_call_id = Column(String(255), nullable=True, index=True)
+    vapi_assistant_id = Column(String(255), nullable=True)
+
+    # Call timing
+    initiated_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    answered_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+
+    # Outcome
+    status = Column(String(50), nullable=False, index=True)
+    # initiated, ringing, answered, completed, no_answer, busy, failed, voicemail, transferred
+
+    disposition = Column(String(50), nullable=True)
+    # qualified, not_qualified, callback_requested, wrong_number, do_not_call,
+    # not_interested, voicemail_left, hung_up, transfer_success, transfer_failed
+
+    # Call content (PHI - stored locally for HIPAA)
+    transcript = Column(Text, nullable=True)
+    summary = Column(Text, nullable=True)
+    recording_url = Column(Text, nullable=True)  # Stored in our S3
+
+    # Transfer info
+    transferred = Column(Boolean, default=False)
+    transfer_phone = Column(String(20), nullable=True)
+    transfer_status = Column(String(50), nullable=True)
+
+    # Analysis results
+    analysis_results = Column(JSONB, nullable=True)
+
+    # Error tracking
+    error_code = Column(String(50), nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    # Raw Vapi webhook payload (for debugging)
+    vapi_webhook_payload = Column(JSONB, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    call = relationship("OutboundCall", back_populates="attempts")
+    outbound_phone = relationship("OutboundPhoneNumber", back_populates="call_attempts")
+
+
+class OutboundCallback(Base):
+    """High priority callback queue (qualified leads when no agent available)"""
+    __tablename__ = "outbound_callbacks"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=True)
+
+    # Lead info
+    lead_phone = Column(String(20), nullable=False)
+    lead_name = Column(String(255), nullable=True)
+
+    # Facility
+    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Priority and scheduling
+    priority = Column(String(20), default='high')  # high, normal, low
+    callback_requested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    callback_scheduled_for = Column(DateTime, nullable=False, index=True)
+    callback_completed_at = Column(DateTime, nullable=True)
+
+    # Status
+    status = Column(String(50), default='pending', index=True)  # pending, in_progress, completed, failed, cancelled
+    attempts = Column(Integer, default=0)
+    max_attempts = Column(Integer, default=3)
+
+    # Reason for callback
+    reason = Column(String(255), nullable=True)  # "No agent available", "Customer requested", etc.
+    notes = Column(Text, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    call = relationship("OutboundCall", back_populates="callbacks")
+    facility = relationship("OutboundFacility", back_populates="callbacks")
+
+    __table_args__ = (
+        Index('ix_callbacks_status_scheduled', 'status', 'callback_scheduled_for'),
+        Index('ix_callbacks_priority_status', 'priority', 'status'),
+    )
+
+
+class OutboundDailyStat(Base):
+    """Daily statistics for monitoring and reporting"""
+    __tablename__ = "outbound_daily_stats"
+
+    id = Column(String(36), primary_key=True)  # UUID
+
+    # Date and scope
+    stat_date = Column(Date, nullable=False, index=True)
+    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='CASCADE'), nullable=True, index=True)
+
+    # Call volume
+    total_calls = Column(Integer, default=0)
+    calls_answered = Column(Integer, default=0)
+    calls_no_answer = Column(Integer, default=0)
+    calls_voicemail = Column(Integer, default=0)
+    calls_failed = Column(Integer, default=0)
+
+    # Outcomes
+    leads_qualified = Column(Integer, default=0)
+    leads_transferred = Column(Integer, default=0)
+    leads_callback_scheduled = Column(Integer, default=0)
+
+    # Timing
+    total_duration_seconds = Column(Integer, default=0)
+    avg_duration_seconds = Column(Integer, default=0)
+
+    # Conversion rates
+    answer_rate = Column(Float, nullable=True)  # % of calls answered
+    qualification_rate = Column(Float, nullable=True)  # % of answered that qualified
+    transfer_rate = Column(Float, nullable=True)  # % of qualified that transferred
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship
+    facility = relationship("OutboundFacility", back_populates="daily_stats")
+
+    __table_args__ = (
+        UniqueConstraint('stat_date', 'facility_id', name='uq_daily_stat_date_facility'),
+        Index('ix_daily_stats_facility_date', 'facility_id', 'stat_date'),
+    )

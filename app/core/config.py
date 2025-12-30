@@ -1,0 +1,201 @@
+import os
+from typing import Optional
+
+from pydantic_settings import BaseSettings
+from dotenv import load_dotenv
+
+# Load .env.local first (for local development), then .env (for production)
+# This allows local development without modifying production .env
+load_dotenv('.env.local', override=True)
+load_dotenv('.env')
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+class Settings(BaseSettings):
+    API_V1_STR: str = "/api/v1"
+    PROJECT_NAME: str = "ClearPath ML Analytics"
+
+    # Marketing Data Database (clarion_postgres) - Google Ads, Keywords, Calls, CRM
+    POSTGRES_SERVER: str = os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
+    POSTGRES_USER: str = os.getenv("POSTGRES_USER", "postgres")
+    POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD")
+    POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
+    POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
+
+    # Application Data Database (clearpath_app_db) - Users, Conversations, Notifications
+    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
+    APP_DB_USER: str = os.getenv("APP_DB_USER", "postgres")
+    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD")
+    APP_DB_NAME: str = os.getenv("APP_DB_NAME", "clearpath_app_db")
+    APP_DB_PORT: str = os.getenv("APP_DB_PORT", "5432")
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # Validate that we're connecting to AWS database only
+        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+            raise ValueError(
+                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED.\n"
+                "This application requires AWS Clarion Postgres connection.\n"
+                f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
+            )
+        if self.POSTGRES_DB != "clarion_postgres":
+            raise ValueError(
+                "❌ INVALID MARKETING DATABASE NAME.\n"
+                "This application requires connection to 'clarion_postgres'.\n"
+                f"Current POSTGRES_DB: {self.POSTGRES_DB}"
+            )
+
+        # Validate app database configuration
+        if not self.APP_DB_SERVER or not self.APP_DB_PASSWORD:
+            raise ValueError(
+                "❌ APPLICATION DATABASE NOT CONFIGURED.\n"
+                "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
+                "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
+            )
+        if self.APP_DB_NAME != "clearpath_app_db":
+            raise ValueError(
+                "❌ INVALID APPLICATION DATABASE NAME.\n"
+                "This application requires connection to 'clearpath_app_db'.\n"
+                f"Current APP_DB_NAME: {self.APP_DB_NAME}"
+            )
+
+    @property
+    def DATABASE_URI(self) -> str:
+        """Marketing data database URI (clarion_postgres)"""
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode=require"
+
+    @property
+    def APP_DATABASE_URI(self) -> str:
+        """Application data database URI (clearpath_app_db)"""
+        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}?sslmode=require"
+
+    # API settings
+    API_KEY: Optional[str] = os.getenv("API_KEY")
+
+    # JWT Authentication settings
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
+
+    # Celery settings
+    REDIS_URL: Optional[str] = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    CELERY_BROKER_URL: Optional[str] = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
+    CELERY_RESULT_BACKEND: Optional[str] = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/0")
+
+    # MLflow settings
+    MLFLOW_TRACKING_URI: Optional[str] = os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    MLFLOW_EXPERIMENT_NAME: str = os.getenv("MLFLOW_EXPERIMENT_NAME", "clearpath-marketing-ml")
+
+    # Anthropic API settings
+    ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
+    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+    ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+
+    # Google Places API settings (for Lead Prospector)
+    GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")
+
+    # Fireflies.ai API settings (for Task Management)
+    FIREFLIES_API_KEY: Optional[str] = os.getenv("FIREFLIES_API_KEY")
+
+    # Website Builder - External API settings
+    GITHUB_TOKEN: Optional[str] = os.getenv("GITHUB_TOKEN")  # GitHub personal access token with 'repo' scope
+    GITHUB_ORG: Optional[str] = os.getenv("GITHUB_ORG")  # Optional: GitHub organization for repos
+    VERCEL_TOKEN: Optional[str] = os.getenv("VERCEL_TOKEN")  # Vercel API token
+    VERCEL_TEAM_ID: Optional[str] = os.getenv("VERCEL_TEAM_ID")  # Optional: Vercel team ID
+    FREEPIK_API_KEY: Optional[str] = os.getenv("FREEPIK_API_KEY")  # Freepik API key
+    UNSPLASH_ACCESS_KEY: Optional[str] = os.getenv("UNSPLASH_ACCESS_KEY")  # Unsplash API access key
+
+    # Website Builder - Asset storage settings
+    ASSET_STORAGE_PATH: str = os.getenv("ASSET_STORAGE_PATH", os.path.join(BASE_DIR, "uploads", "website-assets"))
+
+    # Email/SMTP settings
+    SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
+    SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587"))
+    SMTP_USER: Optional[str] = os.getenv("SMTP_USER")
+    SMTP_PASSWORD: Optional[str] = os.getenv("SMTP_PASSWORD")
+    FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@clearpath.com")
+    FROM_NAME: str = os.getenv("FROM_NAME", "ClearPath Analytics")
+
+    # App settings
+    APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+
+    # CORS settings - include all common local dev ports
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175")
+
+    # ==========================================================================
+    # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
+    # ==========================================================================
+    # HIPAA Note: Twilio offers HIPAA-eligible products when configured with BAA.
+    # All PHI is stored locally in our database, not on third-party servers.
+    # OpenAI Real-Time API processes audio but does not store it.
+    # ==========================================================================
+
+    # Twilio API credentials (HIPAA-eligible account required)
+    TWILIO_ACCOUNT_SID: Optional[str] = os.getenv("TWILIO_ACCOUNT_SID")
+    TWILIO_AUTH_TOKEN: Optional[str] = os.getenv("TWILIO_AUTH_TOKEN")
+
+    # Twilio webhook configuration
+    # Base URL for Twilio webhooks (must be publicly accessible)
+    TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
+        "TWILIO_WEBHOOK_BASE_URL",
+        "https://clarion.clearpathtx.com/api/v1/outbound-calling"
+    )
+
+    # WebSocket host for OpenAI Real-Time API bridge
+    # Must support wss:// connections
+    WEBSOCKET_HOST: str = os.getenv(
+        "WEBSOCKET_HOST",
+        "wss://clarion.clearpathtx.com/api/v1/outbound-calling"
+    )
+
+    # OpenAI API for Real-Time Voice API
+    OPENAI_API_KEY: Optional[str] = os.getenv("OPENAI_API_KEY")
+    OPENAI_REALTIME_MODEL: str = os.getenv("OPENAI_REALTIME_MODEL", "gpt-4o-realtime-preview-2024-12-17")
+
+    # ElevenLabs API for high-quality voice synthesis
+    ELEVENLABS_API_KEY: Optional[str] = os.getenv("ELEVENLABS_API_KEY")
+    ELEVENLABS_VOICE_ID: str = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # Rachel - warm female
+
+    # Google Sheets API (for lead polling)
+    # Path to service account JSON credentials file
+    GOOGLE_SHEETS_CREDENTIALS_PATH: Optional[str] = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH")
+
+    # Default transfer phone number for qualified leads
+    ADMISSIONS_TRANSFER_PHONE: Optional[str] = os.getenv("ADMISSIONS_TRANSFER_PHONE")
+
+    # Outbound calling operational settings
+    OUTBOUND_CALLING_HOURS_START: int = int(os.getenv("OUTBOUND_CALLING_HOURS_START", "10"))  # 10 AM
+    OUTBOUND_CALLING_HOURS_END: int = int(os.getenv("OUTBOUND_CALLING_HOURS_END", "20"))  # 8 PM
+    OUTBOUND_CALLING_TIMEZONE: str = os.getenv("OUTBOUND_CALLING_TIMEZONE", "America/New_York")
+
+    # Throttling settings for high-volume calling (500-2,000 leads/day)
+    OUTBOUND_MAX_CONCURRENT_CALLS: int = int(os.getenv("OUTBOUND_MAX_CONCURRENT_CALLS", "10"))
+    OUTBOUND_CALLS_PER_MINUTE: int = int(os.getenv("OUTBOUND_CALLS_PER_MINUTE", "15"))
+    OUTBOUND_STAGGER_SECONDS: int = int(os.getenv("OUTBOUND_STAGGER_SECONDS", "20"))
+    OUTBOUND_MAX_CALLS_PER_NUMBER_PER_DAY: int = int(os.getenv("OUTBOUND_MAX_CALLS_PER_NUMBER_PER_DAY", "200"))
+
+    # Default retry intervals in minutes (7 attempts max)
+    # [immediate, 15min, 45min, 1hr, 2hr, 4hr, 8hr]
+    OUTBOUND_RETRY_INTERVALS: str = os.getenv("OUTBOUND_RETRY_INTERVALS", "0,15,45,60,120,240,480")
+
+    @property
+    def get_retry_intervals(self) -> list[int]:
+        """Parse retry intervals into a list of integers (minutes)"""
+        return [int(x.strip()) for x in self.OUTBOUND_RETRY_INTERVALS.split(",")]
+
+    # Twilio recording settings (HIPAA compliant - stored in our S3, not Twilio)
+    TWILIO_RECORDING_ENABLED: bool = os.getenv("TWILIO_RECORDING_ENABLED", "true").lower() == "true"
+
+    # S3 bucket for call recordings (optional - for HIPAA-compliant storage)
+    CALL_RECORDINGS_S3_BUCKET: Optional[str] = os.getenv("CALL_RECORDINGS_S3_BUCKET")
+
+    @property
+    def get_allowed_origins(self) -> list[str]:
+        """Parse ALLOWED_ORIGINS into a list"""
+        if self.ALLOWED_ORIGINS == "*":
+            return ["*"]
+        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",") if origin.strip()]
+
+
+settings = Settings()

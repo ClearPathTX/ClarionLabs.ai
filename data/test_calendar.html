@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calendar API Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #1a1a2e;
+            color: #eee;
+        }
+        .status {
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 8px;
+            border: 2px solid;
+        }
+        .success {
+            background: #0f3443;
+            border-color: #06b6d4;
+            color: #06b6d4;
+        }
+        .error {
+            background: #4a1414;
+            border-color: #ef4444;
+            color: #ef4444;
+        }
+        .info {
+            background: #1e3a5f;
+            border-color: #3b82f6;
+            color: #60a5fa;
+        }
+        button {
+            background: #06b6d4;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0891b2;
+        }
+        pre {
+            background: #0f172a;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            border: 1px solid #334155;
+        }
+        h1 {
+            color: #06b6d4;
+        }
+        input {
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: #eee;
+            padding: 8px;
+            border-radius: 4px;
+            margin: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Calendar API Test</h1>
+
+    <div class="info status">
+        <strong>Instructions:</strong>
+        <ol>
+            <li>First, login to get an auth token</li>
+            <li>Then test the calendar endpoints</li>
+        </ol>
+    </div>
+
+    <div>
+        <h3>Step 1: Login</h3>
+        <input type="email" id="email" placeholder="Email" value="ben@clearpathtx.com">
+        <input type="password" id="password" placeholder="Password" value="password123">
+        <button onclick="login()">Login</button>
+    </div>
+
+    <div id="loginStatus"></div>
+
+    <div>
+        <h3>Step 2: Test Calendar API</h3>
+        <label>Year: <input type="number" id="year" value="2025"></label>
+        <label>Month: <input type="number" id="month" value="12" min="1" max="12"></label>
+        <button onclick="testCalendar()">Test Calendar</button>
+
+        <br><br>
+
+        <label>Date (YYYY-MM-DD): <input type="text" id="dateStr" value="2025-12-15"></label>
+        <button onclick="testDayTasks()">Test Day Tasks</button>
+    </div>
+
+    <div id="calendarStatus"></div>
+    <div id="results"></div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        let authToken = null;
+
+        function showStatus(elementId, message, type) {
+            const el = document.getElementById(elementId);
+            el.innerHTML = `<div class="status ${type}">${message}</div>`;
+        }
+
+        async function login() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+
+            try {
+                showStatus('loginStatus', 'Logging in...', 'info');
+
+                const response = await fetch(`${API_URL}/auth/login`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email, password })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Login failed');
+                }
+
+                const data = await response.json();
+                authToken = data.access_token;
+
+                showStatus('loginStatus',
+                    `✓ Login successful!<br>Token: ${authToken.substring(0, 20)}...`,
+                    'success');
+            } catch (error) {
+                showStatus('loginStatus', `✗ Login failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testCalendar() {
+            if (!authToken) {
+                showStatus('calendarStatus', '✗ Please login first!', 'error');
+                return;
+            }
+
+            const year = document.getElementById('year').value;
+            const month = document.getElementById('month').value;
+
+            try {
+                showStatus('calendarStatus', 'Testing calendar API...', 'info');
+
+                const response = await fetch(`${API_URL}/tasks/calendar?year=${year}&month=${month}`, {
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Calendar API failed');
+                }
+
+                const data = await response.json();
+
+                showStatus('calendarStatus',
+                    `✓ Calendar API works!<br>Year: ${data.year}, Month: ${data.month}<br>Tasks found: ${Object.keys(data.tasks_by_date).length} days with tasks`,
+                    'success');
+
+                document.getElementById('results').innerHTML =
+                    `<h3>Calendar Data:</h3><pre>${JSON.stringify(data, null, 2)}</pre>`;
+            } catch (error) {
+                showStatus('calendarStatus', `✗ Calendar API failed: ${error.message}`, 'error');
+            }
+        }
+
+        async function testDayTasks() {
+            if (!authToken) {
+                showStatus('calendarStatus', '✗ Please login first!', 'error');
+                return;
+            }
+
+            const dateStr = document.getElementById('dateStr').value;
+
+            try {
+                showStatus('calendarStatus', 'Testing day tasks API...', 'info');
+
+                const response = await fetch(`${API_URL}/tasks/calendar/day?date_str=${dateStr}`, {
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Day tasks API failed');
+                }
+
+                const data = await response.json();
+
+                showStatus('calendarStatus',
+                    `✓ Day tasks API works!<br>Tasks for ${dateStr}: ${data.length} tasks`,
+                    'success');
+
+                document.getElementById('results').innerHTML =
+                    `<h3>Tasks for ${dateStr}:</h3><pre>${JSON.stringify(data, null, 2)}</pre>`;
+            } catch (error) {
+                showStatus('calendarStatus', `✗ Day tasks API failed: ${error.message}`, 'error');
+            }
+        }
+    </script>
+</body>
+</html>

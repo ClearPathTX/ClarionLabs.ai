@@ -1,0 +1,36 @@
+# Dockerfile for Celery Worker
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies (including FFmpeg for video processing)
+RUN apt-get update && apt-get install -y \
+    gcc \
+    g++ \
+    libpq-dev \
+    libgomp1 \
+    ffmpeg \
+    fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Poetry
+RUN pip install --no-cache-dir poetry==1.8.3
+
+# Copy dependency files
+COPY pyproject.toml ./
+
+# Configure poetry
+RUN poetry config virtualenvs.create false
+
+# Install dependencies
+RUN poetry install --no-dev --no-interaction --no-ansi
+
+# Copy application code
+COPY ./app ./app
+
+# Create non-root user
+RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app
+USER celeryuser
+
+# Run Celery worker
+CMD ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--concurrency=4"]

@@ -1,0 +1,454 @@
+i have th# ClearPath ML Analytics
+
+> **Production-ready marketing analytics platform powered by AI, machine learning, and real-time data analytics for behavioral health facilities.**
+
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green.svg)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-18+-blue.svg)](https://react.dev)
+[![Python](https://img.shields.io/badge/Python-3.11+-yellow.svg)](https://www.python.org)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14+-blue.svg)](https://www.postgresql.org)
+[![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com)
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [Technology Stack](#technology-stack)
+- [Quick Start](#quick-start)
+- [Architecture](#architecture)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [API Documentation](#api-documentation)
+- [Deployment](#deployment)
+- [Project Structure](#project-structure)
+- [Development](#development)
+- [Testing](#testing)
+
+---
+
+## Overview
+
+**ClearPath ML Analytics** is a comprehensive, enterprise-grade marketing analytics platform specifically designed for behavioral health facilities to optimize their Google Ads campaigns and manage leads effectively. The platform combines cutting-edge AI (Anthropic Claude), machine learning (XGBoost + LightGBM), and real-time analytics to provide actionable insights and automate marketing workflows.
+
+### What Makes ClearPath Unique?
+
+- **AI-Powered Insights**: Natural language interface powered by Anthropic Claude for querying campaign data and generating insights
+- **ML Call Prediction**: XGBoost and LightGBM models predict call probability and volume with 75-85% accuracy
+- **Complete CRM**: Full lead lifecycle management with 303 leads and 504 call records
+- **Content Generation**: AI-powered blog posts and Google Ads copy generation
+- **Real-Time Analytics**: Track 19 campaigns with 120+ days of historical data
+- **Dual-Database Architecture**: Separate marketing and application databases for optimal performance
+- **Production-Ready**: Full Docker deployment with Nginx, Redis, Celery, and PostgreSQL
+
+### Project Scale
+
+- **40+ Python files** (~15,000 lines of backend code)
+- **85 API endpoints** across 13 route modules
+- **15 database models** spanning 2 PostgreSQL databases
+- **14 React pages** with TypeScript
+- **10 major feature areas** from AI insights to CRM management
+
+---
+
+## Key Features
+
+### 1. AI Marketing Analyst
+
+Natural language query interface powered by Anthropic Claude that understands marketing questions and provides data-driven insights.
+
+**Example Queries:**
+- "What worked and didn't work to generate calls last week?"
+- "Compare Forward Recovery vs Wellness Haven for September"
+- "Which keywords are wasting money?"
+- "Show top 5 performing campaigns by ROAS"
+
+### 2. CRM Lead Management
+
+Complete lead lifecycle tracking with campaign attribution and call history.
+
+- **303 leads** tracked across full lifecycle
+- **504 calls** with transcripts and demographics
+- Lead status workflow: New → Contacted → VOB → Qualified → Admitted
+- Campaign attribution via GCLID linking
+
+### 3. Call Analysis & ML Optimization
+
+Machine learning models predict call performance and provide optimization recommendations.
+
+- **XGBoost Classifier**: Call probability prediction (AUC: 0.75-0.85)
+- **LightGBM Regressor**: Call volume forecasting (MAE: 1.5-2.5 calls)
+- Conversions are the #1 predictor of calls (correlation: 0.44)
+- "Near me" keywords generate 3-5x more calls
+- Phrase match generates 80% more calls than exact match
+
+### 4. AI Content Generation
+
+- **Blog Posts**: SEO-optimized content creation with style matching
+- **Google Ads**: Headlines, descriptions, and sitelinks generation
+
+### 5. Campaign Analytics Dashboard
+
+Real-time performance metrics and KPI tracking across 19 campaigns.
+
+### 6. Database Explorer
+
+Self-service data exploration tool with SQL-free interface.
+
+### 7. Notification & Alert System
+
+Proactive campaign monitoring with customizable alerts.
+
+### 8. Data Validation & Quality
+
+Automated data quality checks with A-F grading.
+
+---
+
+## Technology Stack
+
+### Backend
+- **FastAPI** 0.115+ - Modern async Python web framework
+- **SQLAlchemy** 2.0+ - ORM with dual-database support
+- **Alembic** 1.15+ - Database migrations
+- **Pydantic** 2.11+ - Data validation
+
+### AI & Machine Learning
+- **Anthropic Claude** - LLM for insights and content generation
+- **XGBoost** 2.0+ - Call probability classification
+- **LightGBM** 4.0+ - Call volume regression
+- **Scikit-learn** 1.3+ - Feature engineering
+
+### Frontend
+- **React** 18+ with **TypeScript**
+- **Vite** - Build tool and dev server
+
+### Infrastructure
+- **PostgreSQL** 14+ (AWS RDS)
+- **Redis** 7+ - Caching and task queue
+- **Docker** & **Docker Compose**
+- **Nginx** - Reverse proxy
+- **Celery** 5.3+ - Distributed task queue
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- Python 3.11+
+- Node.js 18+
+- Docker & Docker Compose
+- PostgreSQL 14+ (or use Docker)
+- Redis 7+ (or use Docker)
+
+### Docker Quick Start (Recommended)
+
+```bash
+# 1. Clone repository
+git clone https://github.com/yourusername/clearpath-ml-analytics.git
+cd clearpath-ml-analytics
+
+# 2. Set up environment
+cp .env.example .env
+# Edit .env with your credentials
+
+# 3. Start all services
+docker-compose up -d
+
+# 4. Access the application
+# Frontend: http://localhost:3001
+# Backend API: http://localhost:8000
+# API Docs: http://localhost:8000/docs
+```
+
+### Local Development
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Create databases
+python create_app_database.py
+
+# Run migrations
+alembic upgrade head
+
+# Start backend
+uvicorn app.main:app --reload
+
+# Start frontend (in another terminal)
+cd Front_End_UI/clearpath-ui
+npm install
+npm run dev
+```
+
+---
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Client Browser                           │
+│                    (React TypeScript)                           │
+└─────────────────────────────────────────────────────────────────┘
+                               ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                    Nginx Reverse Proxy                          │
+│              Port 80/443 → Backend/Frontend                     │
+└─────────────────────────────────────────────────────────────────┘
+          ↓ /api/*                      ↓ /*
+    ┌──────────────────┐         ┌──────────────────┐
+    │   FastAPI        │         │   Frontend       │
+    │   Backend        │         │   React SPA      │
+    │   85 Endpoints   │         │   14 Pages       │
+    └──────────────────┘         └──────────────────┘
+            ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                   Backend Services Layer                        │
+│  Query Parser  │  Data Fetcher  │  LLM Service  │  ML Models   │
+└─────────────────────────────────────────────────────────────────┘
+            ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                     Database Layer                              │
+│   Marketing DB (clarion_postgres)  │  App DB (clearpath_app_db)│
+│   PostgreSQL on AWS RDS            │  PostgreSQL on AWS RDS     │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Installation
+
+### Environment Variables
+
+Create `.env` file with the following:
+
+```env
+# Database (Marketing Data)
+DATABASE_HOST=your-rds-endpoint.amazonaws.com
+DATABASE_PORT=5432
+DATABASE_NAME=clarion_postgres
+DATABASE_USER=your-username
+DATABASE_PASSWORD=your-password
+
+# Database (Application Data)
+APP_DATABASE_HOST=your-app-rds-endpoint.amazonaws.com
+APP_DATABASE_PORT=5432
+APP_DATABASE_NAME=clearpath_app_db
+APP_DATABASE_USER=your-username
+APP_DATABASE_PASSWORD=your-password
+
+# Anthropic API
+ANTHROPIC_API_KEY=sk-ant-api03-...
+
+# JWT Secret
+SECRET_KEY=your-secret-key-here
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+```
+
+### Initialize Databases
+
+```bash
+# Create application database tables
+python create_app_database.py
+
+# Run migrations
+alembic upgrade head
+
+# Create a test user
+python create_test_user.py
+```
+
+---
+
+## Configuration
+
+### Database Configuration
+
+Two databases are used:
+
+1. **clarion_postgres** (Marketing Data)
+   - Google Ads data, Keyword performance, Call tracking, CRM leads
+
+2. **clearpath_app_db** (Application Data)
+   - User accounts, Conversations, Notifications, Alerts
+
+---
+
+## API Documentation
+
+### Interactive API Docs
+
+Once the backend is running, visit:
+- **Swagger UI**: http://localhost:8000/docs
+- **ReDoc**: http://localhost:8000/redoc
+
+### Key Endpoints
+
+**Authentication:**
+- `POST /auth/register` - User registration
+- `POST /auth/login` - User login
+- `GET /auth/me` - Get current user
+
+**Analytics:**
+- `GET /analytics/kpis` - KPI dashboard
+- `GET /analytics/campaigns` - Campaign list
+- `GET /analytics/campaigns/{id}/details` - Campaign details
+
+**CRM:**
+- `GET /crm/leads` - Lead list
+- `GET /crm/leads/{id}` - Lead detail
+- `GET /crm/calls` - Call list
+
+**AI Insights:**
+- `POST /llm/insights` - Generate insights
+- `POST /llm/chat` - Chat with AI assistant
+
+**Call Analysis:**
+- `POST /call-analysis/analyze` - Analyze calls
+- `POST /call-analysis/recommendations` - Get ML recommendations
+
+---
+
+## Deployment
+
+### Docker Deployment
+
+**Development:**
+```bash
+docker-compose up -d
+```
+
+**Production:**
+```bash
+docker-compose -f docker-compose.prod.yml up -d
+```
+
+### AWS Deployment
+
+See [docs/deployment/](docs/deployment/) for detailed instructions.
+
+```bash
+./scripts/deployment/deploy-to-aws-complete.sh <aws-ip>
+```
+
+---
+
+## Project Structure
+
+```
+clearpath-ml-analytics/
+├── app/                      # Backend (15,000+ lines)
+│   ├── routes/              # API endpoints (13 files, 85 endpoints)
+│   ├── llm/                 # LLM integration
+│   ├── ml/                  # ML models
+│   ├── services/            # Business logic services
+│   └── models/              # Database models (15 models)
+├── Front_End_UI/            # React frontend (14 pages)
+│   └── clearpath-ui/       # Vite + React + TypeScript app
+├── scripts/                 # Organized utility scripts
+│   ├── deployment/         # Deployment & service scripts
+│   ├── setup/              # Setup scripts
+│   ├── data/               # Data processing scripts
+│   ├── ml/                 # ML training scripts
+│   ├── debug/              # Debugging utilities
+│   ├── queries/            # Database query scripts
+│   └── validation/         # Test & validation scripts
+├── tests/                   # All test files (35+ tests)
+├── docs/                    # Documentation
+│   ├── deployment/         # Deployment guides
+│   ├── guides/             # Feature & setup guides
+│   ├── ml-v1/              # ML model documentation
+│   └── *.md                # Feature docs (ML feedback loop, Fireflies, etc.)
+├── data/                    # Data files (CSVs, samples, test media)
+├── migrations/              # SQL migration files
+├── alembic/                 # Alembic database migrations
+├── nginx/                   # Nginx configuration
+├── models/                  # ML model artifacts
+├── logs/                    # Application logs
+├── features/                # Feature specifications
+├── docker-compose.yml       # Docker development stack
+└── docker-compose.prod.yml  # Docker production stack
+```
+
+See [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md) for complete structure.
+
+---
+
+## Development
+
+### Code Style
+
+```bash
+# Format Python code
+black app/
+
+# Lint
+flake8 app/
+
+# Type check
+mypy app/
+```
+
+### Database Migrations
+
+```bash
+# Create migration
+alembic revision --autogenerate -m "Add new table"
+
+# Apply migration
+alembic upgrade head
+```
+
+---
+
+## Testing
+
+```bash
+# Run all tests
+pytest tests/
+
+# Test database connection
+python scripts/validation/test_db_connection.py
+
+# Test API endpoints
+python scripts/validation/test_analyst_query.py
+```
+
+---
+
+## Data Scale
+
+- **19 campaigns** tracked
+- **303 leads** in CRM
+- **504 calls** with transcripts
+- **84,620+ keyword performance rows**
+- **120+ days** of historical data
+
+---
+
+## Security
+
+- JWT Authentication (7-day expiration)
+- Bcrypt password hashing
+- HTTPS/SSL in production
+- CORS restricted to allowed origins
+- SQL injection protection via SQLAlchemy ORM
+
+---
+
+## Support
+
+- **Documentation**: See `docs/` directory
+- **API Docs**: http://localhost:8000/docs
+- **Project Map**: [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)
+
+---
+
+**Last Updated:** 2025-12-26
+**Version:** 1.2
+**Status:** Production-Ready ✅

@@ -1,0 +1,147 @@
+import os
+from datetime import datetime
+
+import uvicorn
+from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from loguru import logger
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.security import get_api_key
+from app.db.session import Base, app_engine, get_marketing_db
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api
+
+# Create tables
+# TEMPORARILY DISABLED - Enable when database connection is fixed
+# Base.metadata.create_all(bind=app_engine)
+
+app = FastAPI(
+    title="ClearPath ML Analytics",
+    description="Machine Learning API for ClearPath Marketing Analytics",
+    version="0.1.0",
+    redirect_slashes=False  # Avoid redirect loops with nginx proxy
+)
+
+# Configure CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.get_allowed_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
+
+
+# Add validation error handler to log full details
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Log full validation error details for debugging"""
+    logger.error(f"=== VALIDATION ERROR ===")
+    logger.error(f"URL: {request.url}")
+    logger.error(f"Method: {request.method}")
+    logger.error(f"Errors: {exc.errors()}")
+    try:
+        body = await request.body()
+        logger.error(f"Request body: {body.decode('utf-8')[:2000]}")  # First 2000 chars
+    except Exception as e:
+        logger.error(f"Could not read request body: {e}")
+
+    return JSONResponse(
+        status_code=422,
+        content={"detail": exc.errors()}
+    )
+
+
+# Include routers
+app.include_router(auth_api.router)  # Authentication (public routes)
+app.include_router(ml_api.router)
+app.include_router(data_api.router)
+app.include_router(llm_api.router)
+app.include_router(database_explorer.router)
+app.include_router(analytics_api.router)
+app.include_router(conversation_api.router)  # Protected routes (requires authentication)
+app.include_router(notification_api.router)  # Notification endpoints
+app.include_router(data_validation.router)  # Data validation and accuracy verification
+app.include_router(blogpost_api.router)  # Blogpost generation endpoints
+app.include_router(googleads_api.router)  # Google Ads generation endpoints
+app.include_router(call_analysis_api.router)  # ML-powered call analysis and recommendations
+app.include_router(crm_api.router)  # CRM lead and call management
+app.include_router(recommendation_feedback_api.router)  # Recommendation feedback and outcome tracking
+app.include_router(manual_actions_api.router)  # Manual action tracking and outcome measurement
+app.include_router(search_term_optimizer_api.router)  # Search term optimization API (Phase 5)
+app.include_router(messaging_api.router)  # Team messaging (DMs, shared conversations, chat rooms)
+app.include_router(prospector_api.router)  # Lead Prospector - Find businesses without websites
+app.include_router(change_history_api.router)  # Change history and outcome tracking
+app.include_router(tasks_api.router)  # Task management system
+app.include_router(website_builder_api.router)  # Website Builder - Create and deploy Next.js websites
+app.include_router(media_api.router)  # Media Generator - AI-powered ad creatives with Sora
+app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
+app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
+app.include_router(ben_api.router)  # B.E.N. - Benefits Eligibility Navigator (Insurance Verification)
+app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
+app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
+app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
+
+
+@app.get("/")
+async def root():
+    return {
+        "message": "ClearPath ML Analytics API",
+        "version": "0.1.0",
+        "status": "running",
+        "docs": "/docs",
+        "health": "/health"
+    }
+
+
+@app.get("/health")
+async def health_check(db: Session = Depends(get_marketing_db)):
+    """
+    Health check endpoint
+    """
+    health_status = {
+        "status": "healthy",
+        "timestamp": datetime.now().isoformat(),
+        "service": "ml-analytics-api",
+        "version": "0.1.0",
+        "checks": {}
+    }
+
+    try:
+        # Database check
+        try:
+            result = db.execute(text("SELECT 1 as health_check"))
+            row = result.fetchone()
+            if row and row[0] == 1:
+                health_status["checks"]["database"] = "healthy"
+            else:
+                health_status["checks"]["database"] = "unhealthy"
+                health_status["status"] = "unhealthy"
+        except Exception as e:
+            health_status["checks"]["database"] = f"unhealthy: {str(e)}"
+            health_status["status"] = "unhealthy"
+
+        # Application readiness
+        health_status["checks"]["application"] = "ready"
+
+        if health_status["status"] == "unhealthy":
+            raise HTTPException(status_code=503, detail=health_status)
+
+        return health_status
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        health_status["status"] = "unhealthy"
+        health_status["error"] = str(e)
+        raise HTTPException(status_code=503, detail=health_status)
+
+
+if __name__ == "__main__":
+    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)

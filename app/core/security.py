@@ -1,0 +1,240 @@
+from datetime import datetime, timedelta
+from typing import Optional
+from fastapi import HTTPException, Security, Depends
+from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
+from jose import JWTError, jwt
+import bcrypt
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.session import get_app_db
+from app.models.sqlalchemy_models import User
+
+# Password hashing - using bcrypt directly to avoid passlib version issues
+# pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# API Key headers (for system-to-system auth)
+api_key_header = APIKeyHeader(name="Authorization", auto_error=False)
+x_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+# JWT Bearer token (for user auth)
+security = HTTPBearer()
+security_optional = HTTPBearer(auto_error=False)  # For optional auth endpoints
+
+# JWT Configuration
+SECRET_KEY = settings.SECRET_KEY if hasattr(settings, 'SECRET_KEY') else "your-secret-key-change-this-in-production"
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+
+
+# Password utilities
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against a hash using bcrypt directly"""
+    try:
+        # Bcrypt has a 72 byte limit
+        password_bytes = plain_password.encode('utf-8')[:72]
+        hash_bytes = hashed_password.encode('utf-8')
+        return bcrypt.checkpw(password_bytes, hash_bytes)
+    except Exception as e:
+        print(f"Password verification error: {e}")
+        return False
+
+
+def get_password_hash(password: str) -> str:
+    """Hash a password using bcrypt directly"""
+    # Bcrypt has a 72 byte limit
+    password_bytes = password.encode('utf-8')[:72]
+    hashed = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
+    return hashed.decode('utf-8')
+
+
+# JWT token utilities
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
+    """Create a JWT access token"""
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+
+    to_encode.update({"exp": expire, "iat": datetime.utcnow()})
+    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return encoded_jwt
+
+
+def decode_access_token(token: str) -> dict:
+    """Decode and validate a JWT token"""
+    try:
+        # Disable subject validation since we use integer user IDs
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"verify_sub": False})
+        return payload
+    except JWTError:
+        raise HTTPException(
+            status_code=401,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+# Authentication dependencies
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Security(security),
+    db: Session = Depends(get_app_db)
+) -> User:
+    """
+    Get the current authenticated user from JWT token.
+    This should be used as a dependency in protected routes.
+    """
+    from loguru import logger
+
+    if not credentials:
+        logger.warning("Authentication failed: No credentials provided")
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token = credentials.credentials
+    logger.debug(f"Attempting authentication with token: {token[:20]}...")
+
+    try:
+        payload = decode_access_token(token)
+        logger.debug(f"Token decoded successfully: {payload}")
+    except HTTPException as e:
+        logger.warning(f"Token decode failed: {e.detail}")
+        raise
+
+    user_id: int = payload.get("sub")
+    if user_id is None:
+        logger.warning(f"No user_id in token payload: {payload}")
+        raise HTTPException(
+            status_code=401,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Fetch user from database
+    logger.debug(f"Looking up user with ID: {user_id}")
+    user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        logger.warning(f"User not found in database: {user_id}")
+        raise HTTPException(
+            status_code=401,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    if not user.is_active:
+        logger.warning(f"Inactive user attempted access: {user_id}")
+        raise HTTPException(status_code=400, detail="Inactive user")
+
+    # Update last login
+    user.last_login = datetime.utcnow()
+    db.commit()
+
+    logger.debug(f"Authentication successful for user: {user.email} (ID: {user_id})")
+    return user
+
+
+async def get_current_active_user(
+    current_user: User = Depends(get_current_user)
+) -> User:
+    """Get current active user (additional check)"""
+    if not current_user.is_active:
+        raise HTTPException(status_code=400, detail="Inactive user")
+    return current_user
+
+
+async def get_current_user_optional(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
+    db: Session = Depends(get_app_db)
+) -> Optional[User]:
+    """
+    Get the current authenticated user if token provided, otherwise return None.
+    Use this for endpoints that work with or without authentication.
+    """
+    if not credentials:
+        return None
+
+    try:
+        payload = decode_access_token(credentials.credentials)
+        user_id: int = payload.get("sub")
+        if user_id is None:
+            return None
+
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is None or not user.is_active:
+            return None
+
+        return user
+    except Exception:
+        return None
+
+
+async def get_current_admin_user(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """Get current user and verify they have admin role"""
+    if hasattr(current_user, 'role') and current_user.role != 'admin':
+        raise HTTPException(
+            status_code=403,
+            detail="Admin access required"
+        )
+    return current_user
+
+
+async def get_current_client_user(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """Get current user and verify they have client role"""
+    if hasattr(current_user, 'role') and current_user.role != 'client':
+        raise HTTPException(
+            status_code=403,
+            detail="Client access required"
+        )
+    return current_user
+
+
+async def get_current_clearpath_employee(
+    current_user: User = Depends(get_current_active_user)
+) -> User:
+    """Get current user and verify they are a ClearPath employee or admin"""
+    allowed_roles = ['clearpath_employee', 'admin']
+    if hasattr(current_user, 'role') and current_user.role not in allowed_roles:
+        raise HTTPException(
+            status_code=403,
+            detail="ClearPath employee access required"
+        )
+    return current_user
+
+
+# Legacy API Key authentication (kept for backward compatibility)
+async def get_api_key(api_key: str = Security(api_key_header)):
+    """
+    Validate API key from Authorization header (legacy system-to-system auth)
+    """
+    if not api_key:
+        raise HTTPException(status_code=403, detail="Missing API Key")
+
+    # Remove 'Bearer ' prefix if present
+    if api_key.startswith("Bearer "):
+        api_key = api_key[7:]
+
+    if api_key != settings.API_KEY:
+        raise HTTPException(status_code=403, detail="Invalid API Key")
+
+    return api_key
+
+
+async def verify_api_key(x_api_key: str = Security(x_api_key_header)):
+    """
+    Validate API key from X-API-Key header (for LLM endpoints, legacy)
+    """
+    if not x_api_key:
+        raise HTTPException(status_code=403, detail="Missing API Key")
+
+    if x_api_key != settings.API_KEY:
+        raise HTTPException(status_code=403, detail="Invalid API Key")
+
+    return x_api_key

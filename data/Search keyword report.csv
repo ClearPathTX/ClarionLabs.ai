@@ -1,0 +1,65 @@
+Search keyword report
+"November 1, 2025 - November 30, 2025"
+Conversion action,Keyword status,Keyword,Match type,Ad group,Status,Status reasons,Conversions,Currency code,Cost / conv.,Clicks,Impr.,CTR,Avg. CPC,Cost,Quality Score,Exp. CTR,Ad relevance,Landing page exp.,Conv. rate
+New Lead,Enabled,[drug rehab for disabled],Exact match,Handicap Drug Rehab,Eligible,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[cat friendly rehab],Exact match,Pet Friendly Rehab,Eligible,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[pet friendly rehab near me],Exact match,Pet Friendly Rehab,Eligible,,1.00,USD,0,0,0, --,0,0,8,Above average,Above average,Average, --
+New Lead,Enabled,[drug rehab that allows dogs],Exact match,Pet Friendly Rehab,Eligible,,3.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[rehabs that allow pets],Exact match,Pet Friendly Rehab,Eligible,,1.00,USD,0,0,0, --,0,0,10,Above average,Above average,Above average, --
+Pending VOB,Enabled,[dog friendly rehab],Exact match,Pet Friendly Rehab,Eligible,,0.00,USD,0,0,0, --,0,0,10,Above average,Above average,Above average, --
+New Lead,Enabled,[dog friendly rehab],Exact match,Pet Friendly Rehab,Eligible,,3.00,USD,0,0,0, --,0,0,10,Above average,Above average,Above average, --
+New Lead,Enabled,pet friendly rehab,Broad match,Pet Friendly Rehab,Eligible,,0.50,USD,0,0,0, --,0,0,7,Average,Above average,Average, --
+New Lead,Enabled,[drug and alcohol treatment facilities near me],Exact match,Inpatient,Eligible,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[substance abuse center near me],Exact match,Inpatient,Eligible,,1.00,USD,0,0,0, --,0,0,5,Below average,Above average,Average, --
+New Lead,Paused,[rehab center near me],Exact match,Inpatient,Paused,paused,6.00,USD,0,0,0, --,0,0,3,Below average,Below average,Average, --
+New Lead,Paused,[addiction treatment centers near me],Exact match,Inpatient,Paused,paused,1.00,USD,0,0,0, --,0,0,4,Below average,Average,Average, --
+Pending VOB,Paused,[alcohol rehab near me],Exact match,Inpatient,Paused,paused,0.00,USD,0,0,0, --,0,0,5,Average,Below average,Average, --
+New Lead,Paused,[alcohol rehab near me],Exact match,Inpatient,Paused,paused,1.00,USD,0,0,0, --,0,0,5,Average,Below average,Average, --
+New Lead,Enabled,[rehab for drug addiction],Exact match,Inpatient,Eligible,,2.00,USD,0,0,0, --,0,0,7,Average,Above average,Average, --
+New Lead,Enabled,[drug treatment near me],Exact match,Drug,Eligible,,2.00,USD,0,0,0, --,0,0,5,Below average,Above average,Average, --
+Pending VOB,Enabled,[get help alcohol],Exact match,Drug,Eligible,,0.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[get help alcohol],Exact match,Drug,Eligible,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+Admitted,Enabled,[get help alcohol],Exact match,Drug,Eligible,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[30 day rehab programs near me],Exact match,Drug,Eligible,,0.50,USD,0,0,0, --,0,0,3,Below average,Below average,Average, --
+Pending VOB,Enabled,[drug and alcohol treatment near me],Exact match,Drug,Eligible,,0.00,USD,0,0,0, --,0,0,3,Below average,Above average,Below average, --
+New Lead,Enabled,[drug and alcohol treatment near me],Exact match,Drug,Eligible,,1.00,USD,0,0,0, --,0,0,3,Below average,Above average,Below average, --
+Pending VOB,Enabled,[substance abuse near me],Exact match,Drug,Limited,low quality,0.00,USD,0,0,0, --,0,0,2,Below average,Average,Below average, --
+New Lead,Enabled,[substance abuse near me],Exact match,Drug,Limited,low quality,1.00,USD,0,0,0, --,0,0,2,Below average,Average,Below average, --
+New Lead,Enabled,[inpatient rehab near me],Exact match,Drug,Eligible,,2.00,USD,0,0,0, --,0,0,4,Below average,Average,Average, --
+Pending VOB,Enabled,[treatment rehab centers],Exact match,Drug,Eligible,,0.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[treatment rehab centers],Exact match,Drug,Eligible,,2.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead,Enabled,[rehab centers near me],Exact match,Drug,Eligible,,3.00,USD,0,0,0, --,0,0,4,Below average,Average,Average, --
+Pending VOB,Enabled,[drug and rehab centers near me],Exact match,Drug,Eligible,,0.00,USD,0,0,0, --,0,0,7,Average,Above average,Average, --
+New Lead,Enabled,[drug and rehab centers near me],Exact match,Drug,Eligible,,4.00,USD,0,0,0, --,0,0,7,Average,Above average,Average, --
+ --, --,,Total: All but removed keywords, --, --,,40.00,USD,586.12,523,"10,603",4.93%,44.83,23444.68, --, --, --, --,7.65%
+ --, --,,Total: All but removed keywords, --, --,,0,USD,0,0,0, --,0,0, --, --, --, --, --
+ --, --,,Total: All but removed keywords, --, --,,0, --,0,0,0, --,0,0, --, --, --, --, --
+Admitted, --,,Total: All but removed keywords, --, --,,0, --,0,0,0, --,0,0, --, --, --, --, --
+New Lead, --,,Total: All but removed keywords, --, --,,0, --,0,0,0, --,0,0, --, --, --, --, --
+ --, --,,Total: All but removed keywords, --, --,,0, --,0,0,0, --,0,0, --, --, --, --, --
+Admitted, --,,Total: All but removed keywords, --, --,,1.00,USD,0,0,0, --,0,0, --, --, --, --, --
+New Lead, --,,Total: All but removed keywords, --, --,,39.00,USD,0,0,0, --,0,0, --, --, --, --, --
+,,,Total: Keywords in your campaign,,,,40.00,USD,586.12,523,"10,603",4.93%,44.83,23444.68,,,,,7.65%
+New Lead,,,Total: Keywords in your campaign,,,,39.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: Keywords in your campaign,,,,1.00,,0,0,0, --,0,0,,,,, --
+Pending VOB,,,Total: Keywords in your campaign,,,,0.00,,0,0,0, --,0,0,,,,, --
+,,,Total: Your keywords,,,,40.00,USD,586.12,523,"10,603",4.93%,44.83,23444.68,,,,,7.65%
+New Lead,,,Total: Your keywords,,,,39.00,,0,0,0, --,0,0,,,,, --
+Pending VOB,,,Total: Your keywords,,,,0.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: Your keywords,,,,1.00,,0,0,0, --,0,0,,,,, --
+,,,Total: AI Max expanded matches,,,,0.00,USD,0.00,0,0, --,0,0.00,,,,,0.00%
+Pending VOB,,,Total: AI Max expanded matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+New Lead,,,Total: AI Max expanded matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: AI Max expanded matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+,,,Total: AI Max landing page matches,,,,0.00,USD,0.00,0,0, --,0,0.00,,,,,0.00%
+New Lead,,,Total: AI Max landing page matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: AI Max landing page matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+Pending VOB,,,Total: AI Max landing page matches,,,,0.00,,0,0,0, --,0,0,,,,, --
+,,,Total: URL inclusions in your campaign,,,,0.00,USD,0.00,0,0, --,0,0.00,,,,,0.00%
+New Lead,,,Total: URL inclusions in your campaign,,,,0.00,,0,0,0, --,0,0,,,,, --
+Pending VOB,,,Total: URL inclusions in your campaign,,,,0.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: URL inclusions in your campaign,,,,0.00,,0,0,0, --,0,0,,,,, --
+,,,Total: Campaign,,,,40.00,USD,586.12,523,"10,603",4.93%,44.83,23444.68,,,,,7.65%
+New Lead,,,Total: Campaign,,,,39.00,,0,0,0, --,0,0,,,,, --
+Admitted,,,Total: Campaign,,,,1.00,,0,0,0, --,0,0,,,,, --
+Pending VOB,,,Total: Campaign,,,,0.00,,0,0,0, --,0,0,,,,, --

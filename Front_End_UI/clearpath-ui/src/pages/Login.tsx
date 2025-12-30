@@ -1,0 +1,209 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Button } from '../components/ui/Button'
+import { Input } from '../components/ui/Input'
+import { Card } from '../components/ui/Card'
+import { Sparkles } from 'lucide-react'
+import { authApi } from '../services/authApi'
+
+export const Login = () => {
+  const navigate = useNavigate()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+  const [showSplash, setShowSplash] = useState(false)
+  const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setErrors({})
+
+    const newErrors: { email?: string; password?: string } = {}
+    if (!email) newErrors.email = 'Email is required'
+    if (!password) newErrors.password = 'Password is required'
+
+    if (Object.keys(newErrors).length > 0) {
+      setErrors(newErrors)
+      return
+    }
+
+    setIsLoading(true)
+
+    try {
+      // Call the actual authentication API
+      await authApi.login(email, password)
+
+      // Show splash screen animation
+      setShowSplash(true)
+
+      // After animation completes, navigate to home
+      setTimeout(() => {
+        navigate('/home')
+      }, 2500) // 2.5 seconds for animation
+    } catch (error) {
+      // Show error message
+      const errorMessage = error instanceof Error ? error.message : 'Login failed'
+      setErrors({ password: errorMessage })
+      setIsLoading(false)
+    }
+  }
+
+  return (
+    <>
+      {/* Splash Screen Animation */}
+      {showSplash && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-navy-900 via-black to-navy-900 animate-fadeIn">
+          {/* Animated background particles */}
+          <div className="absolute inset-0 overflow-hidden">
+            <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-cyan-500/20 rounded-full blur-3xl animate-pulse"></div>
+            <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-blue-500/20 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '0.5s' }}></div>
+            <div className="absolute top-1/2 left-1/2 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '1s' }}></div>
+          </div>
+
+          {/* Logo with animations */}
+          <div className="relative z-10 text-center">
+            {/* Outer glow ring */}
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="w-64 h-64 rounded-full bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 opacity-20 blur-2xl animate-ping"></div>
+            </div>
+
+            {/* Logo container with scale animation */}
+            <div className="relative animate-scaleIn">
+              <img
+                src="/clearpath-logo.png"
+                alt="ClearPath Logo"
+                className="h-40 w-40 mx-auto drop-shadow-[0_0_40px_rgba(6,182,212,0.8)] animate-float"
+              />
+
+              {/* Rotating ring around logo */}
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="w-48 h-48 border-2 border-cyan-500/30 rounded-full animate-spin-slow"></div>
+              </div>
+            </div>
+
+            {/* Text animations */}
+            <div className="mt-8 animate-fadeInUp" style={{ animationDelay: '0.3s' }}>
+              <h2 className="text-4xl font-black text-transparent bg-gradient-to-r from-white via-cyan-200 to-blue-200 bg-clip-text mb-2">
+                Welcome Back
+              </h2>
+              <div className="flex items-center justify-center gap-2 text-cyan-400 animate-pulse">
+                <div className="w-2 h-2 bg-cyan-400 rounded-full"></div>
+                <p className="text-sm font-medium">Loading your workspace</p>
+                <div className="w-2 h-2 bg-cyan-400 rounded-full"></div>
+              </div>
+            </div>
+
+            {/* Loading bar */}
+            <div className="mt-6 w-64 mx-auto h-1 bg-navy-800 rounded-full overflow-hidden animate-fadeInUp" style={{ animationDelay: '0.5s' }}>
+              <div className="h-full bg-gradient-to-r from-cyan-500 via-blue-500 to-purple-500 rounded-full animate-loadingBar"></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Login Page */}
+      <div className="min-h-screen flex items-center justify-center px-4 hexagon-bg relative overflow-hidden">
+      {/* Animated background elements */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary-500/10 rounded-full blur-3xl animate-pulse-glow"></div>
+        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl animate-pulse-glow" style={{ animationDelay: '1s' }}></div>
+      </div>
+
+      <div className="w-full max-w-md relative z-10">
+        {/* Logo and Title */}
+        <div className="text-center mb-10">
+          <div className="flex justify-center mb-5">
+            <div className="relative inline-block">
+              <img
+                src="/clearpath-logo.png"
+                alt="ClarionAI Logo"
+                className="h-28 w-auto drop-shadow-[0_0_20px_rgba(0,191,255,0.6)] hover:drop-shadow-[0_0_30px_rgba(0,191,255,0.8)] transition-all duration-300"
+              />
+            </div>
+          </div>
+          <h1 className="text-5xl font-bold mb-2 gradient-text">ClarionAI</h1>
+          <div className="h-px w-24 mx-auto bg-gradient-to-r from-transparent via-cyan-500 to-transparent mb-3 opacity-50"></div>
+          <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
+            <Sparkles className="w-4 h-4 text-cyan-500" />
+            Next-Gen Marketing Intelligence
+            <Sparkles className="w-4 h-4 text-cyan-500" />
+          </p>
+        </div>
+
+        {/* Login Card */}
+        <Card className="shadow-glow">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <Input
+              label="Email"
+              type="email"
+              name="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              error={errors.email}
+              autoComplete="email"
+            />
+
+            <Input
+              label="Password"
+              type="password"
+              name="password"
+              placeholder="Enter your password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={errors.password}
+              autoComplete="current-password"
+            />
+
+            <div className="flex items-center justify-between pt-1">
+              <label className="flex items-center cursor-pointer group">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  className="rounded border-navy-500 bg-surface text-primary-500 focus:ring-primary-500 focus:ring-offset-surface cursor-pointer"
+                />
+                <span className="ml-2 text-sm text-gray-400 group-hover:text-gray-300 transition-colors">Remember me</span>
+              </label>
+
+              <a href="#" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
+                Forgot password?
+              </a>
+            </div>
+
+            <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
+              {isLoading ? 'Authenticating...' : 'Access Platform'}
+            </Button>
+          </form>
+
+          {/* Divider */}
+          <div className="relative my-6">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-navy-600/50"></div>
+            </div>
+            <div className="relative flex justify-center text-xs uppercase">
+              <span className="bg-surface px-3 text-gray-500">or</span>
+            </div>
+          </div>
+
+          {/* Client Sign In Button */}
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full"
+            onClick={() => navigate('/client-login')}
+          >
+            Switch into Clarion Personal Dashboard
+          </Button>
+        </Card>
+
+        {/* Footer */}
+        <div className="text-center mt-6 text-xs text-gray-500">
+          <p>Powered by Advanced AI & Machine Learning</p>
+        </div>
+      </div>
+    </div>
+    </>
+  )
+}

@@ -1,0 +1,1055 @@
+from datetime import datetime, timedelta, date
+from typing import List, Optional, Dict, Any
+from collections import defaultdict
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from loguru import logger
+from pydantic import BaseModel
+from sqlalchemy import func, distinct, Integer
+from sqlalchemy.orm import Session
+
+from app.core.security import get_api_key
+from app.db.session import get_db
+from app.models.sqlalchemy_models import (
+    CRMEnhancement,
+    GoogleAdsData,
+    CallLevelData,
+    CampaignPerformance,
+    KeywordPerformance
+)
+
+router = APIRouter(prefix="/analytics", tags=["Analytics Dashboard"])
+
+
+class KPIData(BaseModel):
+    """KPI metric with trend data"""
+    value: float
+    delta: float
+    trend: List[float]
+
+
+class KPIResponse(BaseModel):
+    """Dashboard KPI metrics"""
+    leads: KPIData
+    vob: KPIData
+    admissions: KPIData
+    cost_per_conversion: KPIData
+    roas: KPIData
+
+
+class CampaignSummary(BaseModel):
+    """Campaign performance summary"""
+    campaign_id: int
+    campaign_name: str
+    status: str
+    impressions: int
+    clicks: int
+    ctr: float
+    cost: float
+    conversions: float
+    cost_per_conversion: float
+    conversion_rate: float
+    roas: float
+
+
+class TimeSeriesPoint(BaseModel):
+    """Time series data point"""
+    date: str
+    clicks: int
+    cost: float
+    conversions: float
+    impressions: int
+
+
+class FacilityInfo(BaseModel):
+    """Facility/Customer information"""
+    name: str
+    campaign_ids: List[int]
+
+
+# ============================================
+# Campaign Detail Models
+# ============================================
+
+class CampaignInfo(BaseModel):
+    """Campaign basic information"""
+    campaign_id: int
+    campaign_name: str
+    status: str
+    campaign_type: Optional[str] = None
+    budget_amount: Optional[float] = None
+    bid_strategy_type: Optional[str] = None
+    start_date: Optional[str] = None
+    optimization_score: Optional[float] = None
+
+
+class CampaignKPIs(BaseModel):
+    """Campaign performance KPIs"""
+    total_spend: float
+    total_conversions: float
+    total_clicks: int
+    total_impressions: int
+    avg_ctr: float
+    avg_cpc: float
+    avg_quality_score: float
+    conversion_rate: float
+    cost_per_conversion: float
+    roas: float
+    lead_count: int
+    vob_count: int
+    admission_count: int
+    admission_rate: float
+
+
+class KeywordPerformanceDetail(BaseModel):
+    """Individual keyword performance"""
+    keyword_text: str
+    match_type: str
+    quality_score: Optional[int]
+    impressions: int
+    clicks: int
+    ctr: float
+    conversions: float
+    cost_per_conversion: float
+    status: str
+
+
+class MatchTypeMetrics(BaseModel):
+    """Metrics aggregated by match type"""
+    keyword_count: int
+    total_conversions: float
+    avg_ctr: float
+    avg_cost_per_conversion: float
+
+
+class KeywordAnalysis(BaseModel):
+    """Comprehensive keyword analysis"""
+    total_keywords: int
+    avg_quality_score: float
+    top_performers: List[KeywordPerformanceDetail]
+    low_quality_keywords: List[KeywordPerformanceDetail]
+    quality_score_distribution: Dict[str, int]
+    match_type_breakdown: Dict[str, MatchTypeMetrics]
+
+
+class LocationMetric(BaseModel):
+    """Call location metrics"""
+    city: str
+    state: str
+    call_count: int
+
+
+class HourlyCallMetric(BaseModel):
+    """Call volume by hour"""
+    hour: int
+    call_count: int
+    avg_duration: float
+
+
+class CallSummary(BaseModel):
+    """Individual call summary"""
+    call_id: int
+    call_datetime: str
+    duration_seconds: int
+    outcome: Optional[str]
+    caller_gender: Optional[str]
+    caller_age: Optional[int]
+    transcript_preview: Optional[str]
+
+
+class CallDemographics(BaseModel):
+    """Call demographic breakdown"""
+    age_distribution: Dict[str, int]
+    gender_distribution: Dict[str, int]
+    top_locations: List[LocationMetric]
+
+
+class CallAnalysis(BaseModel):
+    """Comprehensive call analysis"""
+    total_calls: int
+    avg_duration_seconds: float
+    outcome_breakdown: Dict[str, int]
+    demographics: CallDemographics
+    hourly_distribution: List[HourlyCallMetric]
+    recent_calls: List[CallSummary]
+
+
+class LeadFunnelMetrics(BaseModel):
+    """Lead funnel conversion metrics"""
+    impressions: int
+    clicks: int
+    leads: int
+    vob_verified: int
+    admissions: int
+    impression_to_click_rate: float
+    click_to_lead_rate: float
+    lead_to_vob_rate: float
+    vob_to_admission_rate: float
+    overall_conversion_rate: float
+
+
+class CampaignTimeSeriesPoint(BaseModel):
+    """Time series data point for campaign"""
+    date: str
+    impressions: int
+    clicks: int
+    conversions: float
+    cost: float
+    leads: int
+    vob: int
+    admissions: int
+
+
+class OptimizationRecommendation(BaseModel):
+    """AI-generated optimization recommendation"""
+    category: str
+    priority: str
+    title: str
+    description: str
+    expected_impact: str
+    action_items: List[str]
+
+
+class CampaignDetailResponse(BaseModel):
+    """Complete campaign detail response"""
+    campaign_info: CampaignInfo
+    kpis: CampaignKPIs
+    keywords: KeywordAnalysis
+    calls: CallAnalysis
+    lead_funnel: LeadFunnelMetrics
+    time_series: List[CampaignTimeSeriesPoint]
+    recommendations: List[OptimizationRecommendation]
+
+
+@router.get("/facilities")
+async def get_facilities(
+    api_key: str = Depends(get_api_key),
+    db: Session = Depends(get_db)
+):
+    """
+    Get list of unique facilities/customers from campaigns
+    """
+    try:
+        # Get unique campaign names from google_ads_data
+        facilities = db.query(
+            GoogleAdsData.campaign_name,
+            GoogleAdsData.campaign_id
+        ).distinct().all()
+
+        # Group by facility name (extract facility from campaign name)
+        facility_map = {}
+        for campaign_name, campaign_id in facilities:
+            if not campaign_name:
+                continue
+
+            # Extract facility name - prioritize the first meaningful part
+            # Examples:
+            # "Wellness Haven | Leads-Search - CPTS" -> "Wellness Haven"
+            # "ForwardRecovery|CPTS | Search Campaign" -> "ForwardRecovery"
+            # "CPTS | Search Campaign" -> "CPTS"
+
+            # First try splitting by '|'
+            if '|' in campaign_name:
+                facility = campaign_name.split('|')[0].strip()
+            # Then try splitting by '-'
+            elif '-' in campaign_name:
+                facility = campaign_name.split('-')[0].strip()
+            else:
+                facility = campaign_name.strip()
+
+            if facility not in facility_map:
+                facility_map[facility] = []
+            facility_map[facility].append(campaign_id)
+
+        result = [
+            {"name": name, "campaign_ids": list(set(ids))}
+            for name, ids in facility_map.items()
+        ]
+
+        logger.success(f"Retrieved {len(result)} facilities")
+        return result
+
+    except Exception as e:
+        logger.error(f"Error fetching facilities: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/kpis")
+async def get_kpis(
+    days: int = Query(default=30, description="Number of days for current period"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    api_key: str = Depends(get_api_key),
+    db: Session = Depends(get_db)
+):
+    """
+    Get KPI metrics with trends
+    """
+    logger.info(f"Fetching KPIs for last {days} days")
+
+    try:
+        # Parse campaign IDs if provided
+        campaign_id_list = None
+        if campaign_ids:
+            campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Calculate date ranges
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=days)
+        prev_end_date = start_date
+        prev_start_date = prev_end_date - timedelta(days=days)
+
+        # Helper to build campaign filter
+        def add_campaign_filter(query, model):
+            if campaign_id_list:
+                return query.filter(model.campaign_id.in_(campaign_id_list))
+            return query
+
+        # Get leads from CRM
+        leads_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date
+        )
+        leads_query = add_campaign_filter(leads_query, CRMEnhancement)
+        leads_current = leads_query.scalar() or 0
+
+        leads_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= prev_start_date,
+            CRMEnhancement.lead_created_at < prev_end_date
+        )
+        leads_prev_query = add_campaign_filter(leads_prev_query, CRMEnhancement)
+        leads_prev = leads_prev_query.scalar() or 1
+
+        # Get VOB verified
+        vob_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.vob_verified == True
+        )
+        vob_query = add_campaign_filter(vob_query, CRMEnhancement)
+        vob_current = vob_query.scalar() or 0
+
+        vob_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= prev_start_date,
+            CRMEnhancement.lead_created_at < prev_end_date,
+            CRMEnhancement.vob_verified == True
+        )
+        vob_prev_query = add_campaign_filter(vob_prev_query, CRMEnhancement)
+        vob_prev = vob_prev_query.scalar() or 1
+
+        # Get admissions
+        admissions_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.admitted == True
+        )
+        admissions_query = add_campaign_filter(admissions_query, CRMEnhancement)
+        admissions_current = admissions_query.scalar() or 0
+
+        admissions_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.lead_created_at >= prev_start_date,
+            CRMEnhancement.lead_created_at < prev_end_date,
+            CRMEnhancement.admitted == True
+        )
+        admissions_prev_query = add_campaign_filter(admissions_prev_query, CRMEnhancement)
+        admissions_prev = admissions_prev_query.scalar() or 1
+
+        # Get cost and conversions from GoogleAdsData
+        ads_query = db.query(
+            func.sum(GoogleAdsData.conversions).label('conversions'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+            func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
+            func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
+        ).filter(
+            GoogleAdsData.date >= start_date,
+            GoogleAdsData.date <= end_date
+        )
+        ads_query = add_campaign_filter(ads_query, GoogleAdsData)
+        ads_current = ads_query.first()
+
+        ads_prev_query = db.query(
+            func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
+            func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
+        ).filter(
+            GoogleAdsData.date >= prev_start_date,
+            GoogleAdsData.date < prev_end_date
+        )
+        ads_prev_query = add_campaign_filter(ads_prev_query, GoogleAdsData)
+        ads_prev = ads_prev_query.first()
+
+        # Calculate metrics
+        cost_per_conversion = float(ads_current.avg_cost_per_conv or 0) if ads_current else 0
+        cost_per_conversion_prev = float(ads_prev.avg_cost_per_conv or 1) if ads_prev else 1
+
+        roas = float(ads_current.avg_roas or 0) if ads_current else 0
+        roas_prev = float(ads_prev.avg_roas or 1) if ads_prev else 1
+
+        # Get trend data (last 7 days)
+        trend_days = min(days, 7)
+        trends = {}
+
+        for metric in ['leads', 'vob', 'admissions']:
+            trend_data = []
+            for i in range(trend_days):
+                day_start = end_date - timedelta(days=trend_days - i)
+                day_end = day_start + timedelta(days=1)
+
+                if metric == 'leads':
+                    q = db.query(func.count(CRMEnhancement.id)).filter(
+                        CRMEnhancement.lead_created_at >= day_start,
+                        CRMEnhancement.lead_created_at < day_end
+                    )
+                elif metric == 'vob':
+                    q = db.query(func.count(CRMEnhancement.id)).filter(
+                        CRMEnhancement.lead_created_at >= day_start,
+                        CRMEnhancement.lead_created_at < day_end,
+                        CRMEnhancement.vob_verified == True
+                    )
+                else:  # admissions
+                    q = db.query(func.count(CRMEnhancement.id)).filter(
+                        CRMEnhancement.lead_created_at >= day_start,
+                        CRMEnhancement.lead_created_at < day_end,
+                        CRMEnhancement.admitted == True
+                    )
+
+                q = add_campaign_filter(q, CRMEnhancement)
+                trend_data.append(float(q.scalar() or 0))
+
+            trends[metric] = trend_data
+
+        # Ads metrics trends
+        for metric in ['cost_per_conversion', 'roas']:
+            trend_data = []
+            for i in range(trend_days):
+                day_start = end_date - timedelta(days=trend_days - i)
+                day_end = day_start + timedelta(days=1)
+
+                q = db.query(
+                    func.avg(GoogleAdsData.cost_per_conversion if metric == 'cost_per_conversion' else GoogleAdsData.return_on_ad_spend)
+                ).filter(
+                    GoogleAdsData.date >= day_start,
+                    GoogleAdsData.date < day_end
+                )
+                q = add_campaign_filter(q, GoogleAdsData)
+                value = q.scalar()
+                trend_data.append(float(value or 0))
+
+            trends[metric] = trend_data
+
+        # Build response
+        response = {
+            "leads": {
+                "value": float(leads_current),
+                "delta": (leads_current - leads_prev) / leads_prev if leads_prev > 0 else 0,
+                "trend": trends['leads']
+            },
+            "vob": {
+                "value": float(vob_current),
+                "delta": (vob_current - vob_prev) / vob_prev if vob_prev > 0 else 0,
+                "trend": trends['vob']
+            },
+            "admissions": {
+                "value": float(admissions_current),
+                "delta": (admissions_current - admissions_prev) / admissions_prev if admissions_prev > 0 else 0,
+                "trend": trends['admissions']
+            },
+            "cost_per_conversion": {
+                "value": cost_per_conversion,
+                "delta": (cost_per_conversion - cost_per_conversion_prev) / cost_per_conversion_prev if cost_per_conversion_prev > 0 else 0,
+                "trend": trends['cost_per_conversion']
+            },
+            "roas": {
+                "value": roas,
+                "delta": (roas - roas_prev) / roas_prev if roas_prev > 0 else 0,
+                "trend": trends['roas']
+            }
+        }
+
+        logger.success("Retrieved KPIs successfully")
+        return response
+
+    except Exception as e:
+        logger.error(f"Error fetching KPIs: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/campaigns")
+async def get_campaigns(
+    days: int = Query(default=30, description="Number of days to look back"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    api_key: str = Depends(get_api_key),
+    db: Session = Depends(get_db)
+):
+    """
+    Get campaign performance summaries
+    """
+    logger.info(f"Fetching campaigns for last {days} days")
+
+    try:
+        # Parse campaign IDs
+        campaign_id_list = None
+        if campaign_ids:
+            campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Date range
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=days)
+
+        # Aggregate from GoogleAdsData
+        # Use MAX(campaign_name) to handle campaigns with multiple names
+        query = db.query(
+            GoogleAdsData.campaign_id,
+            func.max(GoogleAdsData.campaign_name).label('campaign_name'),
+            func.sum(GoogleAdsData.impressions).label('impressions'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+            func.avg(GoogleAdsData.click_through_rate).label('ctr'),
+            func.sum(GoogleAdsData.conversions).label('conversions'),
+            func.avg(GoogleAdsData.cost_per_conversion).label('cost_per_conversion'),
+            func.avg(GoogleAdsData.return_on_ad_spend).label('roas')
+        ).filter(
+            GoogleAdsData.date >= start_date,
+            GoogleAdsData.date <= end_date
+        )
+
+        if campaign_id_list:
+            query = query.filter(GoogleAdsData.campaign_id.in_(campaign_id_list))
+
+        query = query.group_by(GoogleAdsData.campaign_id)
+
+        campaigns = query.all()
+
+        results = []
+        for campaign in campaigns:
+            conversions = float(campaign.conversions or 0)
+            clicks = int(campaign.clicks or 0)
+            cost = float(campaign.cost_per_conversion or 0) * conversions
+
+            results.append({
+                "campaign_id": campaign.campaign_id,
+                "campaign_name": campaign.campaign_name or "Unknown",
+                "status": "Active",  # Could be enhanced to check actual status
+                "impressions": int(campaign.impressions or 0),
+                "clicks": clicks,
+                "ctr": float(campaign.ctr or 0),
+                "cost": cost,
+                "conversions": conversions,
+                "cost_per_conversion": float(campaign.cost_per_conversion or 0),
+                "conversion_rate": (conversions / clicks) if clicks > 0 else 0,
+                "roas": float(campaign.roas or 0)
+            })
+
+        logger.success(f"Retrieved {len(results)} campaigns")
+        return results
+
+    except Exception as e:
+        logger.error(f"Error fetching campaigns: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/timeseries")
+async def get_timeseries(
+    days: int = Query(default=30, description="Number of days to look back"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    api_key: str = Depends(get_api_key),
+    db: Session = Depends(get_db)
+):
+    """
+    Get time series data for charts
+    """
+    logger.info(f"Fetching time series for last {days} days")
+
+    try:
+        # Parse campaign IDs
+        campaign_id_list = None
+        if campaign_ids:
+            campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Date range
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=days)
+
+        # Query aggregated by date
+        query = db.query(
+            func.date(GoogleAdsData.date).label('date'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+            func.sum(GoogleAdsData.conversions).label('conversions'),
+            func.sum(GoogleAdsData.impressions).label('impressions')
+        ).filter(
+            GoogleAdsData.date >= start_date,
+            GoogleAdsData.date <= end_date
+        )
+
+        if campaign_id_list:
+            query = query.filter(GoogleAdsData.campaign_id.in_(campaign_id_list))
+
+        query = query.group_by(func.date(GoogleAdsData.date)).order_by(func.date(GoogleAdsData.date))
+
+        results = query.all()
+
+        # Calculate cost from cost_per_conversion * conversions
+        timeseries = []
+        for row in results:
+            # Get average cost per conversion for this date
+            cost_query = db.query(
+                func.avg(GoogleAdsData.cost_per_conversion)
+            ).filter(
+                func.date(GoogleAdsData.date) == row.date
+            )
+            if campaign_id_list:
+                cost_query = cost_query.filter(GoogleAdsData.campaign_id.in_(campaign_id_list))
+
+            avg_cost_per_conv = cost_query.scalar() or 0
+            cost = float(avg_cost_per_conv) * float(row.conversions or 0)
+
+            timeseries.append({
+                "date": row.date.isoformat() if isinstance(row.date, date) else str(row.date),
+                "clicks": int(row.clicks or 0),
+                "cost": cost,
+                "conversions": float(row.conversions or 0),
+                "impressions": int(row.impressions or 0)
+            })
+
+        logger.success(f"Retrieved {len(timeseries)} data points")
+        return timeseries
+
+    except Exception as e:
+        logger.error(f"Error fetching time series: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/campaigns/{campaign_id}/details", response_model=CampaignDetailResponse)
+async def get_campaign_details(
+    campaign_id: int = Path(..., description="Campaign ID"),
+    days: int = Query(default=30, description="Number of days to look back"),
+    api_key: str = Depends(get_api_key),
+    db: Session = Depends(get_db)
+):
+    """
+    Get comprehensive campaign details including keywords, calls, leads, and AI recommendations
+    """
+    logger.info(f"Fetching detailed data for campaign {campaign_id} (last {days} days)")
+
+    try:
+        # Date range
+        end_date = datetime.now()
+        start_date = end_date - timedelta(days=days)
+
+        # ============================================
+        # 1. CAMPAIGN INFO
+        # ============================================
+        campaign_data = db.query(GoogleAdsData).filter(
+            GoogleAdsData.campaign_id == campaign_id
+        ).first()
+
+        if not campaign_data:
+            raise HTTPException(status_code=404, detail=f"Campaign {campaign_id} not found")
+
+        campaign_info = CampaignInfo(
+            campaign_id=campaign_id,
+            campaign_name=campaign_data.campaign_name or "Unknown Campaign",
+            status="Active",  # Default status
+            campaign_type=None,
+            budget_amount=None,
+            bid_strategy_type=None,
+            start_date=None,
+            optimization_score=None
+        )
+
+        # ============================================
+        # 2. CAMPAIGN KPIs
+        # ============================================
+        # Aggregate from GoogleAdsData
+        ads_metrics = db.query(
+            func.sum(GoogleAdsData.impressions).label('impressions'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+            func.avg(GoogleAdsData.click_through_rate).label('ctr'),
+            func.avg(GoogleAdsData.average_cost_per_click).label('cpc'),
+            func.sum(GoogleAdsData.conversions).label('conversions'),
+            func.avg(GoogleAdsData.cost_per_conversion).label('cost_per_conversion'),
+            func.avg(GoogleAdsData.return_on_ad_spend).label('roas')
+        ).filter(
+            GoogleAdsData.campaign_id == campaign_id,
+            GoogleAdsData.date >= start_date,
+            GoogleAdsData.date <= end_date
+        ).first()
+
+        total_conversions = float(ads_metrics.conversions or 0)
+        total_clicks = int(ads_metrics.clicks or 0)
+        total_impressions = int(ads_metrics.impressions or 0)
+        avg_cost_per_conversion = float(ads_metrics.cost_per_conversion or 0)
+        total_spend = total_conversions * avg_cost_per_conversion
+
+        # Get keyword quality score average
+        avg_quality_score_result = db.query(
+            func.avg(KeywordPerformance.quality_score).label('avg_qs')
+        ).filter(
+            KeywordPerformance.campaign_id == campaign_id,
+            KeywordPerformance.date >= start_date,
+            KeywordPerformance.date <= end_date,
+            KeywordPerformance.quality_score.isnot(None)
+        ).first()
+
+        avg_quality_score = float(avg_quality_score_result.avg_qs or 0) if avg_quality_score_result else 0.0
+
+        # Get leads from CRM
+        leads_count = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date
+        ).scalar() or 0
+
+        vob_count = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.vob_verified == True
+        ).scalar() or 0
+
+        admission_count = db.query(func.count(CRMEnhancement.id)).filter(
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.admitted == True
+        ).scalar() or 0
+
+        kpis = CampaignKPIs(
+            total_spend=total_spend,
+            total_conversions=total_conversions,
+            total_clicks=total_clicks,
+            total_impressions=total_impressions,
+            avg_ctr=float(ads_metrics.ctr or 0),
+            avg_cpc=float(ads_metrics.cpc or 0),
+            avg_quality_score=avg_quality_score,
+            conversion_rate=(total_conversions / total_clicks) if total_clicks > 0 else 0.0,
+            cost_per_conversion=avg_cost_per_conversion,
+            roas=float(ads_metrics.roas or 0),
+            lead_count=leads_count,
+            vob_count=vob_count,
+            admission_count=admission_count,
+            admission_rate=(admission_count / leads_count) if leads_count > 0 else 0.0
+        )
+
+        # ============================================
+        # 3. KEYWORD ANALYSIS
+        # ============================================
+        keywords_data = db.query(KeywordPerformance).filter(
+            KeywordPerformance.campaign_id == campaign_id,
+            KeywordPerformance.date >= start_date,
+            KeywordPerformance.date <= end_date
+        ).all()
+
+        # Aggregate keywords by keyword_text
+        keyword_aggregates = defaultdict(lambda: {
+            'match_type': '',
+            'quality_score': None,
+            'impressions': 0,
+            'clicks': 0,
+            'conversions': 0.0,
+            'cost_per_conversion': 0.0,
+            'status': 'Active',
+            'count': 0
+        })
+
+        for kw in keywords_data:
+            key = kw.keyword_text or 'Unknown'
+            agg = keyword_aggregates[key]
+            agg['match_type'] = kw.match_type or 'Unknown'
+            agg['quality_score'] = kw.quality_score
+            agg['impressions'] += kw.impressions or 0
+            agg['clicks'] += kw.clicks or 0
+            agg['conversions'] += kw.conversions or 0.0
+            agg['cost_per_conversion'] = kw.cost_per_conversion or 0.0
+            agg['status'] = kw.keyword_status or 'Active'
+            agg['count'] += 1
+
+        # Convert to list
+        keyword_list = []
+        for keyword_text, agg in keyword_aggregates.items():
+            clicks = agg['clicks']
+            keyword_list.append(KeywordPerformanceDetail(
+                keyword_text=keyword_text,
+                match_type=agg['match_type'],
+                quality_score=agg['quality_score'],
+                impressions=agg['impressions'],
+                clicks=clicks,
+                ctr=(clicks / agg['impressions']) if agg['impressions'] > 0 else 0.0,
+                conversions=agg['conversions'],
+                cost_per_conversion=agg['cost_per_conversion'],
+                status=agg['status']
+            ))
+
+        # Sort by conversions DESC for top performers
+        top_performers = sorted(keyword_list, key=lambda x: x.conversions, reverse=True)[:10]
+
+        # Low quality keywords (QS < 5)
+        low_quality = [kw for kw in keyword_list if kw.quality_score and kw.quality_score < 5][:10]
+
+        # Quality score distribution
+        qs_distribution = {}
+        for kw in keyword_list:
+            if kw.quality_score:
+                score = str(kw.quality_score)
+                qs_distribution[score] = qs_distribution.get(score, 0) + 1
+
+        # Match type breakdown
+        match_type_data = defaultdict(lambda: {
+            'keyword_count': 0,
+            'total_conversions': 0.0,
+            'total_clicks': 0,
+            'total_impressions': 0
+        })
+
+        for kw in keyword_list:
+            mt = kw.match_type
+            match_type_data[mt]['keyword_count'] += 1
+            match_type_data[mt]['total_conversions'] += kw.conversions
+            match_type_data[mt]['total_clicks'] += kw.clicks
+            match_type_data[mt]['total_impressions'] += kw.impressions
+
+        match_type_breakdown = {}
+        for mt, data in match_type_data.items():
+            match_type_breakdown[mt] = MatchTypeMetrics(
+                keyword_count=data['keyword_count'],
+                total_conversions=data['total_conversions'],
+                avg_ctr=(data['total_clicks'] / data['total_impressions']) if data['total_impressions'] > 0 else 0.0,
+                avg_cost_per_conversion=(kpis.cost_per_conversion)
+            )
+
+        keywords_analysis = KeywordAnalysis(
+            total_keywords=len(keyword_list),
+            avg_quality_score=avg_quality_score,
+            top_performers=top_performers,
+            low_quality_keywords=low_quality,
+            quality_score_distribution=qs_distribution,
+            match_type_breakdown=match_type_breakdown
+        )
+
+        # ============================================
+        # 4. CALL ANALYSIS
+        # ============================================
+        calls_data = db.query(CallLevelData).filter(
+            CallLevelData.campaign_id == campaign_id,
+            CallLevelData.call_datetime >= start_date,
+            CallLevelData.call_datetime <= end_date
+        ).all()
+
+        total_calls = len(calls_data)
+        avg_duration = sum(c.call_duration_seconds or 0 for c in calls_data) / total_calls if total_calls > 0 else 0.0
+
+        # Outcome breakdown
+        outcome_breakdown = {}
+        for call in calls_data:
+            outcome = call.call_outcome or 'Unknown'
+            outcome_breakdown[outcome] = outcome_breakdown.get(outcome, 0) + 1
+
+        # Demographics
+        age_distribution = {}
+        gender_distribution = {}
+        location_counts = defaultdict(int)
+
+        for call in calls_data:
+            # Age distribution (group into ranges)
+            if call.caller_age:
+                age = call.caller_age
+                if age < 25:
+                    age_range = "18-24"
+                elif age < 35:
+                    age_range = "25-34"
+                elif age < 45:
+                    age_range = "35-44"
+                elif age < 55:
+                    age_range = "45-54"
+                else:
+                    age_range = "55+"
+                age_distribution[age_range] = age_distribution.get(age_range, 0) + 1
+
+            # Gender
+            if call.caller_gender:
+                gender_distribution[call.caller_gender] = gender_distribution.get(call.caller_gender, 0) + 1
+
+            # Location
+            if call.city and call.state:
+                location_key = f"{call.city}, {call.state}"
+                location_counts[location_key] += 1
+
+        # Top locations
+        top_locations = []
+        for location, count in sorted(location_counts.items(), key=lambda x: x[1], reverse=True)[:5]:
+            city, state = location.split(", ")
+            top_locations.append(LocationMetric(city=city, state=state, call_count=count))
+
+        # Hourly distribution
+        hourly_calls = defaultdict(lambda: {'count': 0, 'total_duration': 0})
+        for call in calls_data:
+            hour = call.call_datetime.hour if call.call_datetime else 0
+            hourly_calls[hour]['count'] += 1
+            hourly_calls[hour]['total_duration'] += call.call_duration_seconds or 0
+
+        hourly_distribution = []
+        for hour in range(24):
+            data = hourly_calls.get(hour, {'count': 0, 'total_duration': 0})
+            hourly_distribution.append(HourlyCallMetric(
+                hour=hour,
+                call_count=data['count'],
+                avg_duration=(data['total_duration'] / data['count']) if data['count'] > 0 else 0.0
+            ))
+
+        # Recent calls (last 5)
+        recent_calls = []
+        for call in sorted(calls_data, key=lambda x: x.call_datetime if x.call_datetime else datetime.min, reverse=True)[:5]:
+            transcript_preview = None
+            if call.transcript:
+                transcript_preview = call.transcript[:200] + "..." if len(call.transcript) > 200 else call.transcript
+
+            recent_calls.append(CallSummary(
+                call_id=call.call_id,
+                call_datetime=call.call_datetime.isoformat() if call.call_datetime else "",
+                duration_seconds=call.call_duration_seconds or 0,
+                outcome=call.call_outcome,
+                caller_gender=call.caller_gender,
+                caller_age=call.caller_age,
+                transcript_preview=transcript_preview
+            ))
+
+        calls_analysis = CallAnalysis(
+            total_calls=total_calls,
+            avg_duration_seconds=avg_duration,
+            outcome_breakdown=outcome_breakdown,
+            demographics=CallDemographics(
+                age_distribution=age_distribution,
+                gender_distribution=gender_distribution,
+                top_locations=top_locations
+            ),
+            hourly_distribution=hourly_distribution,
+            recent_calls=recent_calls
+        )
+
+        # ============================================
+        # 5. LEAD FUNNEL
+        # ============================================
+        lead_funnel = LeadFunnelMetrics(
+            impressions=total_impressions,
+            clicks=total_clicks,
+            leads=leads_count,
+            vob_verified=vob_count,
+            admissions=admission_count,
+            impression_to_click_rate=(total_clicks / total_impressions) if total_impressions > 0 else 0.0,
+            click_to_lead_rate=(leads_count / total_clicks) if total_clicks > 0 else 0.0,
+            lead_to_vob_rate=(vob_count / leads_count) if leads_count > 0 else 0.0,
+            vob_to_admission_rate=(admission_count / vob_count) if vob_count > 0 else 0.0,
+            overall_conversion_rate=(admission_count / total_impressions) if total_impressions > 0 else 0.0
+        )
+
+        # ============================================
+        # 6. TIME SERIES (OPTIMIZED)
+        # ============================================
+        time_series = []
+
+        # Get daily data from GoogleAdsData
+        ads_daily = db.query(
+            func.date(GoogleAdsData.date).label('date'),
+            func.sum(GoogleAdsData.impressions).label('impressions'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+            func.sum(GoogleAdsData.conversions).label('conversions'),
+            func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv')
+        ).filter(
+            GoogleAdsData.campaign_id == campaign_id,
+            GoogleAdsData.date >= start_date,
+            GoogleAdsData.date <= end_date
+        ).group_by(func.date(GoogleAdsData.date)).order_by(func.date(GoogleAdsData.date)).all()
+
+        # Get ALL lead data grouped by date in ONE query
+        lead_daily = db.query(
+            func.date(CRMEnhancement.lead_created_at).label('date'),
+            func.count(CRMEnhancement.id).label('leads'),
+            func.sum(func.cast(CRMEnhancement.vob_verified, Integer)).label('vob'),
+            func.sum(func.cast(CRMEnhancement.admitted, Integer)).label('admissions')
+        ).filter(
+            CRMEnhancement.campaign_id == campaign_id,
+            CRMEnhancement.lead_created_at >= start_date,
+            CRMEnhancement.lead_created_at <= end_date
+        ).group_by(func.date(CRMEnhancement.lead_created_at)).all()
+
+        # Create a dict for fast lookup
+        lead_by_date = {row.date: row for row in lead_daily}
+
+        for row in ads_daily:
+            day_date = row.date
+            lead_data = lead_by_date.get(day_date)
+
+            conversions = float(row.conversions or 0)
+            cost = conversions * float(row.avg_cost_per_conv or 0)
+
+            time_series.append(CampaignTimeSeriesPoint(
+                date=day_date.isoformat() if isinstance(day_date, date) else str(day_date),
+                impressions=int(row.impressions or 0),
+                clicks=int(row.clicks or 0),
+                conversions=conversions,
+                cost=cost,
+                leads=int(lead_data.leads or 0) if lead_data else 0,
+                vob=int(lead_data.vob or 0) if lead_data else 0,
+                admissions=int(lead_data.admissions or 0) if lead_data else 0
+            ))
+
+        # ============================================
+        # 7. AI RECOMMENDATIONS (Placeholder)
+        # ============================================
+        recommendations = []
+
+        # Rule-based recommendations for now
+        if len(low_quality) > 0:
+            recommendations.append(OptimizationRecommendation(
+                category="keyword",
+                priority="high",
+                title="Pause Low-Quality Keywords",
+                description=f"{len(low_quality)} keywords have quality scores below 5 and may be wasting budget.",
+                expected_impact=f"Potential savings of ${(len(low_quality) * 50):.2f}/month",
+                action_items=[
+                    f"Review and pause keyword: '{kw.keyword_text}'" for kw in low_quality[:3]
+                ] + ["Review remaining low-quality keywords"]
+            ))
+
+        if kpis.roas < 2.0:
+            recommendations.append(OptimizationRecommendation(
+                category="budget",
+                priority="high",
+                title="Improve Return on Ad Spend",
+                description=f"Current ROAS of {kpis.roas:.2f} is below recommended threshold of 2.0.",
+                expected_impact="Increase ROAS by 20-30%",
+                action_items=[
+                    "Review and optimize targeting",
+                    "Improve ad copy and landing pages",
+                    "Focus budget on high-converting keywords"
+                ]
+            ))
+
+        if kpis.avg_quality_score < 7.0:
+            recommendations.append(OptimizationRecommendation(
+                category="quality_score",
+                priority="medium",
+                title="Improve Quality Score",
+                description=f"Average quality score of {kpis.avg_quality_score:.1f} indicates room for improvement.",
+                expected_impact="Reduce CPC by 10-15%",
+                action_items=[
+                    "Improve ad relevance to keywords",
+                    "Enhance landing page experience",
+                    "Increase expected click-through rate"
+                ]
+            ))
+
+        logger.success(f"Retrieved comprehensive details for campaign {campaign_id}")
+
+        return CampaignDetailResponse(
+            campaign_info=campaign_info,
+            kpis=kpis,
+            keywords=keywords_analysis,
+            calls=calls_analysis,
+            lead_funnel=lead_funnel,
+            time_series=time_series,
+            recommendations=recommendations
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching campaign details: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")

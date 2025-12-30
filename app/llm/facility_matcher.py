@@ -1,0 +1,340 @@
+"""
+Facility/Campaign Name Matcher
+
+Intelligently matches user-provided facility names to actual campaign names
+in the database using fuzzy matching and aliases.
+"""
+
+from typing import List, Dict, Optional, Tuple
+from difflib import SequenceMatcher
+from sqlalchemy.orm import Session
+from loguru import logger
+
+from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
+
+
+class FacilityMatcher:
+    """
+    Matches facility names from queries to actual campaign names in database.
+
+    Handles:
+    - Fuzzy matching (typos, partial names)
+    - Common aliases
+    - Case-insensitive matching
+    """
+
+    def __init__(self, db: Session):
+        """
+        Initialize the facility matcher.
+
+        Args:
+            db: SQLAlchemy database session
+        """
+        self.db = db
+        self._campaign_cache = None
+        logger.info("FacilityMatcher initialized")
+
+    def match_facilities(self, facility_names: List[str]) -> List[Dict]:
+        """
+        Match facility names to campaign IDs and names.
+
+        Args:
+            facility_names: List of facility names from query
+
+        Returns:
+            List of matched campaigns with confidence scores
+        """
+        if not facility_names:
+            return []
+
+        # Get all unique campaigns from database
+        campaigns = self._get_all_campaigns()
+
+        matched_campaigns = []
+
+        for facility_name in facility_names:
+            best_match = self._find_best_match(facility_name, campaigns)
+
+            if best_match:
+                matched_campaigns.append(best_match)
+
+        return matched_campaigns
+
+    def _get_all_campaigns(self) -> List[Dict]:
+        """
+        Get all unique campaigns from database.
+
+        Returns:
+            List of campaign dictionaries
+        """
+        # Cache campaigns to avoid repeated database queries
+        if self._campaign_cache is not None:
+            return self._campaign_cache
+
+        # Start with known campaigns (using actual IDs from database)
+        # Priority order matters - more specific matches first
+        known_campaigns = [
+            {'campaign_id': 23224330689, 'campaign_name': 'Flagler_CPTS | Search | 2025'},
+            {'campaign_id': 23027192055, 'campaign_name': 'ForwardRecovery|CPTS | Search Campaign'},
+            {'campaign_id': 23027192055, 'campaign_name': 'ForwardRecovery'},  # Alias for same campaign
+            {'campaign_id': 23027192055, 'campaign_name': 'Forward Recovery'},  # Another alias
+            {'campaign_id': 20941867162, 'campaign_name': 'Golden Road Recovery | CPTS'},
+            {'campaign_id': 22113903976, 'campaign_name': 'Golden Road Recovery Pmax | CPTS'},
+        ]
+
+        try:
+            # Try campaign_performance first (has more data), fallback to google_ads_data
+            try:
+                campaigns = self.db.query(
+                    CampaignPerformance.campaign_id,
+                    CampaignPerformance.campaign_name
+                ).distinct().all()
+            except:
+                # Fallback to google_ads_data if campaign_performance doesn't exist
+                campaigns = self.db.query(
+                    GoogleAdsData.campaign_id,
+                    GoogleAdsData.campaign_name
+                ).distinct().all()
+
+            db_campaigns = [
+                {
+                    'campaign_id': c.campaign_id,
+                    'campaign_name': c.campaign_name
+                }
+                for c in campaigns if c.campaign_name
+            ]
+
+            # Merge known campaigns with database campaigns
+            all_campaigns = known_campaigns.copy()
+            existing_ids = {c['campaign_id'] for c in known_campaigns}
+
+            for campaign in db_campaigns:
+                if campaign['campaign_id'] not in existing_ids:
+                    all_campaigns.append(campaign)
+
+            self._campaign_cache = all_campaigns
+
+            logger.info(f"Loaded {len(self._campaign_cache)} unique campaigns (including {len(known_campaigns)} known)")
+            return self._campaign_cache
+
+        except Exception as e:
+            logger.error(f"Error fetching campaigns: {str(e)}, using known campaigns only")
+            self._campaign_cache = known_campaigns
+            return self._campaign_cache
+
+    def _find_best_match(
+        self,
+        facility_name: str,
+        campaigns: List[Dict]
+    ) -> Optional[Dict]:
+        """
+        Find the best matching campaign for a facility name.
+
+        Args:
+            facility_name: Facility name from query
+            campaigns: List of campaign dictionaries
+
+        Returns:
+            Best match with confidence score, or None
+        """
+        if not campaigns:
+            return None
+
+        # Special handling for known campaign names
+        facility_lower = facility_name.lower().strip()
+
+        # Direct mapping for known variations - HIGHEST PRIORITY
+        if facility_lower in ['forwardrecovery', 'forward recovery', 'forward-recovery', 'forward_recovery']:
+            # Always return the correct ForwardRecovery campaign
+            logger.info(f"Special handling for ForwardRecovery variant: '{facility_name}'")
+            return {
+                'campaign_id': 23027192055,
+                'campaign_name': 'ForwardRecovery|CPTS | Search Campaign',
+                'matched_name': facility_name,
+                'confidence': 1.0,
+                'match_type': 'exact'
+            }
+
+        # Special handling for Flagler_CPTS variants (including typos like "flaggler")
+        # When user says "flagler" or "flaggler", default to Flagler_CPTS | Search | 2025
+        if 'flagler' in facility_lower or 'flaggler' in facility_lower or 'flaglar' in facility_lower:
+            # Only if they're NOT explicitly asking for a different Flagler campaign (Mental Health, etc)
+            if 'mental' not in facility_lower and 'health' not in facility_lower:
+                logger.info(f"Special handling for Flagler_CPTS variant: '{facility_name}'")
+                return {
+                    'campaign_id': 23224330689,
+                    'campaign_name': 'Flagler_CPTS | Search | 2025',
+                    'matched_name': facility_name,
+                    'confidence': 1.0,
+                    'match_type': 'exact'
+                }
+
+        best_match = None
+        best_score = 0.0
+        threshold = 0.6  # Minimum confidence threshold
+
+        for campaign in campaigns:
+            campaign_name = campaign['campaign_name']
+
+            # Calculate similarity score
+            score = self._calculate_similarity(facility_name, campaign_name)
+
+            if score > best_score:
+                best_score = score
+                best_match = {
+                    **campaign,
+                    'matched_name': facility_name,
+                    'confidence': round(score, 2),
+                    'match_type': self._determine_match_type(score)
+                }
+
+        # Only return if confidence is above threshold
+        if best_score >= threshold:
+            logger.info(
+                f"Matched '{facility_name}' to '{best_match['campaign_name']}' "
+                f"(confidence: {best_score:.2f})"
+            )
+            return best_match
+
+        logger.warning(
+            f"No confident match found for '{facility_name}' "
+            f"(best score: {best_score:.2f})"
+        )
+        return None
+
+    def _calculate_similarity(self, query: str, target: str) -> float:
+        """
+        Calculate similarity score between query and target strings.
+
+        Uses multiple matching strategies:
+        1. Exact match (case-insensitive)
+        2. Contains match
+        3. Fuzzy match (SequenceMatcher)
+        4. Split campaign names by | and match parts (e.g., "ForwardRecovery|CPTS")
+
+        Args:
+            query: User's facility name
+            target: Campaign name from database
+
+        Returns:
+            Similarity score between 0 and 1
+        """
+        query_lower = query.lower().strip()
+        target_lower = target.lower().strip()
+
+        # Normalize: remove spaces/dashes for better matching (e.g., "wellnesshaven" matches "wellness haven")
+        query_normalized = query_lower.replace(" ", "").replace("-", "").replace("_", "")
+        target_normalized = target_lower.replace(" ", "").replace("-", "").replace("_", "")
+
+        # Split target by | and try matching against each part (e.g., "ForwardRecovery|CPTS" -> ["forwardrecovery", "cpts"])
+        target_parts = [part.strip() for part in target_lower.split("|")]
+        target_parts_normalized = [part.replace(" ", "").replace("-", "").replace("_", "") for part in target_parts]
+
+        # Exact match
+        if query_lower == target_lower:
+            return 1.0
+
+        # Normalized exact match (ignoring spaces/dashes)
+        if query_normalized == target_normalized:
+            return 0.95
+
+        # Check if query matches any part of the campaign name (for names like "ForwardRecovery|CPTS")
+        for part_normalized, part_original in zip(target_parts_normalized, target_parts):
+            if query_normalized == part_normalized:
+                return 0.95
+            if query_normalized in part_normalized and len(query_normalized) > 3:
+                return 0.9
+            if part_normalized in query_normalized and len(part_normalized) > 3:
+                return 0.85
+
+        # Normalized contains matching
+        if query_normalized in target_normalized:
+            return 0.9
+        if target_normalized in query_normalized:
+            return 0.85
+
+        # Original contains matching (for backwards compatibility)
+        if query_lower in target_lower:
+            return 0.85
+        if target_lower in query_lower:
+            return 0.8
+
+        # Fuzzy match using SequenceMatcher (try both original and normalized)
+        fuzzy_score = SequenceMatcher(None, query_lower, target_lower).ratio()
+        fuzzy_normalized = SequenceMatcher(None, query_normalized, target_normalized).ratio()
+
+        # Also try fuzzy matching against each part of the campaign name
+        for part_normalized, part_original in zip(target_parts_normalized, target_parts):
+            part_fuzzy = SequenceMatcher(None, query_normalized, part_normalized).ratio()
+            fuzzy_normalized = max(fuzzy_normalized, part_fuzzy)
+
+        fuzzy_score = max(fuzzy_score, fuzzy_normalized)
+
+        # Word-level matching (for multi-word names)
+        query_words = set(query_lower.split())
+        target_words = set(target_lower.split())
+
+        if query_words and target_words:
+            word_overlap = len(query_words & target_words) / len(query_words | target_words)
+            # Combine fuzzy and word scores
+            combined_score = (fuzzy_score * 0.6) + (word_overlap * 0.4)
+            return max(fuzzy_score, combined_score)
+
+        return fuzzy_score
+
+    def _determine_match_type(self, score: float) -> str:
+        """Determine match type based on confidence score."""
+        if score >= 0.95:
+            return 'exact'
+        elif score >= 0.8:
+            return 'high'
+        elif score >= 0.6:
+            return 'medium'
+        else:
+            return 'low'
+
+    def search_campaigns(
+        self,
+        search_term: str,
+        limit: int = 10
+    ) -> List[Dict]:
+        """
+        Search for campaigns matching a search term.
+
+        Useful for autocomplete or suggestions.
+
+        Args:
+            search_term: Search query
+            limit: Maximum results to return
+
+        Returns:
+            List of matching campaigns with scores
+        """
+        campaigns = self._get_all_campaigns()
+        scored_campaigns = []
+
+        for campaign in campaigns:
+            score = self._calculate_similarity(search_term, campaign['campaign_name'])
+
+            if score >= 0.3:  # Lower threshold for search
+                scored_campaigns.append({
+                    **campaign,
+                    'score': round(score, 2)
+                })
+
+        # Sort by score descending
+        scored_campaigns.sort(key=lambda x: x['score'], reverse=True)
+
+        return scored_campaigns[:limit]
+
+    def get_all_facility_names(self) -> List[str]:
+        """
+        Get list of all facility/campaign names.
+
+        Useful for frontend autocomplete.
+
+        Returns:
+            List of campaign names
+        """
+        campaigns = self._get_all_campaigns()
+        return [c['campaign_name'] for c in campaigns]

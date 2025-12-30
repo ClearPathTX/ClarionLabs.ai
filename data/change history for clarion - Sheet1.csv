@@ -1,0 +1,84 @@
+Change Types:,
+,
+● AD,
+○ Operation,
+■ Create,"A newly created would result in improved ad strenght. E.g. from ""Poor"" to ""Excellent"", expected results would be a CTR higher than the average CTR for the ad group, conversions from this ad, clicks from this ad."
+■ Delete (Pause),"A deleted added, that was receiveing imressions and clicks, would result in other ads getting more impressions and clicks. (Normally, you would not delete an ad but pause it instead)"
+■ Pause,Expected spend to shift to other ad. Not necessarily in the same ad  group.
+■ Update/Edit,"Expected hight CTR and higher conversions. If change in target URL, an expected conversion higher conversion rate or click to lead rate"
+Example:,
+"1. Updated ad in ""Couples Rehab"": headlines, descriptions",
+,
+● AD_GROUP,
+○ Operation,
+■ Create,"Shift in budget from other ad group, higher clicks, impressions, and conversions."
+■ Delete (Pause),"If it's an ad group with historical data, you don't delete. If an ad group is deleted that has little to no data, minimal to no expected change"
+■ Update,"At the ad group level, you can add keywords, add negative keywords, add audience targeting, and add demographic targeting.  Bid adjustments to the audience targeting and demographic targetting will cause an increase in budget and increase in conversions. Postitive outcome is increase in conversions withing acceptable cpa. Negative outcome would be zero conversion decrease with a click increase and cost increase."
+Examples:,
+"1. enabled ad group: ""Couples Rehab""",
+"2. Paused ad group: ""Couples Rehab""",
+,
+● AD_GROUP_AD,This is the same as the AD section in rows 3-8
+○ Operation,
+■ Create,"Increase in conversions, budget shift into new ad group. "
+■ Delete (Pause),"Note: if an ad group is created, and it performs realy well, clarion may recommend creating a new campaign to give that ad group it's own budget. Budget is set at the campaign level."
+■ Update,
+Example:,
+"1. Created new responsive search ad in ""Couples Rehab""",
+,
+● AD_GROUP_CRITERION,
+○ Operation,
+■ Create,"add keyword would create additional clicks for this keyword, not necesssarily total clicks. Positive outcome would be clicks to this kwd, CTR that is in line with other converting kwds. New audience targetting would lead to converions. May also increase cost if we add bid adjustments."
+■ Delete (Pause),Deleting or pausing keywords would shift traffic to other keywords. Daily spend should stay the same.
+Example:,
+"1. Added keyword: ""[help with addiction]""",
+2. Paused targeting,
+,
+● ASSET,"e.g. images, call outs, site links, phone number, headlines, descriptions"
+○ Operation,
+■ Create,"The most immediate and visible result of adding assets is an increase in your click thourgh rate (ctr). Which leads to improved ad rank, lower cpc's and then to conversions. Higher ctr, should result in higher lead count and should result in conversions down funnel."
+■ Delete (Pause),"if an asset is deleted, it's normally due to taking high percentage of traffic with little conversions. Good outcome would be increase in leads (calls)."
+■ Update,increase in ctr and increase in leads
+Example:,
+1. Created asset,
+2. Updated asset landing page URL,
+,
+● CAMPAIGN,this is independent of other campagins. Budget is allocated at the campaign level and therefore has zero affect on other campaigns.
+○ Operation,
+■ Create,"increase in clicks, leads, conversions, increase in total account spend"
+■ Delete (Pause),decrease in total account budget. Does not automatically shift budget to other campaigns. Suggestion may be to add campaign budget to a better performing campaign.
+■ Update,"campaign may go into learning mode. High budget increase (greater than 20%) would trigger learning mode. If campaign goes into learngin mode, your data will be all over the place. Daily spend can go from zero, to 50% to 200% of budget."
+Example:,
+"1. Paused campaign: ""ForwardRecovery|CPTS | Search Campaign""",
+,
+● CAMPAIGN_ASSET,
+○ Operation,
+■ Create,"Increase in CTR, increase in leads"
+■ Delete (Pause),"don't delete, just pause. Pausing an asset that is receiving a high volume of clicks would shift those clicks to other assets. More leads, increase in clicks for other assets. Should not have an affect on daily spend."
+■ Update,"higher ctr, more converions"
+Example:,
+1. Added ad image,
+,
+● CAMPAIGN_BUDGET,
+○ Operation,
+■ increase,"Increasing the budget gets you into more auctions, more than 20% can trigger learning mode. Can increase cpa because you will be entered into more and new auctions."
+■ decrease,Decreasing the budget will lower you ad's impressions  and may lead to lower conversions.
+Example: Changed daily budget: $1080.00 → $960.00,
+,
+● CAMPAIGN_CRITERION,
+○ Operation,
+■ Create,"increase in clicks, cps, and conversions"
+■ Delete (Pause),"decrease in cpc, increase in clicks. Pausing or deleting a bid adjustment will lower your cpc and cost, giving you more spend on a high CTR asset"
+■ Update,"increase in clicks, cpc, conversions"
+Example:,
+1. Added targeting with +10% bid adjustment,
+2. Updated targeting settings,
+,
+● CUSTOMER_ASSET,"account (client) business name, logo, phone number, GMB asset, form asset"
+○ Operation,
+■ Create,"lead to more phone calls, clicks and leads from users searching near the location of the business. Traffic increase near the business location"
+■ Delete (Pause),move spend to other assets.
+■ Update,"increase in traffice to asset, increase in conversions"
+,
+Example,
+1. Updated asset,

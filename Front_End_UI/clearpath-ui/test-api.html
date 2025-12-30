@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Conversations API</title>
+    <style>
+        body { font-family: monospace; padding: 20px; background: #1a1a2e; color: #eee; }
+        button { padding: 10px 20px; margin: 10px; cursor: pointer; }
+        pre { background: #0f0f1e; padding: 15px; border-radius: 5px; overflow-x: auto; }
+        .success { color: #4ade80; }
+        .error { color: #ef4444; }
+    </style>
+</head>
+<body>
+    <h1>🧪 Conversations API Test</h1>
+    <button onclick="testAPI()">Test GET /conversations/</button>
+    <button onclick="testCreate()">Test CREATE Conversation</button>
+    <div id="output"></div>
+
+    <script>
+        const API_URL = 'http://127.0.0.1:8000';
+        const API_KEY = 'clearpath-ml-dev-key-2024';
+
+        async function testAPI() {
+            const output = document.getElementById('output');
+            output.innerHTML = '<p>🔄 Testing API...</p>';
+
+            try {
+                const response = await fetch(`${API_URL}/conversations/`, {
+                    headers: {
+                        'X-API-Key': API_KEY,
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                output.innerHTML = `
+                    <p class="success">✅ Success! Found ${data.length} conversations</p>
+                    <pre>${JSON.stringify(data, null, 2)}</pre>
+                `;
+            } catch (error) {
+                output.innerHTML = `
+                    <p class="error">❌ Error: ${error.message}</p>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+
+        async function testCreate() {
+            const output = document.getElementById('output');
+            output.innerHTML = '<p>🔄 Creating test conversation...</p>';
+
+            try {
+                const response = await fetch(`${API_URL}/conversations/`, {
+                    method: 'POST',
+                    headers: {
+                        'X-API-Key': API_KEY,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        title: 'Browser Test Conversation',
+                        messages: [{
+                            role: 'user',
+                            content: 'Test from browser',
+                            error: false
+                        }]
+                    })
+                });
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                output.innerHTML = `
+                    <p class="success">✅ Created conversation #${data.id}</p>
+                    <pre>${JSON.stringify(data, null, 2)}</pre>
+                `;
+            } catch (error) {
+                output.innerHTML = `
+                    <p class="error">❌ Error: ${error.message}</p>
+                    <pre>${error.stack}</pre>
+                `;
+            }
+        }
+    </script>
+</body>
+</html>

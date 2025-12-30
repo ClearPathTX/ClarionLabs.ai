@@ -1,0 +1,702 @@
+"""API endpoints for notifications and email management"""
+from datetime import datetime
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import desc, and_
+from sqlalchemy.orm import Session
+
+from app.db.session import get_app_db, get_marketing_db
+from app.models.sqlalchemy_models import (
+    User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData
+)
+from app.core.security import get_current_user
+from loguru import logger
+
+router = APIRouter(prefix="/notifications", tags=["notifications"])
+
+
+# Pydantic schemas
+class EmailPreferenceCreate(BaseModel):
+    email: EmailStr
+    is_primary: bool = False
+
+
+class EmailPreferenceUpdate(BaseModel):
+    email_notifications_enabled: Optional[bool] = None
+    campaign_alerts_enabled: Optional[bool] = None
+    weekly_digest_enabled: Optional[bool] = None
+
+
+class EmailPreferenceResponse(BaseModel):
+    id: int
+    user_id: int
+    email: str
+    is_primary: bool
+    is_verified: bool
+    email_notifications_enabled: bool
+    campaign_alerts_enabled: bool
+    weekly_digest_enabled: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CampaignAlertCreate(BaseModel):
+    campaign_id: int  # REQUIRED - Must link to real campaign
+    campaign_name: str  # REQUIRED - Campaign name from Google Ads
+    alert_type: str  # 'cost', 'conversions', 'ctr', 'roas', etc.
+    threshold_value: float
+    comparison_operator: str  # '>', '<', '>=', '<=', '='
+    notification_method: str = 'both'  # 'email', 'in_app', 'both'
+
+
+class CampaignAlertUpdate(BaseModel):
+    threshold_value: Optional[float] = None
+    is_active: Optional[bool] = None
+    notification_method: Optional[str] = None
+
+
+class CampaignAlertResponse(BaseModel):
+    id: int
+    user_id: int
+    campaign_id: int
+    campaign_name: str
+    alert_type: str
+    threshold_value: float
+    comparison_operator: str
+    is_active: bool
+    notification_method: str
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CampaignOption(BaseModel):
+    campaign_id: int
+    campaign_name: str
+    total_records: int
+
+    class Config:
+        from_attributes = True
+
+
+class NotificationResponse(BaseModel):
+    id: int
+    title: str
+    message: str
+    notification_type: str
+    severity: str
+    is_read: bool
+    related_campaign_id: Optional[int]
+    extra_data: Optional[dict]
+    created_at: datetime
+    read_at: Optional[datetime]
+
+    class Config:
+        from_attributes = True
+
+
+class NotificationStats(BaseModel):
+    total: int
+    unread: int
+    by_type: dict
+
+
+class CampaignMetrics(BaseModel):
+    """Campaign performance metrics"""
+    total_impressions: int
+    total_clicks: int
+    total_conversions: float
+    avg_ctr: float
+    avg_cpc: float
+    avg_roas: float
+    total_records: int
+    ad_group_count: int
+    date_range_start: datetime
+    date_range_end: datetime
+
+
+class CampaignDetailResponse(BaseModel):
+    """Complete campaign information with alerts and metrics"""
+    campaign_id: int
+    campaign_name: str
+    metrics: CampaignMetrics
+    alerts: List[CampaignAlertResponse]
+    has_active_alerts: bool
+    total_alerts: int
+
+
+# Email Preference Endpoints
+@router.post("/emails", response_model=EmailPreferenceResponse, status_code=status.HTTP_201_CREATED)
+def add_email_preference(
+    email_data: EmailPreferenceCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Add a new email address for notifications"""
+    # Check if email already exists for this user
+    existing = db.query(UserEmailPreference).filter(
+        and_(
+            UserEmailPreference.user_id == current_user.id,
+            UserEmailPreference.email == email_data.email
+        )
+    ).first()
+
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This email address is already added to your account"
+        )
+
+    # If this is primary, unset other primary emails
+    if email_data.is_primary:
+        db.query(UserEmailPreference).filter(
+            UserEmailPreference.user_id == current_user.id
+        ).update({"is_primary": False})
+
+    # Create new email preference (verified by default since user is authenticated)
+    email_pref = UserEmailPreference(
+        user_id=current_user.id,
+        email=email_data.email,
+        is_primary=email_data.is_primary,
+        is_verified=True,  # No verification needed - user is authenticated
+        verification_token=None
+    )
+
+    db.add(email_pref)
+    db.commit()
+    db.refresh(email_pref)
+
+    return email_pref
+
+
+@router.get("/emails", response_model=List[EmailPreferenceResponse])
+def get_email_preferences(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get all email addresses for the current user"""
+    email_prefs = db.query(UserEmailPreference).filter(
+        UserEmailPreference.user_id == current_user.id
+    ).all()
+
+    return email_prefs
+
+
+@router.patch("/emails/{email_id}", response_model=EmailPreferenceResponse)
+def update_email_preference(
+    email_id: int,
+    update_data: EmailPreferenceUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Update email notification preferences"""
+    email_pref = db.query(UserEmailPreference).filter(
+        and_(
+            UserEmailPreference.id == email_id,
+            UserEmailPreference.user_id == current_user.id
+        )
+    ).first()
+
+    if not email_pref:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Email preference not found"
+        )
+
+    # Update fields
+    for field, value in update_data.model_dump(exclude_unset=True).items():
+        setattr(email_pref, field, value)
+
+    db.commit()
+    db.refresh(email_pref)
+
+    return email_pref
+
+
+@router.delete("/emails/{email_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_email_preference(
+    email_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Delete an email address"""
+    email_pref = db.query(UserEmailPreference).filter(
+        and_(
+            UserEmailPreference.id == email_id,
+            UserEmailPreference.user_id == current_user.id
+        )
+    ).first()
+
+    if not email_pref:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Email preference not found"
+        )
+
+    db.delete(email_pref)
+    db.commit()
+
+    return None
+
+
+# Campaign Endpoints (for dropdown/selection)
+@router.get("/campaigns", response_model=List[CampaignOption])
+def get_available_campaigns(
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """
+    Get list of available campaigns from Google Ads data.
+    Used to populate campaign dropdown in alert creation form.
+    """
+    from sqlalchemy import func
+
+    campaigns = marketing_db.query(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name,
+        func.count(GoogleAdsData.id).label('total_records')
+    ).group_by(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name
+    ).order_by(
+        GoogleAdsData.campaign_name
+    ).all()
+
+    return [
+        CampaignOption(
+            campaign_id=camp.campaign_id,
+            campaign_name=camp.campaign_name,
+            total_records=camp.total_records
+        )
+        for camp in campaigns
+    ]
+
+
+@router.get("/campaigns/details", response_model=List[CampaignDetailResponse])
+def get_campaigns_with_details(
+    current_user: User = Depends(get_current_user),
+    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """
+    Get comprehensive campaign information including metrics and alerts.
+    Returns all campaigns with their performance data and associated alerts.
+    Perfect for a tabbed campaign overview interface.
+    """
+    from sqlalchemy import func, distinct
+
+    # Get all campaigns with metrics
+    campaigns = marketing_db.query(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name,
+        func.count(GoogleAdsData.id).label('total_records'),
+        func.sum(GoogleAdsData.impressions).label('total_impressions'),
+        func.sum(GoogleAdsData.clicks).label('total_clicks'),
+        func.sum(GoogleAdsData.conversions).label('total_conversions'),
+        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
+        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
+        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
+        func.min(GoogleAdsData.date).label('first_date'),
+        func.max(GoogleAdsData.date).label('last_date')
+    ).group_by(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name
+    ).order_by(
+        GoogleAdsData.campaign_name
+    ).all()
+
+    result = []
+
+    for camp in campaigns:
+        # Get ad group count for this campaign
+        ad_group_count = marketing_db.query(
+            func.count(distinct(GoogleAdsData.ad_group_id))
+        ).filter(
+            GoogleAdsData.campaign_id == camp.campaign_id
+        ).scalar()
+
+        # Get alerts for this campaign
+        campaign_alerts = app_db.query(CampaignAlert).filter(
+            and_(
+                CampaignAlert.user_id == current_user.id,
+                CampaignAlert.campaign_id == camp.campaign_id
+            )
+        ).all()
+
+        # Count active alerts
+        active_alerts = sum(1 for alert in campaign_alerts if alert.is_active)
+
+        # Build metrics object
+        metrics = CampaignMetrics(
+            total_impressions=camp.total_impressions or 0,
+            total_clicks=camp.total_clicks or 0,
+            total_conversions=camp.total_conversions or 0.0,
+            avg_ctr=camp.avg_ctr or 0.0,
+            avg_cpc=camp.avg_cpc or 0.0,
+            avg_roas=camp.avg_roas or 0.0,
+            total_records=camp.total_records,
+            ad_group_count=ad_group_count or 0,
+            date_range_start=camp.first_date,
+            date_range_end=camp.last_date
+        )
+
+        # Build campaign detail response
+        campaign_detail = CampaignDetailResponse(
+            campaign_id=camp.campaign_id,
+            campaign_name=camp.campaign_name,
+            metrics=metrics,
+            alerts=[CampaignAlertResponse.model_validate(alert) for alert in campaign_alerts],
+            has_active_alerts=active_alerts > 0,
+            total_alerts=len(campaign_alerts)
+        )
+
+        result.append(campaign_detail)
+
+    return result
+
+
+@router.get("/campaigns/{campaign_id}/details", response_model=CampaignDetailResponse)
+def get_campaign_details(
+    campaign_id: int,
+    current_user: User = Depends(get_current_user),
+    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """
+    Get detailed information for a specific campaign including metrics and alerts.
+    """
+    from sqlalchemy import func, distinct
+
+    # Get campaign with metrics
+    campaign = marketing_db.query(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name,
+        func.count(GoogleAdsData.id).label('total_records'),
+        func.sum(GoogleAdsData.impressions).label('total_impressions'),
+        func.sum(GoogleAdsData.clicks).label('total_clicks'),
+        func.sum(GoogleAdsData.conversions).label('total_conversions'),
+        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
+        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
+        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
+        func.min(GoogleAdsData.date).label('first_date'),
+        func.max(GoogleAdsData.date).label('last_date')
+    ).filter(
+        GoogleAdsData.campaign_id == campaign_id
+    ).group_by(
+        GoogleAdsData.campaign_id,
+        GoogleAdsData.campaign_name
+    ).first()
+
+    if not campaign:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Campaign {campaign_id} not found"
+        )
+
+    # Get ad group count
+    ad_group_count = marketing_db.query(
+        func.count(distinct(GoogleAdsData.ad_group_id))
+    ).filter(
+        GoogleAdsData.campaign_id == campaign_id
+    ).scalar()
+
+    # Get alerts for this campaign
+    campaign_alerts = app_db.query(CampaignAlert).filter(
+        and_(
+            CampaignAlert.user_id == current_user.id,
+            CampaignAlert.campaign_id == campaign_id
+        )
+    ).all()
+
+    # Count active alerts
+    active_alerts = sum(1 for alert in campaign_alerts if alert.is_active)
+
+    # Build metrics object
+    metrics = CampaignMetrics(
+        total_impressions=campaign.total_impressions or 0,
+        total_clicks=campaign.total_clicks or 0,
+        total_conversions=campaign.total_conversions or 0.0,
+        avg_ctr=campaign.avg_ctr or 0.0,
+        avg_cpc=campaign.avg_cpc or 0.0,
+        avg_roas=campaign.avg_roas or 0.0,
+        total_records=campaign.total_records,
+        ad_group_count=ad_group_count or 0,
+        date_range_start=campaign.first_date,
+        date_range_end=campaign.last_date
+    )
+
+    return CampaignDetailResponse(
+        campaign_id=campaign.campaign_id,
+        campaign_name=campaign.campaign_name,
+        metrics=metrics,
+        alerts=[CampaignAlertResponse.model_validate(alert) for alert in campaign_alerts],
+        has_active_alerts=active_alerts > 0,
+        total_alerts=len(campaign_alerts)
+    )
+
+
+# Campaign Alert Endpoints
+@router.post("/alerts", response_model=CampaignAlertResponse, status_code=status.HTTP_201_CREATED)
+def create_campaign_alert(
+    alert_data: CampaignAlertCreate,
+    current_user: User = Depends(get_current_user),
+    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """
+    Create a new campaign alert linked to real campaign data.
+
+    The campaign_id and campaign_name must match existing data in google_ads_data table.
+    """
+    # Validate campaign exists in marketing database
+    campaign_exists = marketing_db.query(GoogleAdsData).filter(
+        GoogleAdsData.campaign_id == alert_data.campaign_id
+    ).first()
+
+    if not campaign_exists:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Campaign ID {alert_data.campaign_id} not found in marketing data. Please select a valid campaign."
+        )
+
+    # Validate comparison operator
+    valid_operators = ['>', '<', '>=', '<=', '=']
+    if alert_data.comparison_operator not in valid_operators:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid comparison operator. Must be one of: {', '.join(valid_operators)}"
+        )
+
+    # Validate alert type
+    valid_alert_types = ['cost', 'conversions', 'ctr', 'roas', 'clicks', 'impressions', 'cpc']
+    if alert_data.alert_type not in valid_alert_types:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid alert type. Must be one of: {', '.join(valid_alert_types)}"
+        )
+
+    # Create alert
+    alert = CampaignAlert(
+        user_id=current_user.id,
+        campaign_id=alert_data.campaign_id,
+        campaign_name=alert_data.campaign_name,
+        alert_type=alert_data.alert_type,
+        threshold_value=alert_data.threshold_value,
+        comparison_operator=alert_data.comparison_operator,
+        notification_method=alert_data.notification_method
+    )
+
+    app_db.add(alert)
+    app_db.commit()
+    app_db.refresh(alert)
+
+    logger.info(f"Created campaign alert for user {current_user.email}: {alert.campaign_name} {alert.alert_type} {alert.comparison_operator} {alert.threshold_value}")
+
+    return alert
+
+
+@router.get("/alerts", response_model=List[CampaignAlertResponse])
+def get_campaign_alerts(
+    active_only: bool = False,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get all campaign alerts for the current user"""
+    query = db.query(CampaignAlert).filter(
+        CampaignAlert.user_id == current_user.id
+    )
+
+    if active_only:
+        query = query.filter(CampaignAlert.is_active == True)
+
+    alerts = query.order_by(desc(CampaignAlert.created_at)).all()
+
+    return alerts
+
+
+@router.patch("/alerts/{alert_id}", response_model=CampaignAlertResponse)
+def update_campaign_alert(
+    alert_id: int,
+    update_data: CampaignAlertUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Update a campaign alert"""
+    alert = db.query(CampaignAlert).filter(
+        and_(
+            CampaignAlert.id == alert_id,
+            CampaignAlert.user_id == current_user.id
+        )
+    ).first()
+
+    if not alert:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Campaign alert not found"
+        )
+
+    # Update fields
+    for field, value in update_data.model_dump(exclude_unset=True).items():
+        setattr(alert, field, value)
+
+    db.commit()
+    db.refresh(alert)
+
+    return alert
+
+
+@router.delete("/alerts/{alert_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_campaign_alert(
+    alert_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Delete a campaign alert"""
+    alert = db.query(CampaignAlert).filter(
+        and_(
+            CampaignAlert.id == alert_id,
+            CampaignAlert.user_id == current_user.id
+        )
+    ).first()
+
+    if not alert:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Campaign alert not found"
+        )
+
+    db.delete(alert)
+    db.commit()
+
+    return None
+
+
+# Notification Endpoints
+@router.get("/", response_model=List[NotificationResponse])
+def get_notifications(
+    limit: int = 50,
+    unread_only: bool = False,
+    notification_type: Optional[str] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get notifications for the current user"""
+    query = db.query(Notification).filter(
+        Notification.user_id == current_user.id
+    )
+
+    if unread_only:
+        query = query.filter(Notification.is_read == False)
+
+    if notification_type:
+        query = query.filter(Notification.notification_type == notification_type)
+
+    notifications = query.order_by(
+        desc(Notification.created_at)
+    ).limit(limit).all()
+
+    return notifications
+
+
+@router.get("/stats", response_model=NotificationStats)
+def get_notification_stats(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get notification statistics"""
+    notifications = db.query(Notification).filter(
+        Notification.user_id == current_user.id
+    ).all()
+
+    unread_count = sum(1 for n in notifications if not n.is_read)
+
+    by_type = {}
+    for notification in notifications:
+        by_type[notification.notification_type] = by_type.get(notification.notification_type, 0) + 1
+
+    return {
+        "total": len(notifications),
+        "unread": unread_count,
+        "by_type": by_type
+    }
+
+
+@router.patch("/{notification_id}/read", response_model=NotificationResponse)
+def mark_notification_read(
+    notification_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Mark a notification as read"""
+    notification = db.query(Notification).filter(
+        and_(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id
+        )
+    ).first()
+
+    if not notification:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found"
+        )
+
+    notification.is_read = True
+    notification.read_at = datetime.utcnow()
+
+    db.commit()
+    db.refresh(notification)
+
+    return notification
+
+
+@router.post("/mark-all-read")
+def mark_all_notifications_read(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Mark all notifications as read"""
+    db.query(Notification).filter(
+        and_(
+            Notification.user_id == current_user.id,
+            Notification.is_read == False
+        )
+    ).update({
+        "is_read": True,
+        "read_at": datetime.utcnow()
+    })
+
+    db.commit()
+
+    return {"message": "All notifications marked as read"}
+
+
+@router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_notification(
+    notification_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Delete a notification"""
+    notification = db.query(Notification).filter(
+        and_(
+            Notification.id == notification_id,
+            Notification.user_id == current_user.id
+        )
+    ).first()
+
+    if not notification:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Notification not found"
+        )
+
+    db.delete(notification)
+    db.commit()
+
+    return None

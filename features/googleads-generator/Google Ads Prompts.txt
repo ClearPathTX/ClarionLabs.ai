@@ -1,0 +1,21 @@
+# Creating the Landing Page:
+
+I am tasked with creating a new landing page using a new set of keywords i found for “Lgbtq”. I have created a similar landing page before and need to create a new one in the same style. help me create content for this new landing page. use the link below to view the previously created landing page and wait for the keywords i will provide.
+
+link: https://info.goldenroadrecovery.com/pet-friendly-drug-alcohol-addiction-treatment
+
+# Creating Descriptions:
+
+im creating a google ad for this landing page: https://info.goldenroadrecovery.com/lgbtq-friendly-drug-alcohol-addiction-treatment
+
+help me create the four descriptions for this ad, the descriptions have the max amount of characters and spaces set to 90. try to fill this as best as possible for the four descriptions,
+
+# Site links:
+
+platform: google ads
+task: create 20 sitelinks
+inspiration site: https://info.goldenroadrecovery.com/lgbtq-friendly-drug-alcohol-addiction-treatment
+format: Title (25 characters, including space)
+Description 1: (35, including spaces)
+Description 2: (35, including spaces),
+URL: (https://info.goldenroadrecovery.com/lgbtq-friendly-drug-alcohol-addiction-treatment/#title  add a dash for spaces)

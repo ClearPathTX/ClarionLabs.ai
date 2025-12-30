@@ -1,0 +1,165 @@
+"""
+Celery application configuration
+"""
+from celery import Celery
+from celery.schedules import crontab
+from app.core.config import settings
+
+# Create Celery app
+celery_app = Celery(
+    'clearpath_ml',
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.CELERY_RESULT_BACKEND,
+    include=[
+        'app.workers.recommendation_tasks',
+        'app.workers.manual_action_tasks',
+        'app.workers.ml_training_tasks',
+        'app.workers.change_learning_tasks',
+        'app.workers.search_term_tasks',
+        'app.workers.search_term_learning_tasks',
+        'app.workers.fireflies_tasks',
+        'app.workers.ben_eligibility_tasks',
+        'app.workers.visual_grading_tasks',
+        'app.workers.copy_learning_tasks',
+        'app.workers.outbound_calling_tasks',
+    ]
+)
+
+# Celery configuration
+celery_app.conf.update(
+    task_serializer='json',
+    accept_content=['json'],
+    result_serializer='json',
+    timezone='UTC',
+    enable_utc=True,
+    task_track_started=True,
+    task_time_limit=30 * 60,  # 30 minutes max
+    task_soft_time_limit=25 * 60,  # 25 minutes soft limit
+)
+
+# Scheduled tasks
+celery_app.conf.beat_schedule = {
+    'measure-recommendation-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
+        'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-manual-actions': {
+        'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4 AM
+    },
+    'retrain-ml-models': {
+        'task': 'app.workers.ml_training_tasks.retrain_ml_models',
+        'schedule': crontab(hour=2, minute=0, day_of_week=0),  # Run weekly on Sunday at 2 AM
+    },
+    'learn-from-feedback': {
+        'task': 'app.workers.ml_training_tasks.learn_from_feedback',
+        'schedule': crontab(hour=5, minute=0),  # Run daily at 5 AM
+    },
+    'optimize-search-terms-weekly': {
+        'task': 'app.workers.search_term_tasks.optimize_search_terms_weekly',
+        'schedule': crontab(day_of_week=6, hour=2, minute=30),  # Run weekly on Sunday at 2:30 AM
+    },
+    'measure-search-term-recommendations': {
+        'task': 'app.workers.search_term_tasks.measure_search_term_recommendations',
+        'schedule': crontab(hour=6, minute=0),  # Run daily at 6 AM
+    },
+    'extract-search-term-learnings': {
+        'task': 'app.workers.search_term_learning_tasks.extract_search_term_learnings',
+        'schedule': crontab(hour=6, minute=30),  # Run daily at 6:30 AM (after measurement at 6 AM)
+        'options': {'expires': 3600}
+    },
+    'analyze-search-term-success': {
+        'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
+        'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM (after learning extraction)
+        'options': {'expires': 3600}
+    },
+    'analyze-search-term-trends': {
+        'task': 'app.workers.search_term_tasks.analyze_search_term_trends',
+        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Run weekly on Monday at 3 AM
+    },
+    'sync-fireflies-daily': {
+        'task': 'app.workers.fireflies_tasks.sync_fireflies_for_all_users',
+        'schedule': crontab(hour=18, minute=0),  # Run daily at 6 PM
+    },
+    'link-recommendations-to-changes': {
+        'task': 'app.workers.ml_training_tasks.link_recs_to_changes',
+        'schedule': crontab(hour=3, minute=15),  # Run daily at 3:15 AM (after outcome measurement)
+    },
+    'extract-change-learnings': {
+        'task': 'app.workers.change_learning_tasks.extract_change_learnings',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
+    },
+    'analyze-recommendation-success': {
+        'task': 'app.workers.change_learning_tasks.analyze_recommendation_success_rate',
+        'schedule': crontab(hour=4, minute=30),  # Run daily at 4:30 AM (after learning extraction)
+    },
+    'retrain-with-feedback': {
+        'task': 'app.workers.ml_training_tasks.retrain_with_feedback',
+        'schedule': crontab(day_of_week=0, hour=5, minute=0),  # Run weekly on Sunday at 5:00 AM (Stage 3)
+    },
+    # B.E.N. Eligibility Tasks
+    'ben-auto-reverify-census': {
+        'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
+        'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
+        'options': {'expires': 3600}
+    },
+    'ben-check-expiring-coverage': {
+        'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
+        'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
+        'kwargs': {'days_ahead': 30},
+        'options': {'expires': 3600}
+    },
+    # Visual Analysis & Ad Grading Tasks
+    'daily-visual-analysis-and-grading': {
+        'task': 'app.workers.visual_grading_tasks.daily_visual_analysis_and_grading',
+        'schedule': crontab(hour=1, minute=0),  # Run daily at 1 AM (before other ML tasks)
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # Copy Learning ML Feedback Loop Tasks
+    'collect-copy-performance-daily': {
+        'task': 'app.workers.copy_learning_tasks.collect_copy_performance',
+        'schedule': crontab(hour=7, minute=30),  # Run daily at 7:30 AM (after other ML tasks)
+        'kwargs': {'days': 7},
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    'retrain-copy-weights-weekly': {
+        'task': 'app.workers.copy_learning_tasks.retrain_copy_weights',
+        'schedule': crontab(day_of_week=0, hour=6, minute=0),  # Run weekly on Sunday at 6 AM
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # =========================================================================
+    # AI OUTBOUND CALLING SYSTEM TASKS
+    # =========================================================================
+    # Poll Google Sheets for new leads every 3 minutes
+    'outbound-poll-google-sheets': {
+        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
+        'schedule': crontab(minute='*/3'),  # Every 3 minutes
+        'options': {'expires': 180}  # 3 minute expiry
+    },
+    # Process pending calls every minute
+    'outbound-process-pending-calls': {
+        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
+        'schedule': crontab(minute='*'),  # Every minute
+        'kwargs': {'batch_size': 10},
+        'options': {'expires': 60}  # 1 minute expiry
+    },
+    # Process callback queue every 5 minutes
+    'outbound-process-callbacks': {
+        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
+        'schedule': crontab(minute='*/5'),  # Every 5 minutes
+        'kwargs': {'batch_size': 5},
+        'options': {'expires': 300}  # 5 minute expiry
+    },
+    # Update daily statistics every hour
+    'outbound-update-daily-stats': {
+        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
+        'schedule': crontab(minute=0),  # Every hour at :00
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Reset daily phone call counts at midnight Eastern
+    'outbound-reset-daily-phone-counts': {
+        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
+        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
+        'options': {'expires': 3600}
+    },
+}

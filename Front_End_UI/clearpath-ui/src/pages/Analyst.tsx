@@ -1,0 +1,1171 @@
+import { useState, useRef, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Send, Trash2, Sparkles, AlertCircle, Copy, RefreshCw, Download, PanelLeft, PanelLeftClose, TrendingUp, Award, StopCircle, Paperclip, X, Check, Share2 } from 'lucide-react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import axios from 'axios'
+import { Button } from '../components/ui/Button'
+import { Badge } from '../components/ui/Badge'
+import { ChatHistorySidebar } from '../components/ChatHistorySidebar'
+import { ProfileButton } from '../components/ProfileButton'
+import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
+import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
+import { llmApi } from '../services/llmApi'
+import { callAnalysisApi } from '../services/callAnalysisApi'
+import { conversationApi, type Message as ApiMessage } from '../services/conversationApi'
+import type { InsightResponse } from '../services/llmApi'
+import { API_URL } from '../config'
+
+interface Recommendation {
+  id?: number
+  text: string
+  type: string
+  campaignId?: number
+  campaignName?: string
+  status?: 'pending' | 'implemented' | 'rejected'
+}
+
+interface Message {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  timestamp: Date
+  data?: InsightResponse['data_summary']
+  error?: boolean
+  recommendations?: Recommendation[]
+  savedRecommendationIds?: number[]
+}
+
+const WELCOME_MESSAGE: Message = {
+  id: '1',
+  role: 'assistant',
+  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across all tables including performance metrics, calls, leads, keywords, and more.\n\n**NEW: ML-Powered Call Analysis** 🤖\nI can now predict which keywords will generate calls and identify money-wasting keywords!\n\n**Tip:** Mention the campaign name in your query for campaign-specific analysis.\n\nTry asking:\n• "What worked and didn\'t work for calls in ForwardRecovery campaign?"\n• "Which keywords are wasting money with no calls?"\n• "What should I do to increase calls for ForwardRecovery?"\n• "Forward Recovery cost nov 3-7"\n• "Give me Wellnesshaven report for oct 17-24"\n• "What\'s the admission rate for last month?"',
+  timestamp: new Date(),
+}
+
+// Parse recommendations from AI response and save them
+const parseAndSaveRecommendations = async (
+  responseText: string,
+  userQuestion: string,
+  dataSummary?: InsightResponse['data_summary']
+): Promise<{ count: number; recommendations: Recommendation[]; savedIds: number[] }> => {
+  const token = localStorage.getItem('auth_token')
+  if (!token) return { count: 0, recommendations: [], savedIds: [] }
+
+  let savedCount = 0
+  const savedIds: number[] = []
+  const parsedRecommendations: Recommendation[] = []
+  const recommendations: Array<{text: string, type: string, data?: any}> = []
+
+  // Extract campaign info from multiple sources
+  let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
+  let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
+
+  // If no campaign from data, try to extract from text
+  if (!campaignName) {
+    const campaignPatterns = [
+      /ForwardRecovery|Forward Recovery/gi,
+      /WellnessHaven|Wellness Haven/gi,
+      /(?:for|campaign:|analyzing)\s+([A-Z][A-Za-z]+(?:\s+[A-Za-z]+)*)/i
+    ]
+
+    for (const pattern of campaignPatterns) {
+      const match = responseText.match(pattern)
+      if (match) {
+        campaignName = match[1] || match[0]
+        // Map known campaign names to IDs (using actual IDs from database)
+        const knownCampaigns: Record<string, number> = {
+          'ForwardRecovery': 23027192055,
+          'Forward Recovery': 23027192055,
+          'ForwardRecovery|CPTS | Search Campaign': 23027192055,
+          'Golden Road Recovery': 20941867162,
+          'Golden Road Recovery | CPTS': 20941867162,
+        }
+        campaignId = knownCampaigns[campaignName] || campaignId
+        break
+      }
+    }
+  }
+
+  // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
+  const numberedPattern = /^\s*(\d+)\.\s+(.+?)(?=\n\s*\d+\.|$)/gms
+  let numberedMatch
+  while ((numberedMatch = numberedPattern.exec(responseText)) !== null) {
+    const recText = numberedMatch[2].trim().replace(/\*+/g, '').trim()
+    if (recText.length > 20 && recText.length < 1000 && isRecommendation(recText)) {
+      recommendations.push({
+        text: recText,
+        type: determineRecommendationType(recText),
+        data: extractDataFromText(recText)
+      })
+    }
+  }
+
+  // Priority 2: Look for Key Recommendations or Recommendations sections
+  const sectionPatterns = [
+    /Key\s+Recommendations?:?\s*\n([\s\S]*?)(?=\n\n[A-Z]|\n## |$)/gi,
+    /(?:Immediate\s+)?Recommendations?:?\s*\n([\s\S]*?)(?=\n\n[A-Z]|\n## |$)/gi
+  ]
+
+  for (const pattern of sectionPatterns) {
+    const matches = responseText.matchAll(pattern)
+    for (const match of matches) {
+      const section = match[1]
+      // Process both numbered and bulleted items in the section
+      const itemPatterns = [
+        /^\s*\d+\.\s*(.+)$/gm,
+        /^\s*[-•*]\s*(.+)$/gm
+      ]
+
+      for (const itemPattern of itemPatterns) {
+        const items = section.matchAll(itemPattern)
+        for (const item of items) {
+          const recText = item[1].trim().replace(/\*+/g, '').trim()
+          if (recText.length > 20 && recText.length < 1000 && isRecommendation(recText)) {
+            // Check for duplicates
+            const isDupe = recommendations.some(r =>
+              r.text.toLowerCase().includes(recText.toLowerCase().substring(0, 30)) ||
+              recText.toLowerCase().includes(r.text.toLowerCase().substring(0, 30))
+            )
+            if (!isDupe) {
+              recommendations.push({
+                text: recText,
+                type: determineRecommendationType(recText),
+                data: extractDataFromText(recText)
+              })
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Priority 3: Look for action verbs in CAPS - capture until end of sentence or line
+  // Handle markdown bold (**) and dollar amounts properly
+  const capsPattern = /\b(PAUSE|INCREASE|DECREASE|STOP|SCALE|SHIFT|INVESTIGATE|AUDIT|EXPAND|REVIEW|IMMEDIATELY\s+\w+)\b[\s\S]*?(?:[.!?](?=\s|$|\n)|(?=\n\n)|$)/gi
+  let capsMatch
+  while ((capsMatch = capsPattern.exec(responseText)) !== null) {
+    let recText = capsMatch[0].trim()
+
+    // Clean up markdown formatting
+    recText = recText.replace(/\*\*/g, '').replace(/\*/g, '')
+
+    // Skip if it's too short or looks like a fragment
+    if (recText.length < 20) continue
+
+    // If recommendation mentions "5 underperformers", "Those 5 major underperformers", etc., find the actual keyword list
+    const numberMatch = recText.match(/(?:top\s+)?(?:those\s+)?(\d+)\s+(?:major\s+)?(underperformers?|underperforming\s+keywords?|keywords?)/i)
+    if (numberMatch) {
+      const count = parseInt(numberMatch[1])
+      console.log(`Found recommendation mentioning ${count} keywords/underperformers in: "${recText}"`)
+
+      // Look for "Top X Budget Drains" section in the full response
+      const budgetDrainsPattern = new RegExp(`Top\\s+${count}\\s+Budget\\s+Drains[^:]*:([\\s\\S]*?)(?=\\n\\n|🎯|❌|✅|$)`, 'i')
+      const budgetDrainsMatch = responseText.match(budgetDrainsPattern)
+
+      if (budgetDrainsMatch) {
+        console.log('Found Budget Drains section:', budgetDrainsMatch[0].substring(0, 100) + '...')
+        // Extract keyword names from the budget drains section
+        const keywordSection = budgetDrainsMatch[1]
+
+        // Match keywords in brackets or quotes
+        const keywordMatches = [...keywordSection.matchAll(/["'\[]([^\]"']+)["'\]]/g)]
+        console.log(`Found ${keywordMatches.length} keyword matches:`, keywordMatches.map(m => m[0]))
+
+        if (keywordMatches.length >= count) {
+          // Get the full matched strings (with brackets/quotes)
+          const keywordList = keywordMatches.slice(0, count).map(m => m[0]).join(', ')
+          console.log(`Replacing vague reference with: ${keywordList}`)
+
+          // Replace the vague reference with specific keywords
+          recText = recText.replace(
+            /(?:the\s+)?(?:top\s+)?(?:those\s+)?(\d+)\s+(?:major\s+)?(underperformers?|underperforming\s+keywords?|keywords?)/gi,
+            `these keywords: ${keywordList}`
+          )
+          console.log('Updated recommendation text:', recText)
+        } else {
+          console.log(`Not enough keywords found (${keywordMatches.length} < ${count})`)
+        }
+      } else {
+        console.log('Could not find Budget Drains section')
+      }
+    }
+
+    // If recommendation mentions "[heroin addiction treatment]" or similar specific keywords, keep them
+    // The text already contains the specific keyword, so we're good
+
+    if (recText.length > 30 && recText.length < 800 && !recText.match(/^\$[\d,]+|^\d+%/)) {
+      const isDupe = recommendations.some(r =>
+        r.text.toLowerCase().includes(recText.toLowerCase().substring(0, 30))
+      )
+      if (!isDupe) {
+        recommendations.push({
+          text: recText,
+          type: determineRecommendationType(recText),
+          data: extractDataFromText(recText)
+        })
+      }
+    }
+  }
+
+  // Limit to top 10 recommendations
+  const finalRecs = recommendations.slice(0, 10)
+
+  if (finalRecs.length === 0) {
+    console.log('No recommendations found in response')
+    return { count: 0, recommendations: [], savedIds: [] }
+  }
+
+  console.log(`📋 Found ${finalRecs.length} recommendations to save`)
+
+  // Save each recommendation
+  for (const rec of finalRecs) {
+    try {
+      const payload = {
+        campaign_id: campaignId || 23027192055, // Default to ForwardRecovery (actual ID)
+        campaign_name: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        source_question: userQuestion,
+        recommendation_type: rec.type,
+        recommendation_text: rec.text,
+        recommendation_data: rec.data,
+        confidence_score: 0.85,
+      }
+
+      const response = await axios.post(
+        `${API_URL}/recommendations/feedback`,
+        payload,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      )
+
+      savedCount++
+      const savedId = response.data.id
+      savedIds.push(savedId)
+
+      // Add to parsed recommendations for display
+      parsedRecommendations.push({
+        id: savedId,
+        text: rec.text,
+        type: rec.type,
+        campaignId: campaignId || 23027192055,
+        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        status: 'pending'
+      })
+
+      console.log('✅ Saved:', rec.text.substring(0, 60) + '...')
+    } catch (error: any) {
+      console.error('❌ Failed to save:', error.response?.data?.detail || error.message)
+      // Still add to parsed recommendations even if save failed
+      parsedRecommendations.push({
+        text: rec.text,
+        type: rec.type,
+        campaignId: campaignId || 23027192055,
+        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        status: 'pending'
+      })
+    }
+  }
+
+  if (savedCount > 0) {
+    console.log(`🎯 Successfully saved ${savedCount} recommendations to database`)
+  }
+
+  return { count: savedCount, recommendations: parsedRecommendations, savedIds }
+}
+
+// Helper functions
+const isRecommendation = (text: string): boolean => {
+  const actionVerbs = [
+    'increase', 'decrease', 'pause', 'stop', 'add', 'remove', 'adjust',
+    'optimize', 'shift', 'focus', 'test', 'create', 'implement', 'scale',
+    'reduce', 'immediately', 'investigate', 'reallocate', 'monitor',
+    'expand', 'prioritize', 'consolidate', 'target'
+  ]
+
+  const lowerText = text.toLowerCase()
+  const hasActionVerb = actionVerbs.some(verb => lowerText.includes(verb))
+  const isNotQuestion = !text.endsWith('?')
+  const isNotHeader = !text.endsWith(':')
+
+  return hasActionVerb && isNotQuestion && isNotHeader
+}
+
+const determineRecommendationType = (text: string): string => {
+  const lowerText = text.toLowerCase()
+
+  if (lowerText.includes('pause') || lowerText.includes('stop')) return 'pause_keyword'
+  if (lowerText.includes('increase budget') || lowerText.includes('scale')) return 'scale_budget'
+  if (lowerText.includes('decrease budget') || lowerText.includes('reduce budget')) return 'reduce_budget'
+  if (lowerText.includes('bid')) return 'bid_adjustment'
+  if (lowerText.includes('landing page') || lowerText.includes('ad copy')) return 'creative_optimization'
+  if (lowerText.includes('investigate') || lowerText.includes('analyze')) return 'investigation'
+  if (lowerText.includes('keyword')) return 'keyword_optimization'
+  if (lowerText.includes('reallocate') || lowerText.includes('shift')) return 'budget_reallocation'
+
+  return 'general'
+}
+
+const extractDataFromText = (text: string): any => {
+  const data: any = {}
+
+  // Extract keywords in brackets
+  const keywordMatch = text.match(/\[([^\]]+)\]/g)
+  if (keywordMatch) {
+    data.keywords = keywordMatch.map(k => k.replace(/[\[\]]/g, ''))
+  }
+
+  // Extract dollar amounts
+  const dollarMatch = text.match(/\$[\d,]+(?:\.\d{2})?/g)
+  if (dollarMatch) {
+    data.amounts = dollarMatch.map(d => parseFloat(d.replace(/[$,]/g, '')))
+  }
+
+  // Extract percentages
+  const percentMatch = text.match(/\d+(?:\.\d+)?%/g)
+  if (percentMatch) {
+    data.percentages = percentMatch.map(p => parseFloat(p.replace('%', '')))
+  }
+
+  return Object.keys(data).length > 0 ? data : undefined
+}
+
+export const Analyst = () => {
+  const navigate = useNavigate()
+  const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE])
+  const [input, setInput] = useState('')
+  const [isTyping, setIsTyping] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [currentConversationId, setCurrentConversationId] = useState<number | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
+  const [sidebarVisible, setSidebarVisible] = useState(true)
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([])
+  const [showShareModal, setShowShareModal] = useState(false)
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null)
+  const messagesEndRef = useRef<HTMLDivElement>(null)
+  const abortControllerRef = useRef<AbortController | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  useEffect(() => {
+    scrollToBottom()
+  }, [messages])
+
+  // Load conversation from localStorage on mount
+  useEffect(() => {
+    const savedConvId = localStorage.getItem('currentConversationId')
+    if (savedConvId) {
+      loadConversation(parseInt(savedConvId))
+    }
+  }, [])
+
+  const saveConversationToDb = async (newMessages: Message[]) => {
+    try {
+      setIsSaving(true)
+
+      // Filter out the initial welcome message if it's the only one or first one
+      const messagesToSave = newMessages.filter(msg => msg.id !== '1')
+
+      if (messagesToSave.length === 0) {
+        return
+      }
+
+      // Convert messages to API format
+      const apiMessages: ApiMessage[] = messagesToSave.map(msg => ({
+        role: msg.role,
+        content: msg.content,
+        data_summary: msg.data,
+        error: msg.error || false
+      }))
+
+      if (currentConversationId) {
+        // Add new messages to existing conversation
+        // Get the last 2 messages (user + assistant) that aren't already saved
+        const newMessages = messagesToSave.slice(-2)
+
+        for (const msg of newMessages) {
+          await conversationApi.addMessage(currentConversationId, {
+            role: msg.role,
+            content: msg.content,
+            data_summary: msg.data,
+            error: msg.error || false
+          })
+        }
+      } else {
+        // Create new conversation
+        const firstUserMsg = messagesToSave.find(msg => msg.role === 'user')
+        const title = firstUserMsg ? firstUserMsg.content.substring(0, 60) : 'New Conversation'
+
+        const conversation = await conversationApi.createConversation({
+          title,
+          messages: apiMessages
+        })
+
+        setCurrentConversationId(conversation.id)
+        localStorage.setItem('currentConversationId', conversation.id.toString())
+      }
+    } catch (err) {
+      console.error('❌ Error saving conversation:', err)
+      console.error('Error details:', err instanceof Error ? err.message : String(err))
+      // Don't show error to user, just log it
+      // Conversations are backed up in localStorage anyway
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  // Save to localStorage as backup
+  useEffect(() => {
+    if (messages.length > 1) {  // More than just welcome message
+      localStorage.setItem('chatMessages', JSON.stringify(messages))
+    }
+  }, [messages])
+
+  const loadConversation = async (conversationId: number) => {
+    try {
+      const conversation = await conversationApi.getConversation(conversationId)
+
+      const loadedMessages: Message[] = conversation.messages.map(msg => ({
+        id: msg.id?.toString() || Date.now().toString(),
+        role: msg.role,
+        content: msg.content,
+        timestamp: msg.created_at ? new Date(msg.created_at) : new Date(),
+        data: msg.data_summary,
+        error: msg.error
+      }))
+
+      setMessages(loadedMessages.length > 0 ? loadedMessages : [WELCOME_MESSAGE])
+      setCurrentConversationId(conversationId)
+      localStorage.setItem('currentConversationId', conversationId.toString())
+      setError(null)
+    } catch (err) {
+      console.error('Error loading conversation:', err)
+      setError('Failed to load conversation')
+    }
+  }
+
+  const handleNewChat = () => {
+    setMessages([WELCOME_MESSAGE])
+    setCurrentConversationId(null)
+    localStorage.removeItem('currentConversationId')
+    localStorage.removeItem('chatMessages')
+    setError(null)
+  }
+
+  const handleConversationSelect = async (conversationId: number) => {
+    await loadConversation(conversationId)
+  }
+
+  const handleStop = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
+    }
+    setIsTyping(false)
+  }
+
+  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files
+    if (files) {
+      setAttachedFiles(prev => [...prev, ...Array.from(files)])
+    }
+  }
+
+  const handleRemoveFile = (index: number) => {
+    setAttachedFiles(prev => prev.filter((_, i) => i !== index))
+  }
+
+  const handleAttachClick = () => {
+    fileInputRef.current?.click()
+  }
+
+  const handleSend = async () => {
+    if (!input.trim() || isTyping) return
+
+    // Add user message
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: input,
+      timestamp: new Date(),
+    }
+
+    const updatedMessages = [...messages, userMessage]
+    setMessages(updatedMessages)
+    setInput('')
+    setAttachedFiles([]) // Clear attached files after sending
+    setIsTyping(true)
+    setError(null)
+
+    // Create abort controller for this request
+    const abortController = new AbortController()
+    abortControllerRef.current = abortController
+
+    try {
+      // Detect if this is a call-related question
+      const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
+      const isCallQuestion = callKeywords.some(keyword => input.toLowerCase().includes(keyword))
+
+      // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
+      let lookbackDays = 14 // default
+      const daysMatch = input.match(/(?:last|past)\s+(\d+)\s+days?/i)
+      if (daysMatch) {
+        lookbackDays = parseInt(daysMatch[1])
+      } else if (input.match(/last\s+week/i)) {
+        lookbackDays = 7
+      } else if (input.match(/last\s+month/i)) {
+        lookbackDays = 30
+      }
+
+      let assistantMessage: Message
+
+      if (isCallQuestion) {
+        // Use ML-powered call analysis API for all call-related questions
+        // Backend will automatically detect which campaign from the question
+        const response = await callAnalysisApi.chat({
+          question: input,
+          lookback_days: lookbackDays
+        }, abortController.signal)
+
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.answer,
+          timestamp: new Date(),
+        }
+      } else {
+        // Use regular LLM API for other questions
+        // Get conversation history (last 10 messages, excluding welcome)
+        const conversationHistory = messages
+          .filter(msg => msg.id !== '1')
+          .slice(-10)
+          .map(msg => ({
+            role: msg.role,
+            content: msg.content,
+          }))
+
+        const response = await llmApi.generateInsight({
+          message: input,
+          conversation_history: conversationHistory,
+          days: 30,
+          include_recommendations: true,
+        }, abortController.signal)
+
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.response,
+          timestamp: new Date(),
+          data: response.data_summary,
+        }
+      }
+
+      const finalMessages = [...updatedMessages, assistantMessage]
+      setMessages(finalMessages)
+
+      // Auto-save conversation
+      await saveConversationToDb(finalMessages)
+
+      // Parse and save any recommendations from the response
+      const recResult = await parseAndSaveRecommendations(
+        assistantMessage.content,
+        input,
+        assistantMessage.data
+      )
+
+      // Add recommendations to the message if found
+      if (recResult.recommendations.length > 0) {
+        assistantMessage.recommendations = recResult.recommendations
+        assistantMessage.savedRecommendationIds = recResult.savedIds
+      }
+
+      // Update messages with recommendations
+      const messagesWithRecs = [...updatedMessages, assistantMessage]
+      setMessages(messagesWithRecs)
+    } catch (err) {
+      // Check if the request was aborted
+      if (err instanceof Error && err.name === 'AbortError') {
+        console.log('Request was stopped by user')
+        // Don't show error message, just stop typing
+      } else {
+        console.error('Error getting insight:', err)
+
+        const errorMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: `Sorry, I encountered an error: ${err instanceof Error ? err.message : 'Unknown error'}. Please try again or rephrase your question.`,
+          timestamp: new Date(),
+          error: true,
+        }
+
+        const finalMessages = [...updatedMessages, errorMessage]
+        setMessages(finalMessages)
+        setError(err instanceof Error ? err.message : 'Unknown error')
+
+        // Save even error messages
+        await saveConversationToDb(finalMessages)
+      }
+    } finally {
+      setIsTyping(false)
+      abortControllerRef.current = null
+    }
+  }
+
+  const handleClear = () => {
+    handleNewChat()
+  }
+
+  const handleCopyMessage = (content: string, messageId: string) => {
+    const copyWithFallback = () => {
+      // Fallback method that works on HTTP
+      const textArea = document.createElement('textarea')
+      textArea.value = content
+      textArea.style.position = 'fixed'
+      textArea.style.left = '-9999px'
+      textArea.style.top = '0'
+      document.body.appendChild(textArea)
+      textArea.focus()
+      textArea.select()
+      try {
+        document.execCommand('copy')
+        setCopiedMessageId(messageId)
+        setTimeout(() => setCopiedMessageId(null), 2000)
+      } catch (err) {
+        console.error('Copy failed:', err)
+      }
+      document.body.removeChild(textArea)
+    }
+
+    // Try modern API first, fall back if it fails (e.g., on HTTP)
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(content).then(() => {
+        setCopiedMessageId(messageId)
+        setTimeout(() => setCopiedMessageId(null), 2000)
+      }).catch(() => {
+        copyWithFallback()
+      })
+    } else {
+      copyWithFallback()
+    }
+  }
+
+  const handleRegenerateResponse = async () => {
+    // Find last user message
+    let lastUserMsgIndex = -1
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        lastUserMsgIndex = i
+        break
+      }
+    }
+
+    if (lastUserMsgIndex === -1) return
+
+    const lastUserMessage = messages[lastUserMsgIndex]
+
+    // Remove messages after the last user message
+    const trimmedMessages = messages.slice(0, lastUserMsgIndex + 1)
+    setMessages(trimmedMessages)
+    setInput(lastUserMessage.content)
+
+    // Trigger send
+    setTimeout(() => {
+      handleSend()
+    }, 100)
+  }
+
+  const handleExportText = () => {
+    const text = messages
+      .filter(msg => msg.id !== '1')
+      .map(msg => {
+        const timestamp = msg.timestamp.toLocaleString()
+        const role = msg.role === 'user' ? 'You' : 'AI Analyst'
+        return `[${timestamp}] ${role}:\n${msg.content}\n`
+      })
+      .join('\n')
+
+    const blob = new Blob([text], { type: 'text/plain' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `conversation-${new Date().toISOString().split('T')[0]}.txt`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const formatDataSummary = (data: InsightResponse['data_summary']) => {
+    const items: string[] = []
+
+    if (data.date_range) {
+      items.push(`📅 ${data.date_range}`)
+    }
+
+    if (data.facilities_requested && data.facilities_requested.length > 0) {
+      items.push(`🏥 ${data.facilities_requested.join(', ')}`)
+    }
+
+    if (data.campaigns_analyzed !== undefined) {
+      items.push(`📊 ${data.campaigns_analyzed} campaigns analyzed`)
+    }
+
+    if (data.total_leads !== undefined) {
+      items.push(`👥 ${data.total_leads} leads`)
+    }
+
+    if (data.total_calls !== undefined) {
+      items.push(`📞 ${data.total_calls} calls`)
+    }
+
+    if (data.keywords_analyzed !== undefined) {
+      items.push(`🔑 ${data.keywords_analyzed} keywords`)
+    }
+
+    return items
+  }
+
+  return (
+    <div className="h-screen flex flex-col hexagon-bg">
+      {/* Header */}
+      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 flex-shrink-0 relative shadow-lg shadow-cyan-500/5">
+        {/* Subtle top glow line */}
+        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+
+        <div className="max-w-full flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div
+              className="relative group cursor-pointer"
+              onClick={() => navigate('/home')}
+            >
+              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
+              <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+            </div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-cyan-500" />
+              <div className="flex flex-col">
+                <h1 className="text-xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
+                  AI Marketing Analyst
+                </h1>
+                <p className="text-xs text-cyan-500/70 font-medium flex items-center gap-2">
+                  <Badge variant="success" className="text-xs">Claude Powered</Badge>
+                  {isSaving && (
+                    <span className="text-gray-500 animate-pulse">Saving...</span>
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate('/recommendations')}
+              className="rounded-full hover:shadow-lg hover:shadow-blue-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
+            >
+              <TrendingUp className="w-4 h-4 mr-2" />
+              Recommendations
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate('/outcomes')}
+              className="rounded-full hover:shadow-lg hover:shadow-green-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
+            >
+              <Award className="w-4 h-4 mr-2" />
+              Outcomes
+            </Button>
+            <Button
+              variant="tertiary"
+              size="sm"
+              onClick={() => setSidebarVisible(!sidebarVisible)}
+              title={sidebarVisible ? 'Hide sidebar' : 'Show sidebar'}
+              className="rounded-full hover:shadow-lg hover:shadow-cyan-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
+            >
+              {sidebarVisible ? <PanelLeftClose className="w-4 h-4 mr-2" /> : <PanelLeft className="w-4 h-4 mr-2" />}
+              {sidebarVisible ? 'Hide' : 'Show'} History
+            </Button>
+            <Button variant="tertiary" size="sm" onClick={handleExportText} title="Export conversation" className="rounded-full hover:shadow-lg hover:shadow-cyan-500/40 hover:scale-105 active:scale-95 transition-all duration-200">
+              <Download className="w-4 h-4 mr-2" />
+              Export
+            </Button>
+            <Button
+              variant="tertiary"
+              size="sm"
+              onClick={() => setShowShareModal(true)}
+              disabled={!currentConversationId}
+              title={currentConversationId ? "Share conversation with team" : "Save conversation first to share"}
+              className="rounded-full hover:shadow-lg hover:shadow-violet-500/40 hover:scale-105 active:scale-95 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Share2 className="w-4 h-4 mr-2" />
+              Share
+            </Button>
+            <Button variant="tertiary" size="sm" onClick={handleClear} className="rounded-full hover:shadow-lg hover:shadow-red-500/40 hover:scale-105 active:scale-95 transition-all duration-200">
+              <Trash2 className="w-4 h-4 mr-2" />
+              Clear Chat
+            </Button>
+            <ProfileButton />
+          </div>
+        </div>
+
+        {/* Bottom subtle glow line */}
+        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
+      </header>
+
+      <div className="flex-1 flex overflow-hidden">
+        {/* Chat History Sidebar */}
+        <ChatHistorySidebar
+          currentConversationId={currentConversationId}
+          onConversationSelect={handleConversationSelect}
+          onNewChat={handleNewChat}
+          onConversationDeleted={(id) => {
+            if (id === currentConversationId) {
+              handleNewChat()
+            }
+          }}
+          isVisible={sidebarVisible}
+        />
+
+        {/* Chat Area */}
+        <main className="flex-1 flex flex-col overflow-hidden">
+          {/* Messages */}
+          <div className="flex-1 overflow-y-auto px-6 py-6">
+            <div className="max-w-4xl mx-auto space-y-6">
+              {messages.map((message, index) => (
+                <div
+                  key={message.id}
+                  className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'} group animate-fadeIn`}
+                >
+                  <div
+                    className={`max-w-[85%] rounded-2xl px-6 py-5 transition-all duration-300 ${
+                      message.role === 'user'
+                        ? 'bg-gradient-to-br from-cyan-500 via-primary-500 to-blue-600 text-white shadow-lg shadow-cyan-500/20 hover:shadow-xl hover:shadow-cyan-500/30'
+                        : message.error
+                        ? 'bg-gradient-to-br from-red-900/30 to-red-950/40 border-2 border-red-500/40 shadow-lg shadow-red-500/10'
+                        : 'bg-gradient-to-br from-navy-800/90 via-navy-850/90 to-navy-900/90 border border-cyan-500/20 backdrop-blur-md shadow-xl hover:border-cyan-500/40 hover:shadow-2xl hover:shadow-cyan-500/10'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-3 mb-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className={`w-1.5 h-1.5 rounded-full ${message.role === 'user' ? 'bg-white/80' : message.error ? 'bg-red-400' : 'bg-cyan-400 animate-pulse'}`}></div>
+                        <Badge variant={message.role === 'user' ? 'default' : message.error ? 'error' : 'success'} className="text-xs font-semibold px-3 py-1">
+                          {message.role === 'user' ? 'You' : message.error ? 'Error' : 'AI Analyst'}
+                        </Badge>
+                        <span className={`text-xs ${message.role === 'user' ? 'text-white/70' : 'text-gray-500'} font-medium`}>
+                          {message.timestamp.toLocaleTimeString()}
+                        </span>
+                      </div>
+
+                      {/* Message Actions */}
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => handleCopyMessage(message.content, message.id)}
+                          className={`p-2 rounded-lg transition-all duration-200 ${
+                            message.role === 'user'
+                              ? 'hover:bg-white/20 hover:shadow-lg hover:shadow-white/20'
+                              : 'hover:bg-navy-700/60 hover:shadow-lg hover:shadow-cyan-400/30'
+                          }`}
+                          title={copiedMessageId === message.id ? "Copied!" : "Copy message"}
+                        >
+                          {copiedMessageId === message.id ? (
+                            <Check className={`w-4 h-4 ${message.role === 'user' ? 'text-green-300' : 'text-green-400'}`} />
+                          ) : (
+                            <Copy className={`w-4 h-4 ${message.role === 'user' ? 'text-white/70 hover:text-white' : 'text-gray-400 hover:text-cyan-400'}`} />
+                          )}
+                        </button>
+                        {message.role === 'assistant' && !message.error && index === messages.length - 1 && (
+                          <button
+                            onClick={handleRegenerateResponse}
+                            className="p-2 rounded-lg hover:bg-navy-700/60 hover:shadow-lg hover:shadow-cyan-400/30 opacity-0 group-hover:opacity-100 transition-all duration-200"
+                            title="Regenerate response"
+                            disabled={isTyping}
+                          >
+                            <RefreshCw className="w-4 h-4 text-gray-400 hover:text-cyan-400" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {message.role === 'assistant' && !message.error ? (
+                      <div className="text-[15px] leading-relaxed prose prose-invert prose-base max-w-none
+                        prose-headings:text-cyan-300 prose-headings:font-bold prose-headings:tracking-tight
+                        prose-h1:text-3xl prose-h1:mb-6 prose-h1:mt-8 prose-h1:border-b prose-h1:border-cyan-500/30 prose-h1:pb-3
+                        prose-h2:text-2xl prose-h2:mb-4 prose-h2:mt-6 prose-h2:border-b prose-h2:border-cyan-500/20 prose-h2:pb-2
+                        prose-h3:text-xl prose-h3:mb-3 prose-h3:mt-5
+                        prose-p:text-gray-100 prose-p:my-3 prose-p:leading-7
+                        prose-strong:text-white prose-strong:font-bold
+                        prose-ul:my-3 prose-ul:list-disc prose-ul:pl-6 prose-ul:space-y-2
+                        prose-ol:my-3 prose-ol:list-decimal prose-ol:pl-6 prose-ol:space-y-2
+                        prose-li:text-gray-100 prose-li:leading-7
+                        prose-a:text-cyan-400 prose-a:no-underline hover:prose-a:underline hover:prose-a:text-cyan-300
+                        prose-code:text-cyan-300 prose-code:bg-cyan-950/40 prose-code:px-2 prose-code:py-1 prose-code:rounded prose-code:text-sm prose-code:font-mono
+                        prose-pre:bg-navy-800 prose-pre:border prose-pre:border-cyan-500/30 prose-pre:rounded-lg prose-pre:p-4 prose-pre:my-4
+                        prose-blockquote:border-l-4 prose-blockquote:border-cyan-500 prose-blockquote:pl-4 prose-blockquote:italic prose-blockquote:text-gray-300 prose-blockquote:my-4
+                        prose-table:w-full prose-table:border-collapse prose-table:my-6 prose-table:shadow-lg prose-table:shadow-cyan-900/30 prose-table:rounded-lg prose-table:overflow-hidden prose-table:border prose-table:border-cyan-500/40
+                        prose-thead:bg-gradient-to-r prose-thead:from-cyan-900/90 prose-thead:to-cyan-800/70 prose-thead:border-b-2 prose-thead:border-cyan-500/50
+                        prose-th:text-cyan-200 prose-th:font-bold prose-th:text-left prose-th:px-4 prose-th:py-3 prose-th:border-r prose-th:border-cyan-500/40 prose-th:last:border-r-0 prose-th:text-sm prose-th:uppercase prose-th:tracking-wide
+                        prose-tbody:bg-navy-900/50
+                        prose-tr:border-b prose-tr:border-cyan-500/30 prose-tr:transition-colors
+                        prose-tbody:prose-tr:hover:bg-cyan-900/30
+                        prose-td:px-4 prose-td:py-3 prose-td:text-gray-100 prose-td:border-r prose-td:border-cyan-500/20 prose-td:last:border-r-0
+                        prose-hr:border-cyan-500/30 prose-hr:my-6">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{message.content}</ReactMarkdown>
+                      </div>
+                    ) : (
+                      <div className={`text-[15px] leading-relaxed whitespace-pre-wrap ${message.role === 'user' ? 'text-white font-medium' : 'text-red-200'}`}>
+                        {message.content}
+                      </div>
+                    )}
+
+                    {/* Data Summary */}
+                    {message.data && !message.error && (
+                      <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
+                        <div className="flex items-center gap-2 mb-4">
+                          <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
+                          <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                          {formatDataSummary(message.data).map((item, idx) => (
+                            <span key={idx} className="bg-navy-800/80 border border-navy-600/50 px-3 py-1.5 rounded-lg text-gray-200 font-medium hover:bg-navy-700/80 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
+                              {item}
+                            </span>
+                          ))}
+                        </div>
+
+                        {/* Matched Campaigns */}
+                        {message.data.matched_campaigns && message.data.matched_campaigns.length > 0 && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Matched Facilities:</span>
+                            <div className="mt-2 space-y-2">
+                              {message.data.matched_campaigns.map((campaign, idx) => (
+                                <div key={idx} className="text-xs bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 flex items-center justify-between hover:bg-navy-700/60 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
+                                  <div className="flex items-center gap-2">
+                                    <div className="w-1.5 h-1.5 bg-green-400 rounded-full shadow-lg shadow-green-400/50"></div>
+                                    <span className="text-gray-200 font-medium">{campaign.campaign_name}</span>
+                                  </div>
+                                  <Badge variant="default" className="text-xs font-bold bg-gradient-to-r from-green-500/20 to-emerald-500/20 border border-green-500/30 hover:shadow-lg hover:shadow-green-400/30 transition-all duration-200">
+                                    {Math.round(campaign.confidence * 100)}% match
+                                  </Badge>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Metrics */}
+                        {message.data.metrics && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20 grid grid-cols-2 gap-3">
+                            {message.data.metrics.total_cost && (
+                              <div className="bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 hover:bg-navy-700/60 hover:border-green-500/30 hover:shadow-xl hover:shadow-green-400/30 transition-all duration-200">
+                                <span className="text-xs text-gray-400 font-medium block mb-1">Total Cost</span>
+                                <span className="text-sm text-green-400 font-bold">${message.data.metrics.total_cost.toLocaleString()}</span>
+                              </div>
+                            )}
+                            {message.data.metrics.overall_roas && (
+                              <div className="bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 hover:bg-navy-700/60 hover:border-cyan-500/30 hover:shadow-xl hover:shadow-cyan-400/30 transition-all duration-200">
+                                <span className="text-xs text-gray-400 font-medium block mb-1">ROAS</span>
+                                <span className="text-sm text-cyan-400 font-bold">{message.data.metrics.overall_roas}x</span>
+                              </div>
+                            )}
+                            {message.data.metrics.total_conversions && (
+                              <div className="bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 hover:bg-navy-700/60 hover:border-purple-500/30 hover:shadow-xl hover:shadow-purple-400/30 transition-all duration-200">
+                                <span className="text-xs text-gray-400 font-medium block mb-1">Conversions</span>
+                                <span className="text-sm text-purple-400 font-bold">{message.data.metrics.total_conversions}</span>
+                              </div>
+                            )}
+                            {message.data.metrics.admission_rate && (
+                              <div className="bg-navy-800/60 border border-navy-600/40 rounded-lg px-3 py-2 hover:bg-navy-700/60 hover:border-green-500/30 hover:shadow-xl hover:shadow-green-400/30 transition-all duration-200">
+                                <span className="text-xs text-gray-400 font-medium block mb-1">Admission Rate</span>
+                                <span className="text-sm text-green-400 font-bold">{message.data.metrics.admission_rate.toFixed(1)}%</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Data Sources Used */}
+                        {message.data.data_sources_used && message.data.data_sources_used.length > 0 && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Sources:</span>
+                            <div className="flex flex-wrap gap-2">
+                              {message.data.data_sources_used.map((source, idx) => (
+                                <Badge key={idx} variant="default" className="text-xs font-medium bg-gradient-to-r from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 hover:from-cyan-500/30 hover:to-blue-500/30 hover:shadow-lg hover:shadow-cyan-400/30 transition-all duration-200">
+                                  {source.split('(')[0].trim()}
+                                </Badge>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Recommendations Display */}
+                    {message.recommendations && message.recommendations.length > 0 && (
+                      <div className="mt-5 space-y-3">
+                        <div className="flex items-center gap-2 mb-3">
+                          <div className="w-1 h-4 bg-gradient-to-b from-green-400 to-cyan-500 rounded-full"></div>
+                          <span className="text-sm font-bold text-green-300 uppercase tracking-wider">
+                            📋 {message.recommendations.length} Recommendation{message.recommendations.length > 1 ? 's' : ''} Found
+                          </span>
+                          <a
+                            href="/recommendations"
+                            className="ml-auto text-xs text-cyan-400 hover:text-cyan-300 hover:underline"
+                          >
+                            View All →
+                          </a>
+                        </div>
+                        <div className="space-y-2">
+                          {message.recommendations.map((rec, idx) => (
+                            <ChatRecommendationCard
+                              key={rec.id || idx}
+                              recommendation={rec}
+                              onStatusChange={() => {
+                                // Refresh recommendations if needed
+                                console.log('Recommendation status changed')
+                              }}
+                            />
+                          ))}
+                        </div>
+                        {message.savedRecommendationIds && message.savedRecommendationIds.length > 0 && (
+                          <div className="mt-3 text-xs text-green-400 flex items-center gap-2">
+                            <Check className="w-3 h-3" />
+                            <span>✅ {message.savedRecommendationIds.length} recommendations saved to database</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {isTyping && (
+                <div className="flex justify-start animate-fadeIn">
+                  <div className="bg-gradient-to-br from-navy-800/90 via-navy-850/90 to-navy-900/90 border border-cyan-500/30 backdrop-blur-md shadow-xl rounded-2xl px-6 py-5">
+                    <div className="flex items-center gap-4">
+                      <div className="flex gap-1.5">
+                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '0ms' }}></div>
+                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '150ms' }}></div>
+                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '300ms' }}></div>
+                      </div>
+                      <span className="text-sm text-gray-200 font-medium">Claude is analyzing your data...</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+          </div>
+
+          {/* Input Area */}
+          <div className="bg-surface/80 backdrop-blur-md px-6 py-4 flex-shrink-0">
+            <div className="max-w-4xl mx-auto">
+              {/* Error Banner */}
+              {error && (
+                <div className="mb-3 p-3 bg-red-900/20 border border-red-500/30 rounded-brand flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+                  <div className="text-xs text-red-300">
+                    <strong>Error:</strong> {error}
+                  </div>
+                </div>
+              )}
+
+              {/* Attached Files Display */}
+              {attachedFiles.length > 0 && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {attachedFiles.map((file, index) => (
+                    <div key={index} className="flex items-center gap-2 px-3 py-2 bg-navy-800/80 border border-cyan-500/30 rounded-lg text-xs text-gray-300 hover:border-cyan-500/50 transition-all duration-200 shadow-lg">
+                      <Paperclip className="w-3.5 h-3.5 text-cyan-400" />
+                      <span className="font-medium max-w-[150px] truncate">{file.name}</span>
+                      <span className="text-gray-500">({(file.size / 1024).toFixed(1)} KB)</span>
+                      <button
+                        onClick={() => handleRemoveFile(index)}
+                        className="ml-1 p-0.5 hover:bg-red-500/20 rounded transition-colors"
+                        title="Remove file"
+                      >
+                        <X className="w-3.5 h-3.5 text-gray-400 hover:text-red-400" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Input Pill */}
+              <div className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
+                {/* Hidden file input */}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  onChange={handleFileSelect}
+                  className="hidden"
+                  accept=".pdf,.doc,.docx,.txt,.csv,.xlsx,.xls,.png,.jpg,.jpeg"
+                />
+
+                {/* Attach button */}
+                <button
+                  onClick={handleAttachClick}
+                  disabled={isTyping}
+                  className="p-2 hover:bg-navy-700/40 rounded-full transition-all duration-200 text-gray-400 hover:text-gray-200 disabled:opacity-40 flex-shrink-0"
+                  title="Attach files"
+                >
+                  <Paperclip className="w-4.5 h-4.5" />
+                </button>
+
+                {/* Input field */}
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      handleSend()
+                    }
+                  }}
+                  placeholder="Ask about campaigns, leads, calls, keywords..."
+                  className="flex-1 bg-transparent text-white placeholder:text-gray-500 outline-none text-sm px-1"
+                  disabled={isTyping}
+                />
+
+                {/* Action buttons */}
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {isTyping ? (
+                    <button
+                      onClick={handleStop}
+                      className="p-2.5 hover:bg-red-500/20 rounded-full transition-all duration-200 text-red-400 hover:text-red-300"
+                      title="Stop"
+                    >
+                      <StopCircle className="w-4.5 h-4.5" />
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handleSend}
+                      disabled={!input.trim()}
+                      className="p-2.5 hover:bg-cyan-500/20 rounded-full transition-all duration-200 text-cyan-400 hover:text-cyan-300 disabled:opacity-30 disabled:cursor-not-allowed hover:scale-110 active:scale-95"
+                      title="Send"
+                    >
+                      <Send className="w-4.5 h-4.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {/* Share Conversation Modal */}
+      {currentConversationId && (
+        <ShareConversationModal
+          isOpen={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          conversationId={currentConversationId}
+          conversationTitle={messages.find(m => m.role === 'user')?.content.substring(0, 60) || 'Conversation'}
+        />
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,1872 @@
+"""
+Stedi API Service for B.E.N. (Benefits Eligibility Navigator)
+
+Handles 270/271 eligibility checks via Stedi's Healthcare API.
+Includes response parsing and benefit extraction.
+
+Features:
+- Real-time eligibility checks
+- Batch eligibility checks (up to 10,000)
+- Insurance discovery (find coverage without member ID)
+- ICD-10 diagnosis code support
+- CPT/HCPCS procedure code support
+- CMS X-Forwarded-For header compliance (required Nov 2025)
+- Retry logic with maxRetryHours
+"""
+
+import os
+import httpx
+import uuid
+import asyncio
+from datetime import datetime, date
+from typing import Optional, Dict, Any, List, Tuple
+from loguru import logger
+
+
+class StediService:
+    """
+    Service for interacting with Stedi's Healthcare Eligibility API.
+
+    Handles:
+    - Building 270 eligibility requests
+    - Calling Stedi API
+    - Parsing 271 responses
+    - Extracting summary fields and benefits
+    """
+
+    # API Endpoints
+    BASE_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3"
+    BATCH_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch"
+    BATCH_STATUS_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/eligibility/v3/batch/{batch_id}"
+    INSURANCE_DISCOVERY_URL = "https://healthcare.us.stedi.com/2024-04-01/change/medicalnetwork/insurance-discovery/v1"
+
+    # Service Type Code mappings - comprehensive list for behavioral health
+    SERVICE_TYPE_CODES = {
+        "30": "Health Benefit Plan Coverage",
+        "MH": "Mental Health",
+        "A4": "Psychiatric",
+        "A5": "Psychiatric - Inpatient",
+        "A6": "Psychotherapy",
+        "A7": "Psychiatric - Outpatient",
+        "A8": "Psychiatric - Partial Hospitalization",
+        "AI": "Substance Abuse - Facility",
+        "AJ": "Substance Abuse - Outpatient",
+        "AK": "Substance Abuse",
+        "47": "Hospital - Inpatient",
+        "48": "Hospital - Outpatient",
+        "50": "Hospital - Outpatient Physician Services",
+        "51": "Hospital - Emergency Accident",
+        "52": "Hospital - Emergency Medical",
+        "53": "Hospital - Ambulatory Surgical",
+        "54": "Long Term Care",
+        "55": "Major Medical",
+        "56": "Medically Related Transportation",
+        "73": "Diagnostic Medical",
+        "76": "Dialysis",
+        "82": "Partial Hospitalization (Psychiatric)",
+        "83": "Partial Hospitalization (Substance Abuse)",
+        "84": "Rehabilitation",
+        "85": "Rehabilitation - Inpatient",
+        "86": "Rehabilitation - Outpatient",
+        "88": "Pharmacy",
+        "89": "Free Standing Prescription Drug",
+        "90": "Mail Order Prescription Drug",
+        "91": "Brand Name Prescription Drug",
+        "92": "Generic Prescription Drug",
+        "98": "Professional (Physician) Visit - Office",
+        "99": "Professional (Physician) Visit - Home",
+        "AL": "Vision (Optometry)",
+        "BB": "Partial Hospitalization (Psychiatric)",
+        "BC": "Day Care (Psychiatric)",
+        "BD": "Cognitive Therapy",
+        "BE": "Social Work",
+        "BG": "Family Counseling",
+        "BH": "Residential Psychiatric Treatment",
+        "BJ": "Residential Substance Abuse Treatment",
+        "UC": "Urgent Care",
+    }
+
+    # Default STCs for behavioral health facilities - comprehensive request
+    DEFAULT_BEHAVIORAL_HEALTH_STCS = [
+        "30",  # Health Benefit Plan Coverage (general)
+        "MH",  # Mental Health
+        "A4",  # Psychiatric
+        "A5",  # Psychiatric - Inpatient
+        "A7",  # Psychiatric - Outpatient
+        "A8",  # Psychiatric - Partial Hospitalization
+        "AI",  # Substance Abuse - Facility
+        "AJ",  # Substance Abuse - Outpatient
+        "AK",  # Substance Abuse
+        "47",  # Hospital - Inpatient
+        "48",  # Hospital - Outpatient
+        "82",  # Partial Hospitalization (Psychiatric)
+        "83",  # Partial Hospitalization (Substance Abuse)
+        "84",  # Rehabilitation
+        "BH",  # Residential Psychiatric Treatment
+        "BJ",  # Residential Substance Abuse Treatment
+        "88",  # Pharmacy
+    ]
+
+    # Benefit type code mappings - comprehensive list
+    BENEFIT_CODES = {
+        "1": "Active Coverage",
+        "2": "Active - Full Risk Capitation",
+        "3": "Active - Services Capitated",
+        "4": "Active - Services Capitated to Primary Care Provider",
+        "5": "Active - Pending Investigation",
+        "6": "Inactive",
+        "7": "Inactive - Pending Eligibility Update",
+        "8": "Inactive - Pending Investigation",
+        "A": "Co-Insurance",
+        "B": "Co-Payment",
+        "C": "Deductible",
+        "D": "Benefit Description",
+        "E": "Exclusions",
+        "F": "Limitations",
+        "G": "Out of Pocket (Stop Loss)",
+        "H": "Unlimited",
+        "I": "Non-Covered",
+        "J": "Cost Containment",
+        "K": "Reserve",
+        "L": "Primary Care Provider",
+        "M": "Pre-existing Condition",
+        "MC": "Managed Care Coordinator",
+        "N": "Services Restricted to Following Provider",
+        "O": "Not Deemed a Medical Necessity",
+        "P": "Benefit Disclaimer",
+        "Q": "Second Surgical Opinion Required",
+        "R": "Other or Additional Payor",
+        "S": "Prior Year(s) History",
+        "T": "Card(s) Reported Lost/Stolen",
+        "U": "Contact Following Entity for Eligibility or Benefit Info",
+        "V": "Cannot Process",
+        "W": "Other Source of Data",
+        "X": "Health Care Facility",
+        "Y": "Spend Down",
+        "CB": "Coverage Basis",
+    }
+
+    # Coverage level mappings
+    COVERAGE_LEVELS = {
+        "IND": "Individual",
+        "FAM": "Family",
+        "EMP": "Employee Only",
+        "ESP": "Employee and Spouse",
+        "ECH": "Employee and Children",
+    }
+
+    # Time qualifier mappings
+    TIME_QUALIFIERS = {
+        "6": "Hour",
+        "7": "Day",
+        "13": "24 Hours",
+        "21": "Years",
+        "22": "Service Year",
+        "23": "Calendar Year",
+        "24": "Year to Date",
+        "25": "Contract",
+        "26": "Episode",
+        "27": "Visit",
+        "28": "Outlier",
+        "29": "Remaining",
+        "30": "Exceeded",
+        "31": "Not Exceeded",
+        "32": "Lifetime",
+        "33": "Lifetime Remaining",
+        "34": "Month",
+        "35": "Week",
+        "36": "Admission",
+    }
+
+    # Quantity qualifier mappings
+    QUANTITY_QUALIFIERS = {
+        "99": "Quantity Used",
+        "CA": "Covered - Actual",
+        "CE": "Covered - Estimated",
+        "DA": "Days",
+        "DY": "Days",
+        "FL": "Units",
+        "HS": "Hours",
+        "LA": "Life-time Reserve - Actual",
+        "LE": "Life-time Reserve - Estimated",
+        "MN": "Month",
+        "P6": "Number of Services or Procedures",
+        "QA": "Quantity Approved",
+        "S7": "Age, High Value",
+        "S8": "Age, Low Value",
+        "VS": "Visits",
+        "YY": "Years",
+    }
+
+    # Common ICD-10 codes for behavioral health
+    COMMON_DIAGNOSIS_CODES = {
+        "F10": "Alcohol related disorders",
+        "F11": "Opioid related disorders",
+        "F12": "Cannabis related disorders",
+        "F13": "Sedative/hypnotic related disorders",
+        "F14": "Cocaine related disorders",
+        "F15": "Stimulant related disorders",
+        "F19": "Other psychoactive substance disorders",
+        "F20": "Schizophrenia",
+        "F31": "Bipolar disorder",
+        "F32": "Major depressive disorder, single episode",
+        "F33": "Major depressive disorder, recurrent",
+        "F40": "Phobic anxiety disorders",
+        "F41": "Other anxiety disorders",
+        "F42": "Obsessive-compulsive disorder",
+        "F43": "Reaction to severe stress/adjustment disorders",
+        "F50": "Eating disorders",
+        "F60": "Specific personality disorders",
+        "F90": "Attention-deficit hyperactivity disorders",
+    }
+
+    # Common CPT codes for behavioral health
+    COMMON_PROCEDURE_CODES = {
+        "90791": "Psychiatric diagnostic evaluation",
+        "90792": "Psychiatric diagnostic evaluation with medical services",
+        "90832": "Psychotherapy, 30 minutes",
+        "90834": "Psychotherapy, 45 minutes",
+        "90837": "Psychotherapy, 60 minutes",
+        "90839": "Psychotherapy for crisis, first 60 minutes",
+        "90846": "Family psychotherapy without patient",
+        "90847": "Family psychotherapy with patient",
+        "90853": "Group psychotherapy",
+        "96150": "Health behavior assessment",
+        "96152": "Health behavior intervention, individual",
+        "99213": "Office/outpatient visit, established patient, low complexity",
+        "99214": "Office/outpatient visit, established patient, moderate complexity",
+        "99215": "Office/outpatient visit, established patient, high complexity",
+        "H0001": "Alcohol/drug assessment",
+        "H0004": "Behavioral health counseling and therapy, per 15 minutes",
+        "H0005": "Alcohol/drug services, group counseling",
+        "H0015": "Alcohol/drug intensive outpatient, per hour",
+        "H0018": "Behavioral health short-term residential, per diem",
+        "H0019": "Behavioral health long-term residential, per diem",
+        "H2011": "Crisis intervention service, per 15 minutes",
+        "H2012": "Behavioral health day treatment, per hour",
+        "H2014": "Skills training and development, per 15 minutes",
+        "H2035": "Alcohol/drug treatment program, per hour",
+        "H2036": "Alcohol/drug treatment program, per diem",
+        "S9480": "Intensive outpatient psychiatric services, per diem",
+    }
+
+    def __init__(self):
+        self.api_key = os.getenv("STEDI_API_KEY")
+        if not self.api_key:
+            logger.warning("STEDI_API_KEY not configured")
+
+        # Default provider/facility info - used for network status determination
+        # Users can override via facility settings in their profile
+        self.default_provider_name = os.getenv("DEFAULT_FACILITY_NAME", "ClearPath Treatment Center")
+        self.default_provider_npi = os.getenv("DEFAULT_FACILITY_NPI", "1234567893")
+        self.default_provider_taxonomy = os.getenv("DEFAULT_FACILITY_TAXONOMY", "324500000X")
+        self.default_provider_ein = os.getenv("DEFAULT_FACILITY_EIN")
+
+        # CMS compliance - X-Forwarded-For header (required Nov 2025)
+        self.cms_forwarded_for = os.getenv("CMS_FORWARDED_FOR_IP")
+
+    def _get_headers(self, include_cms_header: bool = True) -> Dict[str, str]:
+        """
+        Get request headers for Stedi API.
+
+        Args:
+            include_cms_header: Include X-Forwarded-For for CMS compliance (required Nov 2025)
+
+        Returns:
+            Dict of headers
+        """
+        headers = {
+            "Authorization": f"Key {self.api_key}",
+            "Content-Type": "application/json",
+        }
+
+        # CMS requires X-Forwarded-For header starting Nov 8, 2025
+        if include_cms_header and self.cms_forwarded_for:
+            headers["X-Forwarded-For"] = self.cms_forwarded_for
+
+        return headers
+
+    def _format_date(self, d: date) -> str:
+        """Format date as YYYYMMDD for Stedi"""
+        return d.strftime("%Y%m%d")
+
+    def _generate_control_number(self) -> str:
+        """Generate unique control number for request tracking"""
+        return str(uuid.uuid4())[:9].replace("-", "")
+
+    def build_eligibility_request(
+        self,
+        payer_id: str,
+        member_id: str,
+        first_name: str,
+        last_name: str,
+        date_of_birth: date,
+        gender: Optional[str] = None,
+        service_type_codes: Optional[List[str]] = None,
+        date_of_service: Optional[date] = None,
+        # Subscriber info (if patient is dependent)
+        subscriber_first_name: Optional[str] = None,
+        subscriber_last_name: Optional[str] = None,
+        subscriber_dob: Optional[date] = None,
+        subscriber_relationship: str = "self",
+        # Provider/Facility info (from user's settings)
+        provider_name: Optional[str] = None,
+        provider_npi: Optional[str] = None,
+        provider_taxonomy: Optional[str] = None,
+        # New: Diagnosis and procedure codes
+        diagnosis_codes: Optional[List[str]] = None,
+        procedure_codes: Optional[List[str]] = None,
+        # New: Custom trace number for tracking
+        trace_number: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build a Stedi eligibility request payload.
+
+        Args:
+            payer_id: Stedi payer ID (e.g., "AETNA", "BCBS")
+            member_id: Insurance member ID
+            first_name: Patient first name
+            last_name: Patient last name
+            date_of_birth: Patient DOB
+            gender: M, F, or U
+            service_type_codes: List of STCs to check (default: behavioral health codes)
+            date_of_service: Proposed treatment date
+            subscriber_*: Subscriber info if patient is a dependent
+            subscriber_relationship: self, spouse, child, other
+            provider_name: Facility name (from user settings)
+            provider_npi: Facility NPI (from user settings)
+            provider_taxonomy: Provider taxonomy code (from user settings)
+            diagnosis_codes: List of ICD-10 diagnosis codes (e.g., ["F33.1", "F41.1"])
+            procedure_codes: List of CPT/HCPCS procedure codes (e.g., ["90837", "H0015"])
+            trace_number: Custom trace number for tracking (up to 50 chars)
+
+        Returns:
+            Dict ready to send to Stedi API
+        """
+        # Default STCs for behavioral health - use comprehensive list
+        if not service_type_codes:
+            service_type_codes = self.DEFAULT_BEHAVIORAL_HEALTH_STCS
+
+        # Use provided provider info or fall back to defaults
+        facility_name = provider_name or self.default_provider_name
+        facility_npi = provider_npi or self.default_provider_npi
+
+        # Build provider section
+        provider_info = {
+            "organizationName": facility_name,
+            "npi": facility_npi,
+        }
+
+        # Add taxonomy if provided (helps with network status accuracy)
+        if provider_taxonomy:
+            provider_info["providerCode"] = provider_taxonomy
+
+        # Build request
+        request = {
+            "controlNumber": self._generate_control_number(),
+            "tradingPartnerServiceId": payer_id,
+            "provider": provider_info,
+            "subscriber": {
+                "memberId": member_id,
+                "firstName": first_name.upper(),
+                "lastName": last_name.upper(),
+                "dateOfBirth": self._format_date(date_of_birth),
+            },
+        }
+
+        # Add custom trace number if provided (for tracking)
+        if trace_number:
+            request["traceNumber"] = trace_number[:50]  # Max 50 chars
+
+        # Add gender if provided
+        if gender:
+            request["subscriber"]["gender"] = gender.upper()
+
+        # If patient is a dependent, add dependent info and use subscriber info
+        if subscriber_relationship != "self" and subscriber_first_name and subscriber_last_name:
+            # Move patient to dependent
+            request["dependent"] = {
+                "firstName": first_name.upper(),
+                "lastName": last_name.upper(),
+                "dateOfBirth": self._format_date(date_of_birth),
+            }
+            if gender:
+                request["dependent"]["gender"] = gender.upper()
+
+            # Update subscriber with actual subscriber info
+            request["subscriber"]["firstName"] = subscriber_first_name.upper()
+            request["subscriber"]["lastName"] = subscriber_last_name.upper()
+            if subscriber_dob:
+                request["subscriber"]["dateOfBirth"] = self._format_date(subscriber_dob)
+
+        # Add encounter info
+        encounter = {
+            "serviceTypeCodes": service_type_codes,
+        }
+
+        if date_of_service:
+            encounter["beginningDateOfService"] = self._format_date(date_of_service)
+            encounter["endDateOfService"] = self._format_date(date_of_service)
+
+        # Add diagnosis codes (ICD-10)
+        if diagnosis_codes:
+            encounter["diagnosisCodes"] = [
+                {"code": code, "qualifier": "ABK"}  # ABK = ICD-10-CM
+                for code in diagnosis_codes
+            ]
+
+        # Add procedure codes (CPT/HCPCS)
+        if procedure_codes:
+            encounter["procedureCodes"] = [
+                {"code": code, "qualifier": "HC"}  # HC = HCPCS
+                for code in procedure_codes
+            ]
+
+        request["encounter"] = encounter
+
+        return request
+
+    async def check_eligibility(
+        self,
+        payer_id: str,
+        member_id: str,
+        first_name: str,
+        last_name: str,
+        date_of_birth: date,
+        gender: Optional[str] = None,
+        service_type_codes: Optional[List[str]] = None,
+        date_of_service: Optional[date] = None,
+        subscriber_first_name: Optional[str] = None,
+        subscriber_last_name: Optional[str] = None,
+        subscriber_dob: Optional[date] = None,
+        subscriber_relationship: str = "self",
+        # Provider/Facility info (from user's settings)
+        provider_name: Optional[str] = None,
+        provider_npi: Optional[str] = None,
+        provider_taxonomy: Optional[str] = None,
+        # New: Diagnosis and procedure codes
+        diagnosis_codes: Optional[List[str]] = None,
+        procedure_codes: Optional[List[str]] = None,
+        # New: Retry and tracking options
+        max_retries: int = 3,
+        retry_delay: float = 1.0,
+        trace_number: Optional[str] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """
+        Perform an eligibility check via Stedi API with retry logic.
+
+        Args:
+            payer_id: Stedi payer ID
+            member_id: Insurance member ID
+            first_name: Patient first name
+            last_name: Patient last name
+            date_of_birth: Patient DOB
+            gender: M, F, or U
+            service_type_codes: Service type codes to check
+            date_of_service: Proposed treatment date
+            subscriber_*: Subscriber info if patient is dependent
+            provider_name: User's facility name (for accurate network status)
+            provider_npi: User's facility NPI (for accurate network status)
+            provider_taxonomy: User's facility taxonomy code
+            diagnosis_codes: ICD-10 diagnosis codes
+            procedure_codes: CPT/HCPCS procedure codes
+            max_retries: Maximum retry attempts (default 3)
+            retry_delay: Delay between retries in seconds (default 1.0)
+            trace_number: Custom trace number for tracking
+
+        Returns:
+            Tuple of (request_payload, response_payload)
+
+        Raises:
+            Exception on API errors after all retries
+        """
+        if not self.api_key:
+            raise Exception("STEDI_API_KEY not configured")
+
+        # Build request with all parameters
+        request_payload = self.build_eligibility_request(
+            payer_id=payer_id,
+            member_id=member_id,
+            first_name=first_name,
+            last_name=last_name,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            service_type_codes=service_type_codes,
+            date_of_service=date_of_service,
+            subscriber_first_name=subscriber_first_name,
+            subscriber_last_name=subscriber_last_name,
+            subscriber_dob=subscriber_dob,
+            subscriber_relationship=subscriber_relationship,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+            diagnosis_codes=diagnosis_codes,
+            procedure_codes=procedure_codes,
+            trace_number=trace_number,
+        )
+
+        logger.info(f"Stedi eligibility check: payer={payer_id}, member={member_id}")
+        logger.debug(f"Request payload: {request_payload}")
+
+        last_error = None
+        for attempt in range(max_retries):
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    response = await client.post(
+                        self.BASE_URL,
+                        headers=self._get_headers(),
+                        json=request_payload,
+                    )
+
+                    response_payload = response.json()
+
+                    logger.info(f"Stedi response status: {response.status_code} (attempt {attempt + 1})")
+                    logger.debug(f"Response payload: {response_payload}")
+
+                    # Check for errors
+                    if response.status_code != 200:
+                        error_msg = response_payload.get("message", "Unknown error")
+                        # Don't retry on client errors (4xx)
+                        if 400 <= response.status_code < 500:
+                            raise Exception(f"Stedi API error: {error_msg}")
+                        # Retry on server errors (5xx)
+                        raise Exception(f"Stedi API error (retryable): {error_msg}")
+
+                    # Check for response-level errors
+                    if response_payload.get("status") == "ERROR":
+                        errors = response_payload.get("errors", [])
+                        if errors:
+                            error_desc = errors[0].get("description", "Unknown error")
+                            raise Exception(f"Eligibility check failed: {error_desc}")
+
+                    return request_payload, response_payload
+
+            except httpx.TimeoutException as e:
+                last_error = e
+                logger.warning(f"Stedi API timeout (attempt {attempt + 1}/{max_retries})")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(retry_delay * (attempt + 1))  # Exponential backoff
+            except httpx.RequestError as e:
+                last_error = e
+                logger.warning(f"Stedi API request error (attempt {attempt + 1}/{max_retries}): {e}")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(retry_delay * (attempt + 1))
+            except Exception as e:
+                # Don't retry on non-retryable errors
+                if "retryable" not in str(e).lower():
+                    raise
+                last_error = e
+                logger.warning(f"Stedi API error (attempt {attempt + 1}/{max_retries}): {e}")
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(retry_delay * (attempt + 1))
+
+        raise Exception(f"Eligibility check failed after {max_retries} attempts: {last_error}")
+
+    def parse_response(self, response: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Parse Stedi 271 response into structured data.
+
+        Extracts:
+        - Coverage status (active/inactive)
+        - Plan info
+        - Deductibles (individual/family, in-network/out-of-network)
+        - Out-of-pocket maximums
+        - Copays and coinsurance
+        - Mental health specific benefits
+        - Substance abuse specific benefits
+        - Prior authorization requirements
+        - Subscriber/dependent info
+        - Payer contact info
+        - Carve-out and PBM info
+        - Medicare/Medicaid identifiers
+
+        Returns:
+            Dict with parsed summary fields
+        """
+        parsed = {
+            "status": "success",
+            "is_active": None,
+            "coverage_status": "Unknown",
+            "plan_name": None,
+            "plan_type": None,
+            "plan_begin_date": None,
+            "plan_end_date": None,
+
+            # Subscriber info from response
+            "subscriber_name": None,
+            "subscriber_member_id": None,
+            "subscriber_group_number": None,
+            "subscriber_address": None,
+            "subscriber_dob_from_response": None,
+            "subscriber_gender_from_response": None,
+            "subscriber_phone": None,
+            "subscriber_email": None,
+
+            # Dependent info
+            "dependent_name": None,
+            "dependent_relationship": None,
+            "dependent_dob_from_response": None,
+
+            # Payer info from response
+            "payer_name_from_response": None,
+            "payer_id_from_response": None,
+            "payer_contact_info": None,
+
+            # Additional plan details
+            "plan_number": None,
+            "group_number_from_response": None,
+            "group_name": None,
+            "plan_description": None,
+            "plan_network_id": None,
+            "plan_network_description": None,
+            "eligibility_begin_date": None,
+            "eligibility_end_date": None,
+
+            # Deductibles (in-network)
+            "ind_deductible_total": None,
+            "ind_deductible_met": None,
+            "ind_deductible_remaining": None,
+            "fam_deductible_total": None,
+            "fam_deductible_met": None,
+            "fam_deductible_remaining": None,
+
+            # Deductibles (out-of-network)
+            "ind_deductible_oon_total": None,
+            "ind_deductible_oon_met": None,
+            "ind_deductible_oon_remaining": None,
+            "fam_deductible_oon_total": None,
+            "fam_deductible_oon_met": None,
+            "fam_deductible_oon_remaining": None,
+
+            # Out-of-pocket (in-network)
+            "ind_oop_max": None,
+            "ind_oop_met": None,
+            "ind_oop_remaining": None,
+            "fam_oop_max": None,
+            "fam_oop_met": None,
+            "fam_oop_remaining": None,
+
+            # Out-of-pocket (out-of-network)
+            "ind_oop_oon_max": None,
+            "ind_oop_oon_met": None,
+            "ind_oop_oon_remaining": None,
+            "fam_oop_oon_max": None,
+            "fam_oop_oon_met": None,
+            "fam_oop_oon_remaining": None,
+
+            # Copay/coinsurance (in-network)
+            "copay_amount": None,
+            "coinsurance_percent": None,
+
+            # Copay/coinsurance (out-of-network)
+            "copay_oon_amount": None,
+            "coinsurance_oon_percent": None,
+
+            # Mental health (in-network)
+            "mh_copay": None,
+            "mh_coinsurance_percent": None,
+            "mh_inpatient_days_allowed": None,
+            "mh_inpatient_days_used": None,
+            "mh_inpatient_days_remaining": None,
+            "mh_outpatient_visits_allowed": None,
+            "mh_outpatient_visits_used": None,
+            "mh_outpatient_visits_remaining": None,
+
+            # Mental health (out-of-network)
+            "mh_copay_oon": None,
+            "mh_coinsurance_oon_percent": None,
+            "mh_inpatient_days_oon_allowed": None,
+            "mh_inpatient_days_oon_remaining": None,
+            "mh_outpatient_visits_oon_allowed": None,
+            "mh_outpatient_visits_oon_remaining": None,
+
+            # Substance abuse (in-network)
+            "sa_copay": None,
+            "sa_coinsurance_percent": None,
+            "sa_inpatient_days_allowed": None,
+            "sa_inpatient_days_used": None,
+            "sa_inpatient_days_remaining": None,
+            "sa_detox_days_allowed": None,
+            "sa_detox_days_used": None,
+            "sa_detox_days_remaining": None,
+
+            # Substance abuse (out-of-network)
+            "sa_copay_oon": None,
+            "sa_coinsurance_oon_percent": None,
+            "sa_inpatient_days_oon_allowed": None,
+            "sa_inpatient_days_oon_remaining": None,
+            "sa_detox_days_oon_allowed": None,
+            "sa_detox_days_oon_remaining": None,
+
+            # Hospital/facility
+            "hospital_inpatient_copay": None,
+            "hospital_inpatient_coinsurance": None,
+            "hospital_outpatient_copay": None,
+            "hospital_outpatient_coinsurance": None,
+            "urgent_care_copay": None,
+            "er_copay": None,
+
+            # Pharmacy
+            "pharmacy_deductible": None,
+            "pharmacy_deductible_remaining": None,
+            "rx_generic_copay": None,
+            "rx_brand_copay": None,
+            "rx_specialty_copay": None,
+            "rx_mail_order_copay": None,
+            "pbm_name": None,
+            "pbm_phone": None,
+            "pbm_member_id": None,
+            "drug_formulary_number": None,
+
+            # Carve-outs
+            "mh_carveout_name": None,
+            "mh_carveout_phone": None,
+            "mh_carveout_member_id": None,
+            "sa_carveout_name": None,
+            "sa_carveout_phone": None,
+            "sa_carveout_member_id": None,
+
+            # Lifetime/annual limits
+            "lifetime_max": None,
+            "lifetime_remaining": None,
+            "annual_benefit_max": None,
+            "annual_benefit_remaining": None,
+
+            # Residential/PHP/IOP
+            "residential_days_allowed": None,
+            "residential_days_used": None,
+            "residential_days_remaining": None,
+            "residential_copay": None,
+            "residential_coinsurance": None,
+            "php_days_allowed": None,
+            "php_days_remaining": None,
+            "php_copay": None,
+            "iop_days_allowed": None,
+            "iop_days_remaining": None,
+            "iop_copay": None,
+
+            # Medicare/Medicaid
+            "medicare_part": None,
+            "medicare_mbi": None,
+            "medicaid_recipient_id": None,
+            "is_medicare": False,
+            "is_medicaid": False,
+            "is_managed_care": False,
+
+            # COB
+            "cob_indicator": None,
+            "other_insurance_info": None,
+
+            # Authorization
+            "prior_auth_required": None,
+            "prior_auth_phone": None,
+            "referral_required": None,
+
+            # Payer notes
+            "payer_notes": None,
+
+            # Stedi IDs
+            "stedi_eligibility_search_id": response.get("eligibilitySearchId"),
+            "stedi_trace_id": response.get("meta", {}).get("outboundTraceId"),
+        }
+
+        # Check for errors
+        if response.get("status") == "ERROR":
+            parsed["status"] = "error"
+            errors = response.get("errors", [])
+            if errors:
+                parsed["error_message"] = errors[0].get("description", "Unknown error")
+            return parsed
+
+        # =================================================================
+        # SUBSCRIBER INFO
+        # =================================================================
+        subscriber = response.get("subscriber", {})
+        if subscriber:
+            first = subscriber.get("firstName", "")
+            last = subscriber.get("lastName", "")
+            if first or last:
+                parsed["subscriber_name"] = f"{first} {last}".strip()
+            parsed["subscriber_member_id"] = subscriber.get("memberId")
+            parsed["subscriber_group_number"] = subscriber.get("groupNumber")
+            parsed["subscriber_gender_from_response"] = subscriber.get("gender")
+
+            # Parse DOB
+            dob = subscriber.get("dateOfBirth")
+            if dob:
+                try:
+                    parsed["subscriber_dob_from_response"] = datetime.strptime(dob, "%Y%m%d").date()
+                except:
+                    pass
+
+            # Address
+            addr = subscriber.get("address", {})
+            if addr:
+                parsed["subscriber_address"] = {
+                    "line1": addr.get("address1"),
+                    "line2": addr.get("address2"),
+                    "city": addr.get("city"),
+                    "state": addr.get("state"),
+                    "zip": addr.get("postalCode"),
+                }
+
+            # Subscriber contact info (phone, email)
+            sub_contact_raw = subscriber.get("contactInformation", [])
+            sub_contacts = []
+            if isinstance(sub_contact_raw, list):
+                sub_contacts = sub_contact_raw
+            elif isinstance(sub_contact_raw, dict):
+                sub_contacts = sub_contact_raw.get("contacts", [])
+
+            for c in sub_contacts:
+                if isinstance(c, dict):
+                    if c.get("communicationMode") == "Telephone":
+                        parsed["subscriber_phone"] = c.get("communicationNumber")
+                    elif c.get("communicationMode") == "Email":
+                        parsed["subscriber_email"] = c.get("communicationNumber")
+
+        # =================================================================
+        # DEPENDENT INFO
+        # =================================================================
+        dependent = response.get("dependent", {})
+        if dependent:
+            first = dependent.get("firstName", "")
+            last = dependent.get("lastName", "")
+            if first or last:
+                parsed["dependent_name"] = f"{first} {last}".strip()
+            parsed["dependent_relationship"] = dependent.get("relationshipToSubscriber")
+
+            dob = dependent.get("dateOfBirth")
+            if dob:
+                try:
+                    parsed["dependent_dob_from_response"] = datetime.strptime(dob, "%Y%m%d").date()
+                except:
+                    pass
+
+        # =================================================================
+        # PAYER INFO
+        # =================================================================
+        payer = response.get("payer", {})
+        if payer:
+            parsed["payer_name_from_response"] = payer.get("name")
+            parsed["payer_id_from_response"] = payer.get("payerId")
+
+            # Contact info - can be array or dict with 'contacts' key
+            contact_info_raw = payer.get("contactInformation", [])
+            contacts = []
+            if isinstance(contact_info_raw, list):
+                contacts = contact_info_raw
+            elif isinstance(contact_info_raw, dict):
+                contacts = contact_info_raw.get("contacts", [])
+
+            if contacts:
+                contact_info = {}
+                for c in contacts:
+                    if isinstance(c, dict):
+                        if c.get("communicationMode") == "Telephone":
+                            contact_info["phone"] = c.get("communicationNumber")
+                        elif c.get("communicationMode") == "Facsimile":
+                            contact_info["fax"] = c.get("communicationNumber")
+                        elif c.get("communicationMode") == "Email":
+                            contact_info["email"] = c.get("communicationNumber")
+                        elif c.get("communicationMode") == "URL":
+                            contact_info["url"] = c.get("communicationNumber")
+                if contact_info:
+                    parsed["payer_contact_info"] = contact_info
+
+        # Extract plan info from planStatus or subscriber
+        plan_status = response.get("planStatus", [])
+        if plan_status:
+            for ps in plan_status:
+                status_code = ps.get("statusCode")
+                if status_code == "1":  # Active
+                    parsed["is_active"] = True
+                    parsed["coverage_status"] = "Active"
+                elif status_code == "6":  # Inactive
+                    parsed["is_active"] = False
+                    parsed["coverage_status"] = "Inactive"
+
+                # Get plan name
+                if not parsed["plan_name"]:
+                    parsed["plan_name"] = ps.get("planCoverage")
+
+        # Extract from planInformation
+        plan_info = response.get("planInformation", {})
+        if plan_info:
+            if not parsed["plan_name"]:
+                parsed["plan_name"] = plan_info.get("planCoverage")
+            parsed["plan_number"] = plan_info.get("planNumber")
+            parsed["group_number_from_response"] = plan_info.get("groupNumber") or parsed.get("subscriber_group_number")
+            parsed["group_name"] = plan_info.get("groupDescription")
+            parsed["plan_description"] = plan_info.get("planDescription")
+            parsed["plan_network_id"] = plan_info.get("planNetworkId")
+            parsed["plan_network_description"] = plan_info.get("planNetworkIdDescription")
+
+            # Check for Medicare/Medicaid and extract plan type
+            insurance_type = plan_info.get("insuranceTypeCode", "")
+            if insurance_type in ["MA", "MB", "MC", "MD"]:
+                parsed["is_medicare"] = True
+                parsed["medicare_part"] = insurance_type
+            elif insurance_type == "MC":
+                parsed["is_medicaid"] = True
+            elif insurance_type == "HM":
+                parsed["is_managed_care"] = True
+
+            # Map insurance type code to plan type (PPO, HMO, etc.)
+            plan_type_mapping = {
+                "HM": "HMO",      # Health Maintenance Organization
+                "PP": "PPO",      # Preferred Provider Organization
+                "PR": "PPO",      # Preferred Provider Organization (alternate code)
+                "EP": "EPO",      # Exclusive Provider Organization
+                "PS": "POS",      # Point of Service
+                "IN": "Indemnity", # Indemnity
+                "HN": "HMO",      # HMO Medicare Risk
+                "TV": "Traditional", # Traditional
+                "VA": "Veterans",  # Veterans Affairs
+                "CH": "CHAMPUS",  # CHAMPUS/TRICARE
+                "CI": "Commercial", # Commercial Insurance
+                "DS": "Disability", # Disability
+                "OF": "Other Federal", # Other Federal Program
+                "WC": "Workers Comp", # Workers' Compensation
+            }
+            if insurance_type and not parsed.get("plan_type"):
+                parsed["plan_type"] = plan_type_mapping.get(insurance_type)
+
+        # Extract dates from planDateInformation
+        plan_dates = response.get("planDateInformation", {})
+        if plan_dates:
+            if plan_dates.get("planBegin"):
+                try:
+                    parsed["plan_begin_date"] = datetime.strptime(
+                        plan_dates["planBegin"], "%Y%m%d"
+                    ).date()
+                except:
+                    pass
+            if plan_dates.get("planEnd"):
+                try:
+                    parsed["plan_end_date"] = datetime.strptime(
+                        plan_dates["planEnd"], "%Y%m%d"
+                    ).date()
+                except:
+                    pass
+            if plan_dates.get("eligibilityBegin"):
+                try:
+                    parsed["eligibility_begin_date"] = datetime.strptime(
+                        plan_dates["eligibilityBegin"], "%Y%m%d"
+                    ).date()
+                except:
+                    pass
+            if plan_dates.get("eligibilityEnd"):
+                try:
+                    parsed["eligibility_end_date"] = datetime.strptime(
+                        plan_dates["eligibilityEnd"], "%Y%m%d"
+                    ).date()
+                except:
+                    pass
+
+        # Process benefitsInformation array
+        benefits = response.get("benefitsInformation", [])
+        payer_notes_list = []
+
+        for benefit in benefits:
+            self._process_benefit(benefit, parsed, payer_notes_list)
+
+        # Combine payer notes
+        if payer_notes_list:
+            parsed["payer_notes"] = "\n".join(payer_notes_list)
+
+        return parsed
+
+    def _process_benefit(
+        self,
+        benefit: Dict[str, Any],
+        parsed: Dict[str, Any],
+        payer_notes: List[str]
+    ):
+        """Process a single benefit entry and update parsed dict"""
+        code = benefit.get("code")
+        name = benefit.get("name", "")
+
+        # Get service types this benefit applies to
+        stcs = benefit.get("serviceTypeCodes", [])
+        is_mh = "MH" in stcs or "A4" in stcs or "A6" in stcs
+        is_sa = "AI" in stcs or "AJ" in stcs or "AK" in stcs
+        is_general = "30" in stcs or not stcs  # Empty often means general
+        is_hospital_inpatient = "47" in stcs
+        is_hospital_outpatient = "48" in stcs
+        is_pharmacy = "88" in stcs
+        is_urgent_care = "UC" in stcs
+        is_emergency = "ER" in stcs or "86" in stcs
+
+        # Get coverage level
+        coverage_level = benefit.get("coverageLevelCode", "")
+        is_individual = coverage_level in ["IND", ""]
+        is_family = coverage_level == "FAM"
+
+        # Get network status
+        network = benefit.get("inPlanNetworkIndicatorCode", "")
+        is_in_network = network in ["Y", "W", ""]  # Y=Yes, W=Not applicable, empty=assume in-network
+        is_out_of_network = network == "N"
+
+        # Get time qualifier
+        time_code = benefit.get("timeQualifierCode", "")
+        is_remaining = time_code == "29"
+        is_calendar_year = time_code == "23"
+        is_lifetime = time_code == "32"
+
+        # Get values
+        amount = benefit.get("benefitAmount")
+        if amount:
+            try:
+                amount = float(amount)
+            except:
+                amount = None
+
+        percent = benefit.get("benefitPercent")
+        if percent:
+            try:
+                percent = int(float(percent) * 100) if float(percent) <= 1 else int(float(percent))
+            except:
+                percent = None
+
+        quantity = benefit.get("benefitQuantity")
+        if quantity:
+            try:
+                quantity = int(quantity)
+            except:
+                quantity = None
+
+        # Check authorization requirement
+        auth_indicator = benefit.get("authOrCertIndicator", "")
+        if auth_indicator == "Y":
+            if is_mh or is_sa:
+                parsed["prior_auth_required"] = True
+            elif is_general and parsed["prior_auth_required"] is None:
+                parsed["prior_auth_required"] = True
+
+        # =================================================================
+        # EXTRACT CARVE-OUT / PBM INFO FROM benefitsRelatedEntities
+        # =================================================================
+        related_entities = benefit.get("benefitsRelatedEntities", [])
+        for entity in related_entities:
+            entity_id = entity.get("entityIdentifier", "")
+            entity_name = entity.get("entityName")
+            entity_member_id = entity.get("entityIdentificationValue")
+
+            # Get phone from contact info
+            entity_phone = None
+            contact_info_raw = entity.get("contactInformation", [])
+            contacts = []
+            if isinstance(contact_info_raw, list):
+                contacts = contact_info_raw
+            elif isinstance(contact_info_raw, dict):
+                contacts = contact_info_raw.get("contacts", [])
+            for c in contacts:
+                if c.get("communicationMode") == "Telephone":
+                    entity_phone = c.get("communicationNumber")
+                    break
+
+            # Pharmacy Benefit Manager
+            if entity_id in ["PBM", "P3"]:
+                if not parsed["pbm_name"]:
+                    parsed["pbm_name"] = entity_name
+                    parsed["pbm_phone"] = entity_phone
+                    parsed["pbm_member_id"] = entity_member_id
+
+            # Mental Health carve-out
+            elif entity_id in ["MH", "BH"] or (is_mh and entity_name):
+                if not parsed["mh_carveout_name"]:
+                    parsed["mh_carveout_name"] = entity_name
+                    parsed["mh_carveout_phone"] = entity_phone
+                    parsed["mh_carveout_member_id"] = entity_member_id
+
+            # Substance Abuse carve-out
+            elif entity_id in ["SA", "SU"] or (is_sa and entity_name):
+                if not parsed["sa_carveout_name"]:
+                    parsed["sa_carveout_name"] = entity_name
+                    parsed["sa_carveout_phone"] = entity_phone
+                    parsed["sa_carveout_member_id"] = entity_member_id
+
+        # =================================================================
+        # EXTRACT MEDICARE/MEDICAID IDs FROM benefitsAdditionalInformation
+        # =================================================================
+        add_info = benefit.get("benefitsAdditionalInformation", {})
+        if add_info:
+            if add_info.get("hicNumber"):
+                parsed["medicare_mbi"] = add_info["hicNumber"]
+                parsed["is_medicare"] = True
+            if add_info.get("medicaidRecipientIdNumber"):
+                parsed["medicaid_recipient_id"] = add_info["medicaidRecipientIdNumber"]
+                parsed["is_medicaid"] = True
+            if add_info.get("drugFormularyNumber"):
+                parsed["drug_formulary_number"] = add_info["drugFormularyNumber"]
+
+        # Process by benefit type code
+        if code == "1":  # Active coverage
+            if not parsed["is_active"]:
+                parsed["is_active"] = True
+                parsed["coverage_status"] = "Active"
+            # Get plan name from planCoverage field (preferred) or benefit name
+            plan_coverage = benefit.get("planCoverage")
+            if plan_coverage and not parsed["plan_name"]:
+                parsed["plan_name"] = plan_coverage
+            elif not parsed["plan_name"] and name and name != "Active Coverage":
+                parsed["plan_name"] = name
+
+        elif code == "6":  # Inactive
+            parsed["is_active"] = False
+            parsed["coverage_status"] = "Inactive"
+
+        elif code == "C":  # Deductible
+            if is_pharmacy and is_in_network and amount:
+                if is_remaining:
+                    parsed["pharmacy_deductible_remaining"] = amount
+                elif not parsed["pharmacy_deductible"]:
+                    parsed["pharmacy_deductible"] = amount
+            elif is_in_network:
+                if is_individual:
+                    if is_remaining:
+                        parsed["ind_deductible_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["ind_deductible_total"] = amount
+                    elif not parsed["ind_deductible_total"]:
+                        parsed["ind_deductible_total"] = amount
+                elif is_family:
+                    if is_remaining:
+                        parsed["fam_deductible_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["fam_deductible_total"] = amount
+                    elif not parsed["fam_deductible_total"]:
+                        parsed["fam_deductible_total"] = amount
+            elif is_out_of_network:
+                if is_individual:
+                    if is_remaining:
+                        parsed["ind_deductible_oon_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["ind_deductible_oon_total"] = amount
+                    elif not parsed["ind_deductible_oon_total"]:
+                        parsed["ind_deductible_oon_total"] = amount
+                elif is_family:
+                    if is_remaining:
+                        parsed["fam_deductible_oon_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["fam_deductible_oon_total"] = amount
+                    elif not parsed["fam_deductible_oon_total"]:
+                        parsed["fam_deductible_oon_total"] = amount
+
+        elif code == "G":  # Out of Pocket (Stop Loss)
+            if is_lifetime and amount:
+                if is_remaining:
+                    parsed["lifetime_remaining"] = amount
+                else:
+                    parsed["lifetime_max"] = amount
+            elif is_in_network:
+                if is_individual:
+                    if is_remaining:
+                        parsed["ind_oop_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["ind_oop_max"] = amount
+                    elif not parsed["ind_oop_max"]:
+                        parsed["ind_oop_max"] = amount
+                elif is_family:
+                    if is_remaining:
+                        parsed["fam_oop_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["fam_oop_max"] = amount
+                    elif not parsed["fam_oop_max"]:
+                        parsed["fam_oop_max"] = amount
+            elif is_out_of_network:
+                if is_individual:
+                    if is_remaining:
+                        parsed["ind_oop_oon_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["ind_oop_oon_max"] = amount
+                    elif not parsed["ind_oop_oon_max"]:
+                        parsed["ind_oop_oon_max"] = amount
+                elif is_family:
+                    if is_remaining:
+                        parsed["fam_oop_oon_remaining"] = amount
+                    elif is_calendar_year:
+                        parsed["fam_oop_oon_max"] = amount
+                    elif not parsed["fam_oop_oon_max"]:
+                        parsed["fam_oop_oon_max"] = amount
+
+        elif code == "B":  # Co-Payment
+            if amount:
+                if is_in_network:
+                    if is_mh:
+                        if not parsed["mh_copay"]:
+                            parsed["mh_copay"] = amount
+                    elif is_sa:
+                        if not parsed["sa_copay"]:
+                            parsed["sa_copay"] = amount
+                    elif is_hospital_inpatient:
+                        if not parsed["hospital_inpatient_copay"]:
+                            parsed["hospital_inpatient_copay"] = amount
+                    elif is_hospital_outpatient:
+                        if not parsed["hospital_outpatient_copay"]:
+                            parsed["hospital_outpatient_copay"] = amount
+                    elif is_urgent_care:
+                        if not parsed["urgent_care_copay"]:
+                            parsed["urgent_care_copay"] = amount
+                    elif is_emergency:
+                        if not parsed["er_copay"]:
+                            parsed["er_copay"] = amount
+                    elif is_pharmacy:
+                        # Try to determine generic/brand/specialty from name
+                        name_lower = name.lower() if name else ""
+                        if "generic" in name_lower:
+                            if not parsed["rx_generic_copay"]:
+                                parsed["rx_generic_copay"] = amount
+                        elif "brand" in name_lower or "formulary" in name_lower:
+                            if not parsed["rx_brand_copay"]:
+                                parsed["rx_brand_copay"] = amount
+                        elif "specialty" in name_lower or "non-formulary" in name_lower:
+                            if not parsed["rx_specialty_copay"]:
+                                parsed["rx_specialty_copay"] = amount
+                        elif "mail" in name_lower:
+                            if not parsed["rx_mail_order_copay"]:
+                                parsed["rx_mail_order_copay"] = amount
+                    elif is_general and not parsed["copay_amount"]:
+                        parsed["copay_amount"] = amount
+                elif is_out_of_network:
+                    if is_mh:
+                        if not parsed["mh_copay_oon"]:
+                            parsed["mh_copay_oon"] = amount
+                    elif is_sa:
+                        if not parsed["sa_copay_oon"]:
+                            parsed["sa_copay_oon"] = amount
+                    elif is_general and not parsed["copay_oon_amount"]:
+                        parsed["copay_oon_amount"] = amount
+
+        elif code == "A":  # Co-Insurance
+            if percent:
+                if is_in_network:
+                    if is_mh:
+                        if not parsed["mh_coinsurance_percent"]:
+                            parsed["mh_coinsurance_percent"] = percent
+                    elif is_sa:
+                        if not parsed["sa_coinsurance_percent"]:
+                            parsed["sa_coinsurance_percent"] = percent
+                    elif is_hospital_inpatient:
+                        if not parsed["hospital_inpatient_coinsurance"]:
+                            parsed["hospital_inpatient_coinsurance"] = percent
+                    elif is_hospital_outpatient:
+                        if not parsed["hospital_outpatient_coinsurance"]:
+                            parsed["hospital_outpatient_coinsurance"] = percent
+                    elif is_general and not parsed["coinsurance_percent"]:
+                        parsed["coinsurance_percent"] = percent
+                elif is_out_of_network:
+                    if is_mh:
+                        if not parsed["mh_coinsurance_oon_percent"]:
+                            parsed["mh_coinsurance_oon_percent"] = percent
+                    elif is_sa:
+                        if not parsed["sa_coinsurance_oon_percent"]:
+                            parsed["sa_coinsurance_oon_percent"] = percent
+                    elif is_general and not parsed["coinsurance_oon_percent"]:
+                        parsed["coinsurance_oon_percent"] = percent
+
+        elif code == "F":  # Limitations (days/visits)
+            if quantity:
+                qualifier = benefit.get("quantityQualifier", "")
+                if is_in_network:
+                    if is_mh:
+                        if qualifier in ["DY", "DA"]:  # Days
+                            if is_remaining:
+                                parsed["mh_inpatient_days_remaining"] = quantity
+                            else:
+                                parsed["mh_inpatient_days_allowed"] = quantity
+                        elif qualifier == "VS":  # Visits
+                            if is_remaining:
+                                parsed["mh_outpatient_visits_remaining"] = quantity
+                            else:
+                                parsed["mh_outpatient_visits_allowed"] = quantity
+                    elif is_sa:
+                        if qualifier in ["DY", "DA"]:
+                            if is_remaining:
+                                parsed["sa_inpatient_days_remaining"] = quantity
+                            else:
+                                parsed["sa_inpatient_days_allowed"] = quantity
+                elif is_out_of_network:
+                    if is_mh:
+                        if qualifier in ["DY", "DA"]:
+                            if is_remaining:
+                                parsed["mh_inpatient_days_oon_remaining"] = quantity
+                            else:
+                                parsed["mh_inpatient_days_oon_allowed"] = quantity
+                        elif qualifier == "VS":
+                            if is_remaining:
+                                parsed["mh_outpatient_visits_oon_remaining"] = quantity
+                            else:
+                                parsed["mh_outpatient_visits_oon_allowed"] = quantity
+                    elif is_sa:
+                        if qualifier in ["DY", "DA"]:
+                            if is_remaining:
+                                parsed["sa_inpatient_days_oon_remaining"] = quantity
+                            else:
+                                parsed["sa_inpatient_days_oon_allowed"] = quantity
+
+        # Collect additional info as payer notes
+        additional = benefit.get("additionalInformation", [])
+        if additional:
+            for info in additional:
+                if isinstance(info, str) and info.strip():
+                    payer_notes.append(info.strip())
+                elif isinstance(info, dict):
+                    desc = info.get("description", "")
+                    if desc:
+                        payer_notes.append(desc)
+
+    def _extract_additional_info(self, additional_info: Optional[List]) -> Optional[List[str]]:
+        """Convert additionalInformation array to list of strings."""
+        if not additional_info:
+            return None
+
+        result = []
+        for item in additional_info:
+            if isinstance(item, str):
+                result.append(item)
+            elif isinstance(item, dict) and item.get("description"):
+                result.append(item["description"])
+
+        return result if result else None
+
+    def extract_benefits(self, response: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Extract normalized benefit entries from response.
+
+        Returns list of benefit dicts for ben_benefits table.
+        """
+        benefits = []
+
+        for benefit in response.get("benefitsInformation", []):
+            # Extract first related entity info if available
+            related_entities = benefit.get("benefitsRelatedEntities", [])
+            entity_info = related_entities[0] if related_entities else {}
+            entity_phone = None
+            entity_fax = None
+            entity_url = None
+            entity_contact_name = None
+            entity_address = None
+            entity_npi = None
+            entity_taxonomy = None
+
+            if entity_info:
+                # Extract contact info
+                contact_info_raw = entity_info.get("contactInformation", {})
+                contacts = []
+                if isinstance(contact_info_raw, list):
+                    contacts = contact_info_raw
+                elif isinstance(contact_info_raw, dict):
+                    contacts = contact_info_raw.get("contacts", [])
+                    entity_contact_name = contact_info_raw.get("name")
+
+                for c in contacts:
+                    if isinstance(c, dict):
+                        if c.get("communicationMode") == "Telephone":
+                            entity_phone = c.get("communicationNumber")
+                        elif c.get("communicationMode") == "Facsimile":
+                            entity_fax = c.get("communicationNumber")
+                        elif c.get("communicationMode") == "URL":
+                            entity_url = c.get("communicationNumber")
+
+                # Extract address
+                entity_address = entity_info.get("address")
+
+                # Extract NPI (when entityIdentification is "XX")
+                if entity_info.get("entityIdentification") == "XX":
+                    entity_npi = entity_info.get("entityIdentificationValue")
+
+                # Extract taxonomy from providerInformation
+                provider_info = entity_info.get("providerInformation", {})
+                if provider_info:
+                    entity_taxonomy = provider_info.get("referenceIdentification")
+
+            # Extract place of service from eligibilityAdditionalInformation
+            eligibility_add_info = benefit.get("eligibilityAdditionalInformation", {})
+            place_of_service = eligibility_add_info.get("industry") if eligibility_add_info else None
+            place_of_service_code = eligibility_add_info.get("industryCode") if eligibility_add_info else None
+
+            entry = {
+                "id": str(uuid.uuid4()),
+                "code": benefit.get("code"),
+                "name": benefit.get("name"),
+                "service_type_codes": benefit.get("serviceTypeCodes"),
+                "service_types": benefit.get("serviceTypes"),
+                "coverage_level_code": benefit.get("coverageLevelCode"),
+                "coverage_level": self.COVERAGE_LEVELS.get(
+                    benefit.get("coverageLevelCode", ""),
+                    benefit.get("coverageLevel")
+                ),
+                "in_plan_network_indicator": benefit.get("inPlanNetworkIndicatorCode"),
+                "is_in_network": benefit.get("inPlanNetworkIndicatorCode") in ["Y", "W", None, ""],
+                "benefit_amount": None,
+                "benefit_percent": None,
+                "benefit_quantity": None,
+                "benefit_quantity_qualifier": benefit.get("quantityQualifierCode"),
+                "benefit_quantity_qualifier_name": self.QUANTITY_QUALIFIERS.get(
+                    benefit.get("quantityQualifierCode", ""),
+                    benefit.get("quantityQualifier")
+                ),
+                "time_qualifier_code": benefit.get("timeQualifierCode"),
+                "time_qualifier": self.TIME_QUALIFIERS.get(
+                    benefit.get("timeQualifierCode", ""),
+                    benefit.get("timeQualifier")
+                ),
+                "auth_or_cert_indicator": benefit.get("authOrCertIndicator"),
+                "additional_info": self._extract_additional_info(benefit.get("additionalInformation")),
+                "related_entities": benefit.get("benefitsRelatedEntities"),
+                "raw_benefit": benefit,
+
+                # Additional fields
+                "plan_coverage": benefit.get("planCoverage"),
+                "insurance_type_code": benefit.get("insuranceTypeCode"),
+                "insurance_type": benefit.get("insuranceType"),
+                "description": benefit.get("description"),
+                "message_text": benefit.get("message"),
+                "benefits_date_info": benefit.get("benefitsDateInformation"),
+
+                # Place of service (from eligibilityAdditionalInformation)
+                "place_of_service": place_of_service,
+                "place_of_service_code": place_of_service_code,
+
+                # Entity info (from first related entity)
+                "entity_identifier": entity_info.get("entityIdentifier") if entity_info else None,
+                "entity_name": entity_info.get("entityName") if entity_info else None,
+                "entity_member_id": entity_info.get("entityIdentificationValue") if entity_info else None,
+                "entity_phone": entity_phone,
+                "entity_fax": entity_fax,
+                "entity_url": entity_url,
+                "entity_contact_name": entity_contact_name,
+                "entity_address": entity_address,
+                "entity_npi": entity_npi,
+                "entity_taxonomy": entity_taxonomy,
+            }
+
+            # Parse numeric values
+            if benefit.get("benefitAmount"):
+                try:
+                    entry["benefit_amount"] = float(benefit["benefitAmount"])
+                except:
+                    pass
+
+            if benefit.get("benefitPercent"):
+                try:
+                    val = float(benefit["benefitPercent"])
+                    entry["benefit_percent"] = val * 100 if val <= 1 else val
+                except:
+                    pass
+
+            if benefit.get("benefitQuantity"):
+                try:
+                    entry["benefit_quantity"] = int(benefit["benefitQuantity"])
+                except:
+                    pass
+
+            benefits.append(entry)
+
+        return benefits
+
+    def build_summary_json(self, parsed: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Build a UI-friendly summary JSON from parsed data.
+
+        This is stored in summary_json for quick frontend rendering.
+        """
+        summary = {
+            "status": {
+                "is_active": parsed.get("is_active"),
+                "status_text": parsed.get("coverage_status", "Unknown"),
+                "plan_name": parsed.get("plan_name"),
+                "plan_type": parsed.get("plan_type"),
+            },
+            "dates": {
+                "plan_begin": str(parsed["plan_begin_date"]) if parsed.get("plan_begin_date") else None,
+                "plan_end": str(parsed["plan_end_date"]) if parsed.get("plan_end_date") else None,
+            },
+            "financial": {
+                "individual": {
+                    "deductible": {
+                        "total": parsed.get("ind_deductible_total"),
+                        "remaining": parsed.get("ind_deductible_remaining"),
+                    },
+                    "out_of_pocket": {
+                        "max": parsed.get("ind_oop_max"),
+                        "remaining": parsed.get("ind_oop_remaining"),
+                    },
+                },
+                "family": {
+                    "deductible": {
+                        "total": parsed.get("fam_deductible_total"),
+                        "remaining": parsed.get("fam_deductible_remaining"),
+                    },
+                    "out_of_pocket": {
+                        "max": parsed.get("fam_oop_max"),
+                        "remaining": parsed.get("fam_oop_remaining"),
+                    },
+                },
+                "copay": parsed.get("copay_amount"),
+                "coinsurance_percent": parsed.get("coinsurance_percent"),
+            },
+            "mental_health": {
+                "copay": parsed.get("mh_copay"),
+                "coinsurance_percent": parsed.get("mh_coinsurance_percent"),
+                "inpatient_days": {
+                    "allowed": parsed.get("mh_inpatient_days_allowed"),
+                    "used": parsed.get("mh_inpatient_days_used"),
+                    "remaining": parsed.get("mh_inpatient_days_remaining"),
+                },
+                "outpatient_visits": {
+                    "allowed": parsed.get("mh_outpatient_visits_allowed"),
+                    "used": parsed.get("mh_outpatient_visits_used"),
+                    "remaining": parsed.get("mh_outpatient_visits_remaining"),
+                },
+            },
+            "substance_abuse": {
+                "copay": parsed.get("sa_copay"),
+                "coinsurance_percent": parsed.get("sa_coinsurance_percent"),
+                "inpatient_days": {
+                    "allowed": parsed.get("sa_inpatient_days_allowed"),
+                    "used": parsed.get("sa_inpatient_days_used"),
+                    "remaining": parsed.get("sa_inpatient_days_remaining"),
+                },
+                "detox_days": {
+                    "allowed": parsed.get("sa_detox_days_allowed"),
+                    "used": parsed.get("sa_detox_days_used"),
+                    "remaining": parsed.get("sa_detox_days_remaining"),
+                },
+            },
+            "authorization": {
+                "prior_auth_required": parsed.get("prior_auth_required"),
+                "prior_auth_phone": parsed.get("prior_auth_phone"),
+                "referral_required": parsed.get("referral_required"),
+            },
+        }
+
+        return summary
+
+
+    # =========================================================================
+    # BATCH ELIGIBILITY METHODS
+    # =========================================================================
+
+    async def submit_batch_eligibility(
+        self,
+        checks: List[Dict[str, Any]],
+        batch_name: Optional[str] = None,
+        max_retry_hours: int = 8,
+    ) -> Dict[str, Any]:
+        """
+        Submit a batch of eligibility checks for async processing.
+
+        Args:
+            checks: List of eligibility check requests (up to 10,000)
+            batch_name: Optional name for the batch (for organization in portal)
+            max_retry_hours: Hours to retry failed payer connections (8-24, default 8)
+
+        Returns:
+            Dict with batchId and submittedAt
+
+        Raises:
+            Exception on API errors
+        """
+        if not self.api_key:
+            raise Exception("STEDI_API_KEY not configured")
+
+        if len(checks) > 10000:
+            raise Exception("Batch size exceeds maximum of 10,000 checks")
+
+        if len(checks) == 0:
+            raise Exception("Batch must contain at least one check")
+
+        # Validate retry hours
+        max_retry_hours = max(8, min(24, max_retry_hours))
+
+        payload = {
+            "eligibilityChecks": checks,
+            "maxRetryHours": max_retry_hours,
+        }
+
+        if batch_name:
+            payload["batchName"] = batch_name
+
+        logger.info(f"Submitting batch eligibility: {len(checks)} checks")
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                self.BATCH_URL,
+                headers=self._get_headers(),
+                json=payload,
+            )
+
+            response_data = response.json()
+
+            if response.status_code != 200:
+                error_msg = response_data.get("message", "Unknown error")
+                logger.error(f"Batch submission error: {error_msg}")
+                raise Exception(f"Batch submission failed: {error_msg}")
+
+            logger.info(f"Batch submitted: {response_data.get('batchId')}")
+            return response_data
+
+    async def get_batch_status(self, batch_id: str) -> Dict[str, Any]:
+        """
+        Get the status and results of a batch eligibility check.
+
+        Args:
+            batch_id: The batch ID returned from submit_batch_eligibility
+
+        Returns:
+            Dict with batch status and results
+
+        Raises:
+            Exception on API errors
+        """
+        if not self.api_key:
+            raise Exception("STEDI_API_KEY not configured")
+
+        url = self.BATCH_STATUS_URL.format(batch_id=batch_id)
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                url,
+                headers=self._get_headers(),
+            )
+
+            response_data = response.json()
+
+            if response.status_code != 200:
+                error_msg = response_data.get("message", "Unknown error")
+                logger.error(f"Batch status error: {error_msg}")
+                raise Exception(f"Failed to get batch status: {error_msg}")
+
+            return response_data
+
+    async def poll_batch_until_complete(
+        self,
+        batch_id: str,
+        poll_interval: float = 30.0,
+        max_wait_minutes: int = 60,
+    ) -> Dict[str, Any]:
+        """
+        Poll a batch until it's complete or times out.
+
+        Args:
+            batch_id: The batch ID to poll
+            poll_interval: Seconds between polls (default 30)
+            max_wait_minutes: Maximum minutes to wait (default 60)
+
+        Returns:
+            Final batch status with results
+
+        Raises:
+            Exception on timeout or API errors
+        """
+        import time
+        start_time = time.time()
+        max_wait_seconds = max_wait_minutes * 60
+
+        while True:
+            elapsed = time.time() - start_time
+            if elapsed > max_wait_seconds:
+                raise Exception(f"Batch polling timed out after {max_wait_minutes} minutes")
+
+            status = await self.get_batch_status(batch_id)
+
+            batch_status = status.get("status", "").lower()
+            if batch_status in ["completed", "complete", "done"]:
+                logger.info(f"Batch {batch_id} completed")
+                return status
+            elif batch_status in ["failed", "error"]:
+                raise Exception(f"Batch {batch_id} failed: {status.get('error', 'Unknown error')}")
+
+            logger.info(f"Batch {batch_id} status: {batch_status}, waiting {poll_interval}s...")
+            await asyncio.sleep(poll_interval)
+
+    def build_batch_check(
+        self,
+        payer_id: str,
+        member_id: str,
+        first_name: str,
+        last_name: str,
+        date_of_birth: date,
+        gender: Optional[str] = None,
+        service_type_codes: Optional[List[str]] = None,
+        date_of_service: Optional[date] = None,
+        subscriber_first_name: Optional[str] = None,
+        subscriber_last_name: Optional[str] = None,
+        subscriber_dob: Optional[date] = None,
+        subscriber_relationship: str = "self",
+        provider_name: Optional[str] = None,
+        provider_npi: Optional[str] = None,
+        provider_taxonomy: Optional[str] = None,
+        diagnosis_codes: Optional[List[str]] = None,
+        procedure_codes: Optional[List[str]] = None,
+        trace_number: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build a single check for batch submission.
+        Uses the same format as build_eligibility_request.
+        """
+        return self.build_eligibility_request(
+            payer_id=payer_id,
+            member_id=member_id,
+            first_name=first_name,
+            last_name=last_name,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            service_type_codes=service_type_codes,
+            date_of_service=date_of_service,
+            subscriber_first_name=subscriber_first_name,
+            subscriber_last_name=subscriber_last_name,
+            subscriber_dob=subscriber_dob,
+            subscriber_relationship=subscriber_relationship,
+            provider_name=provider_name,
+            provider_npi=provider_npi,
+            provider_taxonomy=provider_taxonomy,
+            diagnosis_codes=diagnosis_codes,
+            procedure_codes=procedure_codes,
+            trace_number=trace_number,
+        )
+
+    # =========================================================================
+    # INSURANCE DISCOVERY METHODS
+    # =========================================================================
+
+    async def discover_insurance(
+        self,
+        first_name: str,
+        last_name: str,
+        date_of_birth: date,
+        gender: Optional[str] = None,
+        ssn_last_four: Optional[str] = None,
+        address: Optional[Dict[str, str]] = None,
+        provider_name: Optional[str] = None,
+        provider_npi: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Discover a patient's insurance coverage without knowing their member ID.
+
+        This is useful when a patient doesn't have their insurance card or
+        you need to verify coverage exists before getting the member ID.
+
+        Args:
+            first_name: Patient first name
+            last_name: Patient last name
+            date_of_birth: Patient DOB
+            gender: M, F, or U
+            ssn_last_four: Last 4 digits of SSN (helps with matching)
+            address: Patient address dict with line1, city, state, zip
+            provider_name: Facility name
+            provider_npi: Facility NPI
+
+        Returns:
+            Dict with discovered coverage information
+
+        Raises:
+            Exception on API errors
+        """
+        if not self.api_key:
+            raise Exception("STEDI_API_KEY not configured")
+
+        # Use defaults if not provided
+        facility_name = provider_name or self.default_provider_name
+        facility_npi = provider_npi or self.default_provider_npi
+
+        # Build request
+        request = {
+            "controlNumber": self._generate_control_number(),
+            "provider": {
+                "organizationName": facility_name,
+                "npi": facility_npi,
+            },
+            "subscriber": {
+                "firstName": first_name.upper(),
+                "lastName": last_name.upper(),
+                "dateOfBirth": self._format_date(date_of_birth),
+            },
+        }
+
+        if gender:
+            request["subscriber"]["gender"] = gender.upper()
+
+        if ssn_last_four:
+            request["subscriber"]["ssn"] = ssn_last_four
+
+        if address:
+            request["subscriber"]["address"] = {
+                "address1": address.get("line1", ""),
+                "city": address.get("city", ""),
+                "state": address.get("state", ""),
+                "postalCode": address.get("zip", ""),
+            }
+
+        logger.info(f"Insurance discovery: {first_name} {last_name}, DOB: {date_of_birth}")
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                self.INSURANCE_DISCOVERY_URL,
+                headers=self._get_headers(),
+                json=request,
+            )
+
+            response_data = response.json()
+
+            if response.status_code != 200:
+                error_msg = response_data.get("message", "Unknown error")
+                logger.error(f"Insurance discovery error: {error_msg}")
+                raise Exception(f"Insurance discovery failed: {error_msg}")
+
+            logger.info(f"Insurance discovery complete: found {len(response_data.get('coverages', []))} coverages")
+            return response_data
+
+    def parse_discovery_response(self, response: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """
+        Parse insurance discovery response into a list of coverage options.
+
+        Args:
+            response: Raw Stedi insurance discovery response
+
+        Returns:
+            List of coverage dicts with payer, member_id, plan info
+        """
+        coverages = []
+
+        for coverage in response.get("coverages", []):
+            parsed = {
+                "payer_id": coverage.get("payerId"),
+                "payer_name": coverage.get("payerName"),
+                "member_id": coverage.get("memberId"),
+                "group_number": coverage.get("groupNumber"),
+                "plan_name": coverage.get("planName"),
+                "plan_type": coverage.get("planType"),
+                "coverage_type": coverage.get("coverageType"),
+                "is_active": coverage.get("status") == "active",
+                "effective_date": coverage.get("effectiveDate"),
+                "termination_date": coverage.get("terminationDate"),
+                "subscriber_relationship": coverage.get("subscriberRelationship"),
+                "raw_coverage": coverage,
+            }
+            coverages.append(parsed)
+
+        return coverages
+
+    # =========================================================================
+    # UTILITY METHODS
+    # =========================================================================
+
+    def get_common_diagnosis_codes(self) -> Dict[str, str]:
+        """Get common ICD-10 diagnosis codes for behavioral health."""
+        return self.COMMON_DIAGNOSIS_CODES.copy()
+
+    def get_common_procedure_codes(self) -> Dict[str, str]:
+        """Get common CPT/HCPCS procedure codes for behavioral health."""
+        return self.COMMON_PROCEDURE_CODES.copy()
+
+    def get_service_type_codes(self) -> Dict[str, str]:
+        """Get all supported service type codes."""
+        return self.SERVICE_TYPE_CODES.copy()
+
+
+# Singleton instance
+stedi_service = StediService()

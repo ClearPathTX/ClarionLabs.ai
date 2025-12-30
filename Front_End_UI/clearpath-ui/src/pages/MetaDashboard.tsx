@@ -1,0 +1,1560 @@
+import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  TrendingUp,
+  TrendingDown,
+  Download,
+  AlertCircle,
+  ArrowDown,
+  Users,
+  Target,
+  Palette,
+  BarChart3,
+  DollarSign,
+  MousePointerClick,
+  Eye,
+  UserCheck,
+  AlertTriangle,
+  Image,
+  X
+} from 'lucide-react'
+import {
+  LineChart,
+  Line,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell
+} from 'recharts'
+import { Button } from '../components/ui/Button'
+import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
+import { Badge } from '../components/ui/Badge'
+import { ProfileButton } from '../components/ProfileButton'
+import { formatCurrency, formatNumber } from '../lib/utils'
+import { metaAdsApi } from '../services/metaAdsApi'
+import type {
+  MetaKPIResponse,
+  ConversionFunnel,
+  MetaCampaign,
+  MetaAd,
+  DemographicPerformance,
+  AgeGenderHeatmap,
+  CTAPerformance,
+  QualityRanking,
+  ProblemAd,
+  TimeSeriesPoint,
+  MediaGalleryImage,
+  ImagePerformance,
+  StatePerformance,
+  CityPerformance,
+  MetaAccount
+} from '../services/metaAdsApi'
+import { USMapChart } from '../components/USMapChart'
+
+type TabType = 'summary' | 'campaigns' | 'audience' | 'creative'
+
+const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
+
+export const MetaDashboard = () => {
+  const navigate = useNavigate()
+
+  // Tab state
+  const [activeTab, setActiveTab] = useState<TabType>('summary')
+
+  // Filter state
+  const [dateRange, setDateRange] = useState<number>(30)
+  const [isLoading, setIsLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [isCustomDateRange, setIsCustomDateRange] = useState(false)
+  const [customStartDate, setCustomStartDate] = useState('')
+  const [customEndDate, setCustomEndDate] = useState('')
+  const [accounts, setAccounts] = useState<MetaAccount[]>([])
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null)
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null)
+
+  // Data state - Executive Summary
+  const [kpis, setKpis] = useState<MetaKPIResponse | null>(null)
+  const [funnel, setFunnel] = useState<ConversionFunnel | null>(null)
+  const [timeSeries, setTimeSeries] = useState<TimeSeriesPoint[]>([])
+  const [topCampaigns, setTopCampaigns] = useState<MetaCampaign[]>([])
+
+  // Data state - Campaigns & Ads
+  const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
+  const [topAdsByLeads, setTopAdsByLeads] = useState<MetaAd[]>([])
+  const [topAdsByEfficiency, setTopAdsByEfficiency] = useState<MetaAd[]>([])
+  const [problemAds, setProblemAds] = useState<ProblemAd[]>([])
+
+  // Data state - Audience
+  const [agePerformance, setAgePerformance] = useState<DemographicPerformance[]>([])
+  const [genderPerformance, setGenderPerformance] = useState<DemographicPerformance[]>([])
+  const [ageGenderHeatmap, setAgeGenderHeatmap] = useState<AgeGenderHeatmap[]>([])
+  const [interestPerformance, setInterestPerformance] = useState<DemographicPerformance[]>([])
+  const [locationPerformance, setLocationPerformance] = useState<DemographicPerformance[]>([])
+  const [statePerformance, setStatePerformance] = useState<StatePerformance[]>([])
+  const [cityPerformance, setCityPerformance] = useState<CityPerformance[]>([])
+
+  // Data state - Creative
+  const [ctaPerformance, setCtaPerformance] = useState<CTAPerformance[]>([])
+  const [qualityRankings, setQualityRankings] = useState<QualityRanking[]>([])
+
+  // Load accounts on mount
+  useEffect(() => {
+    loadAccounts()
+  }, [])
+
+  // Load campaigns when account changes
+  useEffect(() => {
+    loadCampaigns()
+  }, [selectedAccountId])
+
+  // Load data based on active tab and filters
+  useEffect(() => {
+    loadData()
+  }, [dateRange, activeTab, isCustomDateRange, customStartDate, customEndDate, selectedAccountId, selectedCampaignId])
+
+  const handleDateRangeChange = (value: string) => {
+    if (value === 'custom' || value === 'all') {
+      setIsCustomDateRange(true)
+      const end = new Date()
+      const start = value === 'all' ? new Date('2020-01-01') : new Date('2020-01-01')
+      setCustomEndDate(end.toISOString().split('T')[0])
+      setCustomStartDate(start.toISOString().split('T')[0])
+    } else {
+      setIsCustomDateRange(false)
+      setDateRange(Number(value))
+    }
+  }
+
+  const handleAccountChange = (value: string) => {
+    setSelectedAccountId(value === 'all' ? null : value)
+    setSelectedCampaignId(null) // Reset campaign when account changes
+  }
+
+  const loadAccounts = async () => {
+    try {
+      const accountsData = await metaAdsApi.getAccounts()
+      setAccounts(accountsData)
+    } catch (err) {
+      console.error('Error loading accounts:', err)
+    }
+  }
+
+  const loadCampaigns = async () => {
+    try {
+      const options: any = { days: 365 }
+      if (selectedAccountId) {
+        options.account_id = selectedAccountId
+      }
+      const campaignsData = await metaAdsApi.getCampaigns(options)
+      setCampaigns(campaignsData)
+    } catch (err) {
+      console.error('Error loading campaigns:', err)
+    }
+  }
+
+  const loadData = async () => {
+    setIsLoading(true)
+    setError(null)
+
+    try {
+      // Build options based on filter state
+      let options: any = {}
+
+      if (isCustomDateRange && customStartDate && customEndDate) {
+        options = {
+          start_date: customStartDate,
+          end_date: customEndDate
+        }
+      } else {
+        options = { days: dateRange }
+      }
+
+      // Add account filter if selected
+      if (selectedAccountId) {
+        options.account_id = selectedAccountId
+      }
+
+      // Add campaign filter if selected
+      if (selectedCampaignId) {
+        options.campaign_id = selectedCampaignId
+      }
+
+      if (activeTab === 'summary') {
+        const [kpisData, funnelData, timeSeriesData, topCampaignsData] = await Promise.all([
+          metaAdsApi.getKPIs(options),
+          metaAdsApi.getConversionFunnel(options),
+          metaAdsApi.getTimeSeries(options),
+          metaAdsApi.getTopCampaigns(options, 5)
+        ])
+        setKpis(kpisData)
+        setFunnel(funnelData)
+        setTimeSeries(timeSeriesData)
+        setTopCampaigns(topCampaignsData)
+      } else if (activeTab === 'campaigns') {
+        const [campaignsData, topLeads, topEfficiency, problems] = await Promise.all([
+          metaAdsApi.getCampaigns(options),
+          metaAdsApi.getTopAdsByLeads(options),
+          metaAdsApi.getTopAdsByEfficiency(options),
+          metaAdsApi.getProblemAds(options)
+        ])
+        setCampaigns(campaignsData)
+        setTopAdsByLeads(topLeads)
+        setTopAdsByEfficiency(topEfficiency)
+        setProblemAds(problems)
+      } else if (activeTab === 'audience') {
+        const [age, gender, heatmap, interests, locations, states, cities] = await Promise.all([
+          metaAdsApi.getPerformanceByAge(options),
+          metaAdsApi.getPerformanceByGender(options),
+          metaAdsApi.getAgeGenderHeatmap(options),
+          metaAdsApi.getPerformanceByInterest(options),
+          metaAdsApi.getPerformanceByLocation(options),
+          metaAdsApi.getStatePerformance(options),
+          metaAdsApi.getCityPerformance(options)
+        ])
+        setAgePerformance(age)
+        setGenderPerformance(gender)
+        setAgeGenderHeatmap(heatmap)
+        setInterestPerformance(interests)
+        setLocationPerformance(locations)
+        setStatePerformance(states)
+        setCityPerformance(cities)
+      } else if (activeTab === 'creative') {
+        const [cta, quality] = await Promise.all([
+          metaAdsApi.getPerformanceByCTA(options),
+          metaAdsApi.getQualityRankings(options)
+        ])
+        setCtaPerformance(cta)
+        setQualityRankings(quality)
+      }
+    } catch (err: any) {
+      console.error('Error loading Meta dashboard data:', err)
+      const errorMessage = err?.message || 'Failed to load dashboard data'
+      setError(errorMessage)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const tabs = [
+    { id: 'summary' as TabType, label: 'Executive Summary', icon: BarChart3 },
+    { id: 'campaigns' as TabType, label: 'Campaigns & Ads', icon: Target },
+    { id: 'audience' as TabType, label: 'Audience Analysis', icon: Users },
+    { id: 'creative' as TabType, label: 'Creative Analysis', icon: Palette },
+  ]
+
+
+  return (
+    <div className="min-h-screen hexagon-bg">
+      {/* Header */}
+      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
+        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
+
+        <div className="max-w-7xl mx-auto">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-4">
+              <div
+                className="relative group cursor-pointer"
+                onClick={() => navigate('/home')}
+              >
+                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
+                <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+              </div>
+              <div className="flex flex-col">
+                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
+                  Meta Ads Dashboard
+                </h1>
+                <p className="text-xs text-cyan-500/70 font-medium">Facebook & Instagram Performance</p>
+              </div>
+            </div>
+            <ProfileButton />
+          </div>
+
+          {/* Tabs */}
+          <div className="flex gap-2 mb-4">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
+                  activeTab === tab.id
+                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50'
+                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
+                }`}
+              >
+                <tab.icon className="w-4 h-4" />
+                <span className="hidden sm:inline">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {/* Filters Row - Account, Campaign & Date */}
+          <div className="flex items-center gap-4 flex-wrap">
+            {/* Account Filter */}
+            <select
+              value={selectedAccountId || 'all'}
+              onChange={(e) => handleAccountChange(e.target.value)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+              disabled={isLoading}
+            >
+              <option value="all">All Accounts</option>
+              {accounts.map((account) => (
+                <option key={account.account_id} value={account.account_id}>
+                  {account.name} ({formatCurrency(account.total_spend)})
+                </option>
+              ))}
+            </select>
+
+            {/* Campaign Filter */}
+            <select
+              value={selectedCampaignId || ''}
+              onChange={(e) => setSelectedCampaignId(e.target.value || null)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+              disabled={isLoading}
+            >
+              <option value="">{selectedAccountId ? 'All Campaigns' : 'Select Account First'}</option>
+              {campaigns.map((campaign) => (
+                <option key={campaign.campaign_id} value={campaign.campaign_id}>
+                  {campaign.campaign_name}
+                </option>
+              ))}
+            </select>
+
+            {/* Date Range Filter */}
+            <select
+              value={isCustomDateRange ? 'custom' : dateRange}
+              onChange={(e) => handleDateRangeChange(e.target.value)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+              disabled={isLoading}
+            >
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={365}>Last 12 months</option>
+              <option value="all">All time</option>
+              <option value="custom">Custom range</option>
+            </select>
+
+            {/* Custom Date Range Inputs */}
+            {isCustomDateRange && (
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-gray-400">Start Date</label>
+                  <div className="flex gap-2">
+                    <select
+                      value={customStartDate ? customStartDate.split('-')[1] : '01'}
+                      onChange={(e) => {
+                        const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
+                        setCustomStartDate(`${year}-${e.target.value}-${day}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      <option value="01">Jan</option>
+                      <option value="02">Feb</option>
+                      <option value="03">Mar</option>
+                      <option value="04">Apr</option>
+                      <option value="05">May</option>
+                      <option value="06">Jun</option>
+                      <option value="07">Jul</option>
+                      <option value="08">Aug</option>
+                      <option value="09">Sep</option>
+                      <option value="10">Oct</option>
+                      <option value="11">Nov</option>
+                      <option value="12">Dec</option>
+                    </select>
+                    <select
+                      value={customStartDate ? customStartDate.split('-')[2] : '01'}
+                      onChange={(e) => {
+                        const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
+                        setCustomStartDate(`${year}-${month}-${e.target.value}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={customStartDate ? customStartDate.split('-')[0] : '2020'}
+                      onChange={(e) => {
+                        const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
+                        setCustomStartDate(`${e.target.value}-${month}-${day}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <span className="text-gray-400 mt-5">→</span>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs text-gray-400">End Date</label>
+                  <div className="flex gap-2">
+                    <select
+                      value={customEndDate ? customEndDate.split('-')[1] : '01'}
+                      onChange={(e) => {
+                        const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
+                        setCustomEndDate(`${year}-${e.target.value}-${day}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      <option value="01">Jan</option>
+                      <option value="02">Feb</option>
+                      <option value="03">Mar</option>
+                      <option value="04">Apr</option>
+                      <option value="05">May</option>
+                      <option value="06">Jun</option>
+                      <option value="07">Jul</option>
+                      <option value="08">Aug</option>
+                      <option value="09">Sep</option>
+                      <option value="10">Oct</option>
+                      <option value="11">Nov</option>
+                      <option value="12">Dec</option>
+                    </select>
+                    <select
+                      value={customEndDate ? customEndDate.split('-')[2] : '01'}
+                      onChange={(e) => {
+                        const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
+                        setCustomEndDate(`${year}-${month}-${e.target.value}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={customEndDate ? customEndDate.split('-')[0] : '2025'}
+                      onChange={(e) => {
+                        const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
+                        setCustomEndDate(`${e.target.value}-${month}-${day}`)
+                      }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      disabled={isLoading}
+                    >
+                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* Error State */}
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-4 mb-6 flex items-center gap-3">
+            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
+            <div>
+              <p className="text-red-400 font-medium">Error Loading Data</p>
+              <p className="text-red-300 text-sm mt-1">{error}</p>
+              <Button variant="tertiary" size="sm" onClick={loadData} className="mt-2">
+                Try Again
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Loading State */}
+        {isLoading && (
+          <div className="bg-surface rounded-brand-lg shadow-glow p-12 border border-navy-500/30 text-center mb-6">
+            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
+            <p className="text-gray-400">Loading dashboard data...</p>
+          </div>
+        )}
+
+        {/* Tab Content */}
+        {!isLoading && (
+          <>
+            {activeTab === 'summary' && (
+              <ExecutiveSummaryTab
+                kpis={kpis}
+                funnel={funnel}
+                timeSeries={timeSeries}
+                topCampaigns={topCampaigns}
+              />
+            )}
+
+            {activeTab === 'campaigns' && (
+              <CampaignsTab
+                campaigns={campaigns}
+                topAdsByLeads={topAdsByLeads}
+                topAdsByEfficiency={topAdsByEfficiency}
+                problemAds={problemAds}
+              />
+            )}
+
+            {activeTab === 'audience' && (
+              <AudienceTab
+                agePerformance={agePerformance}
+                genderPerformance={genderPerformance}
+                ageGenderHeatmap={ageGenderHeatmap}
+                interestPerformance={interestPerformance}
+                locationPerformance={locationPerformance}
+                statePerformance={statePerformance}
+                cityPerformance={cityPerformance}
+              />
+            )}
+
+            {activeTab === 'creative' && (
+              <CreativeTab
+                ctaPerformance={ctaPerformance}
+                qualityRankings={qualityRankings}
+                selectedAccountId={selectedAccountId}
+                accounts={accounts}
+              />
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}
+
+// ============================================================================
+// Executive Summary Tab
+// ============================================================================
+
+interface ExecutiveSummaryProps {
+  kpis: MetaKPIResponse | null
+  funnel: ConversionFunnel | null
+  timeSeries: TimeSeriesPoint[]
+  topCampaigns: MetaCampaign[]
+}
+
+const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: ExecutiveSummaryProps) => {
+  const kpiCards = kpis ? [
+    { label: 'Total Spend', value: formatCurrency(kpis.spend.value), delta: kpis.spend.delta, trend: kpis.spend.trend, icon: DollarSign },
+    { label: 'Total Leads', value: formatNumber(kpis.leads.value), delta: kpis.leads.delta, trend: kpis.leads.trend, icon: UserCheck },
+    { label: 'Cost Per Lead', value: formatCurrency(kpis.cpl.value), delta: kpis.cpl.delta, trend: kpis.cpl.trend, icon: Target, invertDelta: true },
+    { label: 'Impressions', value: formatNumber(kpis.impressions.value), delta: kpis.impressions.delta, trend: kpis.impressions.trend, icon: Eye },
+    { label: 'CTR', value: `${kpis.ctr.value.toFixed(2)}%`, delta: kpis.ctr.delta, trend: kpis.ctr.trend, icon: MousePointerClick },
+  ] : []
+
+  return (
+    <div className="space-y-6">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+        {kpiCards.map((kpi, index) => (
+          <Card key={index} className="hover:shadow-glow transition-shadow">
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm text-gray-400">{kpi.label}</span>
+                <kpi.icon className="w-5 h-5 text-cyan-500" />
+              </div>
+              <div className="text-2xl font-bold text-white">{kpi.value}</div>
+              {kpi.delta !== undefined && (
+                <div className="flex items-center gap-1 mt-1">
+                  {(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? (
+                    <TrendingUp className="w-4 h-4 text-green-400" />
+                  ) : (
+                    <TrendingDown className="w-4 h-4 text-red-400" />
+                  )}
+                  <span className={`text-sm ${(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? 'text-green-400' : 'text-red-400'}`}>
+                    {Math.abs(kpi.delta * 100).toFixed(1)}%
+                  </span>
+                </div>
+              )}
+              {kpi.trend && kpi.trend.length > 0 && (
+                <div className="mt-2 h-8 min-w-0">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <LineChart data={kpi.trend.map((v) => ({ v }))}>
+                      <Line type="monotone" dataKey="v" stroke="#06b6d4" strokeWidth={2} dot={false} />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Conversion Funnel */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Conversion Funnel</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {funnel && (
+              <div className="space-y-4">
+                <div className="flex justify-between items-center p-3 bg-cyan-500/10 rounded-lg border border-cyan-500/30">
+                  <div className="flex items-center gap-2">
+                    <Eye className="w-5 h-5 text-cyan-400" />
+                    <span className="text-white">Impressions</span>
+                  </div>
+                  <span className="text-xl font-bold text-cyan-400">{formatNumber(funnel.impressions)}</span>
+                </div>
+                <div className="flex justify-center">
+                  <ArrowDown className="w-5 h-5 text-gray-500" />
+                </div>
+                <div className="flex justify-between items-center p-3 bg-blue-500/10 rounded-lg border border-blue-500/30">
+                  <div className="flex items-center gap-2">
+                    <MousePointerClick className="w-5 h-5 text-blue-400" />
+                    <span className="text-white">Clicks</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xl font-bold text-blue-400">{formatNumber(funnel.clicks)}</span>
+                    <span className="text-sm text-gray-400 ml-2">CTR: {funnel.impressions > 0 ? ((funnel.clicks / funnel.impressions) * 100).toFixed(2) : 0}%</span>
+                  </div>
+                </div>
+                <div className="flex justify-center">
+                  <ArrowDown className="w-5 h-5 text-gray-500" />
+                </div>
+                <div className="flex justify-between items-center p-3 bg-purple-500/10 rounded-lg border border-purple-500/30">
+                  <div className="flex items-center gap-2">
+                    <Eye className="w-5 h-5 text-purple-400" />
+                    <span className="text-white">Landing Page Views</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xl font-bold text-purple-400">{formatNumber(funnel.landing_page_views)}</span>
+                    <span className="text-sm text-gray-400 ml-2">LPV: {funnel.clicks > 0 ? ((funnel.landing_page_views / funnel.clicks) * 100).toFixed(1) : 0}%</span>
+                  </div>
+                </div>
+                <div className="flex justify-center">
+                  <ArrowDown className="w-5 h-5 text-gray-500" />
+                </div>
+                <div className="flex justify-between items-center p-3 bg-green-500/10 rounded-lg border border-green-500/30">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-green-400" />
+                    <span className="text-white">Leads</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xl font-bold text-green-400">{formatNumber(funnel.leads)}</span>
+                    <span className="text-sm text-gray-400 ml-2">Conv: {funnel.clicks > 0 ? ((funnel.leads / funnel.clicks) * 100).toFixed(2) : 0}%</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Leads & CPL Trend */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Leads & CPL Trend</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <LineChart data={timeSeries}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
+                  <XAxis dataKey="date" stroke="#64748b" fontSize={12} />
+                  <YAxis yAxisId="left" stroke="#06b6d4" fontSize={12} />
+                  <YAxis yAxisId="right" orientation="right" stroke="#10b981" fontSize={12} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    labelStyle={{ color: '#94a3b8' }}
+                  />
+                  <Line yAxisId="left" type="monotone" dataKey="leads" stroke="#06b6d4" strokeWidth={2} dot={false} name="Leads" />
+                  <Line yAxisId="right" type="monotone" dataKey="cpl" stroke="#10b981" strokeWidth={2} dot={false} name="CPL" />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Top 5 Campaigns */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Top 5 Campaigns by Leads</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-navy-700/50 border-b border-cyan-500/20">
+                  <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Campaign</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CTR</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-cyan-400 uppercase">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-navy-500/20">
+                {topCampaigns.map((campaign, index) => (
+                  <tr key={campaign.campaign_id} className="hover:bg-navy-700/30">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="w-6 h-6 rounded bg-cyan-500/20 text-cyan-400 text-xs flex items-center justify-center font-bold">
+                          {index + 1}
+                        </span>
+                        <span className="text-white font-medium">{campaign.campaign_name}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
+                    <td className="px-4 py-3 text-right text-green-400 font-semibold">{campaign.leads}</td>
+                    <td className="px-4 py-3 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
+                    <td className="px-4 py-3 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
+                    <td className="px-4 py-3 text-center">
+                      <Badge variant={campaign.status === 'ACTIVE' ? 'success' : 'default'}>
+                        {campaign.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+// ============================================================================
+// Campaigns & Ads Tab
+// ============================================================================
+
+interface CampaignsTabProps {
+  campaigns: MetaCampaign[]
+  topAdsByLeads: MetaAd[]
+  topAdsByEfficiency: MetaAd[]
+  problemAds: ProblemAd[]
+}
+
+const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds }: CampaignsTabProps) => {
+  return (
+    <div className="space-y-6">
+      {/* Campaign Comparison */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>Campaign Performance</CardTitle>
+            <Button variant="secondary" size="sm" onClick={() => metaAdsApi.exportCampaignsToCSV(campaigns)}>
+              <Download className="w-4 h-4 mr-2" />
+              Export
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-navy-700/50 border-b border-cyan-500/20">
+                  <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Campaign</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CTR</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-cyan-400 uppercase">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-navy-500/20">
+                {campaigns.map((campaign) => (
+                  <tr key={campaign.campaign_id} className="hover:bg-navy-700/30">
+                    <td className="px-4 py-3 text-white font-medium">{campaign.campaign_name}</td>
+                    <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
+                    <td className="px-4 py-3 text-right text-green-400 font-semibold">{campaign.leads}</td>
+                    <td className="px-4 py-3 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
+                    <td className="px-4 py-3 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
+                    <td className="px-4 py-3 text-center">
+                      <Badge variant={campaign.status === 'ACTIVE' ? 'success' : 'default'}>
+                        {campaign.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Top 10 Ads by Leads */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-green-400" />
+              Top 10 Ads by Leads
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {topAdsByLeads.map((ad, index) => (
+                <div key={ad.ad_id} className="flex items-center justify-between p-3 bg-navy-700/30 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <span className="w-6 h-6 rounded bg-green-500/20 text-green-400 text-xs flex items-center justify-center font-bold">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <div className="text-white font-medium text-sm">{ad.ad_name}</div>
+                      <div className="text-gray-400 text-xs">{ad.campaign_name}</div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-green-400 font-bold">{ad.leads} leads</div>
+                    <div className="text-gray-400 text-xs">CPL: {formatCurrency(ad.cpl)}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Top 10 Ads by Efficiency */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Target className="w-5 h-5 text-blue-400" />
+              Top 10 Ads by Efficiency (Lowest CPL)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              {topAdsByEfficiency.map((ad, index) => (
+                <div key={ad.ad_id} className="flex items-center justify-between p-3 bg-navy-700/30 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <span className="w-6 h-6 rounded bg-blue-500/20 text-blue-400 text-xs flex items-center justify-center font-bold">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <div className="text-white font-medium text-sm">{ad.ad_name}</div>
+                      <div className="text-gray-400 text-xs">{ad.campaign_name}</div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-blue-400 font-bold">{formatCurrency(ad.cpl)}</div>
+                    <div className="text-gray-400 text-xs">{ad.leads} leads</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Problem Ads */}
+      {problemAds.length > 0 && (
+        <Card className="border-red-500/30">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-red-400">
+              <AlertTriangle className="w-5 h-5" />
+              Problem Ads - Needs Attention
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-red-500/10 border-b border-red-500/30">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-red-400 uppercase">Ad Name</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Quality</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Engagement</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Conversion</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-red-400 uppercase">Spend</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-red-500/20">
+                  {problemAds.map((ad, index) => (
+                    <tr key={index} className="hover:bg-red-500/5">
+                      <td className="px-4 py-3 text-white font-medium">{ad.ad_name}</td>
+                      <td className="px-4 py-3 text-center">
+                        <Badge variant={ad.quality_ranking.includes('Below') ? 'error' : 'default'}>
+                          {ad.quality_ranking}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <Badge variant={ad.engagement_ranking.includes('Below') ? 'error' : 'default'}>
+                          {ad.engagement_ranking}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <Badge variant={ad.conversion_ranking.includes('Below') ? 'error' : 'default'}>
+                          {ad.conversion_ranking}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(ad.spend)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// Audience Analysis Tab
+// ============================================================================
+
+interface AudienceTabProps {
+  agePerformance: DemographicPerformance[]
+  genderPerformance: DemographicPerformance[]
+  ageGenderHeatmap: AgeGenderHeatmap[]
+  interestPerformance: DemographicPerformance[]
+  locationPerformance: DemographicPerformance[]
+  statePerformance: StatePerformance[]
+  cityPerformance: CityPerformance[]
+}
+
+const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance }: AudienceTabProps) => {
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* By Age Group */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Performance by Age Group</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={agePerformance} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
+                  <XAxis type="number" stroke="#64748b" fontSize={12} />
+                  <YAxis dataKey="segment" type="category" stroke="#64748b" fontSize={12} width={60} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    formatter={(value: number, name: string) => [
+                      name === 'cpl' ? formatCurrency(value) : formatNumber(value),
+                      name === 'cpl' ? 'CPL' : 'Leads'
+                    ]}
+                  />
+                  <Bar dataKey="leads" fill="#06b6d4" name="Leads" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-navy-500/30">
+                    <th className="px-2 py-2 text-left text-gray-400">Age</th>
+                    <th className="px-2 py-2 text-right text-gray-400">Leads</th>
+                    <th className="px-2 py-2 text-right text-gray-400">CPL</th>
+                    <th className="px-2 py-2 text-right text-gray-400">% Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {agePerformance.map((row) => (
+                    <tr key={row.segment} className="border-b border-navy-500/20">
+                      <td className="px-2 py-2 text-white">{row.segment}</td>
+                      <td className="px-2 py-2 text-right text-green-400">{row.leads}</td>
+                      <td className="px-2 py-2 text-right text-blue-400">{formatCurrency(row.cpl)}</td>
+                      <td className="px-2 py-2 text-right text-gray-300">{row.percentage}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* By Gender */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Performance by Gender</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <PieChart>
+                  <Pie
+                    data={genderPerformance as any[]}
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={60}
+                    outerRadius={100}
+                    dataKey="leads"
+                    nameKey="segment"
+                    label={({ segment, percentage }: any) => `${segment}: ${percentage}%`}
+                  >
+                    {genderPerformance.map((_, index) => (
+                      <Cell key={index} fill={COLORS[index % COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="mt-4 space-y-2">
+              {genderPerformance.map((row, index) => (
+                <div key={row.segment} className="flex items-center justify-between p-2 bg-navy-700/30 rounded">
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[index] }}></div>
+                    <span className="text-white">{row.segment}</span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-green-400 font-semibold mr-4">{row.leads} leads</span>
+                    <span className="text-blue-400">CPL: {formatCurrency(row.cpl)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Age x Gender Heatmap */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Age x Gender CPL Heatmap</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-navy-500/30">
+                  <th className="px-4 py-3 text-left text-gray-400">Age Group</th>
+                  <th className="px-4 py-3 text-center text-gray-400">Male CPL</th>
+                  <th className="px-4 py-3 text-center text-gray-400">Female CPL</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ageGenderHeatmap.map((row) => {
+                  const getCPLColor = (cpl: number) => {
+                    if (cpl < 30) return 'bg-green-500/30 text-green-400'
+                    if (cpl < 45) return 'bg-yellow-500/30 text-yellow-400'
+                    return 'bg-red-500/30 text-red-400'
+                  }
+                  return (
+                    <tr key={row.age_group} className="border-b border-navy-500/20">
+                      <td className="px-4 py-3 text-white font-medium">{row.age_group}</td>
+                      <td className="px-4 py-3 text-center">
+                        <span className={`px-3 py-1 rounded ${getCPLColor(row.male_cpl)}`}>
+                          {formatCurrency(row.male_cpl)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span className={`px-3 py-1 rounded ${getCPLColor(row.female_cpl)}`}>
+                          {formatCurrency(row.female_cpl)}
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-4 flex items-center gap-4 text-sm text-gray-400">
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 bg-green-500/30 rounded"></div>
+              <span>Low CPL (&lt;$30)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 bg-yellow-500/30 rounded"></div>
+              <span>Medium CPL ($30-45)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 bg-red-500/30 rounded"></div>
+              <span>High CPL (&gt;$45)</span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* By Interest */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Performance by Interest</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 min-w-0">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={interestPerformance} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
+                  <XAxis type="number" stroke="#64748b" fontSize={12} />
+                  <YAxis dataKey="segment" type="category" stroke="#64748b" fontSize={10} width={100} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                  />
+                  <Bar dataKey="leads" fill="#8b5cf6" name="Leads" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* By Location - US Map or Country Summary */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Performance by Location</CardTitle>
+            {statePerformance.length > 0 && (
+              <p className="text-xs text-gray-400 mt-1">Includes all campaigns (active + paused)</p>
+            )}
+          </CardHeader>
+          <CardContent>
+            {statePerformance.length > 0 || cityPerformance.length > 0 ? (
+              <USMapChart data={statePerformance} cityData={cityPerformance} metric="leads" />
+            ) : locationPerformance.length > 0 ? (
+              <div className="space-y-3">
+                <p className="text-sm text-gray-400 mb-4">Campaigns targeting country-level (no state-specific data)</p>
+                {locationPerformance.map((loc) => (
+                  <div key={loc.segment} className="flex items-center justify-between p-4 bg-navy-700/30 rounded-lg">
+                    <div className="flex items-center gap-3">
+                      <span className="text-2xl">{loc.segment === 'US' ? '🇺🇸' : '🌍'}</span>
+                      <span className="text-white font-medium text-lg">{loc.segment === 'US' ? 'United States' : loc.segment}</span>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-green-400 font-bold text-xl">{loc.leads.toLocaleString()} leads</div>
+                      <div className="text-gray-400 text-sm">CPL: ${loc.cpl.toFixed(2)} | Spend: ${loc.spend.toLocaleString()}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-8 text-gray-400">
+                <p>No location data available</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Top States Table */}
+      {statePerformance.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Top States by Leads</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-navy-700/50 border-b border-cyan-500/20">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Rank</th>
+                    <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">State</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-navy-500/20">
+                  {statePerformance.slice(0, 10).map((state, index) => (
+                    <tr key={state.state_code} className="hover:bg-navy-700/30">
+                      <td className="px-4 py-3">
+                        <span className="w-6 h-6 rounded bg-cyan-500/20 text-cyan-400 text-xs flex items-center justify-center font-bold">
+                          {index + 1}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-white font-medium">{state.state_name}</td>
+                      <td className="px-4 py-3 text-right text-green-400 font-semibold">{state.leads}</td>
+                      <td className="px-4 py-3 text-right text-yellow-400">{formatCurrency(state.spend)}</td>
+                      <td className="px-4 py-3 text-right text-blue-400">{formatCurrency(state.cpl)}</td>
+                      <td className="px-4 py-3 text-right text-gray-300">{state.percentage}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  )
+}
+
+// ============================================================================
+// Creative Analysis Tab
+// ============================================================================
+
+interface CreativeTabProps {
+  ctaPerformance: CTAPerformance[]
+  qualityRankings: QualityRanking[]
+  selectedAccountId: string | null
+  accounts: MetaAccount[]
+}
+
+// Extended type to track which account each image belongs to
+interface GalleryImage extends MediaGalleryImage {
+  account_id: string
+}
+
+const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts }: CreativeTabProps) => {
+  const [gallery, setGallery] = useState<GalleryImage[]>([])
+  const [galleryLoading, setGalleryLoading] = useState(false)
+  const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
+  const [imagePerformance, setImagePerformance] = useState<ImagePerformance | null>(null)
+  const [performanceLoading, setPerformanceLoading] = useState(false)
+
+  // Load gallery when selected account changes
+  useEffect(() => {
+    loadGallery()
+  }, [selectedAccountId])
+
+  // Load performance when image is selected
+  useEffect(() => {
+    if (selectedImage) {
+      loadImagePerformance(selectedImage.image_hash, selectedImage.account_id)
+    } else {
+      setImagePerformance(null)
+    }
+  }, [selectedImage])
+
+  const loadGallery = async () => {
+    setGalleryLoading(true)
+    setGallery([])
+    try {
+      if (selectedAccountId) {
+        // Load images for selected account
+        const response = await metaAdsApi.getMediaGallery(selectedAccountId, 100)
+        // Add account_id to each image
+        const imagesWithAccount = response.images.map(img => ({
+          ...img,
+          account_id: selectedAccountId
+        }))
+        setGallery(imagesWithAccount)
+      } else {
+        // Load images from all accounts
+        const allImages: GalleryImage[] = []
+        for (const acc of accounts) {
+          try {
+            const response = await metaAdsApi.getMediaGallery(acc.account_id, 20)
+            // Add account_id to each image
+            const imagesWithAccount = response.images.map(img => ({
+              ...img,
+              account_id: acc.account_id
+            }))
+            allImages.push(...imagesWithAccount)
+          } catch (err) {
+            console.error(`Error loading gallery for ${acc.name}:`, err)
+          }
+        }
+        setGallery(allImages)
+      }
+    } catch (err) {
+      console.error('Error loading gallery:', err)
+    } finally {
+      setGalleryLoading(false)
+    }
+  }
+
+  const loadImagePerformance = async (imageHash: string, accountId: string) => {
+    setPerformanceLoading(true)
+    try {
+      const response = await metaAdsApi.getImagePerformance(accountId, imageHash, 90)
+      setImagePerformance(response)
+    } catch (err) {
+      console.error('Error loading image performance:', err)
+      setImagePerformance(null)
+    } finally {
+      setPerformanceLoading(false)
+    }
+  }
+
+  // Get current account name for display
+  const currentAccountName = selectedAccountId
+    ? accounts.find(a => a.account_id === selectedAccountId)?.name
+    : 'All Accounts'
+
+  return (
+    <div className="space-y-6">
+      {/* Creative Gallery */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle className="flex items-center gap-2">
+              <Image className="w-5 h-5 text-cyan-400" />
+              Ad Creative Gallery
+            </CardTitle>
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-gray-400">{currentAccountName}</span>
+              <span className="text-sm text-gray-500">•</span>
+              <span className="text-sm text-gray-500">
+                {gallery.length} images
+              </span>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {galleryLoading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
+            </div>
+          ) : gallery.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
+              {gallery.map((img) => (
+                <div
+                  key={img.image_hash}
+                  className="relative aspect-square bg-navy-700/50 rounded-lg overflow-hidden cursor-pointer hover:ring-2 hover:ring-cyan-500 transition-all group"
+                  onClick={() => setSelectedImage(img)}
+                >
+                  <img
+                    src={img.url}
+                    alt={`Ad creative ${img.image_hash.slice(0, 8)}`}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
+                    <span className="text-white text-xs truncate">{img.image_hash.slice(0, 12)}...</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-12 text-gray-400">
+              <Image className="w-12 h-12 mx-auto mb-3 opacity-50" />
+              <p>No ad creatives found</p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Image Modal with Performance Data */}
+      {selectedImage && (
+        <div
+          className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setSelectedImage(null)}
+        >
+          <div className="relative max-w-6xl w-full my-8" onClick={e => e.stopPropagation()}>
+            <button
+              className="absolute -top-10 right-0 text-white hover:text-cyan-400 transition-colors z-10"
+              onClick={() => setSelectedImage(null)}
+            >
+              <X className="w-8 h-8" />
+            </button>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Image Preview */}
+              <div className="flex flex-col items-center">
+                <img
+                  src={selectedImage.url}
+                  alt="Ad creative preview"
+                  className="max-w-full max-h-[60vh] object-contain rounded-lg"
+                />
+                <div className="mt-3 text-center text-gray-400 text-sm">
+                  {imagePerformance?.image_name && (
+                    <p className="text-white font-medium mb-1">{imagePerformance.image_name}</p>
+                  )}
+                  {imagePerformance?.width && imagePerformance?.height && (
+                    <p>{imagePerformance.width} x {imagePerformance.height}px</p>
+                  )}
+                  <p className="text-xs mt-1 text-gray-500">Hash: {selectedImage.image_hash}</p>
+                </div>
+              </div>
+
+              {/* Performance Data */}
+              <div className="bg-navy-800/50 rounded-lg p-6">
+                <h3 className="text-xl font-semibold text-white mb-4">Ad Performance</h3>
+
+                {performanceLoading ? (
+                  <div className="flex items-center justify-center py-12">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-400"></div>
+                  </div>
+                ) : imagePerformance?.has_direct_performance ? (
+                  <>
+                    {/* Main Metrics */}
+                    <div className="grid grid-cols-2 gap-4 mb-6">
+                      <div className="bg-navy-700/50 rounded-lg p-4">
+                        <div className="text-gray-400 text-sm">Spend</div>
+                        <div className="text-2xl font-bold text-white">{formatCurrency(imagePerformance.performance.spend)}</div>
+                      </div>
+                      <div className="bg-navy-700/50 rounded-lg p-4">
+                        <div className="text-gray-400 text-sm">Leads</div>
+                        <div className="text-2xl font-bold text-green-400">{imagePerformance.performance.leads}</div>
+                      </div>
+                      <div className="bg-navy-700/50 rounded-lg p-4">
+                        <div className="text-gray-400 text-sm">Cost per Lead</div>
+                        <div className="text-2xl font-bold text-blue-400">{formatCurrency(imagePerformance.performance.cpl)}</div>
+                      </div>
+                      <div className="bg-navy-700/50 rounded-lg p-4">
+                        <div className="text-gray-400 text-sm">CTR</div>
+                        <div className="text-2xl font-bold text-cyan-400">{imagePerformance.performance.ctr.toFixed(2)}%</div>
+                      </div>
+                    </div>
+
+                    {/* Secondary Metrics */}
+                    <div className="grid grid-cols-2 gap-4 mb-6">
+                      <div className="text-center">
+                        <div className="text-gray-400 text-sm">Impressions</div>
+                        <div className="text-lg font-semibold text-white">{formatNumber(imagePerformance.performance.impressions)}</div>
+                      </div>
+                      <div className="text-center">
+                        <div className="text-gray-400 text-sm">Clicks</div>
+                        <div className="text-lg font-semibold text-white">{formatNumber(imagePerformance.performance.clicks)}</div>
+                      </div>
+                    </div>
+
+                    {/* Creatives Info */}
+                    <div className="border-t border-gray-700 pt-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-gray-400 text-sm">Ads using this image</span>
+                        <span className="text-cyan-400 font-semibold">{imagePerformance.ads_linked}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-gray-400 text-sm">Creative variations</span>
+                        <span className="text-cyan-400 font-semibold">{imagePerformance.creatives.count}</span>
+                      </div>
+                    </div>
+
+                    {/* Creative Details */}
+                    {imagePerformance.creatives.details.length > 0 && (
+                      <div className="mt-4 border-t border-gray-700 pt-4">
+                        <h4 className="text-sm font-medium text-gray-400 mb-2">Creative Headlines</h4>
+                        <div className="space-y-2 max-h-32 overflow-y-auto">
+                          {imagePerformance.creatives.details.slice(0, 3).map((creative, i) => (
+                            <div key={i} className="text-sm text-white bg-navy-700/30 rounded px-3 py-2">
+                              {creative.headline || creative.name || 'Untitled'}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-center py-8">
+                    <AlertCircle className="w-12 h-12 mx-auto mb-3 text-yellow-500 opacity-50" />
+                    <p className="text-gray-400 mb-4">No direct ad performance data available</p>
+
+                    {/* Show account context as fallback */}
+                    {imagePerformance?.account_context && (
+                      <div className="bg-navy-700/30 rounded-lg p-4 text-left">
+                        <h4 className="text-sm font-medium text-gray-400 mb-3">Account Average (for reference)</h4>
+                        <div className="grid grid-cols-2 gap-3 text-sm">
+                          <div>
+                            <span className="text-gray-500">Avg CPL:</span>
+                            <span className="ml-2 text-white">{formatCurrency(imagePerformance.account_context.avg_cpl)}</span>
+                          </div>
+                          <div>
+                            <span className="text-gray-500">Avg CTR:</span>
+                            <span className="ml-2 text-white">{imagePerformance.account_context.avg_ctr.toFixed(2)}%</span>
+                          </div>
+                          <div>
+                            <span className="text-gray-500">Total Leads:</span>
+                            <span className="ml-2 text-white">{imagePerformance.account_context.total_leads}</span>
+                          </div>
+                          <div>
+                            <span className="text-gray-500">Total Ads:</span>
+                            <span className="ml-2 text-white">{imagePerformance.account_context.total_ads}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* By CTA Type */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Performance by CTA Type</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {ctaPerformance.length > 0 ? (
+              <div className="space-y-3">
+                {ctaPerformance.map((cta) => (
+                  <div key={cta.cta_type} className="p-3 bg-navy-700/30 rounded-lg">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-white font-medium">{cta.cta_type}</span>
+                      <span className="text-gray-400 text-sm">{cta.usage_count} ads</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-4 text-sm">
+                      <div>
+                        <div className="text-gray-400">Leads</div>
+                        <div className="text-green-400 font-semibold">{cta.leads}</div>
+                      </div>
+                      <div>
+                        <div className="text-gray-400">CPL</div>
+                        <div className="text-blue-400 font-semibold">{formatCurrency(cta.cpl)}</div>
+                      </div>
+                      <div>
+                        <div className="text-gray-400">CTR</div>
+                        <div className="text-cyan-400 font-semibold">{(cta.ctr * 100).toFixed(2)}%</div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-8 text-gray-400">
+                <p>CTA performance data coming soon</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Quality Ranking Distribution */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Quality Ranking Distribution</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {qualityRankings.length > 0 ? (
+              <>
+                <div className="h-64 min-w-0">
+                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                    <PieChart>
+                      <Pie
+                        data={qualityRankings as any[]}
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={100}
+                        dataKey="ad_count"
+                        nameKey="ranking"
+                        label={({ ranking, percentage }: any) => `${ranking}: ${percentage}%`}
+                      >
+                        {qualityRankings.map((_, index) => (
+                          <Cell key={index} fill={COLORS[index % COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                      />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="mt-4 space-y-2">
+                  {qualityRankings.map((ranking, index) => (
+                    <div key={ranking.ranking} className="flex items-center justify-between text-sm">
+                      <div className="flex items-center gap-2">
+                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[index] }}></div>
+                        <span className="text-gray-300">{ranking.ranking}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-white font-medium">{ranking.ad_count} ads</span>
+                        <span className="text-gray-400 ml-2">({ranking.percentage}%)</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="text-center py-8 text-gray-400">
+                <p>Quality ranking data coming soon</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+    </div>
+  )
+}
+
+export default MetaDashboard

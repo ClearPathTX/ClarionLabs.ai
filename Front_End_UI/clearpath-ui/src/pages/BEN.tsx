@@ -1,0 +1,5346 @@
+import { useState, useEffect } from 'react'
+import {
+  Shield,
+  Plus,
+  X,
+  CheckCircle,
+  XCircle,
+  Clock,
+  AlertCircle,
+  ChevronRight,
+  ChevronDown,
+  ChevronLeft,
+  RefreshCw,
+  ArrowLeft,
+  Edit3,
+  Download,
+  MoreHorizontal,
+  Users,
+  Building2,
+  Pill,
+  FileText,
+  Home,
+  DollarSign,
+  Layers,
+  UserCheck,
+  Info,
+  Search,
+  Filter,
+  RotateCcw,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
+  Activity,
+  MapPin,
+  Zap,
+  Timer,
+  Play,
+  Pause,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { API_URL } from '../config'
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from 'recharts'
+import { USMapChart } from '../components/USMapChart'
+import type { StatePerformance } from '../services/metaAdsApi'
+
+const API_BASE = API_URL
+
+// Types
+interface Payer {
+  id: string
+  name: string
+  eligibility_supported: boolean
+}
+
+interface Benefit {
+  id: string
+  code?: string
+  name?: string
+  service_type_codes?: string[]
+  service_types?: string[]
+  coverage_level?: string
+  coverage_level_code?: string
+  is_in_network?: boolean
+  in_plan_network_indicator?: string
+  benefit_amount?: number
+  benefit_percent?: number
+  benefit_quantity?: number
+  benefit_quantity_qualifier?: string
+  benefit_quantity_qualifier_name?: string
+  time_qualifier?: string
+  time_qualifier_code?: string
+  auth_or_cert_indicator?: string
+  additional_info?: string[]
+  // Plan and service details
+  place_of_service?: string
+  place_of_service_code?: string
+  plan_coverage?: string
+  insurance_type?: string
+  insurance_type_code?: string
+  description?: string
+  message_text?: string
+  // Entity/Contact info
+  entity_identifier?: string
+  entity_name?: string
+  entity_member_id?: string
+  entity_phone?: string
+  entity_fax?: string
+  entity_url?: string
+  entity_contact_name?: string
+  entity_address?: { address1?: string; city?: string; state?: string; postalCode?: string }
+  entity_npi?: string
+  entity_taxonomy?: string
+}
+
+interface EligibilityCheck {
+  id: string
+  patient_id: string
+  policy_id: string
+  status: string
+  is_active?: boolean
+  coverage_status?: string
+  plan_name?: string
+  plan_type?: string
+  plan_begin_date?: string
+  plan_end_date?: string
+
+  // Provider/Facility info used in request (for network accuracy)
+  provider_npi_used?: string
+  provider_name_used?: string
+  provider_taxonomy_used?: string
+  service_codes_used?: string[]
+
+  // Subscriber info from response
+  subscriber_name?: string
+  subscriber_member_id?: string
+  subscriber_group_number?: string
+  subscriber_address?: { line1?: string; line2?: string; city?: string; state?: string; zip?: string }
+  subscriber_dob_from_response?: string
+  subscriber_gender_from_response?: string
+
+  // Dependent info
+  dependent_name?: string
+  dependent_relationship?: string
+  dependent_dob_from_response?: string
+
+  // Payer info from response
+  payer_name_from_response?: string
+  payer_id_from_response?: string
+  payer_contact_info?: { phone?: string; fax?: string; email?: string; url?: string }
+
+  // Additional plan details
+  plan_number?: string
+  group_number_from_response?: string
+  group_name?: string
+  plan_description?: string
+  plan_network_id?: string
+  plan_network_description?: string
+  eligibility_begin_date?: string
+  eligibility_end_date?: string
+
+  // Deductibles (in-network)
+  ind_deductible_total?: number
+  ind_deductible_met?: number
+  ind_deductible_remaining?: number
+  fam_deductible_total?: number
+  fam_deductible_met?: number
+  fam_deductible_remaining?: number
+
+  // Deductibles (out-of-network)
+  ind_deductible_oon_total?: number
+  ind_deductible_oon_remaining?: number
+  fam_deductible_oon_total?: number
+  fam_deductible_oon_remaining?: number
+
+  // Out-of-pocket (in-network)
+  ind_oop_max?: number
+  ind_oop_met?: number
+  ind_oop_remaining?: number
+  fam_oop_max?: number
+  fam_oop_met?: number
+  fam_oop_remaining?: number
+
+  // Out-of-pocket (out-of-network)
+  ind_oop_oon_max?: number
+  ind_oop_oon_remaining?: number
+  fam_oop_oon_max?: number
+  fam_oop_oon_remaining?: number
+
+  // Copay/coinsurance
+  copay_amount?: number
+  coinsurance_percent?: number
+  copay_oon_amount?: number
+  coinsurance_oon_percent?: number
+
+  // Mental health (in-network)
+  mh_copay?: number
+  mh_coinsurance_percent?: number
+  mh_inpatient_days_allowed?: number
+  mh_inpatient_days_used?: number
+  mh_inpatient_days_remaining?: number
+  mh_outpatient_visits_allowed?: number
+  mh_outpatient_visits_used?: number
+  mh_outpatient_visits_remaining?: number
+
+  // Mental health (out-of-network)
+  mh_copay_oon?: number
+  mh_coinsurance_oon_percent?: number
+  mh_inpatient_days_oon_allowed?: number
+  mh_inpatient_days_oon_remaining?: number
+  mh_outpatient_visits_oon_allowed?: number
+  mh_outpatient_visits_oon_remaining?: number
+
+  // Substance abuse (in-network)
+  sa_copay?: number
+  sa_coinsurance_percent?: number
+  sa_inpatient_days_allowed?: number
+  sa_inpatient_days_used?: number
+  sa_inpatient_days_remaining?: number
+  sa_detox_days_allowed?: number
+  sa_detox_days_used?: number
+  sa_detox_days_remaining?: number
+
+  // Substance abuse (out-of-network)
+  sa_copay_oon?: number
+  sa_coinsurance_oon_percent?: number
+  sa_inpatient_days_oon_allowed?: number
+  sa_inpatient_days_oon_remaining?: number
+  sa_detox_days_oon_allowed?: number
+  sa_detox_days_oon_remaining?: number
+
+  // Hospital/facility
+  hospital_inpatient_copay?: number
+  hospital_inpatient_coinsurance?: number
+  hospital_outpatient_copay?: number
+  hospital_outpatient_coinsurance?: number
+  urgent_care_copay?: number
+  er_copay?: number
+
+  // Pharmacy
+  pharmacy_deductible?: number
+  pharmacy_deductible_remaining?: number
+  rx_generic_copay?: number
+  rx_brand_copay?: number
+  rx_specialty_copay?: number
+  rx_mail_order_copay?: number
+  pbm_name?: string
+  pbm_phone?: string
+  pbm_member_id?: string
+  drug_formulary_number?: string
+
+  // Carve-outs
+  mh_carveout_name?: string
+  mh_carveout_phone?: string
+  mh_carveout_member_id?: string
+  sa_carveout_name?: string
+  sa_carveout_phone?: string
+  sa_carveout_member_id?: string
+
+  // Lifetime/annual limits
+  lifetime_max?: number
+  lifetime_remaining?: number
+  annual_benefit_max?: number
+  annual_benefit_remaining?: number
+
+  // Residential/PHP/IOP
+  residential_days_allowed?: number
+  residential_days_used?: number
+  residential_days_remaining?: number
+  residential_copay?: number
+  residential_coinsurance?: number
+  php_days_allowed?: number
+  php_days_remaining?: number
+  php_copay?: number
+  iop_days_allowed?: number
+  iop_days_remaining?: number
+  iop_copay?: number
+
+  // Medicare/Medicaid
+  medicare_part?: string
+  medicare_mbi?: string
+  medicaid_recipient_id?: string
+  is_medicare?: boolean
+  is_medicaid?: boolean
+  is_managed_care?: boolean
+
+  // COB (Coordination of Benefits)
+  cob_indicator?: string
+  other_insurance_info?: { payer_name?: string; policy_number?: string; relationship?: string }
+
+  // Authorization
+  prior_auth_required?: boolean
+  prior_auth_phone?: string
+  referral_required?: boolean
+  payer_notes?: string
+  benefits?: Benefit[]
+  created_at: string
+  response_received_at?: string
+  stedi_eligibility_search_id?: string
+  error_message?: string
+}
+
+interface EligibilityListItem {
+  id: string
+  patient_id: string
+  policy_id: string
+  patient_name: string
+  payer_name: string
+  member_id: string
+  status: string
+  is_active?: boolean
+  coverage_status?: string
+  created_at: string
+  // New fields for enhanced list view
+  plan_type?: string
+  facility_name?: string
+  verified_by_name?: string
+  verified_by_id?: string
+  patient_state?: string
+}
+
+// Filter options from backend
+interface FilterOptions {
+  payers: string[]
+  facilities: string[]
+  plan_types: string[]
+  users: { id: string; name: string }[]
+  coverage_statuses: string[]
+}
+
+// Extended check with patient/policy info for results view
+interface ExtendedCheck extends EligibilityCheck {
+  patient_first_name?: string
+  patient_last_name?: string
+  patient_dob?: string
+  patient_gender?: string
+  payer_name?: string
+  member_id?: string
+  group_number?: string
+  subscriber_relationship?: string
+}
+
+// Insurance Discovery types
+interface DiscoveredCoverage {
+  payer_id: string
+  payer_name: string
+  member_id?: string
+  group_number?: string
+  plan_name?: string
+  subscriber_name?: string
+  coverage_active: boolean
+  coverage_start_date?: string
+  coverage_end_date?: string
+  confidence_score?: number
+}
+
+interface InsuranceDiscoveryResponse {
+  patient_first_name: string
+  patient_last_name: string
+  patient_dob: string
+  coverages: DiscoveredCoverage[]
+  search_timestamp: string
+}
+
+// Batch eligibility types
+interface BatchStatusResponse {
+  batch_id: string
+  status: 'pending' | 'processing' | 'completed' | 'failed'
+  total_checks: number
+  completed_checks: number
+  failed_checks: number
+  submitted_at: string
+  completed_at?: string
+  results?: BatchCheckResult[]
+}
+
+interface BatchCheckResult {
+  patient_first_name: string
+  patient_last_name: string
+  member_id: string
+  payer_name: string
+  status: string
+  is_active?: boolean
+  error_message?: string
+}
+
+// Facility service rates for cost estimation
+interface FacilityServiceRate {
+  id: string
+  service_code: string
+  service_name: string
+  service_category: string
+  daily_rate: number
+  typical_stay_days: number | null
+  is_active: boolean
+}
+
+// Dashboard Analytics Types
+interface DashboardSummary {
+  total_patients: number
+  total_vobs: number
+  total_facilities: number
+  active_coverage_rate: number
+  total_vobs_period: number
+  // Period comparison
+  vobs_previous_period: number
+  vobs_change_percent: number | null
+  patients_previous_period: number
+  patients_change_percent: number | null
+  // Success/Error metrics
+  success_count: number
+  error_count: number
+  success_rate: number
+  // Processing time
+  avg_processing_time_seconds: number | null
+}
+
+interface VOBsByDay {
+  date: string
+  count: number
+}
+
+interface VOBsByState {
+  state: string
+  state_name: string
+  count: number
+}
+
+interface PayerCount {
+  payer_name: string
+  count: number
+}
+
+interface PlanTypeCount {
+  plan_type: string
+  count: number
+}
+
+interface InsuranceTypeCount {
+  insurance_type: string
+  count: number
+}
+
+interface WorkflowStatusCount {
+  status: string
+  count: number
+}
+
+interface PriorityCount {
+  priority: string
+  count: number
+}
+
+interface PayerDenialRate {
+  payer_name: string
+  total_vobs: number
+  active_count: number
+  inactive_count: number
+  denial_rate: number
+}
+
+interface DashboardData {
+  summary: DashboardSummary
+  vobs_by_day: VOBsByDay[]
+  vobs_by_state: VOBsByState[]
+  top_payers: PayerCount[]
+  plan_types: PlanTypeCount[]
+  insurance_types: InsuranceTypeCount[]
+  workflow_status: WorkflowStatusCount[]
+  priority_distribution: PriorityCount[]
+  payer_denial_rates: PayerDenialRate[]
+}
+
+// Chart colors matching ClearPath theme
+const CHART_COLORS = [
+  '#06b6d4', // cyan-500
+  '#3b82f6', // blue-500
+  '#8b5cf6', // purple-500
+  '#ec4899', // pink-500
+  '#f59e0b', // amber-500
+  '#10b981', // emerald-500
+]
+
+export const BEN = () => {
+  const navigate = useNavigate()
+
+  // State
+  const [showModal, setShowModal] = useState(false)
+  const [showAdditionalInfo, setShowAdditionalInfo] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<'list' | 'results' | 'dashboard'>('list')
+  const [payerSearch, setPayerSearch] = useState('')
+  const [showPayerDropdown, setShowPayerDropdown] = useState(false)
+
+  // Dashboard state
+  const [dashboardData, setDashboardData] = useState<DashboardData | null>(null)
+  const [dashboardLoading, setDashboardLoading] = useState(false)
+  const [dashboardError, setDashboardError] = useState<string | null>(null)
+  const [dashboardDateRange, setDashboardDateRange] = useState<'7d' | '30d' | 'custom'>('7d')
+  const [dashboardStartDate, setDashboardStartDate] = useState(() => {
+    const d = new Date()
+    d.setDate(d.getDate() - 7)
+    return d.toISOString().split('T')[0]
+  })
+  const [dashboardEndDate, setDashboardEndDate] = useState(() => new Date().toISOString().split('T')[0])
+  const [autoRefresh, setAutoRefresh] = useState(false)
+
+  // Insurance Discovery state
+  const [showDiscoveryModal, setShowDiscoveryModal] = useState(false)
+  const [discoveryLoading, setDiscoveryLoading] = useState(false)
+  const [discoveryResults, setDiscoveryResults] = useState<DiscoveredCoverage[] | null>(null)
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null)
+
+  // Batch upload state
+  const [showBatchModal, setShowBatchModal] = useState(false)
+  const [batchLoading, setBatchLoading] = useState(false)
+  const [batchFile, setBatchFile] = useState<File | null>(null)
+  const [batchResults, setBatchResults] = useState<BatchStatusResponse | null>(null)
+
+  // Results view state
+  const [activeTab, setActiveTab] = useState<'coverage' | 'details' | 'out_network' | 'in_network' | 'history'>('coverage')
+  const [serviceFilter, setServiceFilter] = useState<'all' | 'rehab' | 'mental_health' | 'medical'>('all')
+
+  // List filter/search state
+  const [listSearch, setListSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'error'>('all')
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
+  const [sortBy, setSortBy] = useState<'date' | 'name' | 'status' | 'payer' | 'facility'>('date')
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc')
+  const [currentPage, setCurrentPage] = useState(1)
+  const [showFilters, setShowFilters] = useState(false)
+  const itemsPerPage = 10
+
+  // Advanced filter state
+  const [filterOptions, setFilterOptions] = useState<FilterOptions | null>(null)
+  const [payerFilter, setPayerFilter] = useState('')
+  const [facilityFilter, setFacilityFilter] = useState('')
+  const [planTypeFilter, setPlanTypeFilter] = useState('')
+  const [userFilter, setUserFilter] = useState('')
+
+  // Bulk selection state
+  const [selectedChecks, setSelectedChecks] = useState<Set<string>>(new Set())
+  const [selectAll, setSelectAll] = useState(false)
+
+  // Data
+  const [payers, setPayers] = useState<Payer[]>([])
+  const [recentChecks, setRecentChecks] = useState<EligibilityListItem[]>([])
+  const [currentCheck, setCurrentCheck] = useState<ExtendedCheck | null>(null)
+  const [facilityServices, setFacilityServices] = useState<FacilityServiceRate[]>([])
+
+  // Form state
+  const [formData, setFormData] = useState({
+    member_id: '',
+    first_name: '',
+    last_name: '',
+    date_of_birth: '',
+    as_of_date: new Date().toISOString().split('T')[0],
+    payer_id: '',
+    payer_name: '',
+    group_number: '',
+    gender: '',
+    phone: '',
+    // Address fields for state tracking
+    address_line1: '',
+    city: '',
+    state: '',
+    zip_code: '',
+  })
+
+  // Insurance Discovery form state
+  const [discoveryFormData, setDiscoveryFormData] = useState({
+    first_name: '',
+    last_name: '',
+    date_of_birth: '',
+    address_line1: '',
+    city: '',
+    state: '',
+    zip_code: '',
+  })
+
+  // Load initial data
+  useEffect(() => {
+    loadPayers()
+    loadRecentChecks()
+    loadFacilityServices()
+    loadFilterOptions()
+  }, [])
+
+  // Load filter options
+  const loadFilterOptions = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/filter-options`)
+      if (res.ok) {
+        const data = await res.json()
+        setFilterOptions(data)
+      }
+    } catch (err) {
+      console.error('Failed to load filter options:', err)
+    }
+  }
+
+  // Load dashboard data when view changes to dashboard or date range changes
+  useEffect(() => {
+    if (view === 'dashboard') {
+      loadDashboardData()
+    }
+  }, [view, dashboardStartDate, dashboardEndDate])
+
+  // Auto-refresh every 5 minutes when enabled
+  useEffect(() => {
+    if (!autoRefresh || view !== 'dashboard') return
+    const interval = setInterval(() => {
+      loadDashboardData()
+    }, 5 * 60 * 1000) // 5 minutes
+    return () => clearInterval(interval)
+  }, [autoRefresh, view, dashboardStartDate, dashboardEndDate])
+
+  // Update date range when preset changes
+  useEffect(() => {
+    const today = new Date()
+    if (dashboardDateRange === '7d') {
+      const start = new Date()
+      start.setDate(today.getDate() - 7)
+      setDashboardStartDate(start.toISOString().split('T')[0])
+      setDashboardEndDate(today.toISOString().split('T')[0])
+    } else if (dashboardDateRange === '30d') {
+      const start = new Date()
+      start.setDate(today.getDate() - 30)
+      setDashboardStartDate(start.toISOString().split('T')[0])
+      setDashboardEndDate(today.toISOString().split('T')[0])
+    }
+  }, [dashboardDateRange])
+
+  const loadDashboardData = async () => {
+    setDashboardLoading(true)
+    setDashboardError(null)
+    try {
+      const res = await fetch(
+        `${API_BASE}/ben/analytics/dashboard?start_date=${dashboardStartDate}&end_date=${dashboardEndDate}`
+      )
+      if (!res.ok) throw new Error('Failed to load dashboard data')
+      const data = await res.json()
+      setDashboardData(data)
+    } catch (err) {
+      console.error('Failed to load dashboard:', err)
+      setDashboardError(err instanceof Error ? err.message : 'Failed to load dashboard')
+    } finally {
+      setDashboardLoading(false)
+    }
+  }
+
+  // Export dashboard data to CSV
+  const exportDashboardToCSV = () => {
+    if (!dashboardData) return
+
+    const rows: string[] = []
+
+    // Summary section
+    rows.push('B.E.N. Dashboard Export')
+    rows.push(`Date Range: ${dashboardStartDate} to ${dashboardEndDate}`)
+    rows.push('')
+    rows.push('SUMMARY METRICS')
+    rows.push(`Total Patients,${dashboardData.summary.total_patients}`)
+    rows.push(`Total VOBs,${dashboardData.summary.total_vobs}`)
+    rows.push(`VOBs This Period,${dashboardData.summary.total_vobs_period}`)
+    rows.push(`VOBs Previous Period,${dashboardData.summary.vobs_previous_period}`)
+    rows.push(`VOB Change %,${dashboardData.summary.vobs_change_percent ?? 'N/A'}`)
+    rows.push(`Total Facilities,${dashboardData.summary.total_facilities}`)
+    rows.push(`Active Coverage Rate,${dashboardData.summary.active_coverage_rate}%`)
+    rows.push(`Success Rate,${dashboardData.summary.success_rate}%`)
+    rows.push(`Success Count,${dashboardData.summary.success_count}`)
+    rows.push(`Error Count,${dashboardData.summary.error_count}`)
+    rows.push(`Avg Processing Time (sec),${dashboardData.summary.avg_processing_time_seconds ?? 'N/A'}`)
+    rows.push('')
+
+    // VOBs by Day
+    rows.push('VOBs BY DAY')
+    rows.push('Date,Count')
+    dashboardData.vobs_by_day.forEach(d => rows.push(`${d.date},${d.count}`))
+    rows.push('')
+
+    // VOBs by State
+    rows.push('VOBs BY STATE')
+    rows.push('State,State Name,Count')
+    dashboardData.vobs_by_state.forEach(s => rows.push(`${s.state},"${s.state_name}",${s.count}`))
+    rows.push('')
+
+    // Top Payers
+    rows.push('TOP PAYERS')
+    rows.push('Payer Name,VOB Count')
+    dashboardData.top_payers.forEach(p => rows.push(`"${p.payer_name}",${p.count}`))
+    rows.push('')
+
+    // Payer Denial Rates
+    if (dashboardData.payer_denial_rates?.length > 0) {
+      rows.push('PAYER DENIAL RATES')
+      rows.push('Payer Name,Total VOBs,Active,Inactive,Denial Rate %')
+      dashboardData.payer_denial_rates.forEach(p =>
+        rows.push(`"${p.payer_name}",${p.total_vobs},${p.active_count},${p.inactive_count},${p.denial_rate}`)
+      )
+      rows.push('')
+    }
+
+    // Plan Types
+    rows.push('PLAN TYPES')
+    rows.push('Plan Type,Count')
+    dashboardData.plan_types.forEach(p => rows.push(`${p.plan_type},${p.count}`))
+    rows.push('')
+
+    // Insurance Types
+    rows.push('INSURANCE TYPES')
+    rows.push('Type,Count')
+    dashboardData.insurance_types.forEach(i => rows.push(`${i.insurance_type},${i.count}`))
+    rows.push('')
+
+    // Workflow Status
+    rows.push('WORKFLOW STATUS')
+    rows.push('Status,Count')
+    dashboardData.workflow_status.forEach(w => rows.push(`${w.status},${w.count}`))
+
+    // Create and download file
+    const csvContent = rows.join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `ben-dashboard-${dashboardStartDate}-to-${dashboardEndDate}.csv`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+
+  const loadPayers = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/ben/payers`)
+      const data = await res.json()
+      setPayers(data.payers || [])
+    } catch (err) {
+      console.error('Failed to load payers:', err)
+    }
+  }
+
+  const loadFacilityServices = async () => {
+    try {
+      const token = localStorage.getItem('auth_token')
+      const res = await fetch(`${API_BASE}/auth/facility-services`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setFacilityServices(data.filter((s: FacilityServiceRate) => s.is_active && s.daily_rate > 0))
+      }
+    } catch (err) {
+      console.error('Failed to load facility services:', err)
+    }
+  }
+
+  const loadRecentChecks = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks?page_size=100`)
+      const data = await res.json()
+      setRecentChecks(data.checks || [])
+    } catch (err) {
+      console.error('Failed to load checks:', err)
+    }
+  }
+
+  // Filter and sort checks
+  const getFilteredChecks = () => {
+    let filtered = [...recentChecks]
+
+    // Search filter
+    if (listSearch) {
+      const search = listSearch.toLowerCase()
+      filtered = filtered.filter(c =>
+        c.patient_name?.toLowerCase().includes(search) ||
+        c.member_id?.toLowerCase().includes(search) ||
+        c.payer_name?.toLowerCase().includes(search) ||
+        c.facility_name?.toLowerCase().includes(search) ||
+        c.verified_by_name?.toLowerCase().includes(search)
+      )
+    }
+
+    // Status filter
+    if (statusFilter !== 'all') {
+      filtered = filtered.filter(c => {
+        if (statusFilter === 'active') return c.status === 'success' && c.is_active
+        if (statusFilter === 'inactive') return c.status === 'success' && !c.is_active
+        if (statusFilter === 'error') return c.status === 'error'
+        return true
+      })
+    }
+
+    // Advanced filters
+    if (payerFilter) {
+      filtered = filtered.filter(c => c.payer_name === payerFilter)
+    }
+    if (facilityFilter) {
+      filtered = filtered.filter(c => c.facility_name === facilityFilter)
+    }
+    if (planTypeFilter) {
+      filtered = filtered.filter(c => c.plan_type === planTypeFilter)
+    }
+    if (userFilter) {
+      filtered = filtered.filter(c => c.verified_by_id === userFilter)
+    }
+
+    // Date filter
+    if (dateFrom) {
+      filtered = filtered.filter(c => new Date(c.created_at) >= new Date(dateFrom))
+    }
+    if (dateTo) {
+      const toDate = new Date(dateTo)
+      toDate.setHours(23, 59, 59, 999)
+      filtered = filtered.filter(c => new Date(c.created_at) <= toDate)
+    }
+
+    // Sort
+    filtered.sort((a, b) => {
+      let comparison = 0
+      if (sortBy === 'date') {
+        comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      } else if (sortBy === 'name') {
+        comparison = (a.patient_name || '').localeCompare(b.patient_name || '')
+      } else if (sortBy === 'status') {
+        const statusOrder = { success: a.is_active ? 0 : 1, error: 2, pending: 3 }
+        const aOrder = statusOrder[a.status as keyof typeof statusOrder] ?? 3
+        const bOrder = statusOrder[b.status as keyof typeof statusOrder] ?? 3
+        comparison = aOrder - bOrder
+      } else if (sortBy === 'payer') {
+        comparison = (a.payer_name || '').localeCompare(b.payer_name || '')
+      } else if (sortBy === 'facility') {
+        comparison = (a.facility_name || '').localeCompare(b.facility_name || '')
+      }
+      return sortOrder === 'desc' ? -comparison : comparison
+    })
+
+    return filtered
+  }
+
+  const filteredChecks = getFilteredChecks()
+  const totalPages = Math.ceil(filteredChecks.length / itemsPerPage)
+  const paginatedChecks = filteredChecks.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage)
+
+  // Time ago helper
+  const timeAgo = (dateStr: string) => {
+    const date = new Date(dateStr)
+    const now = new Date()
+    const diffMs = now.getTime() - date.getTime()
+    const diffMins = Math.floor(diffMs / 60000)
+    const diffHours = Math.floor(diffMs / 3600000)
+    const diffDays = Math.floor(diffMs / 86400000)
+
+    if (diffMins < 1) return 'Just now'
+    if (diffMins < 60) return `${diffMins}m ago`
+    if (diffHours < 24) return `${diffHours}h ago`
+    if (diffDays < 7) return `${diffDays}d ago`
+    return formatDate(dateStr)
+  }
+
+  // Export to CSV
+  const exportToCSV = () => {
+    const headers = ['Patient Name', 'Payer', 'Member ID', 'Plan Type', 'Facility', 'Status', 'Coverage', 'Verified By', 'Date']
+    const rows = filteredChecks.map(c => [
+      c.patient_name,
+      c.payer_name,
+      c.member_id,
+      c.plan_type || '',
+      c.facility_name || '',
+      c.status,
+      c.is_active ? 'Active' : 'Inactive',
+      c.verified_by_name || '',
+      formatDate(c.created_at)
+    ])
+
+    const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell || ''}"`).join(',')).join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `eligibility-checks-${new Date().toISOString().split('T')[0]}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  // Reset filters
+  const resetFilters = () => {
+    setListSearch('')
+    setStatusFilter('all')
+    setDateFrom('')
+    setDateTo('')
+    setSortBy('date')
+    setSortOrder('desc')
+    setCurrentPage(1)
+    // Reset advanced filters
+    setPayerFilter('')
+    setFacilityFilter('')
+    setPlanTypeFilter('')
+    setUserFilter('')
+    // Clear bulk selection
+    setSelectedChecks(new Set())
+    setSelectAll(false)
+  }
+
+  // Handle select all checkbox
+  const handleSelectAll = () => {
+    if (selectAll) {
+      setSelectedChecks(new Set())
+    } else {
+      setSelectedChecks(new Set(paginatedChecks.map(c => c.id)))
+    }
+    setSelectAll(!selectAll)
+  }
+
+  // Handle individual checkbox
+  const handleSelectCheck = (checkId: string) => {
+    const newSelected = new Set(selectedChecks)
+    if (newSelected.has(checkId)) {
+      newSelected.delete(checkId)
+    } else {
+      newSelected.add(checkId)
+    }
+    setSelectedChecks(newSelected)
+    setSelectAll(newSelected.size === paginatedChecks.length)
+  }
+
+  const handleSubmit = async () => {
+    if (!formData.payer_id || !formData.member_id || !formData.first_name || !formData.last_name || !formData.date_of_birth) {
+      setError('Please fill in all required fields (including Insurance Payer)')
+      return
+    }
+
+    setLoading(true)
+    setError(null)
+
+    try {
+      // Step 1: Create patient
+      const patientRes = await fetch(`${API_BASE}/ben/patients`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: formData.first_name,
+          last_name: formData.last_name,
+          date_of_birth: formData.date_of_birth,
+          gender: formData.gender || undefined,
+          phone: formData.phone || undefined,
+          // Address fields for dashboard state tracking
+          address_line1: formData.address_line1 || undefined,
+          city: formData.city || undefined,
+          state: formData.state || undefined,
+          zip_code: formData.zip_code || undefined,
+        }),
+      })
+
+      if (!patientRes.ok) throw new Error('Failed to create patient')
+      const patient = await patientRes.json()
+
+      // Step 2: Create policy
+      const policyRes = await fetch(`${API_BASE}/ben/policies`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patient_id: patient.id,
+          payer_id: formData.payer_id || undefined,
+          payer_name: formData.payer_name || 'Unknown Payer',
+          member_id: formData.member_id,
+          group_number: formData.group_number || undefined,
+        }),
+      })
+
+      if (!policyRes.ok) throw new Error('Failed to create policy')
+      const policy = await policyRes.json()
+
+      // Step 3: Run eligibility check
+      const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patient_id: patient.id,
+          policy_id: policy.id,
+          service_type_codes: ['30', 'MH', 'AJ'],
+          date_of_service: formData.as_of_date,
+        }),
+      })
+
+      if (!checkRes.ok) {
+        const errData = await checkRes.json()
+        throw new Error(errData.detail || 'Eligibility check failed')
+      }
+
+      const check = await checkRes.json()
+
+      // Extend check with patient/policy info
+      const extendedCheck: ExtendedCheck = {
+        ...check,
+        patient_first_name: formData.first_name,
+        patient_last_name: formData.last_name,
+        patient_dob: formData.date_of_birth,
+        patient_gender: formData.gender,
+        payer_name: formData.payer_name || 'Unknown Payer',
+        member_id: formData.member_id,
+        group_number: formData.group_number,
+        subscriber_relationship: 'Self',
+      }
+
+      setCurrentCheck(extendedCheck)
+      setShowModal(false)
+      setView('results')
+      setActiveTab('details')
+      loadRecentChecks()
+
+      // Reset form
+      setFormData({
+        member_id: '',
+        first_name: '',
+        last_name: '',
+        date_of_birth: '',
+        as_of_date: new Date().toISOString().split('T')[0],
+        payer_id: '',
+        payer_name: '',
+        group_number: '',
+        gender: '',
+        phone: '',
+        address_line1: '',
+        city: '',
+        state: '',
+        zip_code: '',
+      })
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : 'Verification failed'
+      setError(errorMessage)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Insurance Discovery handler
+  const handleDiscoverySubmit = async () => {
+    if (!discoveryFormData.first_name || !discoveryFormData.last_name || !discoveryFormData.date_of_birth) {
+      setDiscoveryError('Please fill in all required fields')
+      return
+    }
+
+    setDiscoveryLoading(true)
+    setDiscoveryError(null)
+    setDiscoveryResults(null)
+
+    try {
+      const res = await fetch(`${API_BASE}/ben/insurance/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: discoveryFormData.first_name,
+          last_name: discoveryFormData.last_name,
+          date_of_birth: discoveryFormData.date_of_birth,
+          address: discoveryFormData.address_line1 ? {
+            address1: discoveryFormData.address_line1,
+            city: discoveryFormData.city,
+            state: discoveryFormData.state,
+            postalCode: discoveryFormData.zip_code,
+          } : undefined,
+        }),
+      })
+
+      if (!res.ok) {
+        const errData = await res.json()
+        throw new Error(errData.detail || 'Discovery search failed')
+      }
+
+      const data: InsuranceDiscoveryResponse = await res.json()
+      setDiscoveryResults(data.coverages)
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : 'Discovery search failed'
+      setDiscoveryError(errorMessage)
+    } finally {
+      setDiscoveryLoading(false)
+    }
+  }
+
+  // Use discovered coverage for a new verification
+  const useDiscoveredCoverage = (coverage: DiscoveredCoverage) => {
+    setFormData({
+      ...formData,
+      payer_id: coverage.payer_id,
+      payer_name: coverage.payer_name,
+      member_id: coverage.member_id || '',
+      group_number: coverage.group_number || '',
+      first_name: discoveryFormData.first_name,
+      last_name: discoveryFormData.last_name,
+      date_of_birth: discoveryFormData.date_of_birth,
+    })
+    setPayerSearch(coverage.payer_name)
+    setShowDiscoveryModal(false)
+    setShowModal(true)
+  }
+
+  // Batch file upload handler
+  const handleBatchUpload = async () => {
+    if (!batchFile) {
+      return
+    }
+
+    setBatchLoading(true)
+    setBatchResults(null)
+
+    try {
+      // Read file content
+      const text = await batchFile.text()
+      const lines = text.split('\n').filter(line => line.trim())
+      const headers = lines[0].toLowerCase().split(',').map(h => h.trim())
+
+      // Parse CSV to batch items
+      const checks = lines.slice(1).map(line => {
+        const values = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''))
+        const item: Record<string, string> = {}
+        headers.forEach((h, i) => {
+          item[h] = values[i] || ''
+        })
+        return {
+          patient_first_name: item['first_name'] || item['firstname'] || '',
+          patient_last_name: item['last_name'] || item['lastname'] || '',
+          patient_dob: item['dob'] || item['date_of_birth'] || '',
+          member_id: item['member_id'] || item['memberid'] || '',
+          payer_id: item['payer_id'] || item['payerid'] || '',
+          payer_name: item['payer_name'] || item['payername'] || item['payer'] || '',
+          group_number: item['group_number'] || item['groupnumber'] || item['group'] || undefined,
+        }
+      }).filter(item => item.patient_first_name && item.patient_last_name && item.member_id)
+
+      if (checks.length === 0) {
+        throw new Error('No valid records found in CSV file')
+      }
+
+      const res = await fetch(`${API_BASE}/ben/eligibility/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checks,
+          service_type_codes: ['30', 'MH', 'AJ'],
+        }),
+      })
+
+      if (!res.ok) {
+        const errData = await res.json()
+        throw new Error(errData.detail || 'Batch submission failed')
+      }
+
+      const data = await res.json()
+      setBatchResults(data)
+
+      // Reload recent checks after batch
+      loadRecentChecks()
+    } catch (err: unknown) {
+      const errorMessage = err instanceof Error ? err.message : 'Batch upload failed'
+      setError(errorMessage)
+    } finally {
+      setBatchLoading(false)
+    }
+  }
+
+  // Export check to JSON/CSV from server
+  const exportCheck = async (checkId: string, format: 'json' | 'csv') => {
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}/export/${format}`)
+
+      if (!res.ok) {
+        throw new Error('Export failed')
+      }
+
+      if (format === 'json') {
+        const data = await res.json()
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `vob-${checkId}.json`
+        a.click()
+        URL.revokeObjectURL(url)
+      } else {
+        const text = await res.text()
+        const blob = new Blob([text], { type: 'text/csv' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `vob-${checkId}.csv`
+        a.click()
+        URL.revokeObjectURL(url)
+      }
+    } catch (err) {
+      console.error('Export failed:', err)
+    }
+  }
+
+  const viewCheck = async (checkId: string) => {
+    setLoading(true)
+    try {
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}`)
+      const check = await res.json()
+
+      // Try to get patient and policy info
+      const listItem = recentChecks.find(c => c.id === checkId)
+
+      const extendedCheck: ExtendedCheck = {
+        ...check,
+        payer_name: listItem?.payer_name,
+        member_id: listItem?.member_id,
+        patient_first_name: listItem?.patient_name?.split(', ')[1],
+        patient_last_name: listItem?.patient_name?.split(', ')[0],
+      }
+
+      setCurrentCheck(extendedCheck)
+      setView('results')
+      setActiveTab('details')
+    } catch (err) {
+      setError('Failed to load check details')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const formatDate = (dateStr: string) => {
+    return new Date(dateStr).toLocaleDateString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric',
+    })
+  }
+
+  const formatCurrency = (amount?: number) => {
+    if (amount === undefined || amount === null) return '-'
+    return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+  }
+
+  const calculateAge = (dob?: string) => {
+    if (!dob) return '-'
+    const today = new Date()
+    const birthDate = new Date(dob)
+    let age = today.getFullYear() - birthDate.getFullYear()
+    const m = today.getMonth() - birthDate.getMonth()
+    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
+      age--
+    }
+    return age
+  }
+
+  // Service type codes for filtering
+  const REHAB_SERVICE_CODES = ['AJ', 'BH', 'A4', 'A7', 'A8', '83', '84', '85', 'AI'] // Alcoholism, Chemical Dependency, Psychiatric, Detox
+  const MENTAL_HEALTH_CODES = ['MH', 'A4', 'A7', 'A8', 'AI'] // Mental Health, Psychiatric
+  const REHAB_KEYWORDS = ['alcohol', 'substance', 'detox', 'rehab', 'addiction', 'chemical dependency', 'drug', 'inpatient', 'residential', 'iop', 'php', 'outpatient']
+  const MH_KEYWORDS = ['mental', 'psychiatric', 'behavioral', 'counseling', 'therapy', 'psycholog']
+
+  // Check if benefit is rehab-related
+  const isRehabBenefit = (benefit: Benefit) => {
+    const codes = benefit.service_type_codes || []
+    const name = (benefit.name || '').toLowerCase()
+    const services = (benefit.service_types || []).join(' ').toLowerCase()
+
+    const hasRehabCode = codes.some(c => REHAB_SERVICE_CODES.includes(c))
+    const hasRehabKeyword = REHAB_KEYWORDS.some(kw => name.includes(kw) || services.includes(kw))
+
+    return hasRehabCode || hasRehabKeyword
+  }
+
+  // Check if benefit is mental health related
+  const isMentalHealthBenefit = (benefit: Benefit) => {
+    const codes = benefit.service_type_codes || []
+    const name = (benefit.name || '').toLowerCase()
+    const services = (benefit.service_types || []).join(' ').toLowerCase()
+
+    const hasMHCode = codes.some(c => MENTAL_HEALTH_CODES.includes(c))
+    const hasMHKeyword = MH_KEYWORDS.some(kw => name.includes(kw) || services.includes(kw))
+
+    return hasMHCode || hasMHKeyword
+  }
+
+  // Filter benefits by network status and service type
+  const filterBenefitsByService = (benefits: Benefit[]) => {
+    if (serviceFilter === 'all') return benefits
+    if (serviceFilter === 'rehab') return benefits.filter(isRehabBenefit)
+    if (serviceFilter === 'mental_health') return benefits.filter(isMentalHealthBenefit)
+    if (serviceFilter === 'medical') return benefits.filter(b => !isRehabBenefit(b) && !isMentalHealthBenefit(b))
+    return benefits
+  }
+
+  // Sort benefits to prioritize rehab/MH
+  const sortBenefitsByPriority = (benefits: Benefit[]) => {
+    return [...benefits].sort((a, b) => {
+      const aIsRehab = isRehabBenefit(a)
+      const bIsRehab = isRehabBenefit(b)
+      const aIsMH = isMentalHealthBenefit(a)
+      const bIsMH = isMentalHealthBenefit(b)
+
+      // Rehab first, then MH, then others
+      if (aIsRehab && !bIsRehab) return -1
+      if (!aIsRehab && bIsRehab) return 1
+      if (aIsMH && !bIsMH) return -1
+      if (!aIsMH && bIsMH) return 1
+      return 0
+    })
+  }
+
+  const getInNetworkBenefits = () => {
+    const benefits = currentCheck?.benefits?.filter(b => b.is_in_network === true) || []
+    // Show ALL benefits - no consolidation, user wants to see everything
+    const filtered = filterBenefitsByService(benefits)
+    return serviceFilter === 'all' ? sortBenefitsByPriority(filtered) : filtered
+  }
+
+  const getOutOfNetworkBenefits = () => {
+    const benefits = currentCheck?.benefits?.filter(b => b.is_in_network === false) || []
+    // Show ALL benefits - no consolidation, user wants to see everything
+    const filtered = filterBenefitsByService(benefits)
+    return serviceFilter === 'all' ? sortBenefitsByPriority(filtered) : filtered
+  }
+
+  // Count benefits by type
+  const countRehabBenefits = (isInNetwork: boolean) => {
+    const benefits = currentCheck?.benefits?.filter(b => b.is_in_network === isInNetwork) || []
+    return benefits.filter(isRehabBenefit).length
+  }
+
+  const countMHBenefits = (isInNetwork: boolean) => {
+    const benefits = currentCheck?.benefits?.filter(b => b.is_in_network === isInNetwork) || []
+    return benefits.filter(isMentalHealthBenefit).length
+  }
+
+  // Get benefit type display name
+  const getBenefitTypeName = (code?: string) => {
+    const types: Record<string, string> = {
+      '1': 'Active Coverage',
+      '6': 'Inactive',
+      'A': 'Co-Insurance',
+      'B': 'Co-Payment',
+      'C': 'Deductible',
+      'G': 'Out of Pocket Max',
+      'F': 'Limitations',
+      'I': 'Non-Covered',
+      'P': 'Disclaimer',
+      'CB': 'Coverage Basis',
+    }
+    return types[code || ''] || code || 'Other'
+  }
+
+  // New Verification Modal
+  const renderModal = () => (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
+        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center">
+              <Shield className="w-5 h-5 text-white" />
+            </div>
+            <h2 className="text-xl font-semibold text-white">New Verification Search</h2>
+          </div>
+          <button
+            onClick={() => setShowModal(false)}
+            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+          </button>
+        </div>
+
+        <div className="p-6">
+          {error && (
+            <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-5">
+            <div style={{ position: 'relative', zIndex: showPayerDropdown ? 1000 : 1 }}>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                Insurance Payer <span className="text-emerald-400">*</span>
+              </label>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+                <input
+                  type="text"
+                  placeholder="Search insurance payer..."
+                  value={payerSearch}
+                  onChange={(e) => {
+                    setPayerSearch(e.target.value)
+                    setShowPayerDropdown(true)
+                    // Clear selection if user is typing
+                    if (formData.payer_id && e.target.value !== formData.payer_name) {
+                      setFormData({ ...formData, payer_id: '', payer_name: '' })
+                    }
+                  }}
+                  onFocus={() => setShowPayerDropdown(true)}
+                  className="w-full pl-10 pr-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                />
+                {formData.payer_id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormData({ ...formData, payer_id: '', payer_name: '' })
+                      setPayerSearch('')
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              {/* Dropdown overlay and list */}
+              {showPayerDropdown && (
+                <>
+                  {/* Click outside to close */}
+                  <div
+                    className="fixed inset-0"
+                    style={{ zIndex: 999, background: 'transparent' }}
+                    onClick={() => setShowPayerDropdown(false)}
+                  />
+                  {/* Dropdown list */}
+                  <div
+                    className="absolute left-0 right-0 mt-1 border border-navy-600 rounded-lg shadow-2xl max-h-60 overflow-y-auto"
+                    style={{ zIndex: 1000, backgroundColor: '#0f172a', top: '100%' }}
+                  >
+                    {payers
+                      .filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase()))
+                      .slice(0, 50)
+                      .map((payer) => (
+                        <button
+                          key={payer.id}
+                          type="button"
+                          onClick={() => {
+                            setFormData({
+                              ...formData,
+                              payer_id: payer.id,
+                              payer_name: payer.name,
+                            })
+                            setPayerSearch(payer.name)
+                            setShowPayerDropdown(false)
+                          }}
+                          className="w-full px-4 py-2.5 text-left text-sm transition-colors border-b border-navy-800 last:border-b-0"
+                          style={{
+                            backgroundColor: formData.payer_id === payer.id ? '#064e3b' : '#0f172a',
+                            color: formData.payer_id === payer.id ? '#34d399' : '#ffffff',
+                          }}
+                          onMouseEnter={(e) => {
+                            if (formData.payer_id !== payer.id) {
+                              e.currentTarget.style.backgroundColor = '#1e293b'
+                            }
+                          }}
+                          onMouseLeave={(e) => {
+                            if (formData.payer_id !== payer.id) {
+                              e.currentTarget.style.backgroundColor = '#0f172a'
+                            }
+                          }}
+                        >
+                          {payer.name}
+                        </button>
+                      ))}
+                    {payers.filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase())).length === 0 && (
+                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found</div>
+                    )}
+                    {payers.filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase())).length > 50 && (
+                      <div className="px-4 py-2 text-gray-500 text-xs text-center border-t border-navy-700 sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
+                        Showing first 50 results. Type more to narrow down.
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                Member Id <span className="text-emerald-400">*</span>
+              </label>
+              <input
+                type="text"
+                placeholder="Member Id"
+                value={formData.member_id}
+                onChange={(e) => setFormData({ ...formData, member_id: e.target.value })}
+                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                First Name <span className="text-emerald-400">*</span>
+              </label>
+              <input
+                type="text"
+                placeholder="First Name"
+                value={formData.first_name}
+                onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
+                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                Last Name <span className="text-emerald-400">*</span>
+              </label>
+              <input
+                type="text"
+                placeholder="Last Name"
+                value={formData.last_name}
+                onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
+                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                Date of birth <span className="text-emerald-400">*</span>
+              </label>
+              <input
+                type="date"
+                value={formData.date_of_birth}
+                onChange={(e) => setFormData({ ...formData, date_of_birth: e.target.value })}
+                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                As Of Date <span className="text-emerald-400">*</span>
+              </label>
+              <input
+                type="date"
+                value={formData.as_of_date}
+                onChange={(e) => setFormData({ ...formData, as_of_date: e.target.value })}
+                className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 [color-scheme:dark]"
+              />
+            </div>
+
+            {/* Additional Information Accordion */}
+            <div className="border border-navy-600 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setShowAdditionalInfo(!showAdditionalInfo)}
+                className="w-full px-4 py-3 flex items-center justify-between text-gray-300 hover:bg-navy-800 transition-colors rounded-lg"
+              >
+                <span className="font-medium">Additional Information (optional)</span>
+                <ChevronDown className={`w-5 h-5 text-gray-500 transition-transform ${showAdditionalInfo ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showAdditionalInfo && (
+                <div className="px-4 pb-4 space-y-4 border-t border-navy-700">
+                  <div className="pt-4">
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
+                      <select
+                        value={formData.payer_id}
+                        onChange={(e) => {
+                          const payer = payers.find(p => p.id === e.target.value)
+                          setFormData({
+                            ...formData,
+                            payer_id: e.target.value,
+                            payer_name: payer?.name || '',
+                          })
+                        }}
+                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      >
+                        <option value="">Select Payer</option>
+                        {payers.map((payer) => (
+                          <option key={payer.id} value={payer.id}>{payer.name}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Group Number</label>
+                      <input
+                        type="text"
+                        placeholder="Group Number"
+                        value={formData.group_number}
+                        onChange={(e) => setFormData({ ...formData, group_number: e.target.value })}
+                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Gender</label>
+                      <select
+                        value={formData.gender}
+                        onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      >
+                        <option value="">Select Gender</option>
+                        <option value="M">Male</option>
+                        <option value="F">Female</option>
+                        <option value="U">Unknown</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-gray-300 mb-1">Phone</label>
+                      <input
+                        type="tel"
+                        placeholder="Phone Number"
+                        value={formData.phone}
+                        onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                      />
+                    </div>
+
+                    {/* Address Section for Dashboard Analytics */}
+                    <div className="mt-4 pt-4 border-t border-navy-600">
+                      <p className="text-xs text-gray-500 mb-3">Address (for analytics)</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="col-span-2">
+                          <input
+                            type="text"
+                            placeholder="Street Address"
+                            value={formData.address_line1}
+                            onChange={(e) => setFormData({ ...formData, address_line1: e.target.value })}
+                            className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
+                        <div>
+                          <input
+                            type="text"
+                            placeholder="City"
+                            value={formData.city}
+                            onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                            className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={formData.state}
+                            onChange={(e) => setFormData({ ...formData, state: e.target.value })}
+                            className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          >
+                            <option value="">State</option>
+                            <option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option>
+                            <option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option>
+                            <option value="CT">CT</option><option value="DE">DE</option><option value="FL">FL</option>
+                            <option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option>
+                            <option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option>
+                            <option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option>
+                            <option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option>
+                            <option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option>
+                            <option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option>
+                            <option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option>
+                            <option value="NM">NM</option><option value="NY">NY</option><option value="NC">NC</option>
+                            <option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option>
+                            <option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option>
+                            <option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option>
+                            <option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option>
+                            <option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option>
+                            <option value="WI">WI</option><option value="WY">WY</option><option value="DC">DC</option>
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="ZIP"
+                            value={formData.zip_code}
+                            onChange={(e) => setFormData({ ...formData, zip_code: e.target.value })}
+                            className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            maxLength={10}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="p-6 border-t border-navy-700">
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            className="w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
+          >
+            {loading ? (
+              <>
+                <RefreshCw className="w-5 h-5 animate-spin" />
+                Verifying...
+              </>
+            ) : (
+              <>
+                <Shield className="w-5 h-5" />
+                Save & Verify
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+
+  // Insurance Discovery Modal
+  const renderDiscoveryModal = () => (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
+        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-cyan-600 rounded-lg flex items-center justify-center">
+              <Search className="w-5 h-5 text-white" />
+            </div>
+            <h2 className="text-xl font-semibold text-white">Insurance Discovery</h2>
+          </div>
+          <button
+            onClick={() => { setShowDiscoveryModal(false); setDiscoveryResults(null); setDiscoveryError(null); }}
+            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+          </button>
+        </div>
+
+        <div className="p-6">
+          <p className="text-gray-400 text-sm mb-4">
+            Find insurance coverage for a patient without knowing their Member ID. Provide patient demographics and we'll search for their active coverage.
+          </p>
+
+          {discoveryError && (
+            <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 text-sm">
+              {discoveryError}
+            </div>
+          )}
+
+          {!discoveryResults ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    First Name <span className="text-cyan-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="First Name"
+                    value={discoveryFormData.first_name}
+                    onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, first_name: e.target.value })}
+                    className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Last Name <span className="text-cyan-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Last Name"
+                    value={discoveryFormData.last_name}
+                    onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, last_name: e.target.value })}
+                    className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">
+                  Date of Birth <span className="text-cyan-400">*</span>
+                </label>
+                <input
+                  type="date"
+                  value={discoveryFormData.date_of_birth}
+                  onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, date_of_birth: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500 [color-scheme:dark]"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-navy-700">
+                <p className="text-xs text-gray-500 mb-3">Address (optional, improves match accuracy)</p>
+                <div className="space-y-3">
+                  <input
+                    type="text"
+                    placeholder="Address Line 1"
+                    value={discoveryFormData.address_line1}
+                    onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, address_line1: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                  />
+                  <div className="grid grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      placeholder="City"
+                      value={discoveryFormData.city}
+                      onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, city: e.target.value })}
+                      className="col-span-2 px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="State"
+                      maxLength={2}
+                      value={discoveryFormData.state}
+                      onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, state: e.target.value.toUpperCase() })}
+                      className="px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                    />
+                    <input
+                      type="text"
+                      placeholder="ZIP"
+                      maxLength={5}
+                      value={discoveryFormData.zip_code}
+                      onChange={(e) => setDiscoveryFormData({ ...discoveryFormData, zip_code: e.target.value })}
+                      className="col-span-2 px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {discoveryResults.length === 0 ? (
+                <div className="text-center py-8">
+                  <AlertCircle className="w-12 h-12 mx-auto mb-3 text-gray-600" />
+                  <p className="text-gray-400">No insurance coverage found</p>
+                  <p className="text-gray-500 text-sm mt-1">Try checking the patient demographics</p>
+                </div>
+              ) : (
+                <>
+                  <p className="text-sm text-gray-400 mb-3">Found {discoveryResults.length} coverage(s):</p>
+                  {discoveryResults.map((coverage, idx) => (
+                    <div
+                      key={idx}
+                      className="p-4 bg-navy-800 rounded-lg border border-navy-600 hover:border-cyan-500/50 transition-colors"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium text-white">{coverage.payer_name}</span>
+                            {coverage.coverage_active ? (
+                              <span className="px-2 py-0.5 bg-green-500/20 text-green-400 text-xs rounded-full">Active</span>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-xs rounded-full">Inactive</span>
+                            )}
+                          </div>
+                          {coverage.plan_name && <p className="text-sm text-gray-400 mt-1">{coverage.plan_name}</p>}
+                          <div className="mt-2 text-xs text-gray-500 space-y-0.5">
+                            {coverage.member_id && <p>Member ID: {coverage.member_id}</p>}
+                            {coverage.group_number && <p>Group: {coverage.group_number}</p>}
+                            {coverage.coverage_start_date && <p>Effective: {formatDate(coverage.coverage_start_date)}</p>}
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => useDiscoveredCoverage(coverage)}
+                          className="px-3 py-1.5 bg-cyan-500/20 text-cyan-400 rounded-lg text-sm hover:bg-cyan-500/30 transition-colors"
+                        >
+                          Use
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+              <button
+                onClick={() => setDiscoveryResults(null)}
+                className="w-full mt-4 py-2 text-gray-400 hover:text-white text-sm transition-colors"
+              >
+                ← Back to Search
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!discoveryResults && (
+          <div className="p-6 border-t border-navy-700">
+            <button
+              onClick={handleDiscoverySubmit}
+              disabled={discoveryLoading}
+              className="w-full py-4 bg-gradient-to-r from-blue-500 to-cyan-600 hover:from-blue-400 hover:to-cyan-500 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-cyan-500/20"
+            >
+              {discoveryLoading ? (
+                <>
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  Searching...
+                </>
+              ) : (
+                <>
+                  <Search className="w-5 h-5" />
+                  Find Insurance
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  // Batch Upload Modal
+  const renderBatchModal = () => (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4 backdrop-blur-sm">
+      <div className="bg-navy-900 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto border border-navy-700">
+        <div className="flex items-center justify-between p-6 border-b border-navy-700">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-pink-600 rounded-lg flex items-center justify-center">
+              <Layers className="w-5 h-5 text-white" />
+            </div>
+            <h2 className="text-xl font-semibold text-white">Batch Eligibility Check</h2>
+          </div>
+          <button
+            onClick={() => { setShowBatchModal(false); setBatchFile(null); setBatchResults(null); }}
+            className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-gray-400 hover:text-white" />
+          </button>
+        </div>
+
+        <div className="p-6">
+          {!batchResults ? (
+            <>
+              <p className="text-gray-400 text-sm mb-4">
+                Upload a CSV file with patient information to check eligibility for multiple patients at once (up to 10,000 records).
+              </p>
+
+              <div className="mb-4 p-4 bg-navy-800 rounded-lg border border-dashed border-navy-600">
+                <p className="text-sm text-gray-400 mb-2">Required CSV columns:</p>
+                <code className="text-xs text-cyan-400 font-mono">
+                  first_name, last_name, dob, member_id, payer_id
+                </code>
+                <p className="text-xs text-gray-500 mt-2">Optional: payer_name, group_number</p>
+              </div>
+
+              <div className="border-2 border-dashed border-navy-600 rounded-lg p-8 text-center hover:border-purple-500/50 transition-colors">
+                <input
+                  type="file"
+                  accept=".csv"
+                  onChange={(e) => setBatchFile(e.target.files?.[0] || null)}
+                  className="hidden"
+                  id="batch-file-input"
+                />
+                <label htmlFor="batch-file-input" className="cursor-pointer">
+                  <FileText className="w-12 h-12 mx-auto mb-3 text-gray-600" />
+                  {batchFile ? (
+                    <p className="text-white font-medium">{batchFile.name}</p>
+                  ) : (
+                    <>
+                      <p className="text-gray-400">Click to select CSV file</p>
+                      <p className="text-gray-500 text-sm mt-1">or drag and drop</p>
+                    </>
+                  )}
+                </label>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 p-4 bg-navy-800 rounded-lg">
+                {batchResults.status === 'completed' ? (
+                  <CheckCircle className="w-8 h-8 text-green-400" />
+                ) : batchResults.status === 'processing' ? (
+                  <RefreshCw className="w-8 h-8 text-yellow-400 animate-spin" />
+                ) : (
+                  <AlertCircle className="w-8 h-8 text-red-400" />
+                )}
+                <div>
+                  <p className="text-white font-medium capitalize">{batchResults.status}</p>
+                  <p className="text-sm text-gray-400">
+                    {batchResults.completed_checks} of {batchResults.total_checks} completed
+                    {batchResults.failed_checks > 0 && ` (${batchResults.failed_checks} failed)`}
+                  </p>
+                </div>
+              </div>
+
+              {batchResults.status === 'completed' && batchResults.results && (
+                <div className="max-h-60 overflow-y-auto space-y-2">
+                  {batchResults.results.map((result, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-3 rounded-lg border ${
+                        result.is_active
+                          ? 'bg-green-500/10 border-green-500/30'
+                          : result.status === 'error'
+                          ? 'bg-red-500/10 border-red-500/30'
+                          : 'bg-navy-800 border-navy-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-white text-sm">
+                          {result.patient_first_name} {result.patient_last_name}
+                        </span>
+                        {result.is_active ? (
+                          <CheckCircle className="w-4 h-4 text-green-400" />
+                        ) : result.status === 'error' ? (
+                          <XCircle className="w-4 h-4 text-red-400" />
+                        ) : (
+                          <Clock className="w-4 h-4 text-gray-400" />
+                        )}
+                      </div>
+                      {result.error_message && (
+                        <p className="text-xs text-red-400 mt-1">{result.error_message}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                onClick={() => { setBatchFile(null); setBatchResults(null); }}
+                className="w-full py-2 text-gray-400 hover:text-white text-sm transition-colors"
+              >
+                Upload Another File
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!batchResults && (
+          <div className="p-6 border-t border-navy-700">
+            <button
+              onClick={handleBatchUpload}
+              disabled={batchLoading || !batchFile}
+              className="w-full py-4 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-400 hover:to-pink-500 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-lg shadow-purple-500/20"
+            >
+              {batchLoading ? (
+                <>
+                  <RefreshCw className="w-5 h-5 animate-spin" />
+                  Processing...
+                </>
+              ) : (
+                <>
+                  <Layers className="w-5 h-5" />
+                  Process Batch
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  // Dashboard analytics view
+  const renderDashboard = () => {
+    // Convert VOBs by state data to StatePerformance format for USMapChart
+    const mapData: StatePerformance[] = dashboardData?.vobs_by_state.map(s => ({
+      state_code: s.state,
+      state_name: s.state_name,
+      leads: s.count,
+      spend: 0,
+      cpl: 0,
+      impressions: 0,
+      percentage: dashboardData.summary.total_vobs_period > 0
+        ? (s.count / dashboardData.summary.total_vobs_period) * 100
+        : 0
+    })) || []
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+        {/* Header */}
+        <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+          <div className="max-w-7xl mx-auto px-6 py-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-4">
+                <button onClick={() => navigate('/home')} className="relative group">
+                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
+                  <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+                </button>
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                    <Shield className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <h1 className="text-xl font-bold text-white">B.E.N.</h1>
+                    <p className="text-sm text-gray-400">Benefits Eligibility Navigator</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Tab Navigation */}
+              <div className="flex items-center gap-2">
+                <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+                  <button
+                    onClick={() => setView('list')}
+                    className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                      view === 'list'
+                        ? 'bg-emerald-500 text-white'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    Verifications
+                  </button>
+                  <button
+                    onClick={() => setView('dashboard')}
+                    className={`px-4 py-2 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
+                      view === 'dashboard'
+                        ? 'bg-emerald-500 text-white'
+                        : 'text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    <BarChart3 className="w-4 h-4" />
+                    Dashboard
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Dashboard Content */}
+        <div className="max-w-7xl mx-auto px-6 py-8">
+          {/* Date Range Filter */}
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-2xl font-bold text-white">VOB Analytics</h2>
+            <div className="flex items-center gap-3">
+              <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+                <button
+                  onClick={() => setDashboardDateRange('7d')}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                    dashboardDateRange === '7d'
+                      ? 'bg-cyan-500 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  7 Days
+                </button>
+                <button
+                  onClick={() => setDashboardDateRange('30d')}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                    dashboardDateRange === '30d'
+                      ? 'bg-cyan-500 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  30 Days
+                </button>
+                <button
+                  onClick={() => setDashboardDateRange('custom')}
+                  className={`px-3 py-1.5 rounded-md text-sm font-medium transition-all ${
+                    dashboardDateRange === 'custom'
+                      ? 'bg-cyan-500 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Custom
+                </button>
+              </div>
+              {dashboardDateRange === 'custom' && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={dashboardStartDate}
+                    onChange={(e) => setDashboardStartDate(e.target.value)}
+                    className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                  />
+                  <span className="text-gray-500">to</span>
+                  <input
+                    type="date"
+                    value={dashboardEndDate}
+                    onChange={(e) => setDashboardEndDate(e.target.value)}
+                    className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                  />
+                </div>
+              )}
+              {/* Auto-refresh toggle */}
+              <button
+                onClick={() => setAutoRefresh(!autoRefresh)}
+                className={`p-2 border rounded-lg transition-colors ${
+                  autoRefresh
+                    ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-400'
+                    : 'bg-navy-800 border-navy-600 text-gray-400 hover:text-cyan-400'
+                }`}
+                title={autoRefresh ? 'Auto-refresh ON (5 min)' : 'Auto-refresh OFF'}
+              >
+                {autoRefresh ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={loadDashboardData}
+                className="p-2 bg-navy-800 border border-navy-600 rounded-lg text-gray-400 hover:text-cyan-400 transition-colors"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-4 h-4 ${dashboardLoading ? 'animate-spin' : ''}`} />
+              </button>
+              {/* Export to CSV */}
+              <button
+                onClick={() => exportDashboardToCSV()}
+                className="p-2 bg-navy-800 border border-navy-600 rounded-lg text-gray-400 hover:text-emerald-400 transition-colors"
+                title="Export to CSV"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {dashboardLoading ? (
+            <div className="flex items-center justify-center py-20">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-500" />
+            </div>
+          ) : dashboardError ? (
+            <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-6 text-center">
+              <AlertCircle className="w-8 h-8 text-red-400 mx-auto mb-2" />
+              <p className="text-red-400">{dashboardError}</p>
+              <button
+                onClick={loadDashboardData}
+                className="mt-4 px-4 py-2 bg-red-500/20 text-red-400 rounded-lg hover:bg-red-500/30 transition-colors"
+              >
+                Retry
+              </button>
+            </div>
+          ) : dashboardData ? (
+            <div className="space-y-6">
+              {/* KPI Cards Row 1 - Core Metrics with Trend Indicators */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                {/* Total Patients */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-cyan-500/30 transition-colors">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-cyan-500/20 rounded-lg flex items-center justify-center">
+                        <Users className="w-5 h-5 text-cyan-400" />
+                      </div>
+                      <span className="text-gray-400 text-sm">Total Patients</span>
+                    </div>
+                    {dashboardData.summary.patients_change_percent !== null && (
+                      <div className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded ${
+                        dashboardData.summary.patients_change_percent >= 0
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-red-500/20 text-red-400'
+                      }`}>
+                        {dashboardData.summary.patients_change_percent >= 0 ? (
+                          <TrendingUp className="w-3 h-3" />
+                        ) : (
+                          <TrendingDown className="w-3 h-3" />
+                        )}
+                        {Math.abs(dashboardData.summary.patients_change_percent)}%
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-3xl font-bold text-white">{dashboardData.summary.total_patients.toLocaleString()}</p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className="text-cyan-400">→</span>
+                    {dashboardData.summary.patients_previous_period > 0
+                      ? `${dashboardData.summary.patients_previous_period} new last period`
+                      : `${dashboardData.summary.total_vobs_period > 0 ? Math.round(dashboardData.summary.total_vobs_period / Math.max(dashboardData.summary.total_patients, 1) * 10) / 10 : 0} VOBs/patient avg`}
+                  </p>
+                </div>
+
+                {/* Total VOBs with Trend */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-emerald-500/30 transition-colors">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-emerald-500/20 rounded-lg flex items-center justify-center">
+                        <FileText className="w-5 h-5 text-emerald-400" />
+                      </div>
+                      <span className="text-gray-400 text-sm">VOBs This Period</span>
+                    </div>
+                    {dashboardData.summary.vobs_change_percent !== null && (
+                      <div className={`flex items-center gap-1 text-xs font-medium px-2 py-1 rounded ${
+                        dashboardData.summary.vobs_change_percent >= 0
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-red-500/20 text-red-400'
+                      }`}>
+                        {dashboardData.summary.vobs_change_percent >= 0 ? (
+                          <TrendingUp className="w-3 h-3" />
+                        ) : (
+                          <TrendingDown className="w-3 h-3" />
+                        )}
+                        {Math.abs(dashboardData.summary.vobs_change_percent)}%
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-3xl font-bold text-white">{dashboardData.summary.total_vobs_period.toLocaleString()}</p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className="text-emerald-400">→</span>
+                    vs {dashboardData.summary.vobs_previous_period} last period • {dashboardData.summary.total_vobs} all time
+                  </p>
+                </div>
+
+                {/* Success Rate */}
+                <div className={`bg-navy-800/50 rounded-xl border p-5 transition-colors ${
+                  dashboardData.summary.success_rate >= 95
+                    ? 'border-emerald-500/30 hover:border-emerald-500/50'
+                    : dashboardData.summary.success_rate >= 80
+                      ? 'border-navy-700 hover:border-yellow-500/30'
+                      : 'border-red-500/30 hover:border-red-500/50'
+                }`}>
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                      dashboardData.summary.success_rate >= 95
+                        ? 'bg-emerald-500/20'
+                        : dashboardData.summary.success_rate >= 80
+                          ? 'bg-yellow-500/20'
+                          : 'bg-red-500/20'
+                    }`}>
+                      <Zap className={`w-5 h-5 ${
+                        dashboardData.summary.success_rate >= 95
+                          ? 'text-emerald-400'
+                          : dashboardData.summary.success_rate >= 80
+                            ? 'text-yellow-400'
+                            : 'text-red-400'
+                      }`} />
+                    </div>
+                    <span className="text-gray-400 text-sm">Success Rate</span>
+                  </div>
+                  <p className={`text-3xl font-bold ${
+                    dashboardData.summary.success_rate >= 95
+                      ? 'text-emerald-400'
+                      : dashboardData.summary.success_rate >= 80
+                        ? 'text-yellow-400'
+                        : 'text-red-400'
+                  }`}>{dashboardData.summary.success_rate}%</p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className={dashboardData.summary.error_count > 0 ? 'text-red-400' : 'text-emerald-400'}>
+                      {dashboardData.summary.error_count > 0 ? '⚠' : '✓'}
+                    </span>
+                    {dashboardData.summary.success_count} success, {dashboardData.summary.error_count} errors
+                  </p>
+                </div>
+
+                {/* Active Coverage Rate */}
+                <div className={`bg-navy-800/50 rounded-xl border p-5 transition-colors ${
+                  dashboardData.summary.active_coverage_rate >= 90
+                    ? 'border-emerald-500/30 hover:border-emerald-500/50'
+                    : dashboardData.summary.active_coverage_rate >= 70
+                      ? 'border-navy-700 hover:border-yellow-500/30'
+                      : 'border-red-500/30 hover:border-red-500/50'
+                }`}>
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
+                      dashboardData.summary.active_coverage_rate >= 90
+                        ? 'bg-emerald-500/20'
+                        : dashboardData.summary.active_coverage_rate >= 70
+                          ? 'bg-yellow-500/20'
+                          : 'bg-red-500/20'
+                    }`}>
+                      <Shield className={`w-5 h-5 ${
+                        dashboardData.summary.active_coverage_rate >= 90
+                          ? 'text-emerald-400'
+                          : dashboardData.summary.active_coverage_rate >= 70
+                            ? 'text-yellow-400'
+                            : 'text-red-400'
+                      }`} />
+                    </div>
+                    <span className="text-gray-400 text-sm">Active Coverage</span>
+                  </div>
+                  <p className={`text-3xl font-bold ${
+                    dashboardData.summary.active_coverage_rate >= 90
+                      ? 'text-emerald-400'
+                      : dashboardData.summary.active_coverage_rate >= 70
+                        ? 'text-yellow-400'
+                        : 'text-red-400'
+                  }`}>{dashboardData.summary.active_coverage_rate}%</p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    {dashboardData.summary.active_coverage_rate < 100 ? (
+                      <>
+                        <span className="text-amber-400">⚠</span>
+                        {Math.round((100 - dashboardData.summary.active_coverage_rate) / 100 * dashboardData.summary.total_vobs)} inactive
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-emerald-400">✓</span>
+                        All coverages active
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {/* KPI Cards Row 2 - Secondary Metrics */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Facilities */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-purple-500/30 transition-colors">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-10 h-10 bg-purple-500/20 rounded-lg flex items-center justify-center">
+                      <Building2 className="w-5 h-5 text-purple-400" />
+                    </div>
+                    <span className="text-gray-400 text-sm">Facilities</span>
+                  </div>
+                  <p className="text-3xl font-bold text-white">{dashboardData.summary.total_facilities}</p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className="text-purple-400">→</span>
+                    {dashboardData.summary.total_facilities === 1 ? 'Single-site volume' : 'Multi-site operations'}
+                  </p>
+                </div>
+
+                {/* Avg Processing Time */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-blue-500/30 transition-colors">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-10 h-10 bg-blue-500/20 rounded-lg flex items-center justify-center">
+                      <Timer className="w-5 h-5 text-blue-400" />
+                    </div>
+                    <span className="text-gray-400 text-sm">Avg Processing Time</span>
+                  </div>
+                  <p className="text-3xl font-bold text-white">
+                    {dashboardData.summary.avg_processing_time_seconds !== null
+                      ? dashboardData.summary.avg_processing_time_seconds < 60
+                        ? `${dashboardData.summary.avg_processing_time_seconds.toFixed(1)}s`
+                        : `${Math.round(dashboardData.summary.avg_processing_time_seconds / 60)}m`
+                      : 'N/A'}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className="text-blue-400">→</span>
+                    {dashboardData.summary.avg_processing_time_seconds !== null
+                      ? dashboardData.summary.avg_processing_time_seconds < 10
+                        ? 'Excellent response time'
+                        : dashboardData.summary.avg_processing_time_seconds < 30
+                          ? 'Good response time'
+                          : 'Consider payer connectivity'
+                      : 'No data yet'}
+                  </p>
+                </div>
+
+                {/* Daily Average */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-5 hover:border-amber-500/30 transition-colors">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-10 h-10 bg-amber-500/20 rounded-lg flex items-center justify-center">
+                      <Activity className="w-5 h-5 text-amber-400" />
+                    </div>
+                    <span className="text-gray-400 text-sm">Daily Average</span>
+                  </div>
+                  <p className="text-3xl font-bold text-white">
+                    {dashboardData.vobs_by_day.length > 0
+                      ? (dashboardData.summary.total_vobs_period / dashboardData.vobs_by_day.length).toFixed(1)
+                      : '0'}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-2 flex items-center gap-1">
+                    <span className="text-amber-400">→</span>
+                    VOBs per day this period
+                  </p>
+                </div>
+              </div>
+
+              {/* VOBs Over Time Chart - Improved contrast */}
+              <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                <h3 className="text-lg font-semibold text-white mb-4">VOBs Over Time</h3>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={dashboardData.vobs_by_day}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#475569" />
+                      <XAxis
+                        dataKey="date"
+                        stroke="#cbd5e1"
+                        tick={{ fill: '#cbd5e1', fontSize: 12, fontWeight: 500 }}
+                        tickFormatter={(value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      />
+                      <YAxis stroke="#cbd5e1" tick={{ fill: '#cbd5e1', fontSize: 12 }} />
+                      <Tooltip
+                        contentStyle={{ backgroundColor: '#1e3a5f', border: '1px solid #475569', borderRadius: '8px' }}
+                        labelStyle={{ color: '#e2e8f0' }}
+                        labelFormatter={(value) => new Date(value).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
+                      />
+                      <Bar dataKey="count" fill="#06b6d4" radius={[4, 4, 0, 0]} name="VOBs" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* US Map */}
+              <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6 overflow-hidden">
+                <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+                  <MapPin className="w-5 h-5 text-cyan-400" />
+                  VOBs by State
+                  {mapData.length === 0 && (
+                    <span className="text-xs text-gray-500 font-normal ml-2">(No state data yet - add patient addresses)</span>
+                  )}
+                </h3>
+                <div className="overflow-hidden" style={{ height: '350px' }}>
+                  <USMapChart data={mapData} metric="leads" />
+                </div>
+              </div>
+
+              {/* Charts Grid */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Top Payers - with percentages */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                  <h3 className="text-lg font-semibold text-white mb-4">Top Payers</h3>
+                  {dashboardData.top_payers.length > 0 ? (
+                    <div className="space-y-3">
+                      {(() => {
+                        const totalVOBs = dashboardData.top_payers.reduce((sum, p) => sum + p.count, 0)
+                        return dashboardData.top_payers.slice(0, 6).map((payer, index) => {
+                          const percentage = Math.round((payer.count / totalVOBs) * 100)
+                          const isTopPayer = index === 0
+                          return (
+                            <div key={payer.payer_name} className="relative">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-sm text-gray-300 truncate max-w-[180px]" title={payer.payer_name}>
+                                  {payer.payer_name}
+                                  {isTopPayer && <span className="ml-2 text-xs text-cyan-400 font-medium">Primary</span>}
+                                </span>
+                                <span className="text-sm font-medium text-white">
+                                  {payer.count} <span className="text-gray-500">({percentage}%)</span>
+                                </span>
+                              </div>
+                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all duration-500"
+                                  style={{
+                                    width: `${percentage}%`,
+                                    backgroundColor: CHART_COLORS[index % CHART_COLORS.length]
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )
+                        })
+                      })()}
+                    </div>
+                  ) : (
+                    <div className="h-64 flex items-center justify-center text-gray-500">
+                      <div className="text-center">
+                        <Building2 className="w-12 h-12 mx-auto mb-2 opacity-30" />
+                        <p>No payer data</p>
+                        <p className="text-sm">VOBs not linked to insurance policies</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Plan Types */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                  <h3 className="text-lg font-semibold text-white mb-4">Plan Types</h3>
+                  {dashboardData.plan_types.length > 0 ? (
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={dashboardData.plan_types}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                          <XAxis dataKey="plan_type" stroke="#9ca3af" tick={{ fill: '#9ca3af', fontSize: 12 }} />
+                          <YAxis stroke="#9ca3af" tick={{ fill: '#9ca3af', fontSize: 12 }} />
+                          <Tooltip
+                            contentStyle={{ backgroundColor: '#1e3a5f', border: '1px solid #374151', borderRadius: '8px' }}
+                            labelStyle={{ color: '#9ca3af' }}
+                          />
+                          <Bar dataKey="count" fill="#8b5cf6" radius={[4, 4, 0, 0]} name="VOBs">
+                            {dashboardData.plan_types.map((_, index) => (
+                              <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  ) : (
+                    <div className="h-64 flex items-center justify-center">
+                      <div className="text-center max-w-xs">
+                        <div className="w-16 h-16 bg-purple-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                          <Layers className="w-8 h-8 text-purple-400/50" />
+                        </div>
+                        <p className="text-gray-400 font-medium mb-1">Plan Types Not Captured</p>
+                        <p className="text-sm text-gray-500 mb-4">
+                          Plan type data (PPO, HMO, EPO, etc.) is returned by some payers in the eligibility response.
+                        </p>
+                        <div className="bg-navy-900/50 rounded-lg p-3 border border-navy-600">
+                          <p className="text-xs text-gray-400">
+                            <span className="text-purple-400 font-medium">Tip:</span> Plan types are automatically extracted when available in the 271 response from the payer.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Insurance Types - Summary card when single type, chart when multiple */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                  <h3 className="text-lg font-semibold text-white mb-4">Insurance Types</h3>
+                  {dashboardData.insurance_types.length > 1 ? (
+                    // Multiple types - show chart
+                    <div className="space-y-3">
+                      {(() => {
+                        const total = dashboardData.insurance_types.reduce((sum, t) => sum + t.count, 0)
+                        const typeColors: Record<string, string> = {
+                          'commercial': '#06b6d4', 'medicare': '#3b82f6', 'medicaid': '#8b5cf6',
+                          'tricare': '#10b981', 'workers comp': '#f59e0b', 'self-pay': '#6b7280',
+                        }
+                        return dashboardData.insurance_types.map((type, index) => {
+                          const percentage = Math.round((type.count / total) * 100)
+                          return (
+                            <div key={type.insurance_type}>
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-sm text-gray-300">{type.insurance_type}</span>
+                                <span className="text-sm font-medium text-white">{type.count} ({percentage}%)</span>
+                              </div>
+                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${percentage}%`,
+                                    backgroundColor: typeColors[type.insurance_type.toLowerCase()] || CHART_COLORS[index]
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )
+                        })
+                      })()}
+                    </div>
+                  ) : dashboardData.insurance_types.length === 1 ? (
+                    // Single type - show summary card
+                    <div className="flex flex-col items-center justify-center h-48">
+                      <div className="w-20 h-20 bg-cyan-500/20 rounded-full flex items-center justify-center mb-4">
+                        <Shield className="w-10 h-10 text-cyan-400" />
+                      </div>
+                      <p className="text-3xl font-bold text-white mb-1">100%</p>
+                      <p className="text-lg text-cyan-400 font-medium">{dashboardData.insurance_types[0].insurance_type}</p>
+                      <p className="text-sm text-gray-500 mt-2">
+                        All {dashboardData.insurance_types[0].count} VOBs are {dashboardData.insurance_types[0].insurance_type.toLowerCase()}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="h-48 flex items-center justify-center text-gray-500">
+                      <div className="text-center">
+                        <Shield className="w-12 h-12 mx-auto mb-2 opacity-30" />
+                        <p>No insurance type data</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Workflow Status - Summary card when single status, breakdown when multiple */}
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                  <h3 className="text-lg font-semibold text-white mb-4">Workflow Status</h3>
+                  {dashboardData.workflow_status.length > 1 ? (
+                    // Multiple statuses - show breakdown
+                    <div className="space-y-3">
+                      {(() => {
+                        const total = dashboardData.workflow_status.reduce((sum, s) => sum + s.count, 0)
+                        const statusColors: Record<string, string> = {
+                          'new': '#3b82f6', 'in_progress': '#f59e0b', 'in_review': '#8b5cf6',
+                          'pending': '#f59e0b', 'approved': '#10b981', 'completed': '#10b981',
+                          'denied': '#ef4444', 'cancelled': '#6b7280',
+                        }
+                        const statusLabels: Record<string, string> = {
+                          'new': 'New', 'in_progress': 'In Progress', 'in_review': 'In Review',
+                          'pending': 'Pending', 'approved': 'Approved', 'completed': 'Completed',
+                          'denied': 'Denied', 'cancelled': 'Cancelled',
+                        }
+                        return dashboardData.workflow_status.map((status, index) => {
+                          const percentage = Math.round((status.count / total) * 100)
+                          const color = statusColors[status.status.toLowerCase()] || CHART_COLORS[index]
+                          return (
+                            <div key={status.status}>
+                              <div className="flex items-center justify-between mb-1">
+                                <div className="flex items-center gap-2">
+                                  <div className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
+                                  <span className="text-sm text-gray-300">
+                                    {statusLabels[status.status.toLowerCase()] || status.status}
+                                  </span>
+                                </div>
+                                <span className="text-sm font-medium text-white">{status.count}</span>
+                              </div>
+                              <div className="h-2 bg-navy-900 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full rounded-full"
+                                  style={{ width: `${percentage}%`, backgroundColor: color }}
+                                />
+                              </div>
+                            </div>
+                          )
+                        })
+                      })()}
+                    </div>
+                  ) : dashboardData.workflow_status.length === 1 ? (
+                    // Single status - show actionable summary
+                    <div className="flex flex-col items-center justify-center h-48">
+                      {(() => {
+                        const status = dashboardData.workflow_status[0]
+                        const isNew = status.status.toLowerCase() === 'new'
+                        const isCompleted = ['completed', 'approved'].includes(status.status.toLowerCase())
+                        const color = isNew ? '#3b82f6' : isCompleted ? '#10b981' : '#f59e0b'
+                        const icon = isNew ? (
+                          <AlertCircle className="w-10 h-10" style={{ color }} />
+                        ) : isCompleted ? (
+                          <CheckCircle className="w-10 h-10" style={{ color }} />
+                        ) : (
+                          <Clock className="w-10 h-10" style={{ color }} />
+                        )
+                        return (
+                          <>
+                            <div className="w-20 h-20 rounded-full flex items-center justify-center mb-4"
+                              style={{ backgroundColor: `${color}20` }}>
+                              {icon}
+                            </div>
+                            <p className="text-3xl font-bold text-white mb-1">{status.count}</p>
+                            <p className="text-lg font-medium" style={{ color }}>
+                              {status.status.replace('_', ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
+                            </p>
+                            {isNew && (
+                              <p className="text-sm text-gray-400 mt-2 text-center">
+                                {status.count === 1 ? 'VOB needs' : 'VOBs need'} processing
+                              </p>
+                            )}
+                            {isCompleted && (
+                              <p className="text-sm text-gray-400 mt-2 text-center">
+                                All VOBs processed
+                              </p>
+                            )}
+                          </>
+                        )
+                      })()}
+                    </div>
+                  ) : (
+                    <div className="h-48 flex items-center justify-center text-gray-500">
+                      <div className="text-center">
+                        <Activity className="w-12 h-12 mx-auto mb-2 opacity-30" />
+                        <p>No workflow data</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Payer Denial Rates - Full Width */}
+              {dashboardData.payer_denial_rates && dashboardData.payer_denial_rates.length > 0 && (
+                <div className="bg-navy-800/50 rounded-xl border border-navy-700 p-6">
+                  <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+                    <AlertCircle className="w-5 h-5 text-red-400" />
+                    Payer Denial Rates
+                    <span className="text-xs text-gray-500 font-normal ml-2">(Inactive coverage by payer)</span>
+                  </h3>
+                  <div className="space-y-3">
+                    {dashboardData.payer_denial_rates.map((payer) => (
+                      <div key={payer.payer_name} className="relative">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-sm text-gray-300 truncate max-w-[200px]" title={payer.payer_name}>
+                            {payer.payer_name}
+                          </span>
+                          <div className="flex items-center gap-4 text-sm">
+                            <span className="text-gray-500">
+                              {payer.active_count} active / {payer.inactive_count} inactive
+                            </span>
+                            <span className={`font-medium ${
+                              payer.denial_rate >= 20
+                                ? 'text-red-400'
+                                : payer.denial_rate >= 10
+                                  ? 'text-amber-400'
+                                  : 'text-emerald-400'
+                            }`}>
+                              {payer.denial_rate}% denial
+                            </span>
+                          </div>
+                        </div>
+                        <div className="h-2 bg-navy-900 rounded-full overflow-hidden flex">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-500"
+                            style={{ width: `${100 - payer.denial_rate}%` }}
+                          />
+                          <div
+                            className="h-full bg-red-500 transition-all duration-500"
+                            style={{ width: `${payer.denial_rate}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  {dashboardData.payer_denial_rates.some(p => p.denial_rate >= 20) && (
+                    <div className="mt-4 p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+                      <p className="text-sm text-red-400 flex items-center gap-2">
+                        <AlertCircle className="w-4 h-4" />
+                        High denial rates detected. Consider verifying eligibility earlier in the intake process for these payers.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
+  // Recent checks list view
+  const renderList = () => (
+    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+      <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-6 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <button onClick={() => navigate('/home')} className="relative group">
+                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
+                <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                  <Shield className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold text-white">B.E.N.</h1>
+                  <p className="text-sm text-gray-400">Benefits Eligibility Navigator</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Tab Navigation + Actions */}
+            <div className="flex items-center gap-4">
+              <div className="flex bg-navy-800 rounded-lg p-1 border border-navy-600">
+                <button
+                  onClick={() => setView('list')}
+                  className={`px-4 py-2 rounded-md text-sm font-medium transition-all ${
+                    view === 'list'
+                      ? 'bg-emerald-500 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Verifications
+                </button>
+                <button
+                  onClick={() => setView('dashboard')}
+                  className={`px-4 py-2 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
+                    view === 'dashboard'
+                      ? 'bg-emerald-500 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  Dashboard
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowBatchModal(true)}
+                  className="px-4 py-2.5 bg-navy-800 border border-navy-600 hover:border-purple-500/50 text-gray-300 hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
+                  title="Batch Check"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span className="hidden sm:inline">Batch</span>
+                </button>
+                <button
+                  onClick={() => setShowDiscoveryModal(true)}
+                  className="px-4 py-2.5 bg-navy-800 border border-navy-600 hover:border-cyan-500/50 text-gray-300 hover:text-white font-medium rounded-lg flex items-center gap-2 transition-all"
+                  title="Find Insurance"
+                >
+                  <Search className="w-4 h-4" />
+                  <span className="hidden sm:inline">Discover</span>
+                </button>
+                <button
+                  onClick={() => setShowModal(true)}
+                  className="px-5 py-2.5 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-medium rounded-lg flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/20"
+                >
+                  <Plus className="w-5 h-5" />
+                  New Search
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-6 py-8">
+        <div className="bg-navy-800/50 rounded-xl border border-navy-700">
+          {/* Header with Search and Actions */}
+          <div className="px-6 py-4 border-b border-navy-700">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <h2 className="text-lg font-semibold text-white">Recent Verifications</h2>
+                <span className="text-sm text-gray-500">({filteredChecks.length} results)</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Search */}
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <input
+                    type="text"
+                    placeholder="Search patient, payer, ID..."
+                    value={listSearch}
+                    onChange={(e) => { setListSearch(e.target.value); setCurrentPage(1) }}
+                    className="pl-9 pr-4 py-2 bg-navy-900 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64"
+                  />
+                </div>
+                {/* Filter Toggle */}
+                <button
+                  onClick={() => setShowFilters(!showFilters)}
+                  className={`px-3 py-2 rounded-lg border text-sm flex items-center gap-2 transition-colors ${
+                    showFilters || statusFilter !== 'all' || dateFrom || dateTo || payerFilter || facilityFilter || planTypeFilter || userFilter
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-400'
+                      : 'bg-navy-900 border-navy-600 text-gray-400 hover:text-white'
+                  }`}
+                >
+                  <Filter className="w-4 h-4" />
+                  Filters
+                  {(() => {
+                    const activeCount = [statusFilter !== 'all', dateFrom, dateTo, payerFilter, facilityFilter, planTypeFilter, userFilter].filter(Boolean).length
+                    return activeCount > 0 ? (
+                      <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-xs rounded-full">{activeCount}</span>
+                    ) : null
+                  })()}
+                </button>
+                {/* Sort */}
+                <select
+                  value={`${sortBy}-${sortOrder}`}
+                  onChange={(e) => {
+                    const [by, order] = e.target.value.split('-')
+                    setSortBy(by as 'date' | 'name' | 'status' | 'payer' | 'facility')
+                    setSortOrder(order as 'asc' | 'desc')
+                  }}
+                  className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                >
+                  <option value="date-desc">Newest First</option>
+                  <option value="date-asc">Oldest First</option>
+                  <option value="name-asc">Name A-Z</option>
+                  <option value="name-desc">Name Z-A</option>
+                  <option value="payer-asc">Payer A-Z</option>
+                  <option value="payer-desc">Payer Z-A</option>
+                  <option value="facility-asc">Facility A-Z</option>
+                  <option value="status-asc">Status</option>
+                </select>
+                {/* Export */}
+                <button
+                  onClick={exportToCSV}
+                  className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-400 hover:text-white text-sm flex items-center gap-2 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  Export
+                </button>
+              </div>
+            </div>
+
+            {/* Expanded Filters */}
+            {showFilters && (
+              <div className="mt-4 pt-4 border-t border-navy-700">
+                <div className="flex flex-wrap items-end gap-4">
+                  {/* Status Filter */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Coverage Status</label>
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => { setStatusFilter(e.target.value as typeof statusFilter); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="active">Active Coverage</option>
+                      <option value="inactive">Inactive Coverage</option>
+                      <option value="error">Errors</option>
+                    </select>
+                  </div>
+                  {/* Insurance Company Filter */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Insurance Company</label>
+                    <select
+                      value={payerFilter}
+                      onChange={(e) => { setPayerFilter(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]"
+                    >
+                      <option value="">All Payers</option>
+                      {filterOptions?.payers.map(payer => (
+                        <option key={payer} value={payer}>{payer}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {/* Plan Type Filter */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Plan Type</label>
+                    <select
+                      value={planTypeFilter}
+                      onChange={(e) => { setPlanTypeFilter(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="">All Types</option>
+                      {filterOptions?.plan_types.map(type => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {/* Facility Filter */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Facility</label>
+                    <select
+                      value={facilityFilter}
+                      onChange={(e) => { setFacilityFilter(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]"
+                    >
+                      <option value="">All Facilities</option>
+                      {filterOptions?.facilities.map(facility => (
+                        <option key={facility} value={facility}>{facility}</option>
+                      ))}
+                    </select>
+                  </div>
+                  {/* User Filter */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">Verified By</label>
+                    <select
+                      value={userFilter}
+                      onChange={(e) => { setUserFilter(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="">All Users</option>
+                      {filterOptions?.users.map(user => (
+                        <option key={user.id} value={user.id}>{user.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-end gap-4 mt-3">
+                  {/* Date From */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">From Date</label>
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(e) => { setDateFrom(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  {/* Date To */}
+                  <div>
+                    <label className="block text-xs text-gray-500 mb-1">To Date</label>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      onChange={(e) => { setDateTo(e.target.value); setCurrentPage(1) }}
+                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  {/* Reset */}
+                  <button
+                    onClick={resetFilters}
+                    className="px-3 py-2 text-gray-400 hover:text-white text-sm flex items-center gap-2 transition-colors"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Reset All
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* List Content */}
+          {recentChecks.length === 0 ? (
+            <div className="p-12 text-center">
+              <Shield className="w-16 h-16 mx-auto mb-4 text-navy-600" />
+              <p className="text-gray-400 text-lg">No verification searches yet</p>
+              <p className="text-gray-500 text-sm mt-1">Click "New Search" to run your first VOB check</p>
+            </div>
+          ) : filteredChecks.length === 0 ? (
+            <div className="p-12 text-center">
+              <Search className="w-16 h-16 mx-auto mb-4 text-navy-600" />
+              <p className="text-gray-400 text-lg">No matching results</p>
+              <p className="text-gray-500 text-sm mt-1">Try adjusting your search or filters</p>
+              <button onClick={resetFilters} className="mt-4 text-emerald-400 hover:text-emerald-300 text-sm">
+                Clear all filters
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Bulk Selection Header */}
+              {selectedChecks.size > 0 && (
+                <div className="px-6 py-3 bg-emerald-500/10 border-b border-emerald-500/30 flex items-center justify-between">
+                  <span className="text-sm text-emerald-400">
+                    {selectedChecks.size} verification{selectedChecks.size !== 1 ? 's' : ''} selected
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => { setSelectedChecks(new Set()); setSelectAll(false) }}
+                      className="px-3 py-1.5 text-gray-400 hover:text-white text-sm"
+                    >
+                      Clear selection
+                    </button>
+                    <button
+                      onClick={() => {
+                        // Export selected checks
+                        const selectedItems = filteredChecks.filter(c => selectedChecks.has(c.id))
+                        const headers = ['Patient Name', 'Payer', 'Member ID', 'Plan Type', 'Facility', 'Status', 'Coverage', 'Verified By', 'Date']
+                        const rows = selectedItems.map(c => [
+                          c.patient_name, c.payer_name, c.member_id, c.plan_type || '', c.facility_name || '',
+                          c.status, c.is_active ? 'Active' : 'Inactive', c.verified_by_name || '', formatDate(c.created_at)
+                        ])
+                        const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell || ''}"`).join(',')).join('\n')
+                        const blob = new Blob([csvContent], { type: 'text/csv' })
+                        const url = URL.createObjectURL(blob)
+                        const a = document.createElement('a')
+                        a.href = url
+                        a.download = `selected-vobs-${new Date().toISOString().split('T')[0]}.csv`
+                        a.click()
+                        URL.revokeObjectURL(url)
+                      }}
+                      className="px-3 py-1.5 bg-emerald-500/20 border border-emerald-500/50 rounded-lg text-emerald-400 text-sm flex items-center gap-2 hover:bg-emerald-500/30"
+                    >
+                      <Download className="w-4 h-4" />
+                      Export Selected
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Table Header with checkboxes */}
+              <div className="px-6 py-3 bg-navy-900/50 border-b border-navy-700 flex items-center gap-4 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <div className="w-6">
+                  <input
+                    type="checkbox"
+                    checked={selectAll}
+                    onChange={handleSelectAll}
+                    className="w-4 h-4 rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
+                  />
+                </div>
+                <div className="flex-1 min-w-[200px]">Patient / Payer</div>
+                <div className="w-20 text-center">Type</div>
+                <div className="w-40 hidden lg:block">Facility</div>
+                <div className="w-24 text-center">Coverage</div>
+                <div className="w-36 hidden md:block">Verified By</div>
+                <div className="w-24 text-right">Date</div>
+                <div className="w-5"></div>
+              </div>
+
+              <div className="divide-y divide-navy-700">
+                {paginatedChecks.map((check) => (
+                  <div
+                    key={check.id}
+                    className={`px-6 py-4 hover:bg-navy-700/50 cursor-pointer transition-colors flex items-center gap-4 group ${
+                      selectedChecks.has(check.id) ? 'bg-emerald-500/5' : ''
+                    }`}
+                  >
+                    {/* Checkbox */}
+                    <div className="w-6">
+                      <input
+                        type="checkbox"
+                        checked={selectedChecks.has(check.id)}
+                        onChange={(e) => {
+                          e.stopPropagation()
+                          handleSelectCheck(check.id)
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="w-4 h-4 rounded border-navy-600 bg-navy-900 text-emerald-500 focus:ring-emerald-500 focus:ring-offset-0"
+                      />
+                    </div>
+
+                    {/* Patient / Payer */}
+                    <div className="flex-1 min-w-[200px] flex items-center gap-3" onClick={() => viewCheck(check.id)}>
+                      <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                        check.status === 'success' && check.is_active
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : check.status === 'success' && !check.is_active
+                          ? 'bg-red-500/20 text-red-400'
+                          : check.status === 'error'
+                          ? 'bg-amber-500/20 text-amber-400'
+                          : 'bg-gray-500/20 text-gray-400'
+                      }`}>
+                        {check.status === 'success' && check.is_active ? (
+                          <CheckCircle className="w-4 h-4" />
+                        ) : check.status === 'success' && !check.is_active ? (
+                          <XCircle className="w-4 h-4" />
+                        ) : check.status === 'error' ? (
+                          <AlertCircle className="w-4 h-4" />
+                        ) : (
+                          <Clock className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-white truncate">{check.patient_name}</p>
+                        <p className="text-sm text-gray-400 truncate">{check.payer_name} • {check.member_id}</p>
+                      </div>
+                    </div>
+
+                    {/* Type Badge */}
+                    <div className="w-20 flex justify-center" onClick={() => viewCheck(check.id)}>
+                      {check.plan_type ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                          {check.plan_type}
+                        </span>
+                      ) : (
+                        <span className="text-gray-600 text-xs">-</span>
+                      )}
+                    </div>
+
+                    {/* Facility */}
+                    <div className="w-40 hidden lg:block" onClick={() => viewCheck(check.id)}>
+                      <p className="text-sm text-gray-400 truncate" title={check.facility_name || ''}>
+                        {check.facility_name || <span className="text-gray-600">-</span>}
+                      </p>
+                    </div>
+
+                    {/* Coverage Status */}
+                    <div className="w-24 flex justify-center" onClick={() => viewCheck(check.id)}>
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                        check.status === 'success' && check.is_active
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : check.status === 'success' && !check.is_active
+                          ? 'bg-red-500/20 text-red-400'
+                          : check.status === 'error'
+                          ? 'bg-amber-500/20 text-amber-400'
+                          : 'bg-gray-500/20 text-gray-400'
+                      }`}>
+                        {check.status === 'success' && check.is_active ? 'Active' :
+                         check.status === 'success' && !check.is_active ? 'Inactive' :
+                         check.status === 'error' ? 'Error' : 'Pending'}
+                      </span>
+                    </div>
+
+                    {/* Verified By */}
+                    <div className="w-36 hidden md:block" onClick={() => viewCheck(check.id)}>
+                      {check.verified_by_name ? (
+                        <div className="flex items-center gap-2">
+                          <div className="w-6 h-6 rounded-full bg-purple-500/20 flex items-center justify-center shrink-0">
+                            <UserCheck className="w-3 h-3 text-purple-400" />
+                          </div>
+                          <span className="text-sm text-gray-400 truncate" title={check.verified_by_name}>
+                            {check.verified_by_name}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-gray-600 text-sm">-</span>
+                      )}
+                    </div>
+
+                    {/* Date */}
+                    <div className="w-24 text-right" onClick={() => viewCheck(check.id)}>
+                      <p className="text-xs text-gray-500">{timeAgo(check.created_at)}</p>
+                    </div>
+
+                    {/* Arrow */}
+                    <div className="w-5" onClick={() => viewCheck(check.id)}>
+                      <ChevronRight className="w-5 h-5 text-gray-500 group-hover:text-gray-300 transition-colors" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="px-6 py-4 border-t border-navy-700 flex items-center justify-between">
+                  <p className="text-sm text-gray-500">
+                    Showing {((currentPage - 1) * itemsPerPage) + 1} to {Math.min(currentPage * itemsPerPage, filteredChecks.length)} of {filteredChecks.length}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                      disabled={currentPage === 1}
+                      className="p-2 rounded-lg border border-navy-600 text-gray-400 hover:text-white hover:bg-navy-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                      let pageNum: number
+                      if (totalPages <= 5) {
+                        pageNum = i + 1
+                      } else if (currentPage <= 3) {
+                        pageNum = i + 1
+                      } else if (currentPage >= totalPages - 2) {
+                        pageNum = totalPages - 4 + i
+                      } else {
+                        pageNum = currentPage - 2 + i
+                      }
+                      return (
+                        <button
+                          key={pageNum}
+                          onClick={() => setCurrentPage(pageNum)}
+                          className={`w-8 h-8 rounded-lg text-sm font-medium transition-colors ${
+                            currentPage === pageNum
+                              ? 'bg-emerald-500 text-white'
+                              : 'text-gray-400 hover:text-white hover:bg-navy-700'
+                          }`}
+                        >
+                          {pageNum}
+                        </button>
+                      )
+                    })}
+                    <button
+                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                      disabled={currentPage === totalPages}
+                      className="p-2 rounded-lg border border-navy-600 text-gray-400 hover:text-white hover:bg-navy-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+
+  // Your Coverage Tab - Summary of what insurance covers for YOUR facility
+  // Service code label mapping for display
+  const SERVICE_CODE_LABELS: Record<string, string> = {
+    'BJ': 'Residential Substance Abuse',
+    'BH': 'Residential Psychiatric',
+    '54': 'Long Term Care',
+    'AI': 'Detox / Substance Abuse Facility',
+    'A5': 'Psychiatric Inpatient',
+    '47': 'Hospital Inpatient',
+    'AJ': 'Substance Abuse Outpatient',
+    'A7': 'Psychiatric Outpatient',
+    'A6': 'Psychotherapy',
+    '48': 'Hospital Outpatient',
+    '83': 'PHP - Substance Abuse',
+    '82': 'PHP - Psychiatric',
+    'A8': 'Psychiatric Partial Hospitalization',
+    'MH': 'Mental Health (General)',
+    'AK': 'Substance Abuse (General)',
+    '88': 'Pharmacy / MAT',
+    '84': 'Rehabilitation',
+    '30': 'Health Benefit Plan Coverage',
+  }
+
+  const renderYourCoverageTab = () => {
+    if (!currentCheck) return null
+
+    // Get service codes that were used in this eligibility check
+    const serviceCodesUsed = currentCheck.service_codes_used || []
+
+    // Filter benefits related to the services that were checked
+    // If service_codes_used is available, filter by those codes
+    // Otherwise fall back to substance abuse / rehab services
+    const rehabBenefits = currentCheck.benefits?.filter(b => {
+      // If we have service codes used, filter by those
+      if (serviceCodesUsed.length > 0) {
+        return b.service_type_codes?.some(code => serviceCodesUsed.includes(code))
+      }
+      // Fallback: filter by text matching for substance abuse/rehab
+      return b.service_types?.some((st: string) =>
+        st?.toLowerCase().includes('substance') ||
+        st?.toLowerCase().includes('rehab') ||
+        st?.toLowerCase().includes('residential') ||
+        st?.toLowerCase().includes('detox') ||
+        st?.toLowerCase().includes('mental health') ||
+        st?.toLowerCase().includes('psychiatric')
+      ) ||
+      b.name?.toLowerCase().includes('substance') ||
+      b.name?.toLowerCase().includes('rehab') ||
+      b.name?.toLowerCase().includes('residential') ||
+      b.name?.toLowerCase().includes('detox') ||
+      b.name?.toLowerCase().includes('mental') ||
+      b.name?.toLowerCase().includes('psychiatric') ||
+      b.service_type_codes?.some(code => ['AI', 'AJ', 'AK', 'MH', 'A4', 'A5', 'A6', 'A7', 'A8', 'BH', 'BJ', '82', '83'].includes(code))
+    }) || []
+
+    const inNetworkRehabBenefits = rehabBenefits.filter(b => b.is_in_network === true)
+
+    // Determine network status
+    const hasInNetworkCoverage = inNetworkRehabBenefits.length > 0
+    const noCoverageFound = rehabBenefits.length === 0
+
+    // Get the relevant financial info based on network status
+    const relevantDeductible = hasInNetworkCoverage ? currentCheck.ind_deductible_remaining : currentCheck.ind_deductible_oon_remaining
+    const relevantDeductibleTotal = hasInNetworkCoverage ? currentCheck.ind_deductible_total : currentCheck.ind_deductible_oon_total
+    const relevantOOP = hasInNetworkCoverage ? currentCheck.ind_oop_remaining : currentCheck.ind_oop_oon_remaining
+    const relevantOOPTotal = hasInNetworkCoverage ? currentCheck.ind_oop_max : currentCheck.ind_oop_oon_max
+    const relevantCoinsurance = hasInNetworkCoverage ? currentCheck.coinsurance_percent : currentCheck.coinsurance_oon_percent
+    const relevantCopay = hasInNetworkCoverage ? currentCheck.copay_amount : currentCheck.copay_oon_amount
+
+    // Get SA-specific info
+    const saCopay = hasInNetworkCoverage ? currentCheck.sa_copay : currentCheck.sa_copay_oon
+    const saCoinsurance = hasInNetworkCoverage ? currentCheck.sa_coinsurance_percent : currentCheck.sa_coinsurance_oon_percent
+    const saInpatientDays = hasInNetworkCoverage ? currentCheck.sa_inpatient_days_remaining : currentCheck.sa_inpatient_days_oon_remaining
+    const saInpatientDaysTotal = hasInNetworkCoverage ? currentCheck.sa_inpatient_days_allowed : currentCheck.sa_inpatient_days_oon_allowed
+    const saDetoxDays = hasInNetworkCoverage ? currentCheck.sa_detox_days_remaining : currentCheck.sa_detox_days_oon_remaining
+
+    // Calculate estimated patient responsibility (for future use)
+    // const estimatedDailyRate = 1500 // Placeholder - could come from facility settings
+    // const estimatedStay = 30 // days
+    // const estimatedTotalCost = estimatedDailyRate * estimatedStay
+
+    return (
+      <div className="p-6 space-y-6">
+        {/* Main Coverage Status Banner */}
+        <div className={`p-6 rounded-xl border-2 ${
+          noCoverageFound
+            ? 'bg-gray-500/10 border-gray-500/30'
+            : hasInNetworkCoverage
+              ? 'bg-emerald-500/10 border-emerald-500/30'
+              : 'bg-amber-500/10 border-amber-500/30'
+        }`}>
+          <div className="flex items-center gap-4">
+            <div className={`p-4 rounded-full ${
+              noCoverageFound
+                ? 'bg-gray-500/20'
+                : hasInNetworkCoverage
+                  ? 'bg-emerald-500/20'
+                  : 'bg-amber-500/20'
+            }`}>
+              {noCoverageFound ? (
+                <AlertCircle className="w-10 h-10 text-gray-400" />
+              ) : hasInNetworkCoverage ? (
+                <CheckCircle className="w-10 h-10 text-emerald-400" />
+              ) : (
+                <AlertCircle className="w-10 h-10 text-amber-400" />
+              )}
+            </div>
+            <div className="flex-1">
+              <h2 className={`text-2xl font-bold ${
+                noCoverageFound
+                  ? 'text-gray-300'
+                  : hasInNetworkCoverage
+                    ? 'text-emerald-400'
+                    : 'text-amber-400'
+              }`}>
+                {noCoverageFound
+                  ? 'Coverage Status Unknown'
+                  : hasInNetworkCoverage
+                    ? 'YES - Insurance Covers Your Services'
+                    : 'OUT-OF-NETWORK Coverage Only'}
+              </h2>
+              <p className="text-gray-400 mt-1">
+                {noCoverageFound
+                  ? 'Unable to determine coverage for substance abuse/rehab services. Contact the payer directly.'
+                  : hasInNetworkCoverage
+                    ? 'This patient has IN-NETWORK benefits for substance abuse and residential treatment at your facility.'
+                    : 'This patient only has OUT-OF-NETWORK coverage. Higher patient costs will apply.'}
+              </p>
+            </div>
+            <div className="text-right">
+              <div className={`text-3xl font-bold ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                {currentCheck.is_active ? 'ACTIVE' : 'INACTIVE'}
+              </div>
+              <div className="text-sm text-gray-400">Coverage Status</div>
+            </div>
+          </div>
+        </div>
+
+        {/* NPI Warning/Indicator */}
+        {!currentCheck.provider_npi_used ? (
+          <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-medium text-amber-400">Network Status May Not Be Accurate</p>
+              <p className="text-sm text-gray-400 mt-1">
+                This eligibility check was run <strong className="text-white">without your facility's NPI</strong>.
+                The in-network/out-of-network determination is based on general benefits, not your specific facility.
+              </p>
+              <p className="text-sm text-amber-400 mt-2">
+                Configure your facility NPI in Settings → Facility / B.E.N. for accurate network status.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl flex items-center gap-3">
+            <CheckCircle className="w-5 h-5 text-emerald-400 flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-sm text-emerald-400">
+                <strong>Verified for your facility</strong> - This check used your NPI ({currentCheck.provider_npi_used})
+                {currentCheck.provider_name_used && ` for ${currentCheck.provider_name_used}`}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Services Checked Indicator */}
+        {serviceCodesUsed.length > 0 && (
+          <div className="p-3 bg-navy-800/50 border border-navy-700 rounded-xl">
+            <p className="text-sm text-gray-400 mb-2">
+              <strong className="text-white">Services checked in this eligibility request:</strong>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {serviceCodesUsed.map(code => (
+                <span
+                  key={code}
+                  className="px-2 py-1 text-xs bg-primary-500/20 border border-primary-500/30 text-primary-300 rounded-lg"
+                >
+                  {SERVICE_CODE_LABELS[code] || code} ({code})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Patient & Insurance Quick Info */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
+            <h3 className="text-sm font-medium text-gray-400 mb-3">Patient</h3>
+            <p className="text-xl font-bold text-white">
+              {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+            </p>
+            <p className="text-sm text-gray-400">
+              DOB: {formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')} |
+              Member ID: {currentCheck.subscriber_member_id || currentCheck.member_id || '-'}
+            </p>
+          </div>
+          <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700">
+            <h3 className="text-sm font-medium text-gray-400 mb-3">Insurance</h3>
+            <p className="text-xl font-bold text-white">
+              {currentCheck.payer_name_from_response || currentCheck.payer_name}
+            </p>
+            <p className="text-sm text-gray-400">
+              Plan: {currentCheck.plan_name || '-'} |
+              Group: {currentCheck.group_number_from_response || currentCheck.subscriber_group_number || '-'}
+            </p>
+          </div>
+        </div>
+
+        {/* Financial Summary for YOUR Facility */}
+        {!noCoverageFound && (
+          <>
+            <div className="bg-navy-800/30 rounded-xl border border-navy-700 p-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="p-2 bg-primary-500/20 rounded-lg">
+                  <DollarSign className="w-6 h-6 text-primary-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-white">Patient's Financial Responsibility</h3>
+                  <p className="text-sm text-gray-400">
+                    Based on {hasInNetworkCoverage ? 'IN-NETWORK' : 'OUT-OF-NETWORK'} benefits for rehab services
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Deductible Remaining</p>
+                  <p className="text-2xl font-bold text-white">{formatCurrency(relevantDeductible)}</p>
+                  <p className="text-xs text-gray-500 mt-1">of {formatCurrency(relevantDeductibleTotal)}</p>
+                </div>
+                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Out-of-Pocket Max</p>
+                  <p className="text-2xl font-bold text-white">{formatCurrency(relevantOOP)}</p>
+                  <p className="text-xs text-gray-500 mt-1">of {formatCurrency(relevantOOPTotal)}</p>
+                </div>
+                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Coinsurance</p>
+                  <p className="text-2xl font-bold text-primary-400">
+                    {saCoinsurance != null ? `${saCoinsurance}%` : relevantCoinsurance != null ? `${relevantCoinsurance}%` : '-'}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">patient pays</p>
+                </div>
+                <div className="bg-navy-900/50 rounded-xl p-4 text-center">
+                  <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Copay</p>
+                  <p className="text-2xl font-bold text-white">
+                    {formatCurrency(saCopay ?? relevantCopay)}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-1">per visit/day</p>
+                </div>
+              </div>
+
+              {/* Days/Visits Allowed */}
+              {(saInpatientDays != null || saDetoxDays != null || currentCheck.residential_days_remaining != null) && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-navy-700">
+                  {saInpatientDays != null && (
+                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                      <Home className="w-5 h-5 text-emerald-400" />
+                      <div>
+                        <p className="text-sm text-gray-400">Inpatient/Residential Days</p>
+                        <p className="text-lg font-bold text-white">
+                          {saInpatientDays} <span className="text-sm font-normal text-gray-400">remaining</span>
+                          {saInpatientDaysTotal != null && (
+                            <span className="text-sm font-normal text-gray-500"> / {saInpatientDaysTotal} total</span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {saDetoxDays != null && (
+                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                      <Pill className="w-5 h-5 text-amber-400" />
+                      <div>
+                        <p className="text-sm text-gray-400">Detox Days</p>
+                        <p className="text-lg font-bold text-white">
+                          {saDetoxDays} <span className="text-sm font-normal text-gray-400">remaining</span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {currentCheck.residential_days_remaining != null && (
+                    <div className="flex items-center gap-3 p-3 bg-navy-900/30 rounded-lg">
+                      <Building2 className="w-5 h-5 text-cyan-400" />
+                      <div>
+                        <p className="text-sm text-gray-400">Residential Days</p>
+                        <p className="text-lg font-bold text-white">
+                          {currentCheck.residential_days_remaining} <span className="text-sm font-normal text-gray-400">remaining</span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Prior Authorization */}
+            {currentCheck.prior_auth_required && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex items-center gap-4">
+                <AlertCircle className="w-8 h-8 text-amber-400 flex-shrink-0" />
+                <div className="flex-1">
+                  <h4 className="font-semibold text-amber-400">Prior Authorization Required</h4>
+                  <p className="text-sm text-gray-400">
+                    Contact the insurance company before admission to obtain pre-authorization.
+                  </p>
+                </div>
+                {currentCheck.prior_auth_phone && (
+                  <div className="text-right">
+                    <p className="text-xs text-gray-400">Auth Phone</p>
+                    <p className="font-medium text-white">{currentCheck.prior_auth_phone}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Carve-out Info */}
+            {(currentCheck.sa_carveout_name || currentCheck.mh_carveout_name) && (
+              <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-xl p-4">
+                <div className="flex items-center gap-3 mb-3">
+                  <Info className="w-5 h-5 text-cyan-400" />
+                  <h4 className="font-semibold text-cyan-400">Behavioral Health Carve-Out</h4>
+                </div>
+                <p className="text-sm text-gray-400 mb-3">
+                  Mental health and substance abuse benefits are managed by a separate company:
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {currentCheck.sa_carveout_name && (
+                    <div className="bg-navy-900/50 p-3 rounded-lg">
+                      <p className="text-xs text-gray-500">Substance Abuse Administrator</p>
+                      <p className="font-medium text-white">{currentCheck.sa_carveout_name}</p>
+                      {currentCheck.sa_carveout_phone && (
+                        <p className="text-sm text-primary-400">{currentCheck.sa_carveout_phone}</p>
+                      )}
+                    </div>
+                  )}
+                  {currentCheck.mh_carveout_name && (
+                    <div className="bg-navy-900/50 p-3 rounded-lg">
+                      <p className="text-xs text-gray-500">Mental Health Administrator</p>
+                      <p className="font-medium text-white">{currentCheck.mh_carveout_name}</p>
+                      {currentCheck.mh_carveout_phone && (
+                        <p className="text-sm text-primary-400">{currentCheck.mh_carveout_phone}</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Cost Estimation Calculator */}
+            {facilityServices.length > 0 && (
+              <div className="bg-gradient-to-br from-green-500/10 to-emerald-500/5 rounded-xl border-2 border-green-500/30 p-6">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="p-3 bg-green-500/20 rounded-xl">
+                    <DollarSign className="w-7 h-7 text-green-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-xl font-bold text-white">Estimated Patient Cost</h3>
+                    <p className="text-sm text-gray-400">
+                      Based on your facility rates and patient's {hasInNetworkCoverage ? 'in-network' : 'out-of-network'} benefits
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {facilityServices.map((service) => {
+                    const stayDays = service.typical_stay_days || 30
+                    const totalCost = service.daily_rate * stayDays
+
+                    // Calculate patient responsibility
+                    const deductibleRemaining = relevantDeductible || 0
+                    const coinsurancePercent = (saCoinsurance ?? relevantCoinsurance ?? 20) / 100
+                    const oopMax = relevantOOP || 999999
+
+                    // Patient pays deductible first
+                    const deductiblePortion = Math.min(deductibleRemaining, totalCost)
+                    const afterDeductible = totalCost - deductiblePortion
+
+                    // Then coinsurance on the rest
+                    const coinsurancePortion = afterDeductible * coinsurancePercent
+
+                    // Total patient responsibility (capped at OOP max)
+                    let patientTotal = deductiblePortion + coinsurancePortion
+                    const oopCapApplied = patientTotal > oopMax
+                    if (oopCapApplied) patientTotal = oopMax
+
+                    const insurancePays = totalCost - patientTotal
+
+                    return (
+                      <div key={service.id} className="bg-navy-900/50 rounded-xl p-4 border border-navy-700">
+                        <div className="flex items-center justify-between mb-4">
+                          <div>
+                            <h4 className="font-semibold text-white">{service.service_name}</h4>
+                            <p className="text-sm text-gray-400">
+                              {stayDays} days @ ${service.daily_rate.toLocaleString()}/day
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-sm text-gray-400">Total Treatment Cost</p>
+                            <p className="text-2xl font-bold text-white">${totalCost.toLocaleString()}</p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
+                            <p className="text-xs text-gray-500 mb-1">Deductible</p>
+                            <p className="text-lg font-semibold text-amber-400">${deductiblePortion.toLocaleString()}</p>
+                          </div>
+                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
+                            <p className="text-xs text-gray-500 mb-1">Coinsurance ({Math.round(coinsurancePercent * 100)}%)</p>
+                            <p className="text-lg font-semibold text-amber-400">${Math.round(coinsurancePortion).toLocaleString()}</p>
+                          </div>
+                          <div className="bg-navy-800/50 rounded-lg p-3 text-center">
+                            <p className="text-xs text-gray-500 mb-1">Insurance Pays</p>
+                            <p className="text-lg font-semibold text-emerald-400">${Math.round(insurancePays).toLocaleString()}</p>
+                          </div>
+                          <div className="bg-green-500/20 rounded-lg p-3 text-center border border-green-500/30">
+                            <p className="text-xs text-green-300 mb-1">Patient Pays</p>
+                            <p className="text-2xl font-bold text-green-400">${Math.round(patientTotal).toLocaleString()}</p>
+                          </div>
+                        </div>
+
+                        {oopCapApplied && (
+                          <div className="flex items-center gap-2 text-sm text-emerald-400 bg-emerald-500/10 rounded-lg px-3 py-2">
+                            <CheckCircle className="w-4 h-4" />
+                            <span>Out-of-pocket maximum applied - patient costs capped at ${oopMax.toLocaleString()}</span>
+                          </div>
+                        )}
+
+                        {/* Visual breakdown bar */}
+                        <div className="mt-4">
+                          <div className="flex h-3 rounded-full overflow-hidden bg-navy-700">
+                            <div
+                              className="bg-emerald-500"
+                              style={{ width: `${(insurancePays / totalCost) * 100}%` }}
+                              title={`Insurance: $${Math.round(insurancePays).toLocaleString()}`}
+                            />
+                            <div
+                              className="bg-amber-500"
+                              style={{ width: `${(patientTotal / totalCost) * 100}%` }}
+                              title={`Patient: $${Math.round(patientTotal).toLocaleString()}`}
+                            />
+                          </div>
+                          <div className="flex justify-between mt-1 text-xs">
+                            <span className="text-emerald-400">Insurance: {Math.round((insurancePays / totalCost) * 100)}%</span>
+                            <span className="text-amber-400">Patient: {Math.round((patientTotal / totalCost) * 100)}%</span>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <p className="text-xs text-gray-500 mt-4 text-center">
+                  * Estimates based on current benefit information. Actual costs may vary based on authorization, medical necessity, and final billing.
+                </p>
+              </div>
+            )}
+
+            {/* No rates configured prompt */}
+            {facilityServices.length === 0 && (
+              <div className="bg-navy-800/30 rounded-xl border border-navy-700 p-6 text-center">
+                <DollarSign className="w-12 h-12 text-gray-500 mx-auto mb-3" />
+                <h4 className="font-medium text-white mb-2">Cost Estimation Available</h4>
+                <p className="text-sm text-gray-400 mb-4">
+                  Configure your facility's daily service rates in Settings to see estimated patient costs based on their insurance benefits.
+                </p>
+                <button
+                  onClick={() => navigate('/settings')}
+                  className="px-4 py-2 bg-primary-500/20 text-primary-400 rounded-lg hover:bg-primary-500/30 transition-colors text-sm"
+                >
+                  Configure Service Rates
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Rehab-Specific Benefits Found */}
+        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
+          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50 flex items-center justify-between">
+            <h4 className="text-sm font-medium text-gray-300">
+              Substance Abuse & Rehab Benefits ({rehabBenefits.length} found)
+            </h4>
+            {hasInNetworkCoverage && (
+              <span className="text-xs px-2 py-1 bg-emerald-500/20 text-emerald-400 rounded">
+                {inNetworkRehabBenefits.length} In-Network
+              </span>
+            )}
+          </div>
+          {rehabBenefits.length > 0 ? (
+            <div className="divide-y divide-navy-700">
+              {rehabBenefits.slice(0, 10).map((benefit, idx) => (
+                <div key={idx} className="p-4 hover:bg-navy-700/30 transition-colors">
+                  <div className="flex items-start justify-between">
+                    <div className="flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full ${benefit.is_in_network ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                        <span className="font-medium text-white">{benefit.name || 'Benefit'}</span>
+                        <span className={`text-xs px-2 py-0.5 rounded ${
+                          benefit.is_in_network ? 'bg-emerald-500/20 text-emerald-400' : 'bg-amber-500/20 text-amber-400'
+                        }`}>
+                          {benefit.is_in_network ? 'In-Network' : 'Out-of-Network'}
+                        </span>
+                      </div>
+                      {benefit.service_types && (
+                        <p className="text-xs text-gray-500 mt-1">
+                          {benefit.service_types.slice(0, 3).join(', ')}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      {benefit.benefit_amount != null && (
+                        <p className="font-bold text-white">{formatCurrency(benefit.benefit_amount)}</p>
+                      )}
+                      {benefit.benefit_percent != null && (
+                        <p className="font-bold text-primary-400">{benefit.benefit_percent}%</p>
+                      )}
+                      {benefit.benefit_quantity != null && (
+                        <p className="text-sm text-gray-400">
+                          {benefit.benefit_quantity} {benefit.benefit_quantity_qualifier_name || benefit.time_qualifier || ''}
+                        </p>
+                      )}
+                      {benefit.coverage_level && (
+                        <p className="text-xs text-gray-500">{benefit.coverage_level}</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {rehabBenefits.length > 10 && (
+                <div className="p-3 text-center text-sm text-gray-400">
+                  + {rehabBenefits.length - 10} more benefits. See In-Network/Out-of-Network tabs for full details.
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="p-8 text-center">
+              <AlertCircle className="w-12 h-12 text-gray-500 mx-auto mb-3" />
+              <p className="text-gray-400">No substance abuse or rehab-specific benefits found in this response.</p>
+              <p className="text-sm text-gray-500 mt-1">Check the In-Network or Out-of-Network tabs for all benefits.</p>
+            </div>
+          )}
+        </div>
+
+        {/* Quick Actions */}
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={() => setActiveTab('in_network')}
+            className="px-4 py-2 bg-emerald-500/20 text-emerald-400 rounded-lg hover:bg-emerald-500/30 transition-colors text-sm"
+          >
+            View All In-Network Benefits
+          </button>
+          <button
+            onClick={() => setActiveTab('out_network')}
+            className="px-4 py-2 bg-amber-500/20 text-amber-400 rounded-lg hover:bg-amber-500/30 transition-colors text-sm"
+          >
+            View All Out-of-Network Benefits
+          </button>
+          <button
+            onClick={() => setActiveTab('details')}
+            className="px-4 py-2 bg-navy-700 text-gray-300 rounded-lg hover:bg-navy-600 transition-colors text-sm"
+          >
+            View Full VOB Details
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // VOB Details Tab Content
+  const renderVOBDetailsTab = () => {
+    if (!currentCheck) return null
+
+    // Determine facility network status from benefits
+    const substanceAbuseBenefits = currentCheck.benefits?.filter(b =>
+      b.service_types?.some((st: string) =>
+        st?.toLowerCase().includes('substance') ||
+        st?.toLowerCase().includes('rehab') ||
+        st?.toLowerCase().includes('residential')
+      ) ||
+      b.name?.toLowerCase().includes('substance') ||
+      b.name?.toLowerCase().includes('rehab')
+    ) || []
+
+    const inNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === true)
+    const outOfNetworkBenefits = substanceAbuseBenefits.filter(b => b.is_in_network === false)
+
+    // Determine overall network status
+    // If there are in-network substance abuse benefits, facility is likely in-network
+    const hasInNetworkCoverage = inNetworkBenefits.length > 0
+    const hasOutOfNetworkOnly = outOfNetworkBenefits.length > 0 && inNetworkBenefits.length === 0
+    const networkStatusUnknown = substanceAbuseBenefits.length === 0
+
+    return (
+      <div className="p-6 space-y-6">
+        {/* Facility Network Status Banner */}
+        {currentCheck.status === 'completed' && (
+          <div className={`p-4 rounded-lg border-2 ${
+            networkStatusUnknown
+              ? 'bg-gray-500/10 border-gray-500/30'
+              : hasInNetworkCoverage
+                ? 'bg-emerald-500/10 border-emerald-500/30'
+                : 'bg-amber-500/10 border-amber-500/30'
+          }`}>
+            <div className="flex items-center gap-4">
+              <div className={`p-3 rounded-full ${
+                networkStatusUnknown
+                  ? 'bg-gray-500/20'
+                  : hasInNetworkCoverage
+                    ? 'bg-emerald-500/20'
+                    : 'bg-amber-500/20'
+              }`}>
+                {networkStatusUnknown ? (
+                  <AlertCircle className="w-8 h-8 text-gray-400" />
+                ) : hasInNetworkCoverage ? (
+                  <CheckCircle className="w-8 h-8 text-emerald-400" />
+                ) : (
+                  <AlertCircle className="w-8 h-8 text-amber-400" />
+                )}
+              </div>
+              <div className="flex-1">
+                <h3 className={`text-xl font-bold ${
+                  networkStatusUnknown
+                    ? 'text-gray-300'
+                    : hasInNetworkCoverage
+                      ? 'text-emerald-400'
+                      : 'text-amber-400'
+                }`}>
+                  {networkStatusUnknown
+                    ? 'Network Status Unknown'
+                    : hasInNetworkCoverage
+                      ? 'IN-NETWORK Coverage Available'
+                      : 'OUT-OF-NETWORK Only'}
+                </h3>
+                <p className="text-sm text-gray-400 mt-1">
+                  {networkStatusUnknown
+                    ? 'Unable to determine network status for substance abuse services. Check detailed benefits below.'
+                    : hasInNetworkCoverage
+                      ? `This patient has ${inNetworkBenefits.length} in-network benefit(s) for substance abuse/rehab services at your facility.`
+                      : hasOutOfNetworkOnly
+                        ? `This patient only has out-of-network coverage for substance abuse services. Higher out-of-pocket costs may apply.`
+                        : 'Review the detailed benefits below for coverage information.'}
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-sm text-gray-400">Coverage Status</div>
+                <div className={`text-lg font-bold ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                  {currentCheck.is_active ? 'ACTIVE' : 'INACTIVE'}
+                </div>
+              </div>
+            </div>
+            {hasInNetworkCoverage && outOfNetworkBenefits.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-emerald-500/20 text-sm text-gray-400">
+                <span className="text-emerald-400 font-medium">{inNetworkBenefits.length}</span> in-network benefits + <span className="text-amber-400 font-medium">{outOfNetworkBenefits.length}</span> out-of-network benefits found
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Two Column Layout */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Left Column - Patient Info */}
+          <div className="space-y-4">
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Name</span>
+              <span className="text-white font-medium uppercase">
+                {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+              </span>
+            </div>
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Date of Birth</span>
+              <span className="text-white">
+                {(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)
+                  ? formatDate(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob || '')
+                  : '-'}
+              </span>
+            </div>
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Age</span>
+              <span className="text-white">{calculateAge(currentCheck.subscriber_dob_from_response || currentCheck.patient_dob)}</span>
+            </div>
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Gender</span>
+              <span className="text-white">
+                {(currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'M' ? 'Male' :
+                 (currentCheck.subscriber_gender_from_response || currentCheck.patient_gender) === 'F' ? 'Female' : '-'}
+              </span>
+            </div>
+            {currentCheck.subscriber_address && (
+              <div className="flex justify-between py-3 border-b border-navy-700">
+                <span className="text-gray-400">Address</span>
+                <span className="text-white text-right text-sm">
+                  {currentCheck.subscriber_address.line1 && <div>{currentCheck.subscriber_address.line1}</div>}
+                  {currentCheck.subscriber_address.city && (
+                    <div>{currentCheck.subscriber_address.city}, {currentCheck.subscriber_address.state} {currentCheck.subscriber_address.zip}</div>
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column - Insurance Info */}
+          <div className="space-y-4">
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Insurance Company</span>
+              <span className="text-white">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</span>
+            </div>
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Member ID</span>
+              <span className="text-white">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</span>
+            </div>
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Group Number</span>
+              <span className="text-white">{currentCheck.group_number_from_response || currentCheck.subscriber_group_number || currentCheck.group_number || '-'}</span>
+            </div>
+            {currentCheck.group_name && (
+              <div className="flex justify-between py-3 border-b border-navy-700">
+                <span className="text-gray-400">Group Name</span>
+                <span className="text-white">{currentCheck.group_name}</span>
+              </div>
+            )}
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">Subscriber Relation</span>
+              <span className="text-white">{currentCheck.dependent_relationship || currentCheck.subscriber_relationship || 'Self'}</span>
+            </div>
+            {currentCheck.payer_contact_info?.phone && (
+              <div className="flex justify-between py-3 border-b border-navy-700">
+                <span className="text-gray-400">Payer Phone</span>
+                <span className="text-white">{currentCheck.payer_contact_info.phone}</span>
+              </div>
+            )}
+            <div className="flex justify-between py-3 border-b border-navy-700">
+              <span className="text-gray-400">As of Date</span>
+              <span className="text-white">{formatDate(currentCheck.created_at)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Coverage Information Section */}
+        <div className="mt-8">
+          <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-emerald-500 flex items-center gap-2">
+            <Shield className="w-5 h-5 text-emerald-400" />
+            Coverage Information
+          </h3>
+          <div className="bg-navy-800/30 p-4 rounded-b-lg">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="space-y-4">
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Coverage</span>
+                  <span className={`font-medium ${currentCheck.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {currentCheck.coverage_status || (currentCheck.is_active ? 'Active Coverage' : 'Inactive')}
+                  </span>
+                </div>
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Plan Name</span>
+                  <span className="text-white">{currentCheck.plan_name || '-'}</span>
+                </div>
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Plan Type</span>
+                  <span className="text-white">{currentCheck.plan_type || '-'}</span>
+                </div>
+                {currentCheck.plan_network_description && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Network</span>
+                    <span className="text-white">{currentCheck.plan_network_description}</span>
+                  </div>
+                )}
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Plan Start</span>
+                  <span className="text-white">
+                    {currentCheck.plan_begin_date ? formatDate(currentCheck.plan_begin_date) : '-'}
+                  </span>
+                </div>
+                {currentCheck.plan_end_date && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Plan End</span>
+                    <span className="text-white">{formatDate(currentCheck.plan_end_date)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Prior Auth Required</span>
+                  <span className={`font-medium ${currentCheck.prior_auth_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {currentCheck.prior_auth_required ? 'Yes' : 'No'}
+                  </span>
+                </div>
+                {currentCheck.prior_auth_phone && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Prior Auth Phone</span>
+                    <span className="text-white">{currentCheck.prior_auth_phone}</span>
+                  </div>
+                )}
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Referral Required</span>
+                  <span className={`font-medium ${currentCheck.referral_required ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {currentCheck.referral_required ? 'Yes' : 'No'}
+                  </span>
+                </div>
+                <div className="flex justify-between py-3 border-b border-navy-700">
+                  <span className="text-gray-400">Reference Number</span>
+                  <span className="text-white text-sm">{currentCheck.stedi_eligibility_search_id || '-'}</span>
+                </div>
+                {(currentCheck.is_medicare || currentCheck.is_medicaid) && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Coverage Type</span>
+                    <span className="text-cyan-400 font-medium">
+                      {currentCheck.is_medicare ? `Medicare ${currentCheck.medicare_part || ''}` : 'Medicaid'}
+                    </span>
+                  </div>
+                )}
+                {currentCheck.medicare_mbi && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Medicare MBI</span>
+                    <span className="text-white">{currentCheck.medicare_mbi}</span>
+                  </div>
+                )}
+                {currentCheck.medicaid_recipient_id && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Medicaid Recipient ID</span>
+                    <span className="text-white">{currentCheck.medicaid_recipient_id}</span>
+                  </div>
+                )}
+                {currentCheck.is_managed_care && (
+                  <div className="flex justify-between py-3 border-b border-navy-700">
+                    <span className="text-gray-400">Managed Care</span>
+                    <span className="text-cyan-400 font-medium">Yes</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Carve-outs / Behavioral Health Manager Section */}
+        {(currentCheck.mh_carveout_name || currentCheck.sa_carveout_name || currentCheck.pbm_name) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-purple-500 flex items-center gap-2">
+              <Users className="w-5 h-5 text-purple-400" />
+              Carve-Out Information
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                {currentCheck.mh_carveout_name && (
+                  <div className="bg-purple-500/10 rounded-lg p-4 border border-purple-500/30">
+                    <h4 className="text-purple-400 font-medium mb-2">Mental Health Carve-Out</h4>
+                    <p className="text-white font-medium">{currentCheck.mh_carveout_name}</p>
+                    {currentCheck.mh_carveout_phone && <p className="text-gray-400 text-sm">{currentCheck.mh_carveout_phone}</p>}
+                    {currentCheck.mh_carveout_member_id && <p className="text-gray-400 text-sm">ID: {currentCheck.mh_carveout_member_id}</p>}
+                  </div>
+                )}
+                {currentCheck.sa_carveout_name && (
+                  <div className="bg-emerald-500/10 rounded-lg p-4 border border-emerald-500/30">
+                    <h4 className="text-emerald-400 font-medium mb-2">Substance Abuse Carve-Out</h4>
+                    <p className="text-white font-medium">{currentCheck.sa_carveout_name}</p>
+                    {currentCheck.sa_carveout_phone && <p className="text-gray-400 text-sm">{currentCheck.sa_carveout_phone}</p>}
+                    {currentCheck.sa_carveout_member_id && <p className="text-gray-400 text-sm">ID: {currentCheck.sa_carveout_member_id}</p>}
+                  </div>
+                )}
+                {currentCheck.pbm_name && (
+                  <div className="bg-blue-500/10 rounded-lg p-4 border border-blue-500/30">
+                    <h4 className="text-blue-400 font-medium mb-2">Pharmacy Benefit Manager</h4>
+                    <p className="text-white font-medium">{currentCheck.pbm_name}</p>
+                    {currentCheck.pbm_phone && <p className="text-gray-400 text-sm">{currentCheck.pbm_phone}</p>}
+                    {currentCheck.pbm_member_id && <p className="text-gray-400 text-sm">Rx ID: {currentCheck.pbm_member_id}</p>}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Hospital & Facility Copays */}
+        {(currentCheck.hospital_inpatient_copay || currentCheck.hospital_outpatient_copay || currentCheck.urgent_care_copay || currentCheck.er_copay) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-amber-500 flex items-center gap-2">
+              <Building2 className="w-5 h-5 text-amber-400" />
+              Hospital & Facility Copays
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {currentCheck.hospital_inpatient_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Hospital Inpatient</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_inpatient_copay)}</p>
+                    {currentCheck.hospital_inpatient_coinsurance && <p className="text-xs text-gray-500">+ {currentCheck.hospital_inpatient_coinsurance}%</p>}
+                  </div>
+                )}
+                {currentCheck.hospital_outpatient_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Hospital Outpatient</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.hospital_outpatient_copay)}</p>
+                    {currentCheck.hospital_outpatient_coinsurance && <p className="text-xs text-gray-500">+ {currentCheck.hospital_outpatient_coinsurance}%</p>}
+                  </div>
+                )}
+                {currentCheck.urgent_care_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Urgent Care</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.urgent_care_copay)}</p>
+                  </div>
+                )}
+                {currentCheck.er_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Emergency Room</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.er_copay)}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Pharmacy Benefits */}
+        {(currentCheck.rx_generic_copay || currentCheck.rx_brand_copay || currentCheck.pharmacy_deductible) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-blue-500 flex items-center gap-2">
+              <Pill className="w-5 h-5 text-blue-400" />
+              Pharmacy Benefits
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {currentCheck.pharmacy_deductible != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Rx Deductible</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.pharmacy_deductible)}</p>
+                    {currentCheck.pharmacy_deductible_remaining != null && (
+                      <p className="text-xs text-gray-500">{formatCurrency(currentCheck.pharmacy_deductible_remaining)} remaining</p>
+                    )}
+                  </div>
+                )}
+                {currentCheck.rx_generic_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Generic Copay</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_generic_copay)}</p>
+                  </div>
+                )}
+                {currentCheck.rx_brand_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Brand Copay</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_brand_copay)}</p>
+                  </div>
+                )}
+                {currentCheck.rx_specialty_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Specialty Copay</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_specialty_copay)}</p>
+                  </div>
+                )}
+                {currentCheck.rx_mail_order_copay != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Mail Order Copay</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.rx_mail_order_copay)}</p>
+                  </div>
+                )}
+              </div>
+              {currentCheck.drug_formulary_number && (
+                <div className="mt-4 pt-4 border-t border-navy-700">
+                  <p className="text-sm text-gray-400">Drug Formulary Number: <span className="text-white font-medium">{currentCheck.drug_formulary_number}</span></p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Residential/PHP/IOP Treatment Benefits */}
+        {(currentCheck.residential_days_allowed != null || currentCheck.php_days_allowed != null || currentCheck.iop_days_allowed != null) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-teal-500 flex items-center gap-2">
+              <Home className="w-5 h-5 text-teal-400" />
+              Treatment Level Benefits
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Residential */}
+                {(currentCheck.residential_days_allowed != null || currentCheck.residential_days_remaining != null) && (
+                  <div className="bg-teal-500/10 rounded-lg p-4 border border-teal-500/30">
+                    <h4 className="text-teal-400 font-medium mb-3">Residential Treatment</h4>
+                    <div className="space-y-2">
+                      <div className="flex justify-between">
+                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-white font-medium">{currentCheck.residential_days_remaining ?? '-'}</span>
+                      </div>
+                      {currentCheck.residential_days_allowed != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-white">{currentCheck.residential_days_allowed}</span>
+                        </div>
+                      )}
+                      {currentCheck.residential_days_used != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Days Used</span>
+                          <span className="text-teal-400">{currentCheck.residential_days_used}</span>
+                        </div>
+                      )}
+                      {currentCheck.residential_copay != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-white">{formatCurrency(currentCheck.residential_copay)}</span>
+                        </div>
+                      )}
+                      {currentCheck.residential_coinsurance != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Coinsurance</span>
+                          <span className="text-white">{currentCheck.residential_coinsurance}%</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {/* PHP */}
+                {(currentCheck.php_days_allowed != null || currentCheck.php_days_remaining != null) && (
+                  <div className="bg-cyan-500/10 rounded-lg p-4 border border-cyan-500/30">
+                    <h4 className="text-cyan-400 font-medium mb-3">Partial Hospitalization (PHP)</h4>
+                    <div className="space-y-2">
+                      <div className="flex justify-between">
+                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-white font-medium">{currentCheck.php_days_remaining ?? '-'}</span>
+                      </div>
+                      {currentCheck.php_days_allowed != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-white">{currentCheck.php_days_allowed}</span>
+                        </div>
+                      )}
+                      {currentCheck.php_copay != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-white">{formatCurrency(currentCheck.php_copay)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {/* IOP */}
+                {(currentCheck.iop_days_allowed != null || currentCheck.iop_days_remaining != null) && (
+                  <div className="bg-indigo-500/10 rounded-lg p-4 border border-indigo-500/30">
+                    <h4 className="text-indigo-400 font-medium mb-3">Intensive Outpatient (IOP)</h4>
+                    <div className="space-y-2">
+                      <div className="flex justify-between">
+                        <span className="text-gray-400 text-sm">Days Remaining</span>
+                        <span className="text-white font-medium">{currentCheck.iop_days_remaining ?? '-'}</span>
+                      </div>
+                      {currentCheck.iop_days_allowed != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Days Allowed</span>
+                          <span className="text-white">{currentCheck.iop_days_allowed}</span>
+                        </div>
+                      )}
+                      {currentCheck.iop_copay != null && (
+                        <div className="flex justify-between">
+                          <span className="text-gray-400 text-sm">Copay</span>
+                          <span className="text-white">{formatCurrency(currentCheck.iop_copay)}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Lifetime & Annual Limits */}
+        {(currentCheck.lifetime_max != null || currentCheck.annual_benefit_max != null) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-rose-500 flex items-center gap-2">
+              <DollarSign className="w-5 h-5 text-rose-400" />
+              Benefit Limits
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                {currentCheck.lifetime_max != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Lifetime Maximum</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.lifetime_max)}</p>
+                    {currentCheck.lifetime_remaining != null && (
+                      <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.lifetime_remaining)} remaining</p>
+                    )}
+                  </div>
+                )}
+                {currentCheck.annual_benefit_max != null && (
+                  <div className="bg-navy-800/50 rounded-lg p-4 border border-navy-700">
+                    <p className="text-sm text-gray-400 mb-1">Annual Maximum</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(currentCheck.annual_benefit_max)}</p>
+                    {currentCheck.annual_benefit_remaining != null && (
+                      <p className="text-xs text-rose-400 mt-1">{formatCurrency(currentCheck.annual_benefit_remaining)} remaining</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Coordination of Benefits / Other Insurance */}
+        {(currentCheck.cob_indicator || currentCheck.other_insurance_info) && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-orange-500 flex items-center gap-2">
+              <Layers className="w-5 h-5 text-orange-400" />
+              Coordination of Benefits
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="space-y-4">
+                {currentCheck.cob_indicator && (
+                  <div className="flex items-center gap-3 p-3 bg-orange-500/10 rounded-lg border border-orange-500/30">
+                    <Info className="w-5 h-5 text-orange-400 flex-shrink-0" />
+                    <div>
+                      <p className="text-sm text-gray-300">COB Indicator: <span className="text-white font-medium">{currentCheck.cob_indicator}</span></p>
+                    </div>
+                  </div>
+                )}
+                {currentCheck.other_insurance_info && (
+                  <div className="bg-navy-900/50 rounded-lg p-4">
+                    <h4 className="text-orange-400 font-medium mb-2">Other Insurance Information</h4>
+                    <pre className="text-sm text-gray-300 whitespace-pre-wrap">
+                      {typeof currentCheck.other_insurance_info === 'string'
+                        ? currentCheck.other_insurance_info
+                        : JSON.stringify(currentCheck.other_insurance_info, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Dependent Information */}
+        {currentCheck.dependent_name && (
+          <div className="mt-6">
+            <h3 className="text-lg font-semibold text-white bg-gradient-to-r from-navy-800 to-navy-800/50 px-4 py-3 rounded-t-lg border-b-2 border-pink-500 flex items-center gap-2">
+              <UserCheck className="w-5 h-5 text-pink-400" />
+              Dependent Information
+            </h3>
+            <div className="bg-navy-800/30 p-4 rounded-b-lg">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="flex justify-between py-2 border-b border-navy-700">
+                  <span className="text-gray-400">Dependent Name</span>
+                  <span className="text-white">{currentCheck.dependent_name}</span>
+                </div>
+                {currentCheck.dependent_relationship && (
+                  <div className="flex justify-between py-2 border-b border-navy-700">
+                    <span className="text-gray-400">Relationship</span>
+                    <span className="text-white">{currentCheck.dependent_relationship}</span>
+                  </div>
+                )}
+                {currentCheck.dependent_dob_from_response && (
+                  <div className="flex justify-between py-2 border-b border-navy-700">
+                    <span className="text-gray-400">Date of Birth</span>
+                    <span className="text-white">{formatDate(currentCheck.dependent_dob_from_response)}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Payer Notes */}
+        {currentCheck.payer_notes && (
+          <div className="mt-6">
+            {/* Header */}
+            <div className="bg-gradient-to-r from-amber-600/20 to-amber-500/10 rounded-t-xl px-5 py-4 border border-amber-500/20 border-b-0">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-amber-500/20 rounded-lg">
+                    <FileText className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">Payer Notes</h3>
+                    <p className="text-sm text-gray-400">Important information from the insurance payer</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-amber-400/80 bg-amber-500/10 px-3 py-1.5 rounded-full">
+                  <AlertCircle className="w-4 h-4" />
+                  <span>{currentCheck.payer_notes.split('\n').filter(n => n.trim()).length} notes</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Notes Content */}
+            <div className="bg-navy-800/40 rounded-b-xl border border-amber-500/20 border-t-0 p-5">
+              <div className="space-y-3 max-h-96 overflow-y-auto pr-2 custom-scrollbar">
+                {currentCheck.payer_notes.split('\n').filter(n => n.trim()).map((note, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-start gap-3 p-3 bg-navy-900/50 rounded-lg border border-navy-700/50 hover:border-amber-500/30 transition-colors group"
+                  >
+                    <div className="flex-shrink-0 w-6 h-6 bg-amber-500/10 rounded-full flex items-center justify-center mt-0.5">
+                      <span className="text-xs font-medium text-amber-400">{idx + 1}</span>
+                    </div>
+                    <p className="text-sm text-gray-300 leading-relaxed group-hover:text-gray-200 transition-colors">
+                      {note}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Benefits Table Component
+  const renderBenefitsTable = (benefits: Benefit[], title: string, isOutOfNetwork: boolean = false) => {
+    if (benefits.length === 0) {
+      return (
+        <div className="p-12 text-center">
+          <div className={`w-16 h-16 mx-auto mb-4 rounded-full flex items-center justify-center ${
+            isOutOfNetwork ? 'bg-red-500/10' : 'bg-emerald-500/10'
+          }`}>
+            <Shield className={`w-8 h-8 ${isOutOfNetwork ? 'text-red-400/50' : 'text-emerald-400/50'}`} />
+          </div>
+          <p className="text-gray-400 font-medium">No {title.toLowerCase()} benefits found</p>
+          <p className="text-gray-500 text-sm mt-1">Benefits data was not returned by the payer</p>
+        </div>
+      )
+    }
+
+    const accentColor = isOutOfNetwork ? 'red' : 'emerald'
+
+    return (
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead>
+            <tr className={`bg-gradient-to-r ${isOutOfNetwork ? 'from-red-500/10 to-transparent' : 'from-emerald-500/10 to-transparent'} border-b border-navy-700`}>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Type</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Service</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Level</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Amount</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">%</th>
+              <th className="text-right px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Qty</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Period</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Setting</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Plan/Type</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Description</th>
+              <th className="text-left px-3 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Contact Info</th>
+            </tr>
+          </thead>
+          <tbody>
+            {benefits.map((benefit, idx) => {
+              const isRehab = isRehabBenefit(benefit)
+              const isMH = isMentalHealthBenefit(benefit)
+
+              return (
+              <tr
+                key={benefit.id}
+                className={`border-b border-navy-800 hover:bg-navy-700/20 transition-colors ${
+                  idx % 2 === 0 ? 'bg-navy-900/20' : ''
+                } ${isRehab ? 'border-l-2 border-l-amber-500' : isMH ? 'border-l-2 border-l-purple-500' : ''}`}
+              >
+                <td className="px-3 py-3">
+                  <div className="flex items-center gap-2">
+                    {isRehab && (
+                      <span className="w-2 h-2 rounded-full bg-amber-500" title="Drug/Alcohol Rehab" />
+                    )}
+                    {isMH && !isRehab && (
+                      <span className="w-2 h-2 rounded-full bg-purple-500" title="Mental Health" />
+                    )}
+                    <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border ${
+                      benefit.code === '1' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' :
+                      benefit.code === 'C' ? 'bg-blue-500/15 text-blue-400 border-blue-500/30' :
+                      benefit.code === 'G' ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' :
+                      benefit.code === 'B' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+                      benefit.code === 'A' ? 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30' :
+                      benefit.code === '6' ? 'bg-red-500/15 text-red-400 border-red-500/30' :
+                      'bg-gray-500/15 text-gray-400 border-gray-500/30'
+                    }`}>
+                      {getBenefitTypeName(benefit.code)}
+                    </span>
+                  </div>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="flex items-center gap-2">
+                    <div className="text-sm text-white font-medium">{benefit.name || '-'}</div>
+                    {isRehab && (
+                      <span className="px-1.5 py-0.5 bg-amber-500/10 text-amber-400 text-[10px] font-medium rounded border border-amber-500/30">
+                        REHAB
+                      </span>
+                    )}
+                    {isMH && !isRehab && (
+                      <span className="px-1.5 py-0.5 bg-purple-500/10 text-purple-400 text-[10px] font-medium rounded border border-purple-500/30">
+                        MH
+                      </span>
+                    )}
+                    {benefit.auth_or_cert_indicator === 'Y' && (
+                      <span className="px-1.5 py-0.5 bg-orange-500/10 text-orange-400 text-[10px] font-medium rounded border border-orange-500/30" title="Prior Authorization Required">
+                        AUTH
+                      </span>
+                    )}
+                  </div>
+                  {benefit.service_types && benefit.service_types.length > 0 && (
+                    <div className="text-xs text-gray-500 mt-0.5 max-w-[250px] truncate" title={benefit.service_types.join(', ')}>
+                      {benefit.service_types.join(', ')}
+                    </div>
+                  )}
+                  {benefit.additional_info && benefit.additional_info.length > 0 && (
+                    <div className="text-xs text-gray-600 mt-1 max-w-[250px] line-clamp-2" title={benefit.additional_info.join(' | ')}>
+                      {benefit.additional_info[0]}
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-3">
+                  <span className="text-sm text-gray-300">{benefit.coverage_level || '-'}</span>
+                </td>
+                <td className="px-3 py-3 text-right">
+                  {benefit.benefit_amount != null ? (
+                    <span className="text-sm font-semibold text-white">
+                      {formatCurrency(benefit.benefit_amount)}
+                    </span>
+                  ) : (
+                    <span className="text-gray-600">-</span>
+                  )}
+                </td>
+                <td className="px-3 py-3 text-right">
+                  {benefit.benefit_percent != null ? (
+                    <span className={`text-sm font-semibold text-${accentColor}-400`}>
+                      {benefit.benefit_percent}%
+                    </span>
+                  ) : (
+                    <span className="text-gray-600">-</span>
+                  )}
+                </td>
+                <td className="px-3 py-3 text-right">
+                  {benefit.benefit_quantity != null ? (
+                    <div className="text-right">
+                      <span className="text-sm font-semibold text-white">
+                        {benefit.benefit_quantity}
+                      </span>
+                      {benefit.benefit_quantity_qualifier_name && (
+                        <span className="text-xs text-gray-500 ml-1">
+                          {benefit.benefit_quantity_qualifier_name}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-gray-600">-</span>
+                  )}
+                </td>
+                <td className="px-3 py-3">
+                  <span className="text-sm text-gray-300">{benefit.time_qualifier || '-'}</span>
+                </td>
+                <td className="px-3 py-3">
+                  {benefit.place_of_service ? (
+                    <span className="text-xs text-gray-400" title={`POS Code: ${benefit.place_of_service_code || '-'}`}>
+                      {benefit.place_of_service}
+                    </span>
+                  ) : (
+                    <span className="text-gray-600">-</span>
+                  )}
+                </td>
+                <td className="px-3 py-3">
+                  <div className="text-xs">
+                    {benefit.plan_coverage && (
+                      <div className="text-gray-300">{benefit.plan_coverage}</div>
+                    )}
+                    {benefit.insurance_type && (
+                      <div className="text-gray-500">{benefit.insurance_type}</div>
+                    )}
+                    {!benefit.plan_coverage && !benefit.insurance_type && (
+                      <span className="text-gray-600">-</span>
+                    )}
+                  </div>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="text-xs max-w-[200px]">
+                    {benefit.description && (
+                      <div className="text-gray-300" title={benefit.description}>{benefit.description}</div>
+                    )}
+                    {benefit.message_text && (
+                      <div className="text-gray-500 mt-0.5" title={benefit.message_text}>{benefit.message_text}</div>
+                    )}
+                    {!benefit.description && !benefit.message_text && (
+                      <span className="text-gray-600">-</span>
+                    )}
+                  </div>
+                </td>
+                <td className="px-3 py-3">
+                  <div className="text-xs space-y-0.5">
+                    {benefit.entity_name && (
+                      <div className="text-gray-300 font-medium">{benefit.entity_name}</div>
+                    )}
+                    {benefit.entity_contact_name && (
+                      <div className="text-gray-500">{benefit.entity_contact_name}</div>
+                    )}
+                    {benefit.entity_phone && (
+                      <div className="text-emerald-400">
+                        <a href={`tel:${benefit.entity_phone}`} className="hover:underline">{benefit.entity_phone}</a>
+                      </div>
+                    )}
+                    {benefit.entity_fax && (
+                      <div className="text-gray-500">Fax: {benefit.entity_fax}</div>
+                    )}
+                    {benefit.entity_url && (
+                      <div className="text-blue-400">
+                        <a href={benefit.entity_url.startsWith('http') ? benefit.entity_url : `https://${benefit.entity_url}`} target="_blank" rel="noopener noreferrer" className="hover:underline truncate max-w-[150px] inline-block">{benefit.entity_url}</a>
+                      </div>
+                    )}
+                    {benefit.entity_address && (
+                      <div className="text-gray-500">
+                        {benefit.entity_address.address1}
+                        {benefit.entity_address.city && `, ${benefit.entity_address.city}`}
+                        {benefit.entity_address.state && `, ${benefit.entity_address.state}`}
+                        {benefit.entity_address.postalCode && ` ${benefit.entity_address.postalCode}`}
+                      </div>
+                    )}
+                    {benefit.entity_npi && (
+                      <div className="text-gray-500">NPI: {benefit.entity_npi}</div>
+                    )}
+                    {benefit.entity_taxonomy && (
+                      <div className="text-gray-500">Tax: {benefit.entity_taxonomy}</div>
+                    )}
+                    {!benefit.entity_name && !benefit.entity_phone && !benefit.entity_fax && !benefit.entity_contact_name && !benefit.entity_address && !benefit.entity_url && !benefit.entity_npi && !benefit.entity_taxonomy && (
+                      <span className="text-gray-600">-</span>
+                    )}
+                  </div>
+                </td>
+              </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
+
+  // Service filter component
+  const renderServiceFilter = (isInNetwork: boolean) => {
+    const rehabCount = countRehabBenefits(isInNetwork)
+    const mhCount = countMHBenefits(isInNetwork)
+    const totalBenefits = currentCheck?.benefits?.filter(b => b.is_in_network === isInNetwork).length || 0
+
+    return (
+      <div className="mb-6 p-4 bg-navy-800/50 rounded-xl border border-navy-700">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-sm font-medium text-gray-400">Filter by Service Type</span>
+          {serviceFilter !== 'all' && (
+            <button
+              onClick={() => setServiceFilter('all')}
+              className="text-xs text-emerald-400 hover:text-emerald-300"
+            >
+              Clear filter
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => setServiceFilter('all')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+              serviceFilter === 'all'
+                ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/20'
+                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+            }`}
+          >
+            All Services ({totalBenefits})
+          </button>
+          <button
+            onClick={() => setServiceFilter('rehab')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
+              serviceFilter === 'rehab'
+                ? 'bg-amber-500 text-white shadow-lg shadow-amber-500/20'
+                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+            }`}
+          >
+            <Pill className="w-4 h-4" />
+            Drug/Alcohol Rehab ({rehabCount})
+          </button>
+          <button
+            onClick={() => setServiceFilter('mental_health')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
+              serviceFilter === 'mental_health'
+                ? 'bg-purple-500 text-white shadow-lg shadow-purple-500/20'
+                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            Mental Health ({mhCount})
+          </button>
+          <button
+            onClick={() => setServiceFilter('medical')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-2 ${
+              serviceFilter === 'medical'
+                ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/20'
+                : 'bg-navy-900 text-gray-400 hover:text-white border border-navy-600'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            Medical/Other
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  // In Network Tab Content
+  const renderInNetworkTab = () => {
+    const benefits = getInNetworkBenefits()
+
+    return (
+      <div className="p-6">
+        {/* Header */}
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+              <CheckCircle className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-semibold text-white">In-Network Benefits</h3>
+              <p className="text-sm text-gray-500">Coverage when using network providers</p>
+            </div>
+          </div>
+          <span className="px-3 py-1 bg-emerald-500/10 text-emerald-400 text-sm font-medium rounded-full border border-emerald-500/30">
+            {benefits.length} benefits
+          </span>
+        </div>
+
+        {/* Service Type Filter */}
+        {renderServiceFilter(true)}
+
+        {/* Info note about missing data */}
+        {(currentCheck?.coinsurance_percent == null || currentCheck?.copay_amount == null) && (
+          <div className="mb-4 p-3 bg-navy-800/50 border border-navy-600 rounded-lg flex items-start gap-2">
+            <Info className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-gray-400">
+              Fields showing "-" indicate the insurance payer did not return this data in their eligibility response.
+              Some payers don't include specific copay/coinsurance in the 271 response.
+            </p>
+          </div>
+        )}
+
+        {/* Individual Summary Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
+          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_remaining)}</p>
+            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_total)} total</p>
+            {currentCheck?.ind_deductible_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_deductible_met)} met</p>
+            )}
+          </div>
+          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-emerald-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_remaining)}</p>
+            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_max)} total</p>
+            {currentCheck?.ind_oop_met != null && (
+              <p className="text-xs text-emerald-400 mt-0.5">{formatCurrency(currentCheck.ind_oop_met)} met</p>
+            )}
+          </div>
+          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Coinsurance</p>
+            <p className="text-2xl font-bold text-emerald-400">
+              {currentCheck?.coinsurance_percent != null ? `${currentCheck.coinsurance_percent}%` : '-'}
+            </p>
+          </div>
+          <div className="bg-gradient-to-br from-navy-800 to-navy-900 rounded-xl p-4 border border-navy-700 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Copay</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_amount)}</p>
+          </div>
+        </div>
+
+        {/* Family Summary Cards */}
+        {(currentCheck?.fam_deductible_total || currentCheck?.fam_oop_max) && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="bg-gradient-to-br from-cyan-500/10 to-navy-900 rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
+              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Fam. Deductible</p>
+              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_remaining)}</p>
+              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_total)} total</p>
+              {currentCheck?.fam_deductible_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_deductible_met)} met</p>
+              )}
+            </div>
+            <div className="bg-gradient-to-br from-cyan-500/10 to-navy-900 rounded-xl p-4 border border-cyan-500/20 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-16 h-16 bg-cyan-500/5 rounded-full -mr-8 -mt-8" />
+              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Fam. OOP Max</p>
+              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_remaining)}</p>
+              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_max)} total</p>
+              {currentCheck?.fam_oop_met != null && (
+                <p className="text-xs text-cyan-400 mt-0.5">{formatCurrency(currentCheck.fam_oop_met)} met</p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* MH/SA Summary */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div className="bg-gradient-to-br from-purple-500/10 to-transparent rounded-xl p-4 border border-purple-500/20">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">
+                <Users className="w-4 h-4 text-purple-400" />
+              </div>
+              <h4 className="text-purple-400 font-semibold">Mental Health</h4>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+                <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay)}</span>
+              </div>
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+                <span className="text-white font-medium">
+                  {currentCheck?.mh_coinsurance_percent != null ? `${currentCheck.mh_coinsurance_percent}%` : '-'}
+                </span>
+              </div>
+              {(currentCheck?.mh_inpatient_days_allowed != null || currentCheck?.mh_inpatient_days_remaining != null) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.mh_inpatient_days_remaining ?? '-'} left
+                    {currentCheck?.mh_inpatient_days_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.mh_inpatient_days_allowed}</span>
+                    )}
+                  </span>
+                  {currentCheck?.mh_inpatient_days_used != null && (
+                    <span className="text-xs text-purple-400 block">{currentCheck.mh_inpatient_days_used} used</span>
+                  )}
+                </div>
+              )}
+              {(currentCheck?.mh_outpatient_visits_allowed != null || currentCheck?.mh_outpatient_visits_remaining != null) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Outpatient Visits</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.mh_outpatient_visits_remaining ?? '-'} left
+                    {currentCheck?.mh_outpatient_visits_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.mh_outpatient_visits_allowed}</span>
+                    )}
+                  </span>
+                  {currentCheck?.mh_outpatient_visits_used != null && (
+                    <span className="text-xs text-purple-400 block">{currentCheck.mh_outpatient_visits_used} used</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="bg-gradient-to-br from-emerald-500/10 to-transparent rounded-xl p-4 border border-emerald-500/20">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                <Shield className="w-4 h-4 text-emerald-400" />
+              </div>
+              <h4 className="text-emerald-400 font-semibold">Substance Abuse</h4>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+                <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay)}</span>
+              </div>
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+                <span className="text-white font-medium">
+                  {currentCheck?.sa_coinsurance_percent != null ? `${currentCheck.sa_coinsurance_percent}%` : '-'}
+                </span>
+              </div>
+              {(currentCheck?.sa_inpatient_days_allowed != null || currentCheck?.sa_inpatient_days_remaining != null) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.sa_inpatient_days_remaining ?? '-'} left
+                    {currentCheck?.sa_inpatient_days_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.sa_inpatient_days_allowed}</span>
+                    )}
+                  </span>
+                  {currentCheck?.sa_inpatient_days_used != null && (
+                    <span className="text-xs text-emerald-400 block">{currentCheck.sa_inpatient_days_used} used</span>
+                  )}
+                </div>
+              )}
+              {(currentCheck?.sa_detox_days_allowed != null || currentCheck?.sa_detox_days_remaining != null) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Detox Days</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.sa_detox_days_remaining ?? '-'} left
+                    {currentCheck?.sa_detox_days_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.sa_detox_days_allowed}</span>
+                    )}
+                  </span>
+                  {currentCheck?.sa_detox_days_used != null && (
+                    <span className="text-xs text-emerald-400 block">{currentCheck.sa_detox_days_used} used</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Benefits Table */}
+        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
+          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50">
+            <h4 className="text-sm font-medium text-gray-300">Detailed Benefits Breakdown</h4>
+          </div>
+          {renderBenefitsTable(benefits, 'In-Network', false)}
+        </div>
+      </div>
+    )
+  }
+
+  // Out of Network Tab Content
+  const renderOutOfNetworkTab = () => {
+    const benefits = getOutOfNetworkBenefits()
+
+    return (
+      <div className="p-6">
+        {/* Header */}
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-red-500/20 flex items-center justify-center">
+              <AlertCircle className="w-5 h-5 text-red-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-semibold text-white">Out-of-Network Benefits</h3>
+              <p className="text-sm text-gray-500">Coverage when using non-network providers</p>
+            </div>
+          </div>
+          <span className="px-3 py-1 bg-red-500/10 text-red-400 text-sm font-medium rounded-full border border-red-500/30">
+            {benefits.length} benefits
+          </span>
+        </div>
+
+        {/* Service Type Filter */}
+        {renderServiceFilter(false)}
+
+        {/* Info note about missing data */}
+        {(currentCheck?.coinsurance_oon_percent == null || currentCheck?.copay_oon_amount == null) && (
+          <div className="mb-4 p-3 bg-navy-800/50 border border-navy-600 rounded-lg flex items-start gap-2">
+            <Info className="w-4 h-4 text-gray-400 mt-0.5 flex-shrink-0" />
+            <p className="text-xs text-gray-400">
+              Fields showing "-" indicate the insurance payer did not return this data in their response.
+              OON copay/coinsurance details may need to be obtained by calling the payer directly or reviewing plan documents.
+            </p>
+          </div>
+        )}
+
+        {/* Individual OON Summary */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. Deductible</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_deductible_oon_remaining)}</p>
+            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_deductible_oon_total)} total</p>
+          </div>
+          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Ind. OOP Max</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.ind_oop_oon_remaining)}</p>
+            <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.ind_oop_oon_max)} total</p>
+          </div>
+          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Coinsurance</p>
+            <p className="text-2xl font-bold text-red-400">
+              {currentCheck?.coinsurance_oon_percent != null ? `${currentCheck.coinsurance_oon_percent}%` : '-'}
+            </p>
+          </div>
+          <div className="bg-gradient-to-br from-red-500/10 to-navy-900 rounded-xl p-4 border border-red-500/20 relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-16 h-16 bg-red-500/5 rounded-full -mr-8 -mt-8" />
+            <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Copay</p>
+            <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.copay_oon_amount)}</p>
+          </div>
+        </div>
+
+        {/* Family OON Summary */}
+        {(currentCheck?.fam_deductible_oon_total || currentCheck?.fam_oop_oon_max) && (
+          <div className="grid grid-cols-2 gap-4 mb-6">
+            <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
+              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family Deductible</p>
+              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_deductible_oon_remaining)}</p>
+              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_deductible_oon_total)} total</p>
+            </div>
+            <div className="bg-gradient-to-br from-orange-500/10 to-navy-900 rounded-xl p-4 border border-orange-500/20 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-16 h-16 bg-orange-500/5 rounded-full -mr-8 -mt-8" />
+              <p className="text-xs text-gray-500 uppercase tracking-wide mb-1">Family OOP Max</p>
+              <p className="text-2xl font-bold text-white">{formatCurrency(currentCheck?.fam_oop_oon_remaining)}</p>
+              <p className="text-xs text-gray-500 mt-1">of {formatCurrency(currentCheck?.fam_oop_oon_max)} total</p>
+            </div>
+          </div>
+        )}
+
+        {/* MH/SA OON Summary */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div className="bg-gradient-to-br from-purple-500/10 to-transparent rounded-xl p-4 border border-purple-500/20">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-8 h-8 rounded-lg bg-purple-500/20 flex items-center justify-center">
+                <Users className="w-4 h-4 text-purple-400" />
+              </div>
+              <h4 className="text-purple-400 font-semibold">Mental Health (OON)</h4>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+                <span className="text-white font-medium">{formatCurrency(currentCheck?.mh_copay_oon)}</span>
+              </div>
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+                <span className="text-white font-medium">
+                  {currentCheck?.mh_coinsurance_oon_percent != null ? `${currentCheck.mh_coinsurance_oon_percent}%` : '-'}
+                </span>
+              </div>
+              {(currentCheck?.mh_inpatient_days_oon_allowed || currentCheck?.mh_inpatient_days_oon_remaining) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                  <span className="text-white font-medium">{currentCheck?.mh_inpatient_days_oon_remaining ?? '-'} left</span>
+                </div>
+              )}
+              {currentCheck?.mh_outpatient_visits_oon_remaining && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Outpatient Visits</span>
+                  <span className="text-white font-medium">{currentCheck?.mh_outpatient_visits_oon_remaining} left</span>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="bg-gradient-to-br from-emerald-500/10 to-transparent rounded-xl p-4 border border-emerald-500/20">
+            <div className="flex items-center gap-2 mb-3">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center">
+                <Shield className="w-4 h-4 text-emerald-400" />
+              </div>
+              <h4 className="text-emerald-400 font-semibold">Substance Abuse (OON)</h4>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Copay</span>
+                <span className="text-white font-medium">{formatCurrency(currentCheck?.sa_copay_oon)}</span>
+              </div>
+              <div className="bg-navy-900/50 rounded-lg p-3">
+                <span className="text-xs text-gray-500 block mb-1">Coinsurance</span>
+                <span className="text-white font-medium">
+                  {currentCheck?.sa_coinsurance_oon_percent != null ? `${currentCheck.sa_coinsurance_oon_percent}%` : '-'}
+                </span>
+              </div>
+              {(currentCheck?.sa_inpatient_days_oon_allowed || currentCheck?.sa_inpatient_days_oon_remaining) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Inpatient Days</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.sa_inpatient_days_oon_remaining ?? '-'} left
+                    {currentCheck?.sa_inpatient_days_oon_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.sa_inpatient_days_oon_allowed}</span>
+                    )}
+                  </span>
+                </div>
+              )}
+              {(currentCheck?.sa_detox_days_oon_allowed || currentCheck?.sa_detox_days_oon_remaining) && (
+                <div className="bg-navy-900/50 rounded-lg p-3">
+                  <span className="text-xs text-gray-500 block mb-1">Detox Days</span>
+                  <span className="text-white font-medium">
+                    {currentCheck?.sa_detox_days_oon_remaining ?? '-'} left
+                    {currentCheck?.sa_detox_days_oon_allowed != null && (
+                      <span className="text-gray-500"> / {currentCheck.sa_detox_days_oon_allowed}</span>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Benefits Table */}
+        <div className="bg-navy-800/30 rounded-xl border border-navy-700 overflow-hidden">
+          <div className="px-4 py-3 border-b border-navy-700 bg-navy-800/50">
+            <h4 className="text-sm font-medium text-gray-300">Detailed Benefits Breakdown</h4>
+          </div>
+          {renderBenefitsTable(benefits, 'Out-of-Network', true)}
+        </div>
+      </div>
+    )
+  }
+
+  // VOB History Tab Content
+  const renderHistoryTab = () => {
+    const patientChecks = recentChecks.filter(c =>
+      c.patient_name === `${currentCheck?.patient_last_name}, ${currentCheck?.patient_first_name}`
+    )
+
+    return (
+      <div className="p-6">
+        <h3 className="text-lg font-semibold text-white mb-4">Verification History</h3>
+
+        {patientChecks.length === 0 ? (
+          <div className="text-center text-gray-500 py-8">
+            No previous verifications found
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {patientChecks.map((check) => (
+              <div
+                key={check.id}
+                onClick={() => viewCheck(check.id)}
+                className="bg-navy-800/50 rounded-lg p-4 border border-navy-700 hover:border-navy-600 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
+                      check.is_active ? 'bg-emerald-500/20 text-emerald-400' : 'bg-red-500/20 text-red-400'
+                    }`}>
+                      {check.is_active ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                    </div>
+                    <div>
+                      <p className="text-white font-medium">{check.payer_name}</p>
+                      <p className="text-sm text-gray-400">{check.member_id}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className={`text-sm font-medium ${check.is_active ? 'text-emerald-400' : 'text-red-400'}`}>
+                      {check.coverage_status}
+                    </p>
+                    <p className="text-xs text-gray-500">{formatDate(check.created_at)}</p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // Results view with tabs
+  const renderResults = () => {
+    if (!currentCheck) return null
+
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
+        {/* Header */}
+        <div className="bg-navy-900/80 border-b border-navy-700 backdrop-blur-sm">
+          <div className="max-w-7xl mx-auto px-6">
+            {/* Top Bar - Navigation and Actions */}
+            <div className="flex items-center justify-between py-3 border-b border-navy-800">
+              <div className="flex items-center gap-3">
+                <button onClick={() => navigate('/home')} className="relative group">
+                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
+                  <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-10 w-10 object-contain" />
+                </button>
+                <button
+                  onClick={() => {
+                    setView('list')
+                    setCurrentCheck(null)
+                  }}
+                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                >
+                  <ArrowLeft className="w-5 h-5 text-gray-400" />
+                </button>
+                <div className="w-9 h-9 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center">
+                  <Shield className="w-4 h-4 text-white" />
+                </div>
+                <span className="text-sm font-medium text-gray-400">B.E.N.</span>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2">
+                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="More options">
+                  <MoreHorizontal className="w-5 h-5" />
+                </button>
+                <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="Edit">
+                  <Edit3 className="w-5 h-5" />
+                </button>
+                <div className="relative group">
+                  <button className="p-2 text-gray-400 hover:text-white hover:bg-navy-700 rounded-lg transition-colors" title="Export VOB">
+                    <Download className="w-5 h-5" />
+                  </button>
+                  <div className="absolute right-0 top-full mt-1 w-32 bg-navy-800 border border-navy-600 rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
+                    <button
+                      onClick={() => exportCheck(currentCheck.id, 'json')}
+                      className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white rounded-t-lg transition-colors"
+                    >
+                      Export JSON
+                    </button>
+                    <button
+                      onClick={() => exportCheck(currentCheck.id, 'csv')}
+                      className="w-full px-4 py-2 text-left text-sm text-gray-300 hover:bg-navy-700 hover:text-white rounded-b-lg transition-colors"
+                    >
+                      Export CSV
+                    </button>
+                  </div>
+                </div>
+                <button className="ml-2 px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white text-sm font-medium rounded-lg transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20">
+                  <RefreshCw className="w-4 h-4" />
+                  Re-Verify
+                </button>
+              </div>
+            </div>
+
+            {/* Patient Info Row */}
+            <div className="py-4">
+              <div className="flex items-center justify-between">
+                {/* Patient Name & Status */}
+                <div className="flex items-center gap-4">
+                  <div>
+                    <h1 className="text-2xl font-bold text-white">
+                      {currentCheck.subscriber_name || `${currentCheck.patient_first_name} ${currentCheck.patient_last_name}`}
+                    </h1>
+                    <div className="flex items-center gap-3 mt-1">
+                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                        currentCheck.is_active
+                          ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-red-500/20 text-red-400 border border-red-500/30'
+                      }`}>
+                        {currentCheck.is_active ? <CheckCircle className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                        {currentCheck.coverage_status || (currentCheck.is_active ? 'Active' : 'Inactive')}
+                      </span>
+                      <span className="text-gray-400 text-sm">{currentCheck.subscriber_relationship || 'Self'}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Key Info Pills */}
+                <div className="flex items-center gap-6">
+                  <div className="text-right">
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Payer</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.payer_name_from_response || currentCheck.payer_name || '-'}</p>
+                  </div>
+                  <div className="h-8 w-px bg-navy-700" />
+                  <div className="text-right">
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Member ID</p>
+                    <p className="text-sm text-white font-medium">{currentCheck.subscriber_member_id || currentCheck.member_id || '-'}</p>
+                  </div>
+                  <div className="h-8 w-px bg-navy-700" />
+                  <div className="text-right">
+                    <p className="text-xs text-gray-500 uppercase tracking-wide">Verified</p>
+                    <p className="text-sm text-white font-medium">{formatDate(currentCheck.created_at)}</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Tab Navigation */}
+            <div className="flex gap-1 -mb-px">
+              <button
+                onClick={() => setActiveTab('coverage')}
+                className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+                  activeTab === 'coverage'
+                    ? 'text-primary-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                }`}
+              >
+                Your Coverage
+              </button>
+              <button
+                onClick={() => setActiveTab('details')}
+                className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+                  activeTab === 'details'
+                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                }`}
+              >
+                VOB Details
+              </button>
+              <button
+                onClick={() => setActiveTab('in_network')}
+                className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+                  activeTab === 'in_network'
+                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                }`}
+              >
+                In-Network
+              </button>
+              <button
+                onClick={() => setActiveTab('out_network')}
+                className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+                  activeTab === 'out_network'
+                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                }`}
+              >
+                Out-of-Network
+              </button>
+              <button
+                onClick={() => setActiveTab('history')}
+                className={`px-5 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+                  activeTab === 'history'
+                    ? 'text-emerald-400 bg-navy-800/80 border border-navy-700 border-b-transparent'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-navy-800/30'
+                }`}
+              >
+                VOB History
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Tab Content */}
+        <div className="max-w-7xl mx-auto">
+          <div className="bg-navy-800/30 min-h-[600px]">
+            {activeTab === 'coverage' && renderYourCoverageTab()}
+            {activeTab === 'details' && renderVOBDetailsTab()}
+            {activeTab === 'in_network' && renderInNetworkTab()}
+            {activeTab === 'out_network' && renderOutOfNetworkTab()}
+            {activeTab === 'history' && renderHistoryTab()}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <>
+      {view === 'list' && renderList()}
+      {view === 'results' && renderResults()}
+      {view === 'dashboard' && renderDashboard()}
+      {showModal && renderModal()}
+      {showDiscoveryModal && renderDiscoveryModal()}
+      {showBatchModal && renderBatchModal()}
+    </>
+  )
+}
+
+export default BEN

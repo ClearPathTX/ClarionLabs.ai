@@ -1,0 +1,562 @@
+"""
+LLM API Routes
+
+FastAPI endpoints for AI-powered marketing insights using Claude.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+from loguru import logger
+from typing import AsyncGenerator, Optional
+from datetime import datetime
+
+from app.db.session import get_marketing_db, get_app_db
+from app.core.security import verify_api_key, get_current_active_user
+from app.models.sqlalchemy_models import User, Conversation, Message
+from app.llm.schemas import (
+    InsightRequest,
+    InsightResponse,
+    CampaignAnalysisRequest,
+    KeywordAnalysisRequest,
+    ComparisonRequest,
+    HealthCheckResponse
+)
+from app.llm.insights_generator import InsightsGenerator
+from app.llm.llm_service import ClaudeService
+
+router = APIRouter(prefix="/llm", tags=["LLM Insights"])
+
+
+@router.get("/health", response_model=HealthCheckResponse)
+async def health_check():
+    """
+    Check the health status of the LLM service.
+
+    Returns connection status and model information.
+    """
+    try:
+        claude_service = ClaudeService()
+        is_connected = claude_service.validate_connection()
+
+        return HealthCheckResponse(
+            status="healthy" if is_connected else "degraded",
+            claude_api_connected=is_connected,
+            model=claude_service.model
+        )
+    except Exception as e:
+        logger.error(f"Health check failed: {str(e)}")
+        return HealthCheckResponse(
+            status="unhealthy",
+            claude_api_connected=False,
+            model="unknown"
+        )
+
+
+@router.post("/insights", response_model=InsightResponse)
+async def generate_insight(
+    request: InsightRequest,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Generate AI-powered insights based on user query and marketing data.
+
+    This endpoint:
+    1. Accepts a natural language question
+    2. Fetches relevant campaign/keyword data
+    3. Sends data to Claude for analysis
+    4. Returns actionable insights
+
+    Example questions:
+    - "How did my campaigns perform last week?"
+    - "Which keywords have the best conversion rates?"
+    - "What campaigns should I optimize?"
+    - "Show me trends in my ad spend"
+    """
+    try:
+        logger.info(f"Generating insight for message: {request.message[:50]}...")
+
+        # Initialize insights generator
+        insights_gen = InsightsGenerator(db)
+
+        # Convert conversation history if provided
+        conversation_history = None
+        if request.conversation_history:
+            conversation_history = [
+                {"role": msg.role, "content": msg.content}
+                for msg in request.conversation_history
+            ]
+
+        # Use SMART insight generation that automatically parses queries
+        # This handles natural language like "Give me Wellnesshaven metrics for oct 17-24"
+        result = await insights_gen.generate_smart_insight(
+            user_message=request.message,
+            conversation_history=conversation_history
+        )
+
+        return InsightResponse(**result)
+
+    except ValueError as e:
+        logger.error(f"Validation error: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e)
+        )
+    except Exception as e:
+        logger.error(f"Error generating insight: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate insight. Please try again."
+        )
+
+
+@router.post("/insights/stream")
+async def stream_insight(
+    request: InsightRequest,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Stream AI-powered insights in real-time.
+
+    Similar to /insights endpoint but streams the response as it's generated
+    for a better user experience with longer responses.
+    """
+    async def generate_stream() -> AsyncGenerator[str, None]:
+        try:
+            logger.info("Starting streaming insight generation")
+
+            insights_gen = InsightsGenerator(db)
+            claude_service = insights_gen.claude_service
+
+            # Fetch data
+            if request.campaign_ids:
+                campaign_data = await insights_gen._fetch_campaign_data(
+                    campaign_ids=request.campaign_ids,
+                    days=request.days
+                )
+                context = {
+                    "campaigns": campaign_data,
+                    "metrics": insights_gen._calculate_aggregate_metrics(campaign_data)
+                }
+            else:
+                campaign_data = await insights_gen._fetch_campaign_data(days=request.days)
+                context = {
+                    "campaigns": campaign_data,
+                    "overview": insights_gen._generate_overview_stats(campaign_data)
+                }
+
+            # Convert conversation history
+            conversation_history = None
+            if request.conversation_history:
+                conversation_history = [
+                    {"role": msg.role, "content": msg.content}
+                    for msg in request.conversation_history
+                ]
+
+            # Stream response from Claude
+            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
+
+            async for chunk in claude_service.stream_insight(
+                user_message=request.message,
+                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                context_data=context,
+                conversation_history=conversation_history
+            ):
+                yield chunk
+
+        except Exception as e:
+            logger.error(f"Error streaming insight: {str(e)}")
+            yield f"\n\nError: {str(e)}"
+
+    return StreamingResponse(
+        generate_stream(),
+        media_type="text/plain"
+    )
+
+
+@router.post("/analyze/campaign", response_model=InsightResponse)
+async def analyze_campaign(
+    request: CampaignAnalysisRequest,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Analyze a specific campaign's performance.
+
+    Provides detailed analysis including:
+    - Performance metrics
+    - Trends over time
+    - Comparison to previous period (if requested)
+    - Specific recommendations
+    """
+    try:
+        logger.info(f"Analyzing campaign {request.campaign_id}")
+
+        insights_gen = InsightsGenerator(db)
+
+        result = await insights_gen.generate_campaign_insight(
+            user_message=request.question,
+            campaign_ids=[request.campaign_id],
+            days=request.days
+        )
+
+        return InsightResponse(**result)
+
+    except Exception as e:
+        logger.error(f"Error analyzing campaign: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to analyze campaign"
+        )
+
+
+@router.post("/analyze/keywords", response_model=InsightResponse)
+async def analyze_keywords(
+    request: KeywordAnalysisRequest,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Analyze keyword performance.
+
+    Provides insights on:
+    - Best performing keywords
+    - Underperforming keywords
+    - Quality score analysis
+    - Budget optimization opportunities
+    """
+    try:
+        logger.info("Analyzing keyword performance")
+
+        insights_gen = InsightsGenerator(db)
+
+        result = await insights_gen.generate_keyword_insight(
+            user_message=request.question,
+            campaign_id=request.campaign_id,
+            keyword_ids=request.keyword_ids,
+            days=request.days,
+            limit=request.limit
+        )
+
+        return InsightResponse(**result)
+
+    except Exception as e:
+        logger.error(f"Error analyzing keywords: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to analyze keywords"
+        )
+
+
+@router.post("/compare", response_model=InsightResponse)
+async def compare_performance(
+    request: ComparisonRequest,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Compare performance across time periods or campaigns.
+
+    Supports:
+    - Time period comparisons (e.g., this month vs last month)
+    - Campaign comparisons (e.g., Campaign A vs Campaign B)
+    """
+    try:
+        logger.info(f"Performing {request.comparison_type} comparison")
+
+        insights_gen = InsightsGenerator(db)
+
+        if request.comparison_type == "time_period":
+            # Fetch data for both periods
+            period_1_data = await insights_gen._fetch_campaign_data(
+                campaign_ids=request.campaign_ids,
+                days=request.period_1_days
+            )
+            period_2_data = await insights_gen._fetch_campaign_data(
+                campaign_ids=request.campaign_ids,
+                days=request.period_2_days
+            )
+
+            context = {
+                "period_1": insights_gen._calculate_aggregate_metrics(period_1_data),
+                "period_2": insights_gen._calculate_aggregate_metrics(period_2_data)
+            }
+
+        elif request.comparison_type == "campaigns":
+            if not request.campaign_ids or len(request.campaign_ids) < 2:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="At least 2 campaign IDs required for campaign comparison"
+                )
+
+            # Fetch data for each campaign
+            all_data = await insights_gen._fetch_campaign_data(
+                campaign_ids=request.campaign_ids,
+                days=request.period_1_days
+            )
+
+            # Group by campaign
+            campaigns = {}
+            for data in all_data:
+                cid = data["campaign_id"]
+                if cid not in campaigns:
+                    campaigns[cid] = []
+                campaigns[cid].append(data)
+
+            context = {
+                f"campaign_{cid}": insights_gen._calculate_aggregate_metrics(data)
+                for cid, data in campaigns.items()
+            }
+
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid comparison_type. Use 'time_period' or 'campaigns'"
+            )
+
+        # Generate comparison insight
+        result = await insights_gen.generate_general_insight(
+            user_message=request.question,
+            days=request.period_1_days
+        )
+
+        return InsightResponse(**result)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error comparing performance: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to compare performance"
+        )
+
+
+@router.post("/chat")
+async def chat_with_assistant(
+    message: str,
+    conversation_id: Optional[int] = None,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    User-authenticated chat endpoint with automatic conversation saving.
+
+    This endpoint:
+    1. Authenticates the user via JWT token
+    2. Creates a new conversation or loads existing one
+    3. Generates AI insights based on the message
+    4. Automatically saves messages to the database
+    5. Returns the response with conversation metadata
+
+    - **message**: User's question or request
+    - **conversation_id**: Optional ID of existing conversation to continue
+
+    Note: Uses marketing_db for data queries, app_db for conversation storage.
+    """
+    try:
+        logger.info(f"Chat request from user {current_user.id}: {message[:50]}...")
+
+        # Load or create conversation (from app_db - clearpath_app_db)
+        if conversation_id:
+            # Load existing conversation
+            conversation = app_db.query(Conversation).filter(
+                Conversation.id == conversation_id,
+                Conversation.user_id == current_user.id
+            ).first()
+
+            if not conversation:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Conversation not found or access denied"
+                )
+
+            # Load conversation history
+            messages = app_db.query(Message).filter(
+                Message.conversation_id == conversation_id
+            ).order_by(Message.created_at).all()
+
+            conversation_history = [
+                {"role": msg.role, "content": msg.content}
+                for msg in messages
+            ]
+        else:
+            # Create new conversation
+            title = message[:60] + "..." if len(message) > 60 else message
+            conversation = Conversation(
+                title=title,
+                user_id=current_user.id,
+                tags=[]
+            )
+            app_db.add(conversation)
+            app_db.flush()  # Get the ID
+            conversation_history = None
+
+        # Save user message
+        user_message = Message(
+            conversation_id=conversation.id,
+            role="user",
+            content=message,
+            error=False
+        )
+        app_db.add(user_message)
+
+        # Generate AI insight (uses marketing_db for data queries)
+        insights_gen = InsightsGenerator(marketing_db)
+        result = await insights_gen.generate_smart_insight(
+            user_message=message,
+            conversation_history=conversation_history
+        )
+
+        # Save assistant response
+        assistant_message = Message(
+            conversation_id=conversation.id,
+            role="assistant",
+            content=result["response"],
+            data_summary=result.get("data_summary"),
+            error=False
+        )
+        app_db.add(assistant_message)
+
+        # Update conversation timestamp
+        conversation.updated_at = datetime.utcnow()
+
+        app_db.commit()
+        app_db.refresh(conversation)
+        app_db.refresh(user_message)
+        app_db.refresh(assistant_message)
+
+        logger.info(f"Chat response saved to conversation {conversation.id}")
+
+        return {
+            "conversation_id": conversation.id,
+            "conversation_title": conversation.title,
+            "user_message_id": user_message.id,
+            "assistant_message_id": assistant_message.id,
+            "response": result["response"],
+            "data_summary": result.get("data_summary"),
+            "created_at": assistant_message.created_at
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        app_db.rollback()
+        logger.error(f"Error in chat endpoint: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to process chat message"
+        )
+
+
+@router.post("/chat/stream")
+async def stream_chat_with_assistant(
+    message: str,
+    conversation_id: Optional[int] = None,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    User-authenticated streaming chat endpoint with automatic conversation saving.
+
+    Similar to /chat but streams the response in real-time.
+    Messages are saved to the database after streaming completes.
+
+    Note: Uses marketing_db for data queries, app_db for conversation storage.
+    """
+    async def generate_and_save_stream() -> AsyncGenerator[str, None]:
+        try:
+            logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")
+
+            # Load or create conversation (from app_db - clearpath_app_db)
+            if conversation_id:
+                conversation = app_db.query(Conversation).filter(
+                    Conversation.id == conversation_id,
+                    Conversation.user_id == current_user.id
+                ).first()
+
+                if not conversation:
+                    yield "Error: Conversation not found or access denied"
+                    return
+
+                messages = app_db.query(Message).filter(
+                    Message.conversation_id == conversation_id
+                ).order_by(Message.created_at).all()
+
+                conversation_history = [
+                    {"role": msg.role, "content": msg.content}
+                    for msg in messages
+                ]
+            else:
+                title = message[:60] + "..." if len(message) > 60 else message
+                conversation = Conversation(
+                    title=title,
+                    user_id=current_user.id,
+                    tags=[]
+                )
+                app_db.add(conversation)
+                app_db.flush()
+                conversation_history = None
+
+            # Save user message
+            user_message = Message(
+                conversation_id=conversation.id,
+                role="user",
+                content=message,
+                error=False
+            )
+            app_db.add(user_message)
+            app_db.commit()
+
+            # Stream AI response (uses marketing_db for data queries)
+            insights_gen = InsightsGenerator(marketing_db)
+            claude_service = insights_gen.claude_service
+
+            # Fetch context data
+            campaign_data = await insights_gen._fetch_campaign_data(days=30)
+            context = {
+                "campaigns": campaign_data[:10],  # Limit for performance
+                "overview": insights_gen._generate_overview_stats(campaign_data)
+            }
+
+            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
+
+            # Collect full response for saving
+            full_response = ""
+
+            async for chunk in claude_service.stream_insight(
+                user_message=message,
+                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                context_data=context,
+                conversation_history=conversation_history
+            ):
+                full_response += chunk
+                yield chunk
+
+            # Save assistant response after streaming completes
+            assistant_message = Message(
+                conversation_id=conversation.id,
+                role="assistant",
+                content=full_response,
+                error=False
+            )
+            app_db.add(assistant_message)
+
+            conversation.updated_at = datetime.utcnow()
+            app_db.commit()
+
+            logger.info(f"Streaming chat saved to conversation {conversation.id}")
+
+        except Exception as e:
+            logger.error(f"Error in streaming chat: {str(e)}")
+            yield f"\n\nError: {str(e)}"
+            app_db.rollback()
+
+    return StreamingResponse(
+        generate_and_save_stream(),
+        media_type="text/plain"
+    )

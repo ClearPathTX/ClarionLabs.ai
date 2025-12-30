@@ -1,0 +1,212 @@
+version: '3.8'
+
+services:
+  # Redis for Celery task queue and caching
+  redis:
+    image: redis:7-alpine
+    container_name: clearpath-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # FastAPI Backend
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: clearpath-backend
+    ports:
+      - "8000:8000"
+    environment:
+      # Database - Marketing Data
+      - POSTGRES_SERVER=${POSTGRES_SERVER}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_PORT=${POSTGRES_PORT}
+
+      # Database - Application Data
+      - APP_DB_SERVER=${APP_DB_SERVER}
+      - APP_DB_USER=${APP_DB_USER}
+      - "APP_DB_PASSWORD=$$Shrugged552!"
+      - APP_DB_NAME=${APP_DB_NAME}
+      - APP_DB_PORT=${APP_DB_PORT}
+
+      # Security
+      - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
+      - API_KEY=${API_KEY}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3001}
+
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      # AI/ML
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MAX_TOKENS=${ANTHROPIC_MAX_TOKENS:-4096}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - RUNWAY_API_KEY=${RUNWAY_API_KEY}
+
+      # MLflow (optional)
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      - MLFLOW_EXPERIMENT_NAME=${MLFLOW_EXPERIMENT_NAME:-clearpath-marketing-ml}
+
+      # Google Ads API (optional)
+      - GOOGLE_ADS_DEVELOPER_TOKEN=${GOOGLE_ADS_DEVELOPER_TOKEN}
+      - GOOGLE_ADS_CLIENT_ID=${GOOGLE_ADS_CLIENT_ID}
+      - GOOGLE_ADS_CLIENT_SECRET=${GOOGLE_ADS_CLIENT_SECRET}
+      - GOOGLE_ADS_REFRESH_TOKEN=${GOOGLE_ADS_REFRESH_TOKEN}
+      - GOOGLE_ADS_CUSTOMER_ID=${GOOGLE_ADS_CUSTOMER_ID}
+      - GOOGLE_ADS_LOGIN_CUSTOMER_ID=${GOOGLE_ADS_LOGIN_CUSTOMER_ID}
+
+      # Google Places API (for Lead Prospector)
+      - GOOGLE_PLACES_API_KEY=${GOOGLE_PLACES_API_KEY}
+
+      # Fireflies API (for Tasks/Meeting Transcripts)
+      - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
+
+      # Stedi API (for B.E.N. Insurance Eligibility)
+      - STEDI_API_KEY=${STEDI_API_KEY}
+
+      # AWS S3 (for Meta Ads Media)
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+
+      # App Settings
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - APP_VERSION=${APP_VERSION:-0.1.0}
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # Celery Worker
+  celery:
+    build:
+      context: .
+      dockerfile: Dockerfile.celery
+    container_name: clearpath-celery
+    environment:
+      # Database - Marketing Data
+      - POSTGRES_SERVER=${POSTGRES_SERVER}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_PORT=${POSTGRES_PORT}
+
+      # Database - Application Data
+      - APP_DB_SERVER=${APP_DB_SERVER}
+      - APP_DB_USER=${APP_DB_USER}
+      - "APP_DB_PASSWORD=$$Shrugged552!"
+      - APP_DB_NAME=${APP_DB_NAME}
+      - APP_DB_PORT=${APP_DB_PORT}
+
+      # Security
+      - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
+      - API_KEY=${API_KEY}
+
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      # AI/ML
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - RUNWAY_API_KEY=${RUNWAY_API_KEY}
+
+      # Google Ads API (optional)
+      - GOOGLE_ADS_DEVELOPER_TOKEN=${GOOGLE_ADS_DEVELOPER_TOKEN}
+      - GOOGLE_ADS_CLIENT_ID=${GOOGLE_ADS_CLIENT_ID}
+      - GOOGLE_ADS_CLIENT_SECRET=${GOOGLE_ADS_CLIENT_SECRET}
+      - GOOGLE_ADS_REFRESH_TOKEN=${GOOGLE_ADS_REFRESH_TOKEN}
+      - GOOGLE_ADS_CUSTOMER_ID=${GOOGLE_ADS_CUSTOMER_ID}
+      - GOOGLE_ADS_LOGIN_CUSTOMER_ID=${GOOGLE_ADS_LOGIN_CUSTOMER_ID}
+
+      # Fireflies API (for Tasks/Meeting Transcripts)
+      - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
+
+      # App Settings
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    depends_on:
+      - redis
+      - backend
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # React Frontend
+  frontend:
+    build:
+      context: ./Front_End_UI/clearpath-ui
+      dockerfile: Dockerfile
+    container_name: clearpath-frontend
+    ports:
+      - "3002:80"
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # MLflow (Optional - for ML experiment tracking)
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.10.0
+    container_name: clearpath-mlflow
+    ports:
+      - "5000:5000"
+    environment:
+      - MLFLOW_BACKEND_STORE_URI=sqlite:///mlflow/mlflow.db
+      - MLFLOW_DEFAULT_ARTIFACT_ROOT=/mlflow/artifacts
+    volumes:
+      - mlflow_data:/mlflow
+    command: mlflow server --host 0.0.0.0 --port 5000
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+    profiles:
+      - mlflow  # Only start if explicitly requested
+
+volumes:
+  redis_data:
+    driver: local
+  mlflow_data:
+    driver: local
+
+networks:
+  clearpath-network:
+    driver: bridge

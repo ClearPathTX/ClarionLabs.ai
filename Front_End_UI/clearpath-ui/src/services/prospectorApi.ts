@@ -1,0 +1,314 @@
+/**
+ * Lead Prospector API service
+ * Find businesses without websites using Google Places API
+ */
+import { API_URL } from '../config'
+import { authApi } from './authApi'
+
+const API_BASE_URL = `${API_URL}/prospector`
+
+// Types
+export interface SearchRequest {
+  location: string
+  business_type?: string  // Optional - leave empty for all businesses
+  radius_km?: number
+  keyword?: string
+  search_name?: string
+  max_results?: number
+}
+
+export interface EnhancedSearchRequest {
+  location: string
+  business_type?: string
+  radius_km?: number
+  keyword?: string
+  search_name?: string
+  // Enhanced options
+  use_grid_search?: boolean
+  grid_cell_km?: number
+  use_keyword_variations?: boolean
+  custom_keywords?: string[]
+}
+
+export interface Prospect {
+  id: number
+  place_id: string
+  name: string
+  formatted_address: string | null
+  phone: string | null
+  website: string | null
+  has_website: boolean
+  latitude: number | null
+  longitude: number | null
+  business_status: string | null
+  rating: number | null
+  user_ratings_total: number | null
+  types: string[] | null
+  lead_status: string
+  notes: string | null
+  created_at: string
+}
+
+export interface SearchResult {
+  id: number
+  search_name: string | null
+  location: string
+  latitude: number | null
+  longitude: number | null
+  radius_meters: number
+  business_type: string
+  keyword: string | null
+  total_found: number
+  no_website_count: number
+  created_at: string
+  prospects: Prospect[]
+}
+
+export interface EnhancedSearchResult extends SearchResult {
+  grid_cells_searched: number
+  keywords_searched: string[]
+  duplicates_removed: number
+  api_calls_made: number
+}
+
+export interface KeywordVariations {
+  business_type: string
+  variations: string[]
+  supported_types: string[]
+}
+
+export interface SearchSummary {
+  id: number
+  search_name: string | null
+  location: string
+  business_type: string
+  total_found: number
+  no_website_count: number
+  created_at: string
+}
+
+export interface ProspectorStats {
+  total_searches: number
+  total_prospects: number
+  no_website_prospects: number
+  converted_prospects: number
+  contacted_prospects: number
+}
+
+export interface UpdateProspectRequest {
+  lead_status?: string
+  notes?: string
+}
+
+class ProspectorApiService {
+  private getHeaders(): HeadersInit {
+    const token = authApi.getToken()
+    return {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` }),
+    }
+  }
+
+  /**
+   * Run a new prospector search
+   */
+  async search(request: SearchRequest): Promise<SearchResult> {
+    const response = await fetch(`${API_BASE_URL}/search`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        location: request.location,
+        business_type: request.business_type || null,  // null = search all businesses
+        radius_km: request.radius_km || 10,
+        keyword: request.keyword || null,
+        search_name: request.search_name || null,
+        max_results: request.max_results || 60,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Search failed' }))
+      throw new Error(error.detail || 'Failed to run prospector search')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Run an enhanced prospector search with grid coverage and keyword variations
+   */
+  async enhancedSearch(request: EnhancedSearchRequest): Promise<EnhancedSearchResult> {
+    const response = await fetch(`${API_BASE_URL}/enhanced-search`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        location: request.location,
+        business_type: request.business_type || null,
+        radius_km: request.radius_km || 10,
+        keyword: request.keyword || null,
+        search_name: request.search_name || null,
+        use_grid_search: request.use_grid_search ?? true,
+        grid_cell_km: request.grid_cell_km || 5,
+        use_keyword_variations: request.use_keyword_variations ?? true,
+        custom_keywords: request.custom_keywords || null,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Enhanced search failed' }))
+      throw new Error(error.detail || 'Failed to run enhanced prospector search')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get keyword variations for a business type
+   */
+  async getKeywordVariations(businessType: string): Promise<KeywordVariations> {
+    const response = await fetch(
+      `${API_BASE_URL}/keyword-variations/${encodeURIComponent(businessType)}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch keyword variations')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get list of all searches
+   */
+  async getSearches(limit = 20, offset = 0): Promise<SearchSummary[]> {
+    const response = await fetch(
+      `${API_BASE_URL}/searches?limit=${limit}&offset=${offset}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch searches')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific search with all prospects
+   */
+  async getSearch(searchId: number, filterNoWebsite = false): Promise<SearchResult> {
+    const response = await fetch(
+      `${API_BASE_URL}/searches/${searchId}?filter_no_website=${filterNoWebsite}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch search')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Delete a search
+   */
+  async deleteSearch(searchId: number): Promise<void> {
+    const response = await fetch(`${API_BASE_URL}/searches/${searchId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to delete search')
+    }
+  }
+
+  /**
+   * Update a prospect's status or notes
+   */
+  async updateProspect(prospectId: number, data: UpdateProspectRequest): Promise<Prospect> {
+    const response = await fetch(`${API_BASE_URL}/prospects/${prospectId}`, {
+      method: 'PATCH',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Update failed' }))
+      throw new Error(error.detail || 'Failed to update prospect')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get overall statistics
+   */
+  async getStats(): Promise<ProspectorStats> {
+    const response = await fetch(`${API_BASE_URL}/stats`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch stats')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Export search results as CSV
+   */
+  async exportCsv(searchId: number, filterNoWebsite = true): Promise<Blob> {
+    const response = await fetch(
+      `${API_BASE_URL}/searches/${searchId}/export?filter_no_website=${filterNoWebsite}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to export CSV')
+    }
+
+    return response.blob()
+  }
+
+  /**
+   * Download CSV file
+   */
+  async downloadCsv(searchId: number, filterNoWebsite = true): Promise<void> {
+    const blob = await this.exportCsv(searchId, filterNoWebsite)
+    const url = window.URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `prospects_${searchId}.csv`
+    document.body.appendChild(a)
+    a.click()
+    window.URL.revokeObjectURL(url)
+    document.body.removeChild(a)
+  }
+
+  /**
+   * Get all prospects without websites across all searches
+   */
+  async getAllNoWebsiteProspects(
+    limit = 100,
+    offset = 0,
+    leadStatus?: string
+  ): Promise<Prospect[]> {
+    let url = `${API_BASE_URL}/all-prospects?limit=${limit}&offset=${offset}`
+    if (leadStatus) {
+      url += `&lead_status=${leadStatus}`
+    }
+
+    const response = await fetch(url, { headers: this.getHeaders() })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch prospects')
+    }
+
+    return response.json()
+  }
+}
+
+export const prospectorApi = new ProspectorApiService()
