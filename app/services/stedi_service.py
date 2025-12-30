@@ -220,34 +220,78 @@ class StediService:
         "F90": "Attention-deficit hyperactivity disorders",
     }
 
-    # Common CPT codes for behavioral health
+    # Common CPT/HCPCS codes for behavioral health and substance abuse treatment
     COMMON_PROCEDURE_CODES = {
+        # === RESIDENTIAL TREATMENT (Per Diem) ===
+        "H0018": "Behavioral health short-term residential, per diem (<30 days)",
+        "H0019": "Behavioral health long-term residential, per diem (30+ days)",
+        "H2036": "Alcohol/drug treatment program, per diem",
+        "S9976": "Room and board, residential treatment, per diem",
+
+        # === DETOX SERVICES ===
+        "H0010": "Alcohol/drug detoxification services, per diem",
+        "H0011": "Alcohol/drug detoxification services, per hour",
+        "H0014": "Alcohol/drug ambulatory detox, per hour",
+
+        # === PHP / DAY TREATMENT ===
+        "H2012": "Behavioral health day treatment, per hour",
+        "S9480": "Intensive outpatient psychiatric services, per diem",
+        "H0035": "Partial hospitalization, per diem",
+
+        # === IOP (INTENSIVE OUTPATIENT) ===
+        "H0015": "Alcohol/drug intensive outpatient, per hour",
+        "H2035": "Alcohol/drug treatment program, per hour",
+
+        # === MAT (MEDICATION-ASSISTED TREATMENT) ===
+        "H0020": "Alcohol/drug methadone administration/service",
+        "H0033": "Oral medication administration, per 15 minutes",
+        "J0592": "Buprenorphine/naloxone (Suboxone), up to 3mg",
+        "J2315": "Naltrexone (Vivitrol), injection",
+        "J0570": "Buprenorphine implant (Probuphine), 74.2mg",
+
+        # === ASSESSMENTS & SCREENING ===
+        "H0001": "Alcohol/drug assessment",
+        "H0002": "Alcohol/drug screening, brief intervention",
+        "H0047": "Alcohol/drug screening (e.g., urinalysis)",
+        "H0048": "Alcohol/drug testing, collection and handling",
         "90791": "Psychiatric diagnostic evaluation",
         "90792": "Psychiatric diagnostic evaluation with medical services",
+        "96150": "Health behavior assessment",
+
+        # === INDIVIDUAL THERAPY ===
         "90832": "Psychotherapy, 30 minutes",
         "90834": "Psychotherapy, 45 minutes",
         "90837": "Psychotherapy, 60 minutes",
         "90839": "Psychotherapy for crisis, first 60 minutes",
+        "96152": "Health behavior intervention, individual",
+        "H0004": "Behavioral health counseling and therapy, per 15 minutes",
+
+        # === GROUP THERAPY ===
+        "90853": "Group psychotherapy",
+        "H0005": "Alcohol/drug services, group counseling",
+
+        # === FAMILY THERAPY ===
         "90846": "Family psychotherapy without patient",
         "90847": "Family psychotherapy with patient",
-        "90853": "Group psychotherapy",
-        "96150": "Health behavior assessment",
-        "96152": "Health behavior intervention, individual",
+        "T1006": "Alcohol/drug family services, per 15 minutes",
+
+        # === CRISIS & CASE MANAGEMENT ===
+        "H2011": "Crisis intervention service, per 15 minutes",
+        "H0006": "Alcohol/drug case management, per 15 minutes",
+        "T1016": "Case management, per 15 minutes",
+
+        # === PEER SUPPORT & SKILLS TRAINING ===
+        "H0038": "Peer support services, per 15 minutes",
+        "T1012": "Alcohol/drug peer services, per 15 minutes",
+        "H2014": "Skills training and development, per 15 minutes",
+
+        # === MEDICAL/OFFICE VISITS ===
         "99213": "Office/outpatient visit, established patient, low complexity",
         "99214": "Office/outpatient visit, established patient, moderate complexity",
         "99215": "Office/outpatient visit, established patient, high complexity",
-        "H0001": "Alcohol/drug assessment",
-        "H0004": "Behavioral health counseling and therapy, per 15 minutes",
-        "H0005": "Alcohol/drug services, group counseling",
-        "H0015": "Alcohol/drug intensive outpatient, per hour",
-        "H0018": "Behavioral health short-term residential, per diem",
-        "H0019": "Behavioral health long-term residential, per diem",
-        "H2011": "Crisis intervention service, per 15 minutes",
-        "H2012": "Behavioral health day treatment, per hour",
-        "H2014": "Skills training and development, per 15 minutes",
-        "H2035": "Alcohol/drug treatment program, per hour",
-        "H2036": "Alcohol/drug treatment program, per diem",
-        "S9480": "Intensive outpatient psychiatric services, per diem",
+        "99221": "Initial hospital care, low complexity",
+        "99222": "Initial hospital care, moderate complexity",
+        "99223": "Initial hospital care, high complexity",
     }
 
     def __init__(self):
