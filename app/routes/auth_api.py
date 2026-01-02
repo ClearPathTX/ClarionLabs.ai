@@ -658,3 +658,207 @@ async def initialize_default_services(
     logger.info(f"Initialized {len(created)} default services for user {current_user.email}")
 
     return {"message": f"Created {len(created)} default services", "created": created}
+
+
+# =============================================================================
+# REP ACCOUNT MANAGEMENT (Admin Only)
+# =============================================================================
+
+class CreateRepAccount(BaseModel):
+    """Request to create a rep account (dialer-only access)"""
+    email: EmailStr
+    password: str = Field(..., min_length=8, max_length=100)
+    full_name: str
+
+
+class RepAccountResponse(BaseModel):
+    """Response for rep account"""
+    id: int
+    email: str
+    full_name: Optional[str]
+    is_active: bool
+    role: str
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class UpdateRepAccount(BaseModel):
+    """Update rep account details"""
+    full_name: Optional[str] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(None, min_length=8, max_length=100)
+
+
+def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
+    """Dependency to ensure user is an admin"""
+    role = getattr(current_user, 'role', 'admin')
+    # Allow admin role or users without a role set (legacy admin users)
+    if role not in ['admin', None, '']:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required"
+        )
+    return current_user
+
+
+@router.post("/reps", response_model=RepAccountResponse, status_code=status.HTTP_201_CREATED)
+async def create_rep_account(
+    rep_data: CreateRepAccount,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Create a new rep account (admin only).
+
+    Rep accounts can only access the Auto-Dialer page.
+    """
+    try:
+        # Check if email already exists
+        existing_user = db.query(User).filter(User.email == rep_data.email).first()
+        if existing_user:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Email already registered"
+            )
+
+        # Create rep user
+        hashed_password = get_password_hash(rep_data.password)
+        new_rep = User(
+            email=rep_data.email,
+            hashed_password=hashed_password,
+            full_name=rep_data.full_name,
+            is_active=True,
+            is_superuser=False,
+            role='rep'  # Rep role - only sees Auto-Dialer
+        )
+
+        db.add(new_rep)
+        db.commit()
+        db.refresh(new_rep)
+
+        logger.info(f"Rep account created: {new_rep.email} (ID: {new_rep.id}) by admin {current_user.email}")
+
+        return RepAccountResponse(
+            id=new_rep.id,
+            email=new_rep.email,
+            full_name=new_rep.full_name,
+            is_active=new_rep.is_active,
+            role='rep',
+            created_at=new_rep.created_at
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error creating rep account: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to create rep account"
+        )
+
+
+@router.get("/reps", response_model=List[RepAccountResponse])
+async def list_rep_accounts(
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_app_db)
+):
+    """
+    List all rep accounts (admin only).
+    """
+    reps = db.query(User).filter(User.role == 'rep').all()
+    return [
+        RepAccountResponse(
+            id=rep.id,
+            email=rep.email,
+            full_name=rep.full_name,
+            is_active=rep.is_active,
+            role='rep',
+            created_at=rep.created_at
+        )
+        for rep in reps
+    ]
+
+
+@router.get("/reps/{rep_id}", response_model=RepAccountResponse)
+async def get_rep_account(
+    rep_id: int,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Get a specific rep account (admin only).
+    """
+    rep = db.query(User).filter(User.id == rep_id, User.role == 'rep').first()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Rep account not found")
+
+    return RepAccountResponse(
+        id=rep.id,
+        email=rep.email,
+        full_name=rep.full_name,
+        is_active=rep.is_active,
+        role='rep',
+        created_at=rep.created_at
+    )
+
+
+@router.put("/reps/{rep_id}", response_model=RepAccountResponse)
+async def update_rep_account(
+    rep_id: int,
+    update: UpdateRepAccount,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Update a rep account (admin only).
+    """
+    rep = db.query(User).filter(User.id == rep_id, User.role == 'rep').first()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Rep account not found")
+
+    if update.full_name is not None:
+        rep.full_name = update.full_name
+    if update.is_active is not None:
+        rep.is_active = update.is_active
+    if update.password is not None:
+        rep.hashed_password = get_password_hash(update.password)
+
+    rep.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(rep)
+
+    logger.info(f"Rep account updated: {rep.email} by admin {current_user.email}")
+
+    return RepAccountResponse(
+        id=rep.id,
+        email=rep.email,
+        full_name=rep.full_name,
+        is_active=rep.is_active,
+        role='rep',
+        created_at=rep.created_at
+    )
+
+
+@router.delete("/reps/{rep_id}")
+async def delete_rep_account(
+    rep_id: int,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Delete a rep account (admin only).
+    """
+    rep = db.query(User).filter(User.id == rep_id, User.role == 'rep').first()
+    if not rep:
+        raise HTTPException(status_code=404, detail="Rep account not found")
+
+    rep_email = rep.email
+    db.delete(rep)
+    db.commit()
+
+    logger.info(f"Rep account deleted: {rep_email} by admin {current_user.email}")
+
+    return {"status": "deleted", "rep_id": rep_id, "email": rep_email}

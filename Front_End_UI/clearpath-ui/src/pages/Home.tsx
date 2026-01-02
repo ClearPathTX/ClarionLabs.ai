@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -31,6 +31,9 @@ export const Home = () => {
     }
     refreshUser()
   }, [])
+
+  // Check if user is a rep (they see limited modules)
+  const isRep = authApi.isRep()
 
   // Pre-compute particle positions to avoid re-renders
   const particlePositions = useMemo(() =>
@@ -79,7 +82,8 @@ export const Home = () => {
           icon: Users,
           path: '/crm',
           gradient: 'from-pink-500 to-rose-600',
-          requiresAdmin: true,
+          requiresAdmin: false,
+          repAccessible: true,
         },
         {
           id: 'database',
@@ -106,7 +110,8 @@ export const Home = () => {
           icon: Shield,
           path: '/ben',
           gradient: 'from-green-500 to-emerald-600',
-          requiresAdmin: true,
+          requiresAdmin: false,
+          repAccessible: true,
         },
       ]
     },
@@ -164,6 +169,7 @@ export const Home = () => {
           path: '/tasks',
           gradient: 'from-amber-500 to-orange-600',
           requiresAdmin: false,
+          repAccessible: true,
         },
         {
           id: 'messages',
@@ -173,6 +179,7 @@ export const Home = () => {
           path: '/messages',
           gradient: 'from-violet-500 to-purple-600',
           requiresAdmin: false,
+          repAccessible: true,
         },
         {
           id: 'website-builder',
@@ -183,6 +190,16 @@ export const Home = () => {
           gradient: 'from-lime-500 to-green-600',
           requiresAdmin: true,
         },
+        {
+          id: 'auto-dialer',
+          title: 'Power Dialer',
+          description: 'Continuous auto-dial system',
+          icon: Phone,
+          path: '/auto-dialer',
+          gradient: 'from-orange-500 to-red-600',
+          requiresAdmin: false,
+          repAccessible: true, // Reps can only see this module
+        },
       ]
     }
   }
@@ -190,7 +207,18 @@ export const Home = () => {
   // Filter modules based on user role
   const isClient = authApi.isClient()
   const filteredCategories = Object.entries(moduleCategories).reduce<Record<string, typeof moduleCategories.ai>>((acc, [key, category]) => {
-    const filteredModules = category.modules.filter(m => !isClient || !m.requiresAdmin)
+    const filteredModules = category.modules.filter(m => {
+      // Reps can only see modules marked as repAccessible
+      if (isRep) {
+        return 'repAccessible' in m && m.repAccessible === true
+      }
+      // Clients can't see admin-only modules
+      if (isClient) {
+        return !m.requiresAdmin
+      }
+      // Admins see everything
+      return true
+    })
     if (filteredModules.length > 0) {
       acc[key] = { ...category, modules: filteredModules }
     }

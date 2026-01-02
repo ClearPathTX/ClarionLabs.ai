@@ -165,6 +165,22 @@ class AuthApiService {
   }
 
   /**
+   * Check if current user is a dialer rep (only sees Auto-Dialer)
+   */
+  isRep(): boolean {
+    const user = this.getUser()
+    return user?.role === 'rep' || user?.role === 'rep_admin'
+  }
+
+  /**
+   * Check if current user is a rep admin (can control dialer settings)
+   */
+  isRepAdmin(): boolean {
+    const user = this.getUser()
+    return user?.role === 'rep_admin'
+  }
+
+  /**
    * Get allowed campaign IDs for current user
    */
   getAllowedCampaignIds(): number[] | null {
@@ -252,6 +268,120 @@ class AuthApiService {
     this.setUser(updatedUser)
     return updatedUser
   }
+
+  // =============================================================================
+  // REP ACCOUNT MANAGEMENT (Admin Only)
+  // =============================================================================
+
+  /**
+   * Create a new rep account (admin only)
+   */
+  async createRep(email: string, password: string, fullName: string): Promise<RepAccount> {
+    const token = this.getToken()
+    if (!token) {
+      throw new Error('Not authenticated')
+    }
+
+    const response = await fetch(`${this.baseUrl}/reps`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        email,
+        password,
+        full_name: fullName,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create rep account' }))
+      throw new Error(error.detail || 'Failed to create rep account')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * List all rep accounts (admin only)
+   */
+  async listReps(): Promise<RepAccount[]> {
+    const token = this.getToken()
+    if (!token) {
+      throw new Error('Not authenticated')
+    }
+
+    const response = await fetch(`${this.baseUrl}/reps`, {
+      headers: {
+        'Authorization': `Bearer ${token}`,
+      },
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to list reps' }))
+      throw new Error(error.detail || 'Failed to list reps')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Update a rep account (admin only)
+   */
+  async updateRep(repId: number, updates: { full_name?: string; is_active?: boolean; password?: string }): Promise<RepAccount> {
+    const token = this.getToken()
+    if (!token) {
+      throw new Error('Not authenticated')
+    }
+
+    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      },
+      body: JSON.stringify(updates),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update rep' }))
+      throw new Error(error.detail || 'Failed to update rep')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Delete a rep account (admin only)
+   */
+  async deleteRep(repId: number): Promise<void> {
+    const token = this.getToken()
+    if (!token) {
+      throw new Error('Not authenticated')
+    }
+
+    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+      },
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to delete rep' }))
+      throw new Error(error.detail || 'Failed to delete rep')
+    }
+  }
+}
+
+export interface RepAccount {
+  id: number
+  email: string
+  full_name: string | null
+  is_active: boolean
+  role: string
+  created_at: string
 }
 
 // Export singleton instance

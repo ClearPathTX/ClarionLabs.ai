@@ -24,6 +24,16 @@ import { WebsitePreview } from './pages/WebsitePreview'
 import { MediaGenerator } from './pages/MediaGenerator'
 import { MetaDashboard } from './pages/MetaDashboard'
 import { BEN } from './pages/BEN'
+import { AutoDialer } from './pages/AutoDialer'
+import { authApi } from './services/authApi'
+
+// Route guard: Blocks reps from admin-only pages
+const RepGuard = ({ children }: { children: React.ReactNode }) => {
+  if (authApi.isRep()) {
+    return <Navigate to="/auto-dialer" replace />
+  }
+  return <>{children}</>
+}
 
 function App() {
   return (
@@ -33,27 +43,33 @@ function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/home" element={<Home />} />
-        <Route path="/database" element={<Database />} />
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/client-dashboard" element={<ClientDashboard />} />
-        <Route path="/dashboard/campaign/:campaignId" element={<CampaignDetail />} />
-        <Route path="/analyst" element={<Analyst />} />
-        <Route path="/blogpost" element={<BlogpostJournalist />} />
-        <Route path="/googleads" element={<GoogleAdsGenerator />} />
+        <Route path="/database" element={<RepGuard><Database /></RepGuard>} />
+        <Route path="/dashboard" element={<RepGuard><Dashboard /></RepGuard>} />
+        <Route path="/client-dashboard" element={<RepGuard><ClientDashboard /></RepGuard>} />
+        <Route path="/dashboard/campaign/:campaignId" element={<RepGuard><CampaignDetail /></RepGuard>} />
+        <Route path="/analyst" element={<RepGuard><Analyst /></RepGuard>} />
+        <Route path="/blogpost" element={<RepGuard><BlogpostJournalist /></RepGuard>} />
+        <Route path="/googleads" element={<RepGuard><GoogleAdsGenerator /></RepGuard>} />
+        {/* CRM - accessible to reps */}
         <Route path="/crm" element={<CRM />} />
         <Route path="/crm/dashboard" element={<CRMDashboard />} />
         <Route path="/crm/leads/:leadId" element={<LeadDetail />} />
-        <Route path="/recommendations" element={<Recommendations />} />
-        <Route path="/outcomes" element={<OutcomesDashboard />} />
-        <Route path="/settings" element={<Settings />} />
+        <Route path="/recommendations" element={<RepGuard><Recommendations /></RepGuard>} />
+        <Route path="/outcomes" element={<RepGuard><OutcomesDashboard /></RepGuard>} />
+        <Route path="/settings" element={<RepGuard><Settings /></RepGuard>} />
+        {/* Messages - accessible to reps */}
         <Route path="/messages" element={<Messages />} />
-        <Route path="/prospector" element={<LeadProspector />} />
+        <Route path="/prospector" element={<RepGuard><LeadProspector /></RepGuard>} />
+        {/* Tasks - accessible to reps */}
         <Route path="/tasks" element={<Tasks />} />
-        <Route path="/website-builder" element={<WebsiteBuilder />} />
-        <Route path="/website-preview/:websiteId" element={<WebsitePreview />} />
-        <Route path="/media-generator" element={<ErrorBoundary><MediaGenerator /></ErrorBoundary>} />
-        <Route path="/meta-dashboard" element={<MetaDashboard />} />
+        <Route path="/website-builder" element={<RepGuard><WebsiteBuilder /></RepGuard>} />
+        <Route path="/website-preview/:websiteId" element={<RepGuard><WebsitePreview /></RepGuard>} />
+        <Route path="/media-generator" element={<RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard>} />
+        <Route path="/meta-dashboard" element={<RepGuard><MetaDashboard /></RepGuard>} />
+        {/* B.E.N. - accessible to reps */}
         <Route path="/ben" element={<BEN />} />
+        {/* Auto-Dialer - accessible to reps */}
+        <Route path="/auto-dialer" element={<AutoDialer />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
