@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.models.recommendation_feedback import RecommendationFeedback
-from app.db.session import get_app_db
+from app.db.session import get_marketing_db
 from app.utils.ad_group_categorizer import categorize_recommendation_cost
 
 router = APIRouter(prefix="/recommendations", tags=["Recommendation Feedback"])
@@ -102,7 +102,7 @@ class CreateRecommendationRequest(BaseModel):
 @router.post("/feedback", response_model=RecommendationResponse)
 async def create_recommendation(
     request: CreateRecommendationRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -152,7 +152,7 @@ async def create_recommendation(
 @router.post("/feedback/implemented")
 async def mark_as_implemented(
     request: MarkImplementedRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -241,7 +241,7 @@ async def mark_as_implemented(
 @router.post("/feedback/rejected")
 async def reject_recommendation(
     request: RejectRecommendationRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """Mark a recommendation as rejected"""
@@ -276,7 +276,7 @@ async def reject_recommendation(
 async def rate_recommendation(
     recommendation_id: int,
     request: RateRecommendationRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """Add user rating to a recommendation"""
@@ -313,7 +313,7 @@ async def rate_recommendation(
 async def save_decision(
     recommendation_id: int,
     request: SaveDecisionRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -361,7 +361,7 @@ async def list_recommendations(
     status: Optional[str] = Query(None),
     limit: int = Query(50, le=100),
     offset: int = Query(0),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -403,7 +403,7 @@ async def list_recommendations(
 @router.get("/feedback/{recommendation_id}", response_model=RecommendationResponse)
 async def get_recommendation(
     recommendation_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get a specific recommendation by ID"""
@@ -427,7 +427,7 @@ async def get_recommendation(
 async def get_outcomes_summary(
     campaign_id: Optional[int] = Query(None),
     days: int = Query(30, description="Look back this many days"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """
@@ -505,7 +505,7 @@ async def get_outcomes_summary(
 async def get_top_performing_recommendations(
     limit: int = Query(10, le=50),
     campaign_id: Optional[int] = Query(None),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get top performing recommendations by impact score"""

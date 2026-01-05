@@ -42,6 +42,13 @@ python-levenshtein = ">=0.26.1"
 rapidfuzz = ">=3.10.1"
 boto3 = ">=1.35.0"
 pillow = ">=10.0.0"
+twilio = ">=9.0.0"
+websockets = ">=12.0"
+google-api-python-client = ">=2.0.0"
+google-auth = ">=2.0.0"
+elevenlabs = ">=1.0.0"
+reportlab = ">=4.0.0"
+a2wsgi = ">=1.0.0"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

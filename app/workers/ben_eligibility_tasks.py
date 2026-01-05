@@ -14,7 +14,7 @@ from loguru import logger
 import os
 
 from app.workers.celery_app import celery_app
-from app.db.session import AppSessionLocal
+from app.db.session import MarketingSessionLocal
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
@@ -28,7 +28,7 @@ import uuid
 
 def get_db():
     """Get database session for Celery tasks."""
-    db = AppSessionLocal()
+    db = MarketingSessionLocal()
     try:
         return db
     except Exception:

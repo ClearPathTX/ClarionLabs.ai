@@ -311,8 +311,7 @@ async def chat_analysis(
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
-    from app.db.session import get_app_db
-    app_db = next(get_app_db())  # App database for saving recommendations
+    # RecommendationFeedback is now in clarion_postgres (marketing_db)
     """
     Natural language interface for call analysis
 
@@ -728,7 +727,7 @@ Please analyze the data and provide a clear, actionable answer."""
 
                             # Check for conflicting recommendations in the last 30 days
                             conflict_result = RecommendationConflictChecker.check_conflicts(
-                                db=app_db,
+                                db=db,
                                 user_id=current_user.id,
                                 campaign_id=target_campaign_id,
                                 recommendation_type=rec_type,
@@ -777,7 +776,7 @@ Please analyze the data and provide a clear, actionable answer."""
                                 confidence_score=confidence,  # ML-informed confidence score
                                 cost_category=cost_category  # Ad group cost category
                             )
-                            app_db.add(recommendation)
+                            db.add(recommendation)
                             recommendations_saved.append({
                                 'type': rec_type,
                                 'text': rec_text,
@@ -789,13 +788,13 @@ Please analyze the data and provide a clear, actionable answer."""
                             })
 
                 if recommendations_saved:
-                    app_db.commit()
+                    db.commit()
                     logger.info(f"Saved {len(recommendations_saved)} actionable recommendations for user {current_user.id}")
 
             except Exception as e:
                 logger.error(f"Error saving recommendations: {e}")
                 # Don't fail the request if recommendation saving fails
-                app_db.rollback()
+                db.rollback()
 
         # Calculate conflict statistics
         total_conflicts = sum(1 for rec in recommendations_saved if rec.get('has_conflict', False))
