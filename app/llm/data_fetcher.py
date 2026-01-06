@@ -48,6 +48,7 @@ class EnhancedDataFetcher:
     async def fetch_comprehensive_data(
         self,
         campaign_ids: Optional[List[int]] = None,
+        customer_ids: Optional[List[int]] = None,
         start_date: date_type = None,
         end_date: date_type = None,
         metrics_focus: List[str] = None,
@@ -61,6 +62,7 @@ class EnhancedDataFetcher:
 
         Args:
             campaign_ids: Optional campaign IDs to filter
+            customer_ids: Optional customer/account IDs to filter (for account-level queries)
             start_date: Start date for data
             end_date: End date for data
             metrics_focus: Which metrics are requested (determines tables)
@@ -72,6 +74,11 @@ class EnhancedDataFetcher:
         Returns:
             Dictionary with data from all relevant tables
         """
+        # Log filtering parameters
+        if customer_ids:
+            logger.info(f"Filtering by customer_ids (accounts): {customer_ids}")
+        if campaign_ids:
+            logger.info(f"Filtering by campaign_ids: {campaign_ids}")
         result = {}
 
         # Determine which tables to query based on metrics
@@ -90,7 +97,7 @@ class EnhancedDataFetcher:
         # Fetch from each table
         if 'campaign_performance' in tables_needed:
             result['campaign_performance'] = await self.fetch_campaign_performance(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
             # FALLBACK: If campaign_performance is empty, try google_ads_data
@@ -1118,19 +1125,26 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 100
+        customer_ids: Optional[List[int]] = None,
+        limit: int = 2000
     ) -> List[Dict]:
         """Fetch comprehensive campaign performance data."""
         try:
             logger.info("=" * 80)
             logger.info("FETCHING CAMPAIGN_PERFORMANCE")
             logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs (Accounts): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
             query = self.db.query(CampaignPerformance).filter(
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date
             )
+
+            # Filter by customer_id (account) if specified
+            if customer_ids:
+                query = query.filter(CampaignPerformance.customer_id.in_(customer_ids))
+                logger.info(f"  ✅ Applied customer_id filter: {customer_ids}")
 
             if campaign_ids:
                 query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
@@ -1179,7 +1193,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 500
+        limit: int = 2000
     ) -> List[Dict]:
         """
         Fetch search term performance data aggregated by unique search term.
@@ -1316,7 +1330,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 200
+        limit: int = 1000
     ) -> List[Dict]:
         """Fetch ad group performance data."""
         try:
@@ -1373,7 +1387,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 200
+        limit: int = 1000
     ) -> List[Dict]:
         """Fetch individual ad performance data."""
         try:

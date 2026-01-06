@@ -206,6 +206,12 @@ class InsightsGenerator:
             # Extract campaign IDs
             campaign_ids = [c['campaign_id'] for c in matched_campaigns] if matched_campaigns else None
 
+            # Extract customer IDs (account filtering)
+            customer_ids = None
+            if parsed.get('accounts'):
+                customer_ids = [a['customer_id'] for a in parsed['accounts']]
+                logger.info(f"Account filter detected - customer_ids: {customer_ids}")
+
             logger.info(f"Initial campaign_ids: {campaign_ids}")
             logger.info(f"Conversation history provided: {conversation_history is not None}, length: {len(conversation_history) if conversation_history else 0}")
 
@@ -263,7 +269,9 @@ class InsightsGenerator:
             logger.info("INSIGHTS GENERATOR - Enhanced Query Context")
             logger.info(f"  User Query: {user_message}")
             logger.info(f"  Parsed Facilities: {parsed['facilities']}")
+            logger.info(f"  Parsed Accounts: {parsed.get('accounts', [])}")
             logger.info(f"  Matched Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs (Account Filter): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date} ({days} days)")
             logger.info(f"  Metrics Focus: {parsed['metrics']}")
             logger.info(f"  Entities: {parsed['entities']}")
@@ -276,6 +284,7 @@ class InsightsGenerator:
             # Fetch comprehensive data from ALL tables with enhanced filters, aggregations, and dimensions
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
                 campaign_ids=campaign_ids,
+                customer_ids=customer_ids,
                 start_date=start_date,
                 end_date=end_date,
                 metrics_focus=parsed['metrics'],

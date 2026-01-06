@@ -59,6 +59,39 @@ class QueryParser:
         'wellness haven': {'id': 7301077867, 'name': 'WellnessHaven'},
     }
 
+    # Account/Customer ID mappings - maps account names to customer_ids
+    KNOWN_ACCOUNTS = {
+        # Account 3330954191 - VP/SA/Magnified campaigns
+        'magnified': {'customer_id': 3330954191, 'name': 'Magnified Account'},
+        'vp account': {'customer_id': 3330954191, 'name': 'VP Account'},
+        'sa account': {'customer_id': 3330954191, 'name': 'SA Account'},
+        'kratom': {'customer_id': 3330954191, 'name': 'Kratom Account'},
+
+        # Account 3362544966 - Wellness Haven
+        'wellness haven account': {'customer_id': 3362544966, 'name': 'Wellness Haven Account'},
+
+        # Account 4505060346 - Forward Recovery
+        'forward recovery account': {'customer_id': 4505060346, 'name': 'Forward Recovery Account'},
+        'fr account': {'customer_id': 4505060346, 'name': 'Forward Recovery Account'},
+
+        # Account 4777502421 - Golden Road / CPTS
+        'golden road': {'customer_id': 4777502421, 'name': 'Golden Road Account'},
+        'goldenroad': {'customer_id': 4777502421, 'name': 'Golden Road Account'},
+        'golden road account': {'customer_id': 4777502421, 'name': 'Golden Road Account'},
+        'cpts account': {'customer_id': 4777502421, 'name': 'CPTS Account'},
+
+        # Account 5700925913 - Flagler / FHW
+        'flagler account': {'customer_id': 5700925913, 'name': 'Flagler Account'},
+        'fhw': {'customer_id': 5700925913, 'name': 'FHW Account'},
+        'fhw account': {'customer_id': 5700925913, 'name': 'FHW Account'},
+
+        # Account 7525788799 - CPTS Search
+        'cpts search account': {'customer_id': 7525788799, 'name': 'CPTS Search Account'},
+
+        # Account 9149218445 - Flagler NonBranded
+        'flagler nonbranded account': {'customer_id': 9149218445, 'name': 'Flagler NonBranded Account'},
+    }
+
     # Common metric keywords
     METRIC_KEYWORDS = {
         'performance': ['performance', 'metrics', 'stats', 'statistics'],
@@ -160,6 +193,7 @@ class QueryParser:
         result = {
             'original_query': query,
             'facilities': self.extract_facilities(query),
+            'accounts': self.extract_accounts(query_lower),
             'date_range': self.extract_date_range(query_lower),
             'metrics': self.extract_metrics(query_lower),
             'report_type': self.extract_report_type(query_lower),
@@ -172,6 +206,35 @@ class QueryParser:
 
         logger.info(f"Parsed query: {result}")
         return result
+
+    def extract_accounts(self, query: str) -> List[Dict]:
+        """
+        Extract account references from query.
+
+        Looks for patterns like:
+        - "account X"
+        - "X account"
+        - Known account names from KNOWN_ACCOUNTS
+
+        Returns:
+            List of matched accounts with customer_ids
+        """
+        accounts = []
+        query_lower = query.lower()
+
+        # Check for known account names
+        for account_key, account_info in self.KNOWN_ACCOUNTS.items():
+            if account_key in query_lower:
+                # Avoid duplicates
+                if account_info['customer_id'] not in [a['customer_id'] for a in accounts]:
+                    accounts.append({
+                        'customer_id': account_info['customer_id'],
+                        'name': account_info['name'],
+                        'matched_term': account_key
+                    })
+                    logger.info(f"Matched account '{account_key}' to customer_id {account_info['customer_id']}")
+
+        return accounts
 
     def extract_facilities(self, query: str) -> List[str]:
         """
