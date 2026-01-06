@@ -718,9 +718,48 @@ export const BEN = () => {
     URL.revokeObjectURL(link.href)
   }
 
+  // Smart payer search - calls API with search query and patient state
+  const searchPayers = async (query: string, patientState?: string) => {
+    try {
+      if (!query || query.length < 2) {
+        // Load all payers if no search query
+        const res = await fetch(`${API_BASE}/ben/payers/all`)
+        const data = await res.json()
+        setPayers(data.payers || [])
+        return
+      }
+
+      // Smart search with state prioritization
+      const params = new URLSearchParams({ q: query })
+      if (patientState) {
+        params.append('state', patientState)
+      }
+      if (formData.member_id) {
+        params.append('member_id', formData.member_id)
+      }
+
+      const res = await fetch(`${API_BASE}/ben/payers/search?${params}`)
+      const data = await res.json()
+      setPayers(data.payers || [])
+    } catch (err) {
+      console.error('Failed to search payers:', err)
+    }
+  }
+
+  // Debounced payer search
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (showPayerDropdown) {
+        searchPayers(payerSearch, formData.state)
+      }
+    }, 200) // 200ms debounce
+    return () => clearTimeout(timer)
+  }, [payerSearch, formData.state, showPayerDropdown])
+
   const loadPayers = async () => {
     try {
-      const res = await fetch(`${API_BASE}/ben/payers`)
+      // Load all payers initially from smart payer database
+      const res = await fetch(`${API_BASE}/ben/payers/all`)
       const data = await res.json()
       setPayers(data.payers || [])
     } catch (err) {
@@ -1408,9 +1447,8 @@ export const BEN = () => {
                     style={{ zIndex: 1000, backgroundColor: '#0f172a', top: '100%' }}
                   >
                     {payers
-                      .filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase()))
-                      .slice(0, 50)
-                      .map((payer) => (
+                      .slice(0, 20)
+                      .map((payer: any) => (
                         <button
                           key={payer.id}
                           type="button"
@@ -1439,15 +1477,30 @@ export const BEN = () => {
                             }
                           }}
                         >
-                          {payer.name}
+                          <div className="flex justify-between items-center">
+                            <span>{payer.name}</span>
+                            {payer.states && payer.states.length > 0 && payer.states.length <= 5 && (
+                              <span className="text-xs text-gray-500 ml-2">
+                                {payer.states.join(', ')}
+                              </span>
+                            )}
+                            {payer.states && payer.states.length > 5 && (
+                              <span className="text-xs text-gray-500 ml-2">
+                                National
+                              </span>
+                            )}
+                          </div>
                         </button>
                       ))}
-                    {payers.filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase())).length === 0 && (
-                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found</div>
+                    {payers.length === 0 && payerSearch.length >= 2 && (
+                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>No payers found for "{payerSearch}"</div>
                     )}
-                    {payers.filter(p => p.name.toLowerCase().includes(payerSearch.toLowerCase())).length > 50 && (
+                    {payers.length === 0 && payerSearch.length < 2 && (
+                      <div className="px-4 py-3 text-gray-400 text-center text-sm" style={{ backgroundColor: '#0f172a' }}>Type at least 2 characters to search</div>
+                    )}
+                    {payers.length > 20 && (
                       <div className="px-4 py-2 text-gray-500 text-xs text-center border-t border-navy-700 sticky bottom-0" style={{ backgroundColor: '#0f172a' }}>
-                        Showing first 50 results. Type more to narrow down.
+                        Showing top 20 results. Type more to narrow down.
                       </div>
                     )}
                   </div>

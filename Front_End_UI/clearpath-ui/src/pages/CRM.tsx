@@ -21,7 +21,7 @@ export const CRM = () => {
   const [campaignFilter, setCampaignFilter] = useState<number | undefined>(undefined)
   const [vobFilter, setVobFilter] = useState<boolean | undefined>(undefined)
   const [admittedFilter, setAdmittedFilter] = useState<boolean | undefined>(undefined)
-  const [dateRange, setDateRange] = useState<number>(30)
+  const [dateRange, setDateRange] = useState<number>(0) // 0 = All Time (default)
   const [sourceFilter] = useState<string>('')
   const [currentPage, setCurrentPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
@@ -43,7 +43,7 @@ export const CRM = () => {
   // Load data on mount and when filters change
   useEffect(() => {
     loadData()
-  }, [currentPage, debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, sourceFilter])
+  }, [currentPage, debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, sourceFilter, dateRange])
 
   // Load campaigns on mount
   useEffect(() => {
@@ -69,9 +69,18 @@ export const CRM = () => {
     setError(null)
 
     try {
+      // Calculate date filters (0 = All Time, no filter)
+      let dateFrom: string | undefined
+      let dateTo: string | undefined
+
+      if (dateRange > 0) {
+        dateTo = new Date().toISOString()
+        dateFrom = new Date(Date.now() - dateRange * 24 * 60 * 60 * 1000).toISOString()
+      }
+
       // Load analytics and leads in parallel
       const [analyticsData, leadsData] = await Promise.all([
-        crmApi.getAnalytics(),
+        crmApi.getAnalytics(dateFrom, dateTo),
         crmApi.getLeads({
           page: currentPage,
           page_size: pageSize,
@@ -81,6 +90,8 @@ export const CRM = () => {
           vob_verified: vobFilter,
           admitted: admittedFilter,
           lead_source: sourceFilter || undefined,
+          date_from: dateFrom,
+          date_to: dateTo,
         })
       ])
 
@@ -104,7 +115,7 @@ export const CRM = () => {
     if (campaignFilter) count++
     if (vobFilter !== undefined) count++
     if (admittedFilter !== undefined) count++
-    if (dateRange !== 30) count++ // Count date range if not default
+    if (dateRange !== 0) count++ // Count date range if not "All Time"
     return count
   }, [debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, dateRange])
 
@@ -116,7 +127,7 @@ export const CRM = () => {
     setCampaignFilter(undefined)
     setVobFilter(undefined)
     setAdmittedFilter(undefined)
-    setDateRange(30)
+    setDateRange(0) // Reset to All Time
     setCurrentPage(1)
   }, [])
 
@@ -304,6 +315,7 @@ export const CRM = () => {
                 }}
                 className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
               >
+                <option value={0}>All Time</option>
                 <option value={7}>Last 7 days</option>
                 <option value={30}>Last 30 days</option>
                 <option value={90}>Last 90 days</option>
@@ -377,12 +389,12 @@ export const CRM = () => {
                       </button>
                     </Badge>
                   )}
-                  {dateRange !== 30 && (
+                  {dateRange !== 0 && (
                     <Badge variant="default" className="flex items-center gap-1">
                       <Calendar className="w-3 h-3" />
                       Last {dateRange} days
                       <button
-                        onClick={() => setDateRange(30)}
+                        onClick={() => setDateRange(0)}
                         className="ml-1 hover:text-red-400"
                       >
                         <X className="w-3 h-3" />

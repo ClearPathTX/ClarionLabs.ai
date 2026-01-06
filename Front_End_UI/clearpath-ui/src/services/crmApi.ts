@@ -41,6 +41,8 @@ export interface LeadsFilters {
   campaign_id?: number
   sort_by?: string
   sort_order?: 'asc' | 'desc'
+  date_from?: string
+  date_to?: string
 }
 
 export interface LeadDetail {
@@ -214,6 +216,8 @@ class CRMApiService {
     if (filters.campaign_id) params.append('campaign_id', filters.campaign_id.toString())
     if (filters.sort_by) params.append('sort_by', filters.sort_by)
     if (filters.sort_order) params.append('sort_order', filters.sort_order)
+    if (filters.date_from) params.append('date_from', filters.date_from)
+    if (filters.date_to) params.append('date_to', filters.date_to)
 
     const response = await fetch(`${this.baseUrl}/leads?${params.toString()}`, {
       headers: this.getHeaders(),

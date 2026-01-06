@@ -689,10 +689,10 @@ async def get_campaign_performance(
 
         campaign_list = []
         for row in results:
-            impressions = row.total_impressions or 0
-            clicks = row.total_clicks or 0
-            cost_micros = row.total_cost_micros or 0
-            conversions = row.total_conversions or 0
+            impressions = int(row.total_impressions or 0)
+            clicks = int(row.total_clicks or 0)
+            cost_micros = float(row.total_cost_micros or 0)
+            conversions = float(row.total_conversions or 0)
 
             # Convert cost from micros to dollars
             cost = cost_micros / 1_000_000.0
@@ -713,7 +713,7 @@ async def get_campaign_performance(
                 conversions=round(conversions, 2),
                 cost_per_conversion=round(cost_per_conversion, 2) if cost_per_conversion else None,
                 conversion_rate=round(conversion_rate, 2),
-                roas=round(row.avg_roas, 2) if row.avg_roas else None
+                roas=round(float(row.avg_roas), 2) if row.avg_roas else None
             ))
 
         # Sort by cost descending

@@ -46,6 +46,8 @@ export interface Prospect {
   types: string[] | null
   lead_status: string
   notes: string | null
+  is_saved: boolean
+  saved_at: string | null
   created_at: string
 }
 
@@ -98,6 +100,40 @@ export interface ProspectorStats {
 export interface UpdateProspectRequest {
   lead_status?: string
   notes?: string
+}
+
+export interface SaveToCRMRequest {
+  prospect_ids: number[]
+}
+
+export interface SavedLead {
+  id: number
+  lead_id: string
+  business_name: string
+  phone: string | null
+  address: string | null
+  lead_source: string
+  status: string
+  prospect_id: number
+}
+
+export interface SaveToCRMResponse {
+  success: boolean
+  saved_count: number
+  skipped_count: number
+  message: string
+  saved_leads: SavedLead[]
+}
+
+export interface ToggleSavedRequest {
+  prospect_ids: number[]
+  is_saved: boolean
+}
+
+export interface ToggleSavedResponse {
+  success: boolean
+  updated_count: number
+  message: string
 }
 
 class ProspectorApiService {
@@ -305,6 +341,74 @@ class ProspectorApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch prospects')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Save selected prospects to CRM as leads
+   */
+  async saveToCRM(prospectIds: number[]): Promise<SaveToCRMResponse> {
+    const response = await fetch(`${API_BASE_URL}/save-to-crm`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ prospect_ids: prospectIds }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Save to CRM failed' }))
+      throw new Error(error.detail || 'Failed to save prospects to CRM')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Toggle saved/bookmarked status for prospects
+   */
+  async toggleSaved(prospectIds: number[], isSaved: boolean): Promise<ToggleSavedResponse> {
+    const response = await fetch(`${API_BASE_URL}/toggle-saved`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ prospect_ids: prospectIds, is_saved: isSaved }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Toggle saved failed' }))
+      throw new Error(error.detail || 'Failed to toggle saved status')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get all saved/bookmarked prospects
+   */
+  async getSavedProspects(limit = 100, offset = 0): Promise<Prospect[]> {
+    const response = await fetch(
+      `${API_BASE_URL}/saved-prospects?limit=${limit}&offset=${offset}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch saved prospects')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Clear all saved/bookmarked prospects
+   */
+  async clearSavedProspects(): Promise<{ message: string; cleared_count: number }> {
+    const response = await fetch(`${API_BASE_URL}/saved-prospects/clear`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to clear saved prospects')
     }
 
     return response.json()
