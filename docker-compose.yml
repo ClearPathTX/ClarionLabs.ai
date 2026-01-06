@@ -152,6 +152,15 @@ services:
       # Fireflies API (for Tasks/Meeting Transcripts)
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
 
+      # Stedi API (for B.E.N. Insurance Eligibility)
+      - STEDI_API_KEY=${STEDI_API_KEY}
+
+      # AWS S3 (for Meta Ads Media)
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+
       # App Settings
       - ENVIRONMENT=${ENVIRONMENT:-production}
     volumes:
@@ -160,6 +169,59 @@ services:
     depends_on:
       - redis
       - backend
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # Celery Beat Scheduler (triggers scheduled tasks)
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.celery
+    container_name: clearpath-celery-beat
+    command: celery -A app.worker beat --loglevel=info
+    environment:
+      # Database - Marketing Data
+      - POSTGRES_SERVER=${POSTGRES_SERVER}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - "POSTGRES_PASSWORD=$$Shrugged552!"
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_PORT=${POSTGRES_PORT}
+
+      # Database - Application Data
+      - APP_DB_SERVER=${APP_DB_SERVER}
+      - APP_DB_USER=${APP_DB_USER}
+      - "APP_DB_PASSWORD=$$Shrugged552!"
+      - APP_DB_NAME=${APP_DB_NAME}
+      - APP_DB_PORT=${APP_DB_PORT}
+
+      # Security
+      - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
+      - API_KEY=${API_KEY}
+
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+      # AI/ML
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+
+      # Stedi API (for B.E.N. Insurance Eligibility)
+      - STEDI_API_KEY=${STEDI_API_KEY}
+
+      # AWS S3 (for Meta Ads Media)
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+
+      # App Settings
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+    depends_on:
+      - redis
+      - celery
     restart: unless-stopped
     networks:
       - clearpath-network

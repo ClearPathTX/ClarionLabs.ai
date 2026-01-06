@@ -141,11 +141,12 @@ class ElevenLabsMediaHandler:
                     self._stream_sid = start_data.get("streamSid")
                     self._call_sid = start_data.get("callSid")
 
-                    # Capture caller phone number from custom parameters or call info
+                    # Capture phone number from custom parameters
+                    # For outbound calls: to_phone is the person being called
                     custom_params = start_data.get("customParameters", {})
-                    self._caller_phone = custom_params.get("from_phone", "") or start_data.get("from", "")
+                    self._caller_phone = custom_params.get("to_phone", "") or custom_params.get("from_phone", "")
 
-                    logger.info(f"Twilio stream started: {self._stream_sid}, caller: {self._caller_phone}")
+                    logger.info(f"Twilio stream started: {self._stream_sid}, phone: {self._caller_phone}")
 
                     # Send first message immediately and add to conversation history
                     if self._first_message:
@@ -271,6 +272,30 @@ class ElevenLabsMediaHandler:
 
                         # Handle transfer sequence
                         await self._handle_transfer_sequence()
+                    elif "SAVE_NO_CALLBACK" in response:
+                        # State/Medicaid or No Insurance - save and mark as no callback needed
+                        spoken_text = response.replace("SAVE_NO_CALLBACK", "").strip()
+
+                        if spoken_text:
+                            self._add_to_transcript("assistant", spoken_text)
+                            if self._on_transcript_update:
+                                self._on_transcript_update("assistant", spoken_text)
+                            await self._speak(spoken_text)
+
+                        logger.info("=== SAVE_NO_CALLBACK - No callback needed ===")
+                        await self._save_to_google_sheet(status="No Callback")
+                    elif "SAVE_CALLBACK" in response:
+                        # Don't know insurance - save and mark for callback
+                        spoken_text = response.replace("SAVE_CALLBACK", "").strip()
+
+                        if spoken_text:
+                            self._add_to_transcript("assistant", spoken_text)
+                            if self._on_transcript_update:
+                                self._on_transcript_update("assistant", spoken_text)
+                            await self._speak(spoken_text)
+
+                        logger.info("=== SAVE_CALLBACK - Queue for callback ===")
+                        await self._save_to_google_sheet(status="Callback")
                     else:
                         # Normal response
                         self._add_to_transcript("assistant", response)
@@ -603,8 +628,20 @@ Transcript:
         except Exception as e:
             logger.error(f"Error extracting data from transcript: {e}")
 
-    async def _save_to_google_sheet(self):
-        """Save collected call data to Google Sheet."""
+    async def _save_to_google_sheet(self, status: str = "Callback Needed"):
+        """Save collected call data to Google Sheet.
+
+        Args:
+            status: The status to save. Options:
+                - "Callback Needed" (default) - for transfers where no one picked up
+                - "Callback" - for "I don't know" insurance responses
+                - "No Callback" - for state/medicaid or no insurance
+        """
+        # Prevent duplicate writes
+        if self._data_saved:
+            logger.info("Data already saved to Google Sheet, skipping duplicate write")
+            return
+
         # First extract data from transcript if not already collected
         await self._extract_data_from_transcript()
 
@@ -620,7 +657,7 @@ Transcript:
             'insurance_company': self._collected_data.get('insurance_company', ''),
             'member_id': self._collected_data.get('member_id', ''),
             'dob': self._collected_data.get('dob', ''),
-            'status': 'Callback Needed',
+            'status': status,
         }
 
         # Log the collected data (always)
@@ -640,6 +677,7 @@ Transcript:
                 sheet_name="Sheet1",
                 call_data=call_data,
             )
+            self._data_saved = True
             logger.info(f"Saved call data to Google Sheet")
 
         except Exception as e:

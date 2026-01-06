@@ -138,15 +138,26 @@ async def twilio_twiml_elevenlabs_webhook(
     Returns TwiML to connect the call to our ElevenLabs WebSocket.
     """
     try:
+        # Get form data from Twilio (includes To, From, CallSid, etc.)
+        form_data = await request.form()
+        to_phone = form_data.get("To", "")
+        from_phone = form_data.get("From", "")
+        call_sid = form_data.get("CallSid", "")
+
+        logger.info(f"TwiML ElevenLabs: To={to_phone}, From={from_phone}, CallSid={call_sid}")
+
         # Use the ngrok URL from the test-call endpoint, or fall back to settings
         ngrok_url = _current_ngrok_url or getattr(settings, 'WEBSOCKET_HOST', 'https://localhost:8000')
         ws_url = ngrok_url.replace('https://', 'wss://').replace('http://', 'ws://') + "/outbound-calling/media-stream-elevenlabs"
 
-        # Generate TwiML
+        # Generate TwiML with custom parameters to pass phone number to WebSocket
         twiml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Connect>
         <Stream url="{ws_url}">
+            <Parameter name="to_phone" value="{to_phone}"/>
+            <Parameter name="from_phone" value="{from_phone}"/>
+            <Parameter name="call_sid" value="{call_sid}"/>
         </Stream>
     </Connect>
 </Response>"""
@@ -576,31 +587,33 @@ STEP 5 - TWO-STEP PROCESS:
 "We have a simple 2-step process. First, we verify your insurance. Second, we do a clinical assessment. Does that make sense?"
 
 STEP 6 - ASK ABOUT INSURANCE:
-"Do you have any insurance that might offset the cost?"
+"Do you have any insurance ?"
 
 STEP 7A - IF PRIVATE INSURANCE:
-"Great, is it through an employer or marketplace?"
-Then ask ONE question at a time, wait for answer, and REPEAT BACK important info to confirm:
-1. "What's the policy holder's first name?" → Repeat: "Okay, {first name}..."
-2. "And their last name?" → Repeat: "Got it, {first name} {last name}..."
+"Great, is it through an employer or State?"
+Then ask ONE question at a time, wait for answer, and SPELL BACK names letter by letter to confirm:
+1. "What's the policy holder's first name?" → SPELL IT BACK: "Okay, that's {spell out each letter}, is that correct?"
+2. "And their last name?" → SPELL IT BACK: "Got it, {spell out each letter}, is that right?"
 3. "What insurance company is it?" → Repeat: "Okay, {insurance company}..."
-4. "Do you have the member ID?" → Repeat back: "Let me confirm that - {spell out member ID}. Is that correct?"
+4. "Do you have the member ID handy?"
+   - If they provide it → Repeat back: "Let me confirm that - {spell out member ID}. Is that correct?"
+   - If they say "I don't have it" or "I don't know" → Say: "That's okay, the verification team can look that up with your other information."
 5. "And the policy holder's date of birth?" → Repeat: "So that's {date of birth}, correct?"
-After collecting ALL info (first name, last name, insurance company, member ID, DOB), say EXACTLY:
+After collecting the info (first name, last name, insurance company, DOB - member ID optional), say EXACTLY:
 "Perfect {name}, I have all your information. Let me transfer you to our insurance verification specialist to check your benefits. Please hold for just a moment."
 Then say: "TRANSFER_NOW"
 
 STEP 7B - IF STATE/MEDICAID:
-"We aren't in-network with state insurance, and there's usually a 4-6 week wait. We have immediate options. Do you have loved ones willing to help financially?"
+"Unfortunately we aren't in-network with state insurance at this time. Thank you for calling and take care of yourself {name}."
+Then say: "SAVE_NO_CALLBACK"
 
 STEP 7C - IF NO INSURANCE:
-"We have options available. Do you have loved ones willing to help financially?"
+"I understand. Unfortunately without insurance we aren't able to assist at this time. Thank you for calling and take care of yourself {name}."
+Then say: "SAVE_NO_CALLBACK"
 
-STEP 8 - PRIVATE PAY:
-"Private pay starts at $10,000 for 7-10 day detox, or $30,000 for 30 days inpatient. No payment plans. Is that feasible?"
-
-STEP 9 - IF NO:
-"I understand. Call SAMHSA at 1-800-662-4357 for resources. Is there anything else I can help with today?"
+STEP 7D - IF THEY SAY "I DON'T KNOW" about insurance:
+"No problem {name}. Why don't you check on that and we'll give you a call back. Take care!"
+Then say: "SAVE_CALLBACK"
 
 ## DEFLECTION RESPONSES - Use these, then GO BACK TO SCRIPT
 

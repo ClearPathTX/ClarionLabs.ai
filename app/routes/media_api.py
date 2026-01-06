@@ -83,9 +83,9 @@ class TextOverlaySettings(BaseModel):
     animation: Literal["none", "fade", "slide", "typewriter"] = Field("fade", description="Text animation style")
     headline_color: Optional[str] = Field(None, description="Headline text color (hex). None = auto-detect based on background")
     cta_text_color: str = Field("#FFFFFF", description="CTA button text color (hex)")
-    # Font options
-    headline_font_size: int = Field(72, ge=24, le=120, description="Headline font size in pixels (24-120)")
-    cta_font_size: int = Field(42, ge=16, le=80, description="CTA font size in pixels (16-80)")
+    # Font options - large defaults for mobile-first Meta ads
+    headline_font_size: int = Field(100, ge=24, le=150, description="Headline font size in pixels (24-150)")
+    cta_font_size: int = Field(60, ge=16, le=100, description="CTA font size in pixels (16-100)")
     font_family: Literal["default", "inter", "roboto", "montserrat", "playfair"] = Field(
         "default", description="Font family for text overlays"
     )
@@ -1027,9 +1027,9 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
             accent_color = "#22d3ee"
             headline_color = None  # None = auto-detect based on background
             cta_text_color = "#FFFFFF"
-            # New font options
-            headline_font_size = 72
-            cta_font_size = 42
+            # Font options - large defaults for mobile-first Meta ads
+            headline_font_size = 100
+            cta_font_size = 60
             font_family = "default"
             # New text styling options
             text_shadow = True
@@ -1391,6 +1391,7 @@ async def chat_with_assistant(request: MediaChatRequest):
                                 logger.info(f"Chat: Applying overlays - headline='{headline}', cta='{cta}', has_logo={bool(request.logo_base64)}")
 
                                 # Composite with logo, headline, and CTA
+                                # Use large fonts for mobile-first Meta ads
                                 composited_bytes = await compositor.composite_image(
                                     image_url=final_url,
                                     headline_text=headline,
@@ -1400,8 +1401,8 @@ async def chat_with_assistant(request: MediaChatRequest):
                                     text_alignment="center",
                                     logo_position="top-right",
                                     logo_max_height=120,
-                                    headline_font_size=72,
-                                    cta_font_size=42,
+                                    headline_font_size=100,
+                                    cta_font_size=60,
                                     text_shadow=True
                                 )
 

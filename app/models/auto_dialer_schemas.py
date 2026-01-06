@@ -11,6 +11,22 @@ from pydantic import BaseModel, Field
 
 
 # =============================================================================
+# Rep Assignment Model - Links reps to accounts with priority
+# =============================================================================
+
+class RepAssignment(BaseModel):
+    """
+    Assignment of a rep to an account/facility.
+    Supports multiple reps per facility and multiple facilities per rep.
+    """
+    rep_id: int              # Database user ID
+    rep_name: str            # Rep's display name
+    transfer_phone: str      # Phone to transfer calls to
+    priority: int = 1        # 1 = primary, 2 = secondary, etc. (for round-robin or fallback)
+    is_active: bool = True   # Can be temporarily disabled
+
+
+# =============================================================================
 # Account Model for Multi-Account Lead Assignment
 # =============================================================================
 
@@ -18,6 +34,7 @@ class DialerAccount(BaseModel):
     """
     An account/customer that has leads to be dialed.
     Rep admin can select which accounts to call.
+    Supports MULTIPLE reps per account with priority-based routing.
     """
     id: str
     name: str
@@ -25,6 +42,16 @@ class DialerAccount(BaseModel):
     is_active: bool = True
     lead_count: int = 0
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    # MULTIPLE reps can be assigned to this account
+    # Calls are routed based on priority (1=primary) or round-robin
+    assigned_reps: List[RepAssignment] = Field(default_factory=list)
+
+    # Legacy single-rep fields (for backwards compatibility)
+    # If assigned_reps is empty, falls back to these
+    transfer_phone: Optional[str] = None
+    rep_name: Optional[str] = None
+    rep_id: Optional[int] = None
 
     # Optional metadata
     contact_email: Optional[str] = None
@@ -112,6 +139,11 @@ class DialerConfig(BaseModel):
     # Twilio settings
     from_numbers: List[str] = []  # Pool of numbers to dial from (for local presence)
     calls_per_minute: int = 5  # Rate limit
+
+    # HIPAA Compliance - Twilio HIPAA-eligible number
+    # This number should be from a HIPAA-eligible Twilio subaccount
+    # When configured, this number is ALWAYS used for all calls (required for healthcare)
+    hipaa_compliant_number: str = ""  # HIPAA-compliant Twilio number - ALWAYS used when set
 
     # Local Presence - map area codes to caller IDs
     # Format: {"239": "+19541234567", "954": "+19541234567", ...}
@@ -216,6 +248,9 @@ class CreateAccountRequest(BaseModel):
     """Request to create a new dialer account."""
     name: str
     description: Optional[str] = None
+    transfer_phone: Optional[str] = None  # Rep phone for this account
+    rep_name: Optional[str] = None  # Name of rep handling this account
+    rep_id: Optional[int] = None  # Database user ID of the rep
     contact_email: Optional[str] = None
     contact_phone: Optional[str] = None
     custom_data: Optional[Dict[str, Any]] = None
@@ -226,6 +261,9 @@ class UpdateAccountRequest(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     is_active: Optional[bool] = None
+    transfer_phone: Optional[str] = None  # Rep phone for this account
+    rep_name: Optional[str] = None  # Name of rep handling this account
+    rep_id: Optional[int] = None  # Database user ID of the rep
     contact_email: Optional[str] = None
     contact_phone: Optional[str] = None
     custom_data: Optional[Dict[str, Any]] = None
@@ -235,6 +273,27 @@ class AccountSelectionRequest(BaseModel):
     """Request to update which accounts to dial."""
     dial_all_accounts: bool = True
     selected_account_ids: List[str] = []
+
+
+class AssignRepRequest(BaseModel):
+    """Request to assign a rep to an account."""
+    rep_id: int
+    rep_name: str
+    transfer_phone: str
+    priority: int = 1  # 1 = primary, 2 = secondary, etc.
+
+
+class RemoveRepRequest(BaseModel):
+    """Request to remove a rep from an account."""
+    rep_id: int
+
+
+class UpdateRepAssignmentRequest(BaseModel):
+    """Request to update a rep's assignment (priority, phone, active status)."""
+    rep_id: int
+    transfer_phone: Optional[str] = None
+    priority: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class AddLeadsToAccountRequest(BaseModel):

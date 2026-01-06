@@ -11,9 +11,13 @@ Endpoints for:
 
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Request, Form
+from fastapi import APIRouter, HTTPException, Request, Form, Depends
 from fastapi.responses import Response
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
 
+from app.db.session import get_app_db
+from app.models.sqlalchemy_models import User
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
@@ -31,6 +35,9 @@ from app.models.auto_dialer_schemas import (
     UpdateAccountRequest,
     AccountSelectionRequest,
     AddLeadsToAccountRequest,
+    AssignRepRequest,
+    RemoveRepRequest,
+    UpdateRepAssignmentRequest,
 )
 from app.services.auto_dialer_service import get_auto_dialer_service
 
@@ -558,6 +565,45 @@ async def get_local_presence():
 
 
 # =============================================================================
+# Rep Management - Fetch reps from database for account assignment
+# =============================================================================
+
+class RepResponse(BaseModel):
+    """Rep user info for account assignment."""
+    id: int
+    email: str
+    full_name: Optional[str]
+    role: str
+
+    class Config:
+        from_attributes = True
+
+
+@router.get("/reps", response_model=List[RepResponse])
+async def list_reps(db: Session = Depends(get_app_db)):
+    """
+    Get all users with rep or rep_admin role.
+
+    These are the sales reps that can be assigned to accounts.
+    James (rep_admin) can select which rep handles which facility.
+    """
+    reps = db.query(User).filter(
+        User.role.in_(['rep', 'rep_admin']),
+        User.is_active == True
+    ).all()
+
+    return [
+        RepResponse(
+            id=rep.id,
+            email=rep.email,
+            full_name=rep.full_name,
+            role=rep.role
+        )
+        for rep in reps
+    ]
+
+
+# =============================================================================
 # Account Management
 # =============================================================================
 
@@ -567,6 +613,8 @@ async def create_account(request: CreateAccountRequest):
     Create a new dialer account.
 
     Accounts are used to group leads. Rep admin can select which accounts to dial.
+    Each account can have a specific transfer_phone so calls from that account
+    route to a specific rep (e.g., James handles Facility A, Sarah handles Facility B).
     """
     service = get_auto_dialer_service()
     account = service.create_account(
@@ -574,6 +622,9 @@ async def create_account(request: CreateAccountRequest):
         description=request.description,
         contact_email=request.contact_email,
         contact_phone=request.contact_phone,
+        transfer_phone=request.transfer_phone,
+        rep_name=request.rep_name,
+        rep_id=request.rep_id,
         custom_data=request.custom_data,
     )
     return account
@@ -598,7 +649,11 @@ async def get_account(account_id: str):
 
 @router.put("/accounts/{account_id}", response_model=DialerAccount)
 async def update_account(account_id: str, request: UpdateAccountRequest):
-    """Update an existing account."""
+    """
+    Update an existing account.
+
+    Use transfer_phone and rep_name to route calls from this account to a specific rep.
+    """
     service = get_auto_dialer_service()
     account = service.update_account(
         account_id=account_id,
@@ -607,6 +662,9 @@ async def update_account(account_id: str, request: UpdateAccountRequest):
         is_active=request.is_active,
         contact_email=request.contact_email,
         contact_phone=request.contact_phone,
+        transfer_phone=request.transfer_phone,
+        rep_name=request.rep_name,
+        rep_id=request.rep_id,
         custom_data=request.custom_data,
     )
     if not account:
@@ -622,6 +680,80 @@ async def delete_account(account_id: str):
     if not success:
         raise HTTPException(status_code=404, detail="Account not found")
     return {"success": True, "message": "Account deleted"}
+
+
+# =============================================================================
+# Rep Assignment Management (Many-to-Many)
+# =============================================================================
+
+@router.post("/accounts/{account_id}/reps", response_model=DialerAccount)
+async def assign_rep_to_account(account_id: str, request: AssignRepRequest):
+    """
+    Assign a rep to an account/facility.
+
+    Supports multiple reps per facility:
+    - priority=1 is primary rep
+    - priority=2 is secondary (backup or round-robin)
+    - Same priority = round-robin distribution
+
+    Example: Assign James (priority 1) and Russell (priority 1) to Facility A
+    -> Calls will alternate between James and Russell
+    """
+    service = get_auto_dialer_service()
+    account = service.assign_rep_to_account(
+        account_id=account_id,
+        rep_id=request.rep_id,
+        rep_name=request.rep_name,
+        transfer_phone=request.transfer_phone,
+        priority=request.priority
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return account
+
+
+@router.delete("/accounts/{account_id}/reps/{rep_id}", response_model=DialerAccount)
+async def remove_rep_from_account(account_id: str, rep_id: int):
+    """Remove a rep from an account."""
+    service = get_auto_dialer_service()
+    account = service.remove_rep_from_account(account_id, rep_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return account
+
+
+@router.put("/accounts/{account_id}/reps/{rep_id}", response_model=DialerAccount)
+async def update_rep_assignment(account_id: str, rep_id: int, request: UpdateRepAssignmentRequest):
+    """
+    Update a rep's assignment to an account.
+
+    Can update:
+    - transfer_phone: Change the phone number
+    - priority: Change routing priority (1=primary, 2=secondary)
+    - is_active: Temporarily disable/enable without removing
+    """
+    service = get_auto_dialer_service()
+    account = service.update_rep_assignment(
+        account_id=account_id,
+        rep_id=rep_id,
+        transfer_phone=request.transfer_phone,
+        priority=request.priority,
+        is_active=request.is_active
+    )
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
+    return account
+
+
+@router.get("/reps/{rep_id}/accounts", response_model=List[DialerAccount])
+async def get_accounts_for_rep(rep_id: int):
+    """
+    Get all accounts/facilities assigned to a specific rep.
+
+    Useful for reps to see which facilities they handle.
+    """
+    service = get_auto_dialer_service()
+    return service.get_accounts_for_rep(rep_id)
 
 
 @router.get("/accounts/{account_id}/leads", response_model=List[DialerLead])
@@ -690,3 +822,54 @@ async def get_account_stats():
     """Get statistics about accounts and their leads."""
     service = get_auto_dialer_service()
     return service.get_account_stats()
+
+
+# =============================================================================
+# Twilio Phone Numbers
+# =============================================================================
+
+@router.get("/twilio/phone-numbers")
+async def list_twilio_phone_numbers():
+    """
+    List all phone numbers available in your Twilio account.
+
+    Returns numbers with their capabilities (voice, SMS, MMS).
+    Note: HIPAA-eligible numbers are from HIPAA-enabled Twilio accounts.
+    """
+    from twilio.rest import Client
+    from app.core.config import settings
+
+    if not settings.TWILIO_ACCOUNT_SID or not settings.TWILIO_AUTH_TOKEN:
+        raise HTTPException(status_code=400, detail="Twilio credentials not configured")
+
+    try:
+        client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+
+        # Fetch all incoming phone numbers
+        incoming_numbers = client.incoming_phone_numbers.list()
+
+        numbers = []
+        for num in incoming_numbers:
+            numbers.append({
+                "phone_number": num.phone_number,
+                "friendly_name": num.friendly_name,
+                "sid": num.sid,
+                "capabilities": {
+                    "voice": num.capabilities.get("voice", False),
+                    "sms": num.capabilities.get("sms", False),
+                    "mms": num.capabilities.get("mms", False),
+                    "fax": num.capabilities.get("fax", False),
+                },
+                "status": num.status,
+                "date_created": str(num.date_created) if num.date_created else None,
+            })
+
+        return {
+            "count": len(numbers),
+            "account_sid": settings.TWILIO_ACCOUNT_SID[:10] + "...",
+            "numbers": numbers,
+            "hipaa_note": "To use HIPAA-eligible numbers, ensure your Twilio account has a signed BAA and is configured for HIPAA compliance."
+        }
+    except Exception as e:
+        logger.error(f"Error fetching Twilio phone numbers: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch phone numbers: {str(e)}")

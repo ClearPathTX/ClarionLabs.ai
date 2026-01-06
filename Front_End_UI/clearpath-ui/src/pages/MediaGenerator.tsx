@@ -1602,7 +1602,7 @@ export const MediaGenerator = () => {
                     </div>
                   )}
 
-                  <div className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-4 py-3 shadow-xl shadow-rose-500/10 hover:shadow-2xl hover:shadow-rose-500/20 hover:border-rose-500/40 transition-all duration-300 focus-within:border-rose-500/50 focus-within:ring-2 focus-within:ring-rose-500/30">
+                  <div className="relative flex items-center gap-4 bg-navy-800/80 border border-navy-700/60 rounded-full px-5 py-4 shadow-xl shadow-rose-500/10 hover:shadow-2xl hover:shadow-rose-500/20 hover:border-rose-500/40 transition-all duration-300 focus-within:border-rose-500/50 focus-within:ring-2 focus-within:ring-rose-500/30">
                     {/* Hidden file input for chat logo upload */}
                     <input
                       ref={chatLogoInputRef}
@@ -1615,14 +1615,14 @@ export const MediaGenerator = () => {
                     {/* Logo upload button */}
                     <button
                       onClick={() => chatLogoInputRef.current?.click()}
-                      className={`p-2 rounded-full transition-all duration-200 ${
+                      className={`p-3 rounded-full transition-all duration-200 ${
                         logoPreview
                           ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30'
                           : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
                       }`}
                       title={logoPreview ? "Change logo" : "Upload logo"}
                     >
-                      <Upload className="w-5 h-5" />
+                      <Upload className="w-6 h-6" />
                     </button>
 
                     <input
@@ -1631,20 +1631,21 @@ export const MediaGenerator = () => {
                       onChange={(e) => setChatInput(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && handleSendMessage()}
                       placeholder={logoPreview ? "Describe your ad..." : "Upload a logo and describe your ad..."}
-                      className="flex-1 bg-transparent text-white placeholder-gray-500 focus:outline-none text-[15px]"
+                      className="flex-1 bg-transparent text-white placeholder-gray-500 focus:outline-none text-base py-2"
                     />
                     <Button
                       data-send-btn
                       onClick={handleSendMessage}
                       disabled={isGenerating || !chatInput.trim()}
-                      className="rounded-full !bg-gradient-to-r !from-rose-500 !to-pink-600 hover:!from-rose-600 hover:!to-pink-700 px-6 shadow-lg shadow-rose-500/30 hover:shadow-xl hover:shadow-rose-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
+                      size="lg"
+                      className="rounded-full !bg-gradient-to-r !from-rose-500 !to-pink-600 hover:!from-rose-600 hover:!to-pink-700 !px-8 shadow-lg shadow-rose-500/30 hover:shadow-xl hover:shadow-rose-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
                     >
-                      <Send className="w-5 h-5" />
+                      <Send className="w-6 h-6" />
                     </Button>
                   </div>
 
                   {/* Quick actions */}
-                  <div className="flex items-center justify-center gap-3">
+                  <div className="flex items-center justify-center gap-4">
                     <button
                       onClick={() => {
                         setChatInput("Give me some ad recommendations based on my best performers")
@@ -1654,12 +1655,12 @@ export const MediaGenerator = () => {
                           if (sendBtn && !sendBtn.disabled) sendBtn.click()
                         }, 100)
                       }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-full transition-all"
+                      className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-full transition-all hover:scale-105 active:scale-95"
                     >
-                      <Lightbulb className="w-3.5 h-3.5" />
+                      <Lightbulb className="w-5 h-5" />
                       Get AI Recommendations
                     </button>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-sm text-gray-500">
                       {logoPreview
                         ? "Logo attached - ready to generate"
                         : "Upload logo for branded ads"}
