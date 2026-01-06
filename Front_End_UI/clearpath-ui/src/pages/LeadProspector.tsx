@@ -32,7 +32,7 @@ import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
 import { prospectorApi } from '../services/prospectorApi'
-import type { SearchResult, SearchSummary, ProspectorStats, Prospect, SaveToCRMResponse } from '../services/prospectorApi'
+import type { SearchResult, SearchSummary, ProspectorStats, Prospect, SaveToCRMResponse, WebsiteContact, WebsiteAssessment, WebsiteLeadsStats } from '../services/prospectorApi'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -72,7 +72,7 @@ const defaultIcon = new L.Icon({
   popupAnchor: [0, -32],
 })
 
-type ViewMode = 'search' | 'results' | 'history' | 'map' | 'saved'
+type ViewMode = 'search' | 'results' | 'history' | 'map' | 'saved' | 'website-leads'
 type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'not_interested'
 type SortField = 'name' | 'rating' | 'status' | 'date'
 type SortOrder = 'asc' | 'desc'
@@ -252,6 +252,15 @@ export const LeadProspector = () => {
   const [templateName, setTemplateName] = useState('')
   const [showSaveTemplate, setShowSaveTemplate] = useState(false)
 
+  // Website Leads state
+  const [websiteLeadsStats, setWebsiteLeadsStats] = useState<WebsiteLeadsStats | null>(null)
+  const [websiteContacts, setWebsiteContacts] = useState<WebsiteContact[]>([])
+  const [websiteAssessments, setWebsiteAssessments] = useState<WebsiteAssessment[]>([])
+  const [isLoadingWebsiteLeads, setIsLoadingWebsiteLeads] = useState(false)
+  const [websiteLeadsTab, setWebsiteLeadsTab] = useState<'contacts' | 'assessments'>('contacts')
+  const [websiteLeadsSearch, setWebsiteLeadsSearch] = useState('')
+  const [selectedAssessment, setSelectedAssessment] = useState<WebsiteAssessment | null>(null)
+
   // Load stats, history, and saved leads on mount
   useEffect(() => {
     loadStats()
@@ -298,6 +307,38 @@ export const LeadProspector = () => {
       setIsLoadingSaved(false)
     }
   }
+
+  const loadWebsiteLeads = async () => {
+    setIsLoadingWebsiteLeads(true)
+    try {
+      const [statsData, contactsData, assessmentsData] = await Promise.all([
+        prospectorApi.getWebsiteLeadsStats(),
+        prospectorApi.getWebsiteContacts(50, 0, websiteLeadsSearch || undefined),
+        prospectorApi.getWebsiteAssessments(50, 0, undefined, websiteLeadsSearch || undefined)
+      ])
+      setWebsiteLeadsStats(statsData)
+      setWebsiteContacts(contactsData)
+      setWebsiteAssessments(assessmentsData)
+    } catch (err) {
+      console.error('Failed to load website leads:', err)
+    } finally {
+      setIsLoadingWebsiteLeads(false)
+    }
+  }
+
+  // Load website leads when switching to that tab + auto-refresh every 30 seconds
+  useEffect(() => {
+    if (viewMode === 'website-leads') {
+      loadWebsiteLeads()
+
+      // Auto-refresh every 30 seconds while on this tab
+      const interval = setInterval(() => {
+        loadWebsiteLeads()
+      }, 30000)
+
+      return () => clearInterval(interval)
+    }
+  }, [viewMode, websiteLeadsSearch])
 
   const runSearch = async () => {
     if (!location) {
@@ -813,6 +854,14 @@ export const LeadProspector = () => {
           >
             <BookmarkPlus className="w-4 h-4 mr-2" />
             Saved Leads {savedLeads.length > 0 && `(${savedLeads.length})`}
+          </Button>
+          <Button
+            variant={viewMode === 'website-leads' ? 'primary' : 'secondary'}
+            onClick={() => setViewMode('website-leads')}
+            className="bg-gradient-to-r from-purple-600/20 to-pink-600/20 border-purple-500/30 hover:border-purple-400/50"
+          >
+            <Globe className="w-4 h-4 mr-2" />
+            Website Leads
           </Button>
           {currentSearch && (
             <>
@@ -2054,6 +2103,285 @@ export const LeadProspector = () => {
                   </Card>
                 ))}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Website Leads View */}
+        {viewMode === 'website-leads' && (
+          <div className="space-y-6">
+            {/* Stats Cards */}
+            {websiteLeadsStats && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <Card className="bg-navy-800/50 border-navy-600/50">
+                  <CardContent className="p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-purple-500/20 rounded-lg">
+                        <Users className="w-6 h-6 text-purple-400" />
+                      </div>
+                      <div>
+                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.total_contacts}</p>
+                        <p className="text-xs text-gray-400">Total Contacts</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="bg-navy-800/50 border-navy-600/50">
+                  <CardContent className="p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-pink-500/20 rounded-lg">
+                        <FileText className="w-6 h-6 text-pink-400" />
+                      </div>
+                      <div>
+                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.total_assessments}</p>
+                        <p className="text-xs text-gray-400">Total Assessments</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="bg-navy-800/50 border-navy-600/50">
+                  <CardContent className="p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-green-500/20 rounded-lg">
+                        <Clock className="w-6 h-6 text-green-400" />
+                      </div>
+                      <div>
+                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.contacts_today + websiteLeadsStats.assessments_today}</p>
+                        <p className="text-xs text-gray-400">Today</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card className="bg-navy-800/50 border-navy-600/50">
+                  <CardContent className="p-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-cyan-500/20 rounded-lg">
+                        <Star className="w-6 h-6 text-cyan-400" />
+                      </div>
+                      <div>
+                        <p className="text-2xl font-bold text-white">{websiteLeadsStats.contacts_this_week + websiteLeadsStats.assessments_this_week}</p>
+                        <p className="text-xs text-gray-400">This Week</p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+
+            {/* Search and Tab Toggle */}
+            <Card className="bg-navy-800/50 border-navy-600/50">
+              <CardContent className="p-4">
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                  <div className="flex gap-2">
+                    <Button
+                      variant={websiteLeadsTab === 'contacts' ? 'primary' : 'secondary'}
+                      onClick={() => setWebsiteLeadsTab('contacts')}
+                    >
+                      <Users className="w-4 h-4 mr-2" />
+                      Contacts ({websiteContacts.length})
+                    </Button>
+                    <Button
+                      variant={websiteLeadsTab === 'assessments' ? 'primary' : 'secondary'}
+                      onClick={() => setWebsiteLeadsTab('assessments')}
+                    >
+                      <FileText className="w-4 h-4 mr-2" />
+                      Assessments ({websiteAssessments.length})
+                    </Button>
+                  </div>
+                  <div className="flex items-center gap-2 w-full md:w-auto">
+                    <div className="relative flex-1 md:w-64">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                      <input
+                        type="text"
+                        placeholder="Search by name or email..."
+                        value={websiteLeadsSearch}
+                        onChange={(e) => setWebsiteLeadsSearch(e.target.value)}
+                        className="w-full pl-10 pr-4 py-2 bg-navy-900/50 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                      />
+                    </div>
+                    <Button variant="secondary" onClick={loadWebsiteLeads} disabled={isLoadingWebsiteLeads}>
+                      {isLoadingWebsiteLeads ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Refresh'}
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Loading State */}
+            {isLoadingWebsiteLeads && (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="w-8 h-8 animate-spin text-cyan-400" />
+              </div>
+            )}
+
+            {/* Contacts Tab */}
+            {!isLoadingWebsiteLeads && websiteLeadsTab === 'contacts' && (
+              <div className="space-y-3">
+                {websiteContacts.length === 0 ? (
+                  <Card className="bg-navy-800/50 border-navy-600/50">
+                    <CardContent className="py-12 text-center text-gray-400">
+                      <Users className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                      <p className="text-lg mb-2">No contact submissions yet</p>
+                      <p className="text-sm">Contact form submissions from your website will appear here.</p>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  websiteContacts.map((contact) => (
+                    <Card key={contact.id} className="bg-navy-800/50 border-navy-600/50 border-l-4 border-l-purple-500">
+                      <CardContent className="p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-3 mb-2">
+                              <h3 className="text-lg font-semibold text-white truncate">{contact.name}</h3>
+                              <span className="px-2 py-0.5 bg-purple-500/20 text-purple-300 text-xs rounded-full">
+                                Contact
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm">
+                              <div className="flex items-center gap-2 text-gray-300">
+                                <Globe className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                                <a href={`mailto:${contact.email}`} className="hover:text-cyan-400 truncate">
+                                  {contact.email}
+                                </a>
+                              </div>
+                              {contact.phone && (
+                                <div className="flex items-center gap-2 text-gray-300">
+                                  <Phone className="w-4 h-4 text-green-400 flex-shrink-0" />
+                                  <a href={`tel:${contact.phone}`} className="hover:text-green-400">
+                                    {contact.phone}
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                            {contact.message && (
+                              <div className="mt-3 p-3 bg-navy-900/50 rounded-lg">
+                                <p className="text-sm text-gray-300 whitespace-pre-wrap">{contact.message}</p>
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right flex-shrink-0">
+                            <p className="text-xs text-gray-500">
+                              {new Date(contact.created_at).toLocaleDateString()}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                              {new Date(contact.created_at).toLocaleTimeString()}
+                            </p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Assessments Tab */}
+            {!isLoadingWebsiteLeads && websiteLeadsTab === 'assessments' && (
+              <div className="space-y-3">
+                {websiteAssessments.length === 0 ? (
+                  <Card className="bg-navy-800/50 border-navy-600/50">
+                    <CardContent className="py-12 text-center text-gray-400">
+                      <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                      <p className="text-lg mb-2">No assessment submissions yet</p>
+                      <p className="text-sm">Assessment form submissions from your website will appear here.</p>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  websiteAssessments.map((assessment) => (
+                    <Card key={assessment.id} className="bg-navy-800/50 border-navy-600/50 border-l-4 border-l-pink-500">
+                      <CardContent className="p-4">
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-3 mb-2">
+                              <h3 className="text-lg font-semibold text-white truncate">{assessment.contact_name}</h3>
+                              <span className="px-2 py-0.5 bg-pink-500/20 text-pink-300 text-xs rounded-full">
+                                {assessment.service_type}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm mb-3">
+                              <div className="flex items-center gap-2 text-gray-300">
+                                <Globe className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+                                <a href={`mailto:${assessment.contact_email}`} className="hover:text-cyan-400 truncate">
+                                  {assessment.contact_email}
+                                </a>
+                              </div>
+                              {assessment.contact_phone && (
+                                <div className="flex items-center gap-2 text-gray-300">
+                                  <Phone className="w-4 h-4 text-green-400 flex-shrink-0" />
+                                  <a href={`tel:${assessment.contact_phone}`} className="hover:text-green-400">
+                                    {assessment.contact_phone}
+                                  </a>
+                                </div>
+                              )}
+                              {assessment.contact_company && (
+                                <div className="flex items-center gap-2 text-gray-300">
+                                  <Building2 className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                                  <span className="truncate">{assessment.contact_company}</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Answers Section */}
+                            <div className="mt-3">
+                              <button
+                                onClick={() => setSelectedAssessment(selectedAssessment?.id === assessment.id ? null : assessment)}
+                                className="flex items-center gap-2 text-sm text-cyan-400 hover:text-cyan-300"
+                              >
+                                <FileText className="w-4 h-4" />
+                                {selectedAssessment?.id === assessment.id ? 'Hide Answers' : 'View Answers'}
+                              </button>
+                              {selectedAssessment?.id === assessment.id && (
+                                <div className="mt-3 p-4 bg-navy-900/50 rounded-lg space-y-2">
+                                  {Object.entries(assessment.answers).map(([question, answer]) => (
+                                    <div key={question} className="border-b border-navy-700 pb-2 last:border-0 last:pb-0">
+                                      <p className="text-xs text-gray-500 mb-1">{question}</p>
+                                      <p className="text-sm text-gray-200">{String(answer)}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {assessment.notes && (
+                              <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg">
+                                <p className="text-xs text-amber-400 mb-1">Notes</p>
+                                <p className="text-sm text-gray-300">{assessment.notes}</p>
+                              </div>
+                            )}
+                          </div>
+                          <div className="text-right flex-shrink-0">
+                            <p className="text-xs text-gray-500">
+                              {new Date(assessment.created_at).toLocaleDateString()}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                              {new Date(assessment.created_at).toLocaleTimeString()}
+                            </p>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
+            )}
+
+            {/* Service Type Breakdown */}
+            {websiteLeadsStats && Object.keys(websiteLeadsStats.service_type_breakdown).length > 0 && (
+              <Card className="bg-navy-800/50 border-navy-600/50">
+                <CardHeader>
+                  <CardTitle className="text-white text-lg">Assessments by Service Type</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    {Object.entries(websiteLeadsStats.service_type_breakdown).map(([type, count]) => (
+                      <div key={type} className="p-3 bg-navy-900/50 rounded-lg">
+                        <p className="text-lg font-bold text-white">{count}</p>
+                        <p className="text-xs text-gray-400 capitalize">{type.replace(/_/g, ' ')}</p>
+                      </div>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
             )}
           </div>
         )}

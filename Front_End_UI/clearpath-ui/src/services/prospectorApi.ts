@@ -136,6 +136,38 @@ export interface ToggleSavedResponse {
   message: string
 }
 
+// Website Leads Types
+export interface WebsiteContact {
+  id: number
+  name: string
+  email: string
+  phone: string | null
+  message: string | null
+  created_at: string
+}
+
+export interface WebsiteAssessment {
+  id: number
+  service_type: string
+  answers: Record<string, unknown>
+  contact_name: string
+  contact_email: string
+  contact_phone: string | null
+  contact_company: string | null
+  notes: string | null
+  created_at: string
+}
+
+export interface WebsiteLeadsStats {
+  total_contacts: number
+  total_assessments: number
+  contacts_today: number
+  assessments_today: number
+  contacts_this_week: number
+  assessments_this_week: number
+  service_type_breakdown: Record<string, number>
+}
+
 class ProspectorApiService {
   private getHeaders(): HeadersInit {
     const token = authApi.getToken()
@@ -409,6 +441,103 @@ class ProspectorApiService {
 
     if (!response.ok) {
       throw new Error('Failed to clear saved prospects')
+    }
+
+    return response.json()
+  }
+
+  // =============================================================================
+  // WEBSITE LEADS - Contact & Assessment Submissions
+  // =============================================================================
+
+  /**
+   * Get website leads statistics
+   */
+  async getWebsiteLeadsStats(): Promise<WebsiteLeadsStats> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/stats`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website leads stats')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get website contact submissions
+   */
+  async getWebsiteContacts(
+    limit = 50,
+    offset = 0,
+    search?: string
+  ): Promise<WebsiteContact[]> {
+    let url = `${API_BASE_URL}/website-leads/contacts?limit=${limit}&offset=${offset}`
+    if (search) {
+      url += `&search=${encodeURIComponent(search)}`
+    }
+
+    const response = await fetch(url, { headers: this.getHeaders() })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website contacts')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get website assessment submissions
+   */
+  async getWebsiteAssessments(
+    limit = 50,
+    offset = 0,
+    serviceType?: string,
+    search?: string
+  ): Promise<WebsiteAssessment[]> {
+    let url = `${API_BASE_URL}/website-leads/assessments?limit=${limit}&offset=${offset}`
+    if (serviceType) {
+      url += `&service_type=${encodeURIComponent(serviceType)}`
+    }
+    if (search) {
+      url += `&search=${encodeURIComponent(search)}`
+    }
+
+    const response = await fetch(url, { headers: this.getHeaders() })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website assessments')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific website contact
+   */
+  async getWebsiteContact(contactId: number): Promise<WebsiteContact> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/contacts/${contactId}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website contact')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific website assessment
+   */
+  async getWebsiteAssessment(assessmentId: number): Promise<WebsiteAssessment> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/assessments/${assessmentId}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website assessment')
     }
 
     return response.json()

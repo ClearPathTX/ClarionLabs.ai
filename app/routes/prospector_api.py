@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect
+from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, WebsiteContact, WebsiteAssessment
 
 router = APIRouter(prefix="/prospector", tags=["Lead Prospector"])
 
@@ -1367,3 +1367,208 @@ async def clear_saved_prospects(
     db.commit()
 
     return {"message": f"Cleared {result} saved prospects", "cleared_count": result}
+
+
+# =============================================================================
+# WEBSITE LEADS DASHBOARD - Contact & Assessment Submissions
+# =============================================================================
+
+class WebsiteContactResponse(BaseModel):
+    """Response model for website contact submissions"""
+    id: int
+    name: str
+    email: str
+    phone: Optional[str]
+    message: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class WebsiteAssessmentResponse(BaseModel):
+    """Response model for website assessment submissions"""
+    id: int
+    service_type: str
+    answers: Dict[str, Any]
+    contact_name: str
+    contact_email: str
+    contact_phone: Optional[str]
+    contact_company: Optional[str]
+    notes: Optional[str]
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class WebsiteLeadsStats(BaseModel):
+    """Statistics for website leads dashboard"""
+    total_contacts: int
+    total_assessments: int
+    contacts_today: int
+    assessments_today: int
+    contacts_this_week: int
+    assessments_this_week: int
+    service_type_breakdown: Dict[str, int]
+
+
+@router.get("/website-leads/stats", response_model=WebsiteLeadsStats)
+async def get_website_leads_stats(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get statistics for website leads dashboard"""
+    from datetime import timedelta
+
+    now = datetime.utcnow()
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_start = today_start - timedelta(days=today_start.weekday())
+
+    # Total counts
+    total_contacts = db.query(func.count(WebsiteContact.id)).scalar() or 0
+    total_assessments = db.query(func.count(WebsiteAssessment.id)).scalar() or 0
+
+    # Today counts
+    contacts_today = db.query(func.count(WebsiteContact.id)).filter(
+        WebsiteContact.created_at >= today_start
+    ).scalar() or 0
+    assessments_today = db.query(func.count(WebsiteAssessment.id)).filter(
+        WebsiteAssessment.created_at >= today_start
+    ).scalar() or 0
+
+    # This week counts
+    contacts_this_week = db.query(func.count(WebsiteContact.id)).filter(
+        WebsiteContact.created_at >= week_start
+    ).scalar() or 0
+    assessments_this_week = db.query(func.count(WebsiteAssessment.id)).filter(
+        WebsiteAssessment.created_at >= week_start
+    ).scalar() or 0
+
+    # Service type breakdown for assessments
+    service_breakdown = db.query(
+        WebsiteAssessment.service_type,
+        func.count(WebsiteAssessment.id)
+    ).group_by(WebsiteAssessment.service_type).all()
+
+    return WebsiteLeadsStats(
+        total_contacts=total_contacts,
+        total_assessments=total_assessments,
+        contacts_today=contacts_today,
+        assessments_today=assessments_today,
+        contacts_this_week=contacts_this_week,
+        assessments_this_week=assessments_this_week,
+        service_type_breakdown={s[0]: s[1] for s in service_breakdown}
+    )
+
+
+@router.get("/website-leads/contacts", response_model=List[WebsiteContactResponse])
+async def get_website_contacts(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    search: Optional[str] = Query(default=None, description="Search by name or email"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get website contact form submissions"""
+    query = db.query(WebsiteContact)
+
+    if search:
+        search_term = f"%{search}%"
+        query = query.filter(
+            (WebsiteContact.name.ilike(search_term)) |
+            (WebsiteContact.email.ilike(search_term))
+        )
+
+    contacts = query.order_by(desc(WebsiteContact.created_at)).offset(offset).limit(limit).all()
+
+    return [WebsiteContactResponse(
+        id=c.id,
+        name=c.name,
+        email=c.email,
+        phone=c.phone,
+        message=c.message,
+        created_at=c.created_at
+    ) for c in contacts]
+
+
+@router.get("/website-leads/assessments", response_model=List[WebsiteAssessmentResponse])
+async def get_website_assessments(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    service_type: Optional[str] = Query(default=None, description="Filter by service type"),
+    search: Optional[str] = Query(default=None, description="Search by name or email"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get website assessment form submissions"""
+    query = db.query(WebsiteAssessment)
+
+    if service_type:
+        query = query.filter(WebsiteAssessment.service_type == service_type)
+
+    if search:
+        search_term = f"%{search}%"
+        query = query.filter(
+            (WebsiteAssessment.contact_name.ilike(search_term)) |
+            (WebsiteAssessment.contact_email.ilike(search_term))
+        )
+
+    assessments = query.order_by(desc(WebsiteAssessment.created_at)).offset(offset).limit(limit).all()
+
+    return [WebsiteAssessmentResponse(
+        id=a.id,
+        service_type=a.service_type,
+        answers=a.answers,
+        contact_name=a.contact_name,
+        contact_email=a.contact_email,
+        contact_phone=a.contact_phone,
+        contact_company=a.contact_company,
+        notes=a.notes,
+        created_at=a.created_at
+    ) for a in assessments]
+
+
+@router.get("/website-leads/contacts/{contact_id}", response_model=WebsiteContactResponse)
+async def get_website_contact(
+    contact_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get a specific website contact submission"""
+    contact = db.query(WebsiteContact).filter(WebsiteContact.id == contact_id).first()
+    if not contact:
+        raise HTTPException(status_code=404, detail="Contact not found")
+
+    return WebsiteContactResponse(
+        id=contact.id,
+        name=contact.name,
+        email=contact.email,
+        phone=contact.phone,
+        message=contact.message,
+        created_at=contact.created_at
+    )
+
+
+@router.get("/website-leads/assessments/{assessment_id}", response_model=WebsiteAssessmentResponse)
+async def get_website_assessment(
+    assessment_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get a specific website assessment submission"""
+    assessment = db.query(WebsiteAssessment).filter(WebsiteAssessment.id == assessment_id).first()
+    if not assessment:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    return WebsiteAssessmentResponse(
+        id=assessment.id,
+        service_type=assessment.service_type,
+        answers=assessment.answers,
+        contact_name=assessment.contact_name,
+        contact_email=assessment.contact_email,
+        contact_phone=assessment.contact_phone,
+        contact_company=assessment.contact_company,
+        notes=assessment.notes,
+        created_at=assessment.created_at
+    )

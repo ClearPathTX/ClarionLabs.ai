@@ -2314,3 +2314,40 @@ class OutboundDailyStat(Base):
         UniqueConstraint('stat_date', 'facility_id', name='uq_daily_stat_date_facility'),
         Index('ix_daily_stats_facility_date', 'facility_id', 'stat_date'),
     )
+
+
+# =============================================================================
+# WEBSITE CONTACT FORM SUBMISSIONS
+# =============================================================================
+
+class WebsiteContact(Base):
+    """
+    Contact form submissions from facility websites.
+    These are general inquiries submitted through the contact form.
+    """
+    __tablename__ = "contacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), nullable=False, index=True)
+    phone = Column(String(50), nullable=True)
+    message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class WebsiteAssessment(Base):
+    """
+    Assessment/intake form submissions from facility websites.
+    These contain structured answers to service-specific questions.
+    """
+    __tablename__ = "assessments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    service_type = Column(String(100), nullable=False, index=True)
+    answers = Column(JSONB, nullable=False)  # Structured Q&A responses
+    contact_name = Column(String(255), nullable=False)
+    contact_email = Column(String(255), nullable=False, index=True)
+    contact_phone = Column(String(50), nullable=True)
+    contact_company = Column(String(255), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
