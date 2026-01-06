@@ -254,17 +254,37 @@ class QueryParser:
 
         for match in matches:
             # Filter out common words that aren't facility names
-            exclude_words = ['October', 'November', 'December', 'January',
-                           'February', 'March', 'April', 'May', 'June',
-                           'July', 'August', 'September', 'Monday', 'Tuesday',
-                           'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
-                           'Give', 'Show', 'Tell', 'Get', 'Find', 'Display', 'List',
-                           'Compare', 'Analyze', 'Report', 'Summary', 'Performance',
-                           'Campaign', 'Metric', 'Data', 'Week', 'Month', 'Year', 'Last',
-                           'This', 'Next', 'Past', 'Recent', 'Latest', 'What', 'How',
-                           'Why', 'When', 'Where', 'Which', 'Who']
+            # Expanded list includes common English words that appear capitalized at sentence starts
+            exclude_words = [
+                # Months
+                'October', 'November', 'December', 'January', 'February', 'March',
+                'April', 'May', 'June', 'July', 'August', 'September',
+                # Days
+                'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday',
+                # Commands/Actions
+                'Give', 'Show', 'Tell', 'Get', 'Find', 'Display', 'List', 'Create', 'Make',
+                'Compare', 'Analyze', 'Report', 'Generate', 'Provide', 'Include', 'Exclude',
+                'Need', 'Want', 'Please', 'Help', 'Check', 'Verify', 'Ensure', 'Confirm',
+                # Common sentence starters
+                'For', 'The', 'This', 'That', 'These', 'Those', 'It', 'If', 'Is', 'Are',
+                'Do', 'Does', 'Did', 'Can', 'Could', 'Would', 'Should', 'Will', 'Shall',
+                'Also', 'And', 'But', 'Or', 'Not', 'Only', 'Just', 'Even', 'Still',
+                'All', 'Any', 'Some', 'No', 'None', 'Each', 'Every', 'Both', 'Either',
+                # Reporting words
+                'Summary', 'Performance', 'Campaign', 'Metric', 'Data', 'Account',
+                'Week', 'Month', 'Year', 'Last', 'Next', 'Past', 'Recent', 'Latest',
+                # Question words
+                'What', 'How', 'Why', 'When', 'Where', 'Which', 'Who', 'Whose',
+                # Instruction words that appear capitalized in numbered lists
+                'Distinguish', 'Between', 'Show', 'Report', 'Track', 'Measure',
+                'Add', 'Remove', 'Update', 'Delete', 'Set', 'Use', 'Run', 'Start', 'Stop',
+                # Database/metrics terms
+                'Claims', 'Metrics', 'Clicks', 'Conversions', 'Calls', 'Leads',
+                'Impressions', 'Cost', 'Spend', 'Budget', 'Rate', 'Volume',
+            ]
 
-            if match not in exclude_words:
+            # Also skip if the match is too short (less than 4 chars) - likely not a facility name
+            if match not in exclude_words and len(match) >= 4:
                 facilities.append(match)
 
         # Also look for PascalCase campaign names (e.g., ForwardRecovery, WellnessHaven)
