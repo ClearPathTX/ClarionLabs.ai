@@ -336,8 +336,67 @@ class AutoDialerService:
 
         logger.info("Dialing loop ended")
 
+    def _get_transfer_number_for_lead(self, lead: DialerLead) -> str:
+        """
+        Get the transfer phone number for a lead based on account routing.
+
+        Priority:
+        1. Account's assigned_reps list (multiple reps with priority)
+        2. Account's legacy transfer_phone field
+        3. Global rep_phone_number from config
+        4. Default fallback number
+
+        For multiple reps: Uses round-robin among active reps at the same priority level.
+        """
+        # Check if lead has an account
+        if lead.account_id and lead.account_id in self._accounts:
+            account = self._accounts[lead.account_id]
+
+            # Check for multiple assigned reps (new system)
+            if account.assigned_reps:
+                active_reps = [r for r in account.assigned_reps if r.is_active]
+                if active_reps:
+                    # Sort by priority (1 = highest priority)
+                    active_reps.sort(key=lambda r: r.priority)
+
+                    # Get the highest priority level
+                    top_priority = active_reps[0].priority
+                    top_reps = [r for r in active_reps if r.priority == top_priority]
+
+                    # Round-robin among top priority reps
+                    if len(top_reps) > 1:
+                        # Use a simple counter for round-robin
+                        if not hasattr(self, '_round_robin_counters'):
+                            self._round_robin_counters = {}
+                        counter = self._round_robin_counters.get(account.id, 0)
+                        selected_rep = top_reps[counter % len(top_reps)]
+                        self._round_robin_counters[account.id] = counter + 1
+                    else:
+                        selected_rep = top_reps[0]
+
+                    logger.info(
+                        f"Account routing: Lead {lead.phone_number} from '{account.name}' "
+                        f"-> {selected_rep.rep_name} (priority {selected_rep.priority}) at {selected_rep.transfer_phone}"
+                    )
+                    return selected_rep.transfer_phone
+
+            # Fallback to legacy single-rep field
+            if account.transfer_phone:
+                logger.info(
+                    f"Account routing (legacy): Lead {lead.phone_number} from '{account.name}' "
+                    f"-> {account.rep_name or 'rep'} at {account.transfer_phone}"
+                )
+                return account.transfer_phone
+
+        # Fall back to global config
+        if self._config.rep_phone_number:
+            return self._config.rep_phone_number
+
+        # Final fallback
+        return "+17077550435"
+
     async def _place_call(self, lead: DialerLead) -> Optional[DialerCall]:
-        """Place a single outbound call with Local Presence caller ID."""
+        """Place a single outbound call with Local Presence caller ID and account-based routing."""
         try:
             client = self._get_twilio_client()
 
@@ -354,8 +413,9 @@ class AutoDialerService:
                 status=CallOutcome.DIALING,
             )
 
-            # Use inline TwiML - plays message then dials rep/queue
-            rep_number = self._config.rep_phone_number or "+17077550435"  # Default to queue number
+            # Determine transfer number - account-level takes priority over global config
+            # This allows different facilities/accounts to route to different reps (e.g., James)
+            rep_number = self._get_transfer_number_for_lead(lead)
 
             # Try to generate ElevenLabs audio, fallback to Polly if it fails
             ngrok_base = "https://jarod-overornamental-providencia.ngrok-free.dev"
@@ -428,14 +488,19 @@ class AutoDialerService:
 
     def _select_from_number(self, lead: DialerLead) -> str:
         """
-        Select the best from_number for a lead based on area code matching (Local Presence).
+        Select the best from_number for a lead based on HIPAA compliance first, then area code matching.
 
-        Logic per spec:
-        1. Identify lead's area code (e.g., 239)
-        2. Check area_code_numbers mapping for exact match
-        3. If no match, check from_numbers pool for matching area code
-        4. Fall back to default_from_number
+        Logic:
+        1. ALWAYS use HIPAA-compliant number if configured (required for healthcare)
+        2. Fall back to local presence / default only if no HIPAA number set
         """
+        # HIPAA Compliance: ALWAYS use the HIPAA-compliant number when configured
+        # This is REQUIRED for healthcare/rehab calls
+        if self._config.hipaa_compliant_number:
+            logger.info(f"HIPAA Compliance: Using HIPAA number {self._config.hipaa_compliant_number}")
+            return self._config.hipaa_compliant_number
+
+        # Fallback to local presence only if no HIPAA number configured
         if not self._config.enable_local_presence:
             return self._config.default_from_number
 
@@ -798,8 +863,10 @@ class AutoDialerService:
 
     def create_account(self, name: str, description: Optional[str] = None,
                        contact_email: Optional[str] = None, contact_phone: Optional[str] = None,
+                       transfer_phone: Optional[str] = None, rep_name: Optional[str] = None,
+                       rep_id: Optional[int] = None,
                        custom_data: Optional[Dict[str, Any]] = None) -> DialerAccount:
-        """Create a new dialer account."""
+        """Create a new dialer account with optional rep-specific transfer phone."""
         account_id = str(uuid.uuid4())
         account = DialerAccount(
             id=account_id,
@@ -807,12 +874,15 @@ class AutoDialerService:
             description=description,
             contact_email=contact_email,
             contact_phone=contact_phone,
+            transfer_phone=transfer_phone,
+            rep_name=rep_name,
+            rep_id=rep_id,
             custom_data=custom_data,
             lead_count=0,
         )
         self._accounts[account_id] = account
         self._account_leads[account_id] = []
-        logger.info(f"Created account: {name} ({account_id})")
+        logger.info(f"Created account: {name} ({account_id}), rep: {rep_name} (ID: {rep_id}), transfer: {transfer_phone}")
         return account
 
     def get_account(self, account_id: str) -> Optional[DialerAccount]:
@@ -831,8 +901,10 @@ class AutoDialerService:
     def update_account(self, account_id: str, name: Optional[str] = None,
                        description: Optional[str] = None, is_active: Optional[bool] = None,
                        contact_email: Optional[str] = None, contact_phone: Optional[str] = None,
+                       transfer_phone: Optional[str] = None, rep_name: Optional[str] = None,
+                       rep_id: Optional[int] = None,
                        custom_data: Optional[Dict[str, Any]] = None) -> Optional[DialerAccount]:
-        """Update an existing account."""
+        """Update an existing account including rep-specific transfer phone."""
         account = self._accounts.get(account_id)
         if not account:
             return None
@@ -847,11 +919,110 @@ class AutoDialerService:
             account.contact_email = contact_email
         if contact_phone is not None:
             account.contact_phone = contact_phone
+        if transfer_phone is not None:
+            account.transfer_phone = transfer_phone
+        if rep_name is not None:
+            account.rep_name = rep_name
+        if rep_id is not None:
+            account.rep_id = rep_id
         if custom_data is not None:
             account.custom_data = custom_data
 
-        logger.info(f"Updated account: {account.name} ({account_id})")
+        logger.info(f"Updated account: {account.name} ({account_id}), rep: {account.rep_name} (ID: {account.rep_id}), transfer: {account.transfer_phone}")
         return account
+
+    # =========================================================================
+    # Rep Assignment Functions (Many-to-Many)
+    # =========================================================================
+
+    def assign_rep_to_account(self, account_id: str, rep_id: int, rep_name: str,
+                               transfer_phone: str, priority: int = 1) -> Optional[DialerAccount]:
+        """
+        Assign a rep to an account. Supports multiple reps per account.
+
+        Args:
+            account_id: The account to assign the rep to
+            rep_id: Database user ID of the rep
+            rep_name: Display name of the rep
+            transfer_phone: Phone number to transfer calls to
+            priority: 1 = primary, 2 = secondary, etc.
+
+        Returns:
+            Updated account or None if account not found
+        """
+        from app.models.auto_dialer_schemas import RepAssignment
+
+        account = self._accounts.get(account_id)
+        if not account:
+            return None
+
+        # Check if rep is already assigned
+        existing = next((r for r in account.assigned_reps if r.rep_id == rep_id), None)
+        if existing:
+            # Update existing assignment
+            existing.transfer_phone = transfer_phone
+            existing.priority = priority
+            existing.is_active = True
+            logger.info(f"Updated rep {rep_name} assignment to account {account.name} (priority {priority})")
+        else:
+            # Add new assignment
+            assignment = RepAssignment(
+                rep_id=rep_id,
+                rep_name=rep_name,
+                transfer_phone=transfer_phone,
+                priority=priority,
+                is_active=True
+            )
+            account.assigned_reps.append(assignment)
+            logger.info(f"Assigned rep {rep_name} to account {account.name} (priority {priority})")
+
+        return account
+
+    def remove_rep_from_account(self, account_id: str, rep_id: int) -> Optional[DialerAccount]:
+        """Remove a rep from an account."""
+        account = self._accounts.get(account_id)
+        if not account:
+            return None
+
+        original_count = len(account.assigned_reps)
+        account.assigned_reps = [r for r in account.assigned_reps if r.rep_id != rep_id]
+
+        if len(account.assigned_reps) < original_count:
+            logger.info(f"Removed rep {rep_id} from account {account.name}")
+
+        return account
+
+    def update_rep_assignment(self, account_id: str, rep_id: int,
+                               transfer_phone: Optional[str] = None,
+                               priority: Optional[int] = None,
+                               is_active: Optional[bool] = None) -> Optional[DialerAccount]:
+        """Update a rep's assignment to an account."""
+        account = self._accounts.get(account_id)
+        if not account:
+            return None
+
+        assignment = next((r for r in account.assigned_reps if r.rep_id == rep_id), None)
+        if not assignment:
+            return account
+
+        if transfer_phone is not None:
+            assignment.transfer_phone = transfer_phone
+        if priority is not None:
+            assignment.priority = priority
+        if is_active is not None:
+            assignment.is_active = is_active
+
+        logger.info(f"Updated rep {assignment.rep_name} assignment on account {account.name}")
+        return account
+
+    def get_accounts_for_rep(self, rep_id: int) -> List[DialerAccount]:
+        """Get all accounts assigned to a specific rep."""
+        accounts = []
+        for account in self._accounts.values():
+            if any(r.rep_id == rep_id for r in account.assigned_reps):
+                account.lead_count = len(self._account_leads.get(account.id, []))
+                accounts.append(account)
+        return accounts
 
     def delete_account(self, account_id: str) -> bool:
         """Delete an account and its leads."""

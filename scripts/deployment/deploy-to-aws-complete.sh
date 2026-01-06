@@ -112,8 +112,8 @@ fi
 
 echo ""
 
-# Step 5: Rebuild and restart Docker containers
-echo "🐳 Step 5/5: Rebuilding Docker containers on AWS..."
+# Step 5: Rebuild and restart Docker containers (zero-downtime)
+echo "🐳 Step 5/5: Rebuilding Docker containers on AWS (zero-downtime)..."
 ssh -i "$SSH_KEY" "$AWS_USER@$AWS_HOST" << ENDSSH
 cd $REMOTE_DIR
 
@@ -121,20 +121,12 @@ echo "Current directory contents:"
 ls -la
 
 echo ""
-echo "Stopping existing containers..."
-docker-compose down || true
+echo "Building new images (services stay running during build)..."
+docker-compose build
 
 echo ""
-echo "Removing old images..."
-docker rmi -f clearpath-ml-analytics-backend clearpath-ml-analytics-frontend clearpath-ml-analytics-celery 2>/dev/null || echo "No old images to remove"
-
-echo ""
-echo "Building new images (this may take a few minutes)..."
-docker-compose build --no-cache
-
-echo ""
-echo "Starting services..."
-docker-compose up -d
+echo "Restarting services with new images (minimal downtime)..."
+docker-compose up -d --force-recreate
 
 echo ""
 echo "Waiting for services to start..."

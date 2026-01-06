@@ -85,6 +85,14 @@ interface DialerConfig {
   selected_account_ids: string[]
 }
 
+interface RepAssignment {
+  rep_id: number
+  rep_name: string
+  transfer_phone: string
+  priority: number        // 1 = primary, 2 = secondary
+  is_active: boolean
+}
+
 interface DialerAccount {
   id: string
   name: string
@@ -93,7 +101,20 @@ interface DialerAccount {
   lead_count: number
   contact_email?: string
   contact_phone?: string
+  // Multiple reps can be assigned (new system)
+  assigned_reps: RepAssignment[]
+  // Legacy single-rep fields
+  transfer_phone?: string
+  rep_name?: string
+  rep_id?: number
   created_at: string
+}
+
+interface Rep {
+  id: number
+  email: string
+  full_name: string | null
+  role: string
 }
 
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
@@ -142,8 +163,17 @@ export const AutoDialer = () => {
   const [dialAllAccounts, setDialAllAccounts] = useState(true)
   const [newAccountName, setNewAccountName] = useState('')
   const [newAccountDescription, setNewAccountDescription] = useState('')
+  const [newAccountTransferPhone, setNewAccountTransferPhone] = useState('')
+  const [newAccountRepId, setNewAccountRepId] = useState<number | null>(null)
+  // Multiple reps for new account
+  const [newAccountReps, setNewAccountReps] = useState<RepAssignment[]>([])
   const [accountsLoading, setAccountsLoading] = useState(false)
   const [selectedAccountForLeads, setSelectedAccountForLeads] = useState<string | null>(null)
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+
+  // Reps from database
+  const [reps, setReps] = useState<Rep[]>([])
+  const [repsLoading, setRepsLoading] = useState(false)
 
   // Add Leads Modal State
   const [leadSourceTab, setLeadSourceTab] = useState<LeadSourceTab>('manual')
@@ -161,6 +191,7 @@ export const AutoDialer = () => {
     rep_phone_number: '',
     calls_per_minute: 5,
     use_amd: true,
+    hipaa_compliant_number: '',
   })
 
   // Test call
@@ -328,6 +359,7 @@ export const AutoDialer = () => {
           rep_phone_number: cfg.rep_phone_number || '',
           calls_per_minute: cfg.calls_per_minute || 5,
           use_amd: cfg.use_amd ?? true,
+          hipaa_compliant_number: cfg.hipaa_compliant_number || '',
         })
       }
 
@@ -577,10 +609,27 @@ export const AutoDialer = () => {
     }
   }
 
+  // Fetch reps from database
+  const fetchReps = async () => {
+    setRepsLoading(true)
+    try {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/reps`)
+      if (res.ok) {
+        const data = await res.json()
+        setReps(data)
+      }
+    } catch (err) {
+      console.error('Error fetching reps:', err)
+    } finally {
+      setRepsLoading(false)
+    }
+  }
+
   const handleCreateAccount = async () => {
     if (!newAccountName.trim()) return
 
     try {
+      // Create the account first
       const res = await fetch(`${API_BASE_URL}/auto-dialer/accounts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -591,13 +640,71 @@ export const AutoDialer = () => {
       })
 
       if (res.ok) {
+        const account = await res.json()
+
+        // Now assign all the reps we collected
+        for (const rep of newAccountReps) {
+          await fetch(`${API_BASE_URL}/auto-dialer/accounts/${account.id}/reps`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              rep_id: rep.rep_id,
+              rep_name: rep.rep_name,
+              transfer_phone: rep.transfer_phone,
+              priority: rep.priority
+            }),
+          })
+        }
+
+        // Clear form
         setNewAccountName('')
         setNewAccountDescription('')
+        setNewAccountTransferPhone('')
+        setNewAccountRepId(null)
+        setNewAccountReps([])
         fetchAccounts()
       }
     } catch (err) {
       console.error('Error creating account:', err)
     }
+  }
+
+  // Add rep to new account (before creating)
+  const handleAddRepToNewAccount = () => {
+    if (!newAccountRepId || !newAccountTransferPhone.trim()) {
+      alert('Please select a rep and enter their phone number')
+      return
+    }
+
+    const rep = reps.find(r => r.id === newAccountRepId)
+    if (!rep) return
+
+    // Check if already added
+    if (newAccountReps.some(r => r.rep_id === newAccountRepId)) {
+      alert('This rep is already added')
+      return
+    }
+
+    const formattedPhone = newAccountTransferPhone.startsWith('+1')
+      ? newAccountTransferPhone
+      : `+1${newAccountTransferPhone.replace(/\D/g, '')}`
+
+    setNewAccountReps([...newAccountReps, {
+      rep_id: newAccountRepId,
+      rep_name: rep.full_name || rep.email,
+      transfer_phone: formattedPhone,
+      priority: newAccountReps.length === 0 ? 1 : 1, // All P1 by default, can change later
+      is_active: true
+    }])
+
+    // Clear the input fields but keep the form open
+    setNewAccountRepId(null)
+    setNewAccountTransferPhone('')
+  }
+
+  // Remove rep from new account list
+  const handleRemoveRepFromNewAccount = (repId: number) => {
+    setNewAccountReps(newAccountReps.filter(r => r.rep_id !== repId))
   }
 
   const handleDeleteAccount = async (accountId: string) => {
@@ -611,6 +718,69 @@ export const AutoDialer = () => {
       fetchStatus()
     } catch (err) {
       console.error('Error deleting account:', err)
+    }
+  }
+
+  const handleUpdateAccountRep = async (accountId: string, transferPhone: string, repName: string, repId: number | null) => {
+    try {
+      // Format transfer phone if provided
+      const formattedTransferPhone = transferPhone
+        ? (transferPhone.startsWith('+1')
+          ? transferPhone
+          : `+1${transferPhone.replace(/\D/g, '')}`)
+        : ''
+
+      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transfer_phone: formattedTransferPhone || null,
+          rep_name: repName.trim() || null,
+          rep_id: repId,
+        }),
+      })
+      setEditingAccountId(null)
+      fetchAccounts()
+    } catch (err) {
+      console.error('Error updating account:', err)
+    }
+  }
+
+  // Assign a rep to an account (supports multiple reps)
+  const handleAssignRep = async (accountId: string, repId: number, transferPhone: string, priority: number = 1) => {
+    const rep = reps.find(r => r.id === repId)
+    if (!rep) return
+
+    try {
+      const formattedPhone = transferPhone.startsWith('+1')
+        ? transferPhone
+        : `+1${transferPhone.replace(/\D/g, '')}`
+
+      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}/reps`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rep_id: repId,
+          rep_name: rep.full_name || rep.email,
+          transfer_phone: formattedPhone,
+          priority: priority
+        }),
+      })
+      fetchAccounts()
+    } catch (err) {
+      console.error('Error assigning rep:', err)
+    }
+  }
+
+  // Remove a rep from an account
+  const handleRemoveRep = async (accountId: string, repId: number) => {
+    try {
+      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}/reps/${repId}`, {
+        method: 'DELETE',
+      })
+      fetchAccounts()
+    } catch (err) {
+      console.error('Error removing rep:', err)
     }
   }
 
@@ -694,12 +864,20 @@ export const AutoDialer = () => {
         ? settingsForm.rep_phone_number
         : `+1${settingsForm.rep_phone_number.replace(/\D/g, '')}`
 
+      // Format HIPAA number if provided
+      const formattedHipaaNumber = settingsForm.hipaa_compliant_number
+        ? (settingsForm.hipaa_compliant_number.startsWith('+1')
+          ? settingsForm.hipaa_compliant_number
+          : `+1${settingsForm.hipaa_compliant_number.replace(/\D/g, '')}`)
+        : ''
+
       await fetch(`${API_BASE_URL}/auto-dialer/config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...settingsForm,
           rep_phone_number: formattedPhone,
+          hipaa_compliant_number: formattedHipaaNumber,
         }),
       })
       setShowSettingsModal(false)
@@ -846,6 +1024,7 @@ export const AutoDialer = () => {
             <button
               onClick={() => {
                 fetchAccounts()
+                fetchReps()  // Load reps from database
                 setShowAccountsModal(true)
               }}
               className="flex items-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
@@ -1535,6 +1714,23 @@ export const AutoDialer = () => {
             </div>
 
             <div className="p-6 space-y-5">
+              {/* HIPAA Compliant Number - Required for Healthcare */}
+              <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-xl">
+                <label className="block text-sm text-green-400 font-medium mb-2">
+                  HIPAA Compliant Number *
+                </label>
+                <input
+                  type="tel"
+                  value={settingsForm.hipaa_compliant_number}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, hipaa_compliant_number: e.target.value })}
+                  placeholder="+1 (XXX) XXX-XXXX"
+                  className="w-full px-4 py-3 bg-navy-700 border border-green-500/50 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-green-500"
+                />
+                <p className="text-xs text-green-400/70 mt-1">
+                  Twilio HIPAA-eligible number. All outbound calls will use this number for healthcare compliance.
+                </p>
+              </div>
+
               <div>
                 <label className="block text-sm text-gray-400 mb-2">Rep Phone Number *</label>
                 <input
@@ -1714,28 +1910,97 @@ export const AutoDialer = () => {
               {/* Create New Account */}
               <div className="mb-6 p-4 bg-navy-700/50 rounded-xl">
                 <h4 className="text-white font-medium mb-3">Create New Account</h4>
-                <div className="flex gap-3">
-                  <input
-                    type="text"
-                    value={newAccountName}
-                    onChange={(e) => setNewAccountName(e.target.value)}
-                    placeholder="Account name"
-                    className="flex-1 px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
-                  />
-                  <input
-                    type="text"
-                    value={newAccountDescription}
-                    onChange={(e) => setNewAccountDescription(e.target.value)}
-                    placeholder="Description (optional)"
-                    className="flex-1 px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
-                  />
-                  <button
-                    onClick={handleCreateAccount}
-                    disabled={!newAccountName.trim()}
-                    className="px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white rounded-xl transition-colors"
-                  >
-                    <Plus className="w-5 h-5" />
-                  </button>
+                <div className="space-y-3">
+                  <div className="flex gap-3">
+                    <input
+                      type="text"
+                      value={newAccountName}
+                      onChange={(e) => setNewAccountName(e.target.value)}
+                      placeholder="Account/Facility name *"
+                      className="flex-1 px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                    />
+                    <input
+                      type="text"
+                      value={newAccountDescription}
+                      onChange={(e) => setNewAccountDescription(e.target.value)}
+                      placeholder="Description (optional)"
+                      className="flex-1 px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+
+                  {/* Assigned Reps List */}
+                  {newAccountReps.length > 0 && (
+                    <div className="bg-navy-800/50 rounded-lg p-3 space-y-2">
+                      <div className="text-xs text-gray-400 font-medium">Reps to assign:</div>
+                      {newAccountReps.map((assignment) => (
+                        <div key={assignment.rep_id} className="flex items-center gap-2 bg-navy-700/50 p-2 rounded-lg">
+                          <span className="px-2 py-0.5 text-xs rounded bg-cyan-500/20 text-cyan-400">
+                            P{assignment.priority}
+                          </span>
+                          <span className="text-white text-sm flex-1">{assignment.rep_name}</span>
+                          <span className="text-gray-400 text-xs">{formatPhoneDisplay(assignment.transfer_phone)}</span>
+                          <button
+                            onClick={() => handleRemoveRepFromNewAccount(assignment.rep_id)}
+                            className="p-1 text-red-400 hover:bg-red-500/20 rounded transition-colors"
+                            title="Remove rep"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Add Rep Row */}
+                  <div className="flex gap-2 items-center">
+                    <select
+                      value={newAccountRepId || ''}
+                      onChange={(e) => setNewAccountRepId(e.target.value ? parseInt(e.target.value) : null)}
+                      className="flex-1 px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:border-cyan-500 cursor-pointer"
+                    >
+                      <option value="">-- Select Rep --</option>
+                      {repsLoading ? (
+                        <option disabled>Loading reps...</option>
+                      ) : (
+                        reps
+                          .filter(rep => !newAccountReps.some(r => r.rep_id === rep.id))
+                          .map((rep) => (
+                            <option key={rep.id} value={rep.id}>
+                              {rep.full_name || rep.email} {rep.role === 'rep_admin' ? '(Admin)' : ''}
+                            </option>
+                          ))
+                      )}
+                    </select>
+                    <input
+                      type="tel"
+                      value={newAccountTransferPhone}
+                      onChange={(e) => setNewAccountTransferPhone(e.target.value)}
+                      placeholder="555-123-4567"
+                      className="w-36 px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                    />
+                    <button
+                      onClick={handleAddRepToNewAccount}
+                      className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white text-sm font-medium rounded-lg transition-colors"
+                    >
+                      + Add Rep
+                    </button>
+                  </div>
+
+                  <div className="flex justify-between items-center pt-2 border-t border-navy-600">
+                    <p className="text-xs text-gray-500">
+                      {newAccountReps.length === 0
+                        ? 'Add reps who will receive calls from this account. Same priority = round-robin.'
+                        : `${newAccountReps.length} rep${newAccountReps.length > 1 ? 's' : ''} will be assigned`
+                      }
+                    </p>
+                    <button
+                      onClick={handleCreateAccount}
+                      disabled={!newAccountName.trim()}
+                      className="px-6 py-2 bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 disabled:opacity-50 text-white font-medium rounded-xl transition-all shadow-lg shadow-purple-500/30"
+                    >
+                      Create Account
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1759,48 +2024,198 @@ export const AutoDialer = () => {
                     <p className="text-gray-600 text-sm">Create an account to organize your leads</p>
                   </div>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     {accounts.map((account) => (
                       <div
                         key={account.id}
-                        className={`flex items-center justify-between p-4 rounded-xl transition-colors ${
+                        className={`p-4 rounded-xl transition-colors ${
                           !dialAllAccounts && selectedAccountIds.has(account.id)
                             ? 'bg-purple-500/20 border border-purple-500/30'
                             : 'bg-navy-700/30 border border-transparent hover:bg-navy-700/50'
                         }`}
                       >
-                        <div className="flex items-center gap-3">
-                          {!dialAllAccounts && (
-                            <input
-                              type="checkbox"
-                              checked={selectedAccountIds.has(account.id)}
-                              onChange={() => handleToggleAccountSelection(account.id)}
-                              className="w-5 h-5 rounded border-navy-500 bg-navy-700 text-purple-500 focus:ring-purple-500"
-                            />
-                          )}
-                          <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
-                            <Building2 className="w-5 h-5 text-purple-400" />
-                          </div>
-                          <div>
-                            <div className="text-white font-medium">{account.name}</div>
-                            {account.description && (
-                              <div className="text-xs text-gray-400">{account.description}</div>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-3">
+                            {!dialAllAccounts && (
+                              <input
+                                type="checkbox"
+                                checked={selectedAccountIds.has(account.id)}
+                                onChange={() => handleToggleAccountSelection(account.id)}
+                                className="w-5 h-5 rounded border-navy-500 bg-navy-700 text-purple-500 focus:ring-purple-500"
+                              />
                             )}
+                            <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
+                              <Building2 className="w-5 h-5 text-purple-400" />
+                            </div>
+                            <div className="flex-1">
+                              <div className="flex items-center gap-3 flex-wrap">
+                                <span className="text-white font-medium">{account.name}</span>
+                                {/* Multiple Rep Badges - Show all assigned reps */}
+                                {account.assigned_reps && account.assigned_reps.length > 0 ? (
+                                  account.assigned_reps.map((assignment) => (
+                                    <span
+                                      key={assignment.rep_id}
+                                      className={`px-3 py-1 text-white text-sm font-bold rounded-full shadow-lg ${
+                                        assignment.priority === 1
+                                          ? 'bg-gradient-to-r from-cyan-500 to-blue-500 shadow-cyan-500/30'
+                                          : 'bg-gradient-to-r from-purple-500 to-pink-500 shadow-purple-500/30'
+                                      } ${!assignment.is_active ? 'opacity-50' : ''}`}
+                                      title={`Priority ${assignment.priority}${!assignment.is_active ? ' (inactive)' : ''}`}
+                                    >
+                                      {assignment.rep_name}
+                                      {assignment.priority > 1 && <span className="ml-1 text-xs opacity-75">#{assignment.priority}</span>}
+                                    </span>
+                                  ))
+                                ) : account.rep_name ? (
+                                  <span className="px-3 py-1 bg-gradient-to-r from-cyan-500 to-blue-500 text-white text-sm font-bold rounded-full shadow-lg shadow-cyan-500/30">
+                                    {account.rep_name}
+                                  </span>
+                                ) : null}
+                              </div>
+                              {account.description && (
+                                <div className="text-xs text-gray-400 mt-0.5">{account.description}</div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-4">
+                            <div className="text-right">
+                              <div className="text-lg font-bold text-white">{account.lead_count}</div>
+                              <div className="text-xs text-gray-500">leads</div>
+                            </div>
+                            <button
+                              onClick={() => handleDeleteAccount(account.id)}
+                              className="p-2 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
+                              title="Delete Account"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-                        <div className="flex items-center gap-4">
-                          <div className="text-right">
-                            <div className="text-lg font-bold text-white">{account.lead_count}</div>
-                            <div className="text-xs text-gray-500">leads</div>
+
+                        {/* Rep Routing Info */}
+                        {editingAccountId === account.id ? (
+                          <div className="mt-3 pt-3 border-t border-navy-600 space-y-3">
+                            {/* Current assigned reps */}
+                            {account.assigned_reps && account.assigned_reps.length > 0 && (
+                              <div className="space-y-2">
+                                <div className="text-xs text-gray-400 font-medium">Assigned Reps:</div>
+                                {account.assigned_reps.map((assignment) => (
+                                  <div key={assignment.rep_id} className="flex items-center gap-2 bg-navy-700/50 p-2 rounded-lg">
+                                    <span className={`px-2 py-0.5 text-xs rounded ${
+                                      assignment.priority === 1 ? 'bg-cyan-500/20 text-cyan-400' : 'bg-purple-500/20 text-purple-400'
+                                    }`}>
+                                      P{assignment.priority}
+                                    </span>
+                                    <span className="text-white text-sm flex-1">{assignment.rep_name}</span>
+                                    <span className="text-gray-400 text-xs">{formatPhoneDisplay(assignment.transfer_phone)}</span>
+                                    <button
+                                      onClick={() => handleRemoveRep(account.id, assignment.rep_id)}
+                                      className="p-1 text-red-400 hover:bg-red-500/20 rounded transition-colors"
+                                      title="Remove rep"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Add new rep */}
+                            <div className="space-y-2">
+                              <div className="flex gap-2 items-center">
+                                <select
+                                  className="flex-1 px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:border-cyan-500 cursor-pointer"
+                                  id={`rep-select-${account.id}`}
+                                >
+                                  <option value="">-- Select Rep --</option>
+                                  {reps
+                                    .filter(rep => !account.assigned_reps?.some(a => a.rep_id === rep.id))
+                                    .map((rep) => (
+                                      <option key={rep.id} value={rep.id}>
+                                        {rep.full_name || rep.email} {rep.role === 'rep_admin' ? '(Admin)' : ''}
+                                      </option>
+                                    ))}
+                                </select>
+                                <input
+                                  type="tel"
+                                  placeholder="555-123-4567"
+                                  className="w-36 px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                                  id={`transfer-phone-${account.id}`}
+                                />
+                                <select
+                                  className="w-20 px-2 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:border-cyan-500"
+                                  id={`priority-${account.id}`}
+                                  defaultValue="1"
+                                >
+                                  <option value="1">P1</option>
+                                  <option value="2">P2</option>
+                                  <option value="3">P3</option>
+                                </select>
+                                <button
+                                  onClick={() => {
+                                    const repSelect = document.getElementById(`rep-select-${account.id}`) as HTMLSelectElement
+                                    const phoneInput = document.getElementById(`transfer-phone-${account.id}`) as HTMLInputElement
+                                    const prioritySelect = document.getElementById(`priority-${account.id}`) as HTMLSelectElement
+                                    if (!repSelect.value) {
+                                      alert('Please select a rep from the dropdown')
+                                      return
+                                    }
+                                    if (!phoneInput.value) {
+                                      alert('Please enter a phone number for call transfers')
+                                      return
+                                    }
+                                    handleAssignRep(account.id, parseInt(repSelect.value), phoneInput.value, parseInt(prioritySelect.value))
+                                    repSelect.value = ''
+                                    phoneInput.value = ''
+                                  }}
+                                  className="px-4 py-1.5 bg-green-500 hover:bg-green-600 text-white text-sm font-medium rounded-lg transition-colors"
+                                >
+                                  + Add
+                                </button>
+                              </div>
+                              <div className="flex justify-end">
+                                <button
+                                  onClick={() => setEditingAccountId(null)}
+                                  className="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-600 text-white text-sm font-medium rounded-lg transition-colors"
+                                >
+                                  Done
+                                </button>
+                              </div>
+                            </div>
+                            <p className="text-xs text-gray-500">
+                              P1 = Primary (first to receive calls). Same priority = round-robin distribution.
+                            </p>
                           </div>
-                          <button
-                            onClick={() => handleDeleteAccount(account.id)}
-                            className="p-2 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
-                            title="Delete Account"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="mt-3 pt-3 border-t border-navy-600">
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-4 text-sm">
+                                {account.assigned_reps && account.assigned_reps.length > 0 ? (
+                                  <span className="text-gray-400">
+                                    {account.assigned_reps.length} rep{account.assigned_reps.length > 1 ? 's' : ''} assigned
+                                    {account.assigned_reps.filter(r => r.priority === 1).length > 1 && (
+                                      <span className="text-cyan-400 ml-2">(round-robin)</span>
+                                    )}
+                                  </span>
+                                ) : account.transfer_phone ? (
+                                  <span className="text-gray-400">
+                                    Transfers to: <span className="text-green-400 font-medium">
+                                      {formatPhoneDisplay(account.transfer_phone)}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span className="text-gray-500 italic">No reps assigned - using global number</span>
+                                )}
+                              </div>
+                              <button
+                                onClick={() => setEditingAccountId(account.id)}
+                                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 text-white text-sm font-bold rounded-lg shadow-lg shadow-cyan-500/30 transition-all"
+                              >
+                                + Add/Manage Reps
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>

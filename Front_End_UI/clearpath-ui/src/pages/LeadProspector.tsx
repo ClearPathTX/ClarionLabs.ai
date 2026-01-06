@@ -32,7 +32,7 @@ import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
 import { prospectorApi } from '../services/prospectorApi'
-import type { SearchResult, SearchSummary, ProspectorStats, Prospect } from '../services/prospectorApi'
+import type { SearchResult, SearchSummary, ProspectorStats, Prospect, SaveToCRMResponse } from '../services/prospectorApi'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -72,7 +72,7 @@ const defaultIcon = new L.Icon({
   popupAnchor: [0, -32],
 })
 
-type ViewMode = 'search' | 'results' | 'history' | 'map'
+type ViewMode = 'search' | 'results' | 'history' | 'map' | 'saved'
 type LeadStatus = 'new' | 'contacted' | 'qualified' | 'converted' | 'not_interested'
 type SortField = 'name' | 'rating' | 'status' | 'date'
 type SortOrder = 'asc' | 'desc'
@@ -233,6 +233,12 @@ export const LeadProspector = () => {
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [bulkStatus, setBulkStatus] = useState<LeadStatus>('contacted')
+  const [saveToCRMResult, setSaveToCRMResult] = useState<SaveToCRMResponse | null>(null)
+  const [isSavingToCRM, setIsSavingToCRM] = useState(false)
+
+  // Saved leads - stored in database
+  const [savedLeads, setSavedLeads] = useState<Prospect[]>([])
+  const [isLoadingSaved, setIsLoadingSaved] = useState(false)
 
   // Prospect editing
   const [editingProspect, setEditingProspect] = useState<number | null>(null)
@@ -246,10 +252,11 @@ export const LeadProspector = () => {
   const [templateName, setTemplateName] = useState('')
   const [showSaveTemplate, setShowSaveTemplate] = useState(false)
 
-  // Load stats and history on mount
+  // Load stats, history, and saved leads on mount
   useEffect(() => {
     loadStats()
     loadSearchHistory()
+    loadSavedLeads()
   }, [])
 
   // Reset page when filters change
@@ -277,6 +284,18 @@ export const LeadProspector = () => {
       setSearchHistory(data)
     } catch (err) {
       console.error('Failed to load search history:', err)
+    }
+  }
+
+  const loadSavedLeads = async () => {
+    setIsLoadingSaved(true)
+    try {
+      const data = await prospectorApi.getSavedProspects()
+      setSavedLeads(data)
+    } catch (err) {
+      console.error('Failed to load saved leads:', err)
+    } finally {
+      setIsLoadingSaved(false)
     }
   }
 
@@ -383,6 +402,10 @@ export const LeadProspector = () => {
           ),
         })
       }
+      // Also update savedLeads if the prospect is in there
+      setSavedLeads(prev => prev.map(p =>
+        p.id === prospectId ? { ...p, lead_status: status } : p
+      ))
       loadStats()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update prospect')
@@ -426,12 +449,43 @@ export const LeadProspector = () => {
           ),
         })
       }
+      // Also update savedLeads
+      setSavedLeads(prev => prev.map(p =>
+        selectedIds.has(p.id) ? { ...p, lead_status: bulkStatus } : p
+      ))
       setSelectedIds(new Set())
       loadStats()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bulk update failed')
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  // Save selected prospects to CRM
+  const handleSaveToCRM = async () => {
+    if (selectedIds.size === 0) return
+    setIsSavingToCRM(true)
+    setSaveToCRMResult(null)
+    try {
+      const result = await prospectorApi.saveToCRM(Array.from(selectedIds))
+      setSaveToCRMResult(result)
+      // Update local state to reflect the status change
+      if (currentSearch) {
+        const savedIds = new Set(result.saved_leads.map(l => l.prospect_id))
+        setCurrentSearch({
+          ...currentSearch,
+          prospects: currentSearch.prospects.map(p =>
+            savedIds.has(p.id) ? { ...p, lead_status: 'contacted' } : p
+          ),
+        })
+      }
+      setSelectedIds(new Set())
+      loadStats()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save to CRM')
+    } finally {
+      setIsSavingToCRM(false)
     }
   }
 
@@ -443,6 +497,97 @@ export const LeadProspector = () => {
       newSelected.add(id)
     }
     setSelectedIds(newSelected)
+  }
+
+  // Add selected prospects to saved leads (API call)
+  const addToSavedLeads = async () => {
+    if (selectedIds.size === 0) {
+      console.log('addToSavedLeads: No prospects selected')
+      return
+    }
+    console.log('addToSavedLeads: Saving prospect IDs:', Array.from(selectedIds))
+    setIsLoadingSaved(true)
+    try {
+      const result = await prospectorApi.toggleSaved(Array.from(selectedIds), true)
+      console.log('addToSavedLeads: API response:', result)
+      await loadSavedLeads()
+      // Update current search prospects to reflect saved status
+      if (currentSearch) {
+        setCurrentSearch({
+          ...currentSearch,
+          prospects: currentSearch.prospects.map(p =>
+            selectedIds.has(p.id) ? { ...p, is_saved: true } : p
+          ),
+        })
+      }
+      setSelectedIds(new Set())
+    } catch (err) {
+      console.error('addToSavedLeads: Error:', err)
+      setError(err instanceof Error ? err.message : 'Failed to save prospects')
+    } finally {
+      setIsLoadingSaved(false)
+    }
+  }
+
+  // Remove a prospect from saved leads (API call)
+  const removeFromSavedLeads = async (id: number) => {
+    setIsLoadingSaved(true)
+    try {
+      await prospectorApi.toggleSaved([id], false)
+      await loadSavedLeads()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to unsave prospect')
+    } finally {
+      setIsLoadingSaved(false)
+    }
+  }
+
+  // Remove selected from saved leads (API call)
+  const removeSelectedFromSaved = async () => {
+    if (selectedIds.size === 0) return
+    setIsLoadingSaved(true)
+    try {
+      await prospectorApi.toggleSaved(Array.from(selectedIds), false)
+      await loadSavedLeads()
+      setSelectedIds(new Set())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to unsave prospects')
+    } finally {
+      setIsLoadingSaved(false)
+    }
+  }
+
+  // Clear all saved leads (API call)
+  const clearSavedLeads = async () => {
+    if (!confirm('Are you sure you want to clear all saved leads?')) return
+    setIsLoadingSaved(true)
+    try {
+      await prospectorApi.clearSavedProspects()
+      setSavedLeads([])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to clear saved leads')
+    } finally {
+      setIsLoadingSaved(false)
+    }
+  }
+
+  // Save all staged leads to CRM (API call)
+  const handleSaveStagedToCRM = async () => {
+    if (savedLeads.length === 0) return
+    setIsSavingToCRM(true)
+    setSaveToCRMResult(null)
+    try {
+      const savedIds = savedLeads.map(p => p.id)
+      const result = await prospectorApi.saveToCRM(savedIds)
+      setSaveToCRMResult(result)
+      // Refresh saved leads list (successfully saved ones will be removed from saved status by backend)
+      await loadSavedLeads()
+      loadStats()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save to CRM')
+    } finally {
+      setIsSavingToCRM(false)
+    }
   }
 
   const downloadCsv = async () => {
@@ -660,6 +805,14 @@ export const LeadProspector = () => {
           >
             <Clock className="w-4 h-4 mr-2" />
             Search History
+          </Button>
+          <Button
+            variant={viewMode === 'saved' ? 'primary' : 'secondary'}
+            onClick={() => setViewMode('saved')}
+            className={savedLeads.length > 0 ? 'ring-2 ring-green-500/50' : ''}
+          >
+            <BookmarkPlus className="w-4 h-4 mr-2" />
+            Saved Leads {savedLeads.length > 0 && `(${savedLeads.length})`}
           </Button>
           {currentSearch && (
             <>
@@ -1201,6 +1354,26 @@ export const LeadProspector = () => {
                     />
                     No Website Only
                   </label>
+
+                  {/* Add to Saved Leads Button */}
+                  <Button
+                    size="sm"
+                    onClick={addToSavedLeads}
+                    disabled={selectedIds.size === 0}
+                    className="bg-amber-600 hover:bg-amber-700 disabled:bg-amber-800 disabled:opacity-50"
+                  >
+                    <BookmarkPlus className="w-4 h-4 mr-1" /> Add to Saved {selectedIds.size > 0 && `(${selectedIds.size})`}
+                  </Button>
+
+                  {/* Save to CRM Button - Always visible */}
+                  <Button
+                    size="sm"
+                    onClick={handleSaveToCRM}
+                    disabled={isSavingToCRM || selectedIds.size === 0}
+                    className="bg-green-600 hover:bg-green-700 disabled:bg-green-800 disabled:opacity-50"
+                  >
+                    {isSavingToCRM ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Users className="w-4 h-4 mr-1" /> Save to CRM {selectedIds.size > 0 && `(${selectedIds.size})`}</>}
+                  </Button>
                 </div>
 
                 {/* Bulk Action Toolbar */}
@@ -1221,9 +1394,26 @@ export const LeadProspector = () => {
                     <Button size="sm" onClick={handleBulkStatusUpdate} disabled={isLoading}>
                       {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Update Status'}
                     </Button>
+                    <Button size="sm" onClick={handleSaveToCRM} disabled={isSavingToCRM} className="bg-green-600 hover:bg-green-700">
+                      {isSavingToCRM ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Users className="w-4 h-4 mr-1" /> Save to CRM</>}
+                    </Button>
                     <Button size="sm" variant="secondary" onClick={deselectAll}>
                       Clear Selection
                     </Button>
+                  </div>
+                )}
+
+                {/* Save to CRM Success Message */}
+                {saveToCRMResult && (
+                  <div className="flex items-center gap-3 mt-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                    <CheckCircle className="w-5 h-5 text-green-400" />
+                    <span className="text-sm text-green-300">{saveToCRMResult.message}</span>
+                    <button
+                      onClick={() => setSaveToCRMResult(null)}
+                      className="ml-auto text-gray-400 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
                 )}
               </CardContent>
@@ -1264,7 +1454,7 @@ export const LeadProspector = () => {
                     key={prospect.id}
                     className={`bg-navy-800/50 border-navy-600/50 transition-colors ${
                       !prospect.has_website ? 'border-l-4 border-l-orange-500' : ''
-                    } ${selectedIds.has(prospect.id) ? 'ring-2 ring-cyan-500/50' : ''}`}
+                    } ${selectedIds.has(prospect.id) ? 'ring-2 ring-cyan-500/50' : ''} ${prospect.is_saved ? 'border-r-4 border-r-amber-500' : ''}`}
                   >
                     <CardContent className="p-4">
                       <div className="flex items-start gap-4">
@@ -1288,6 +1478,12 @@ export const LeadProspector = () => {
                             {!prospect.has_website && (
                               <span className="px-2 py-0.5 bg-orange-500/20 text-orange-400 text-xs rounded-full border border-orange-500/30">
                                 No Website
+                              </span>
+                            )}
+                            {prospect.is_saved && (
+                              <span className="px-2 py-0.5 bg-amber-500/20 text-amber-400 text-xs rounded-full border border-amber-500/30 flex items-center gap-1">
+                                <BookmarkPlus className="w-3 h-3" />
+                                Saved
                               </span>
                             )}
                             {prospect.rating && (
@@ -1396,10 +1592,10 @@ export const LeadProspector = () => {
                             }
                             className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${
                               statusColors[prospect.lead_status as LeadStatus]
-                            } bg-transparent cursor-pointer`}
+                            } bg-navy-800 cursor-pointer`}
                           >
                             {Object.entries(statusLabels).map(([value, label]) => (
-                              <option key={value} value={value} className="bg-navy-800 text-white">
+                              <option key={value} value={value} style={{ backgroundColor: '#0f172a', color: 'white' }}>
                                 {label}
                               </option>
                             ))}
@@ -1607,6 +1803,258 @@ export const LeadProspector = () => {
                 </div>
               </CardContent>
             </Card>
+          </div>
+        )}
+
+        {/* Saved Leads View */}
+        {viewMode === 'saved' && (
+          <div className="space-y-6">
+            {/* Saved Leads Header */}
+            <Card className="bg-navy-800/50 border-navy-600/50">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between flex-wrap gap-4">
+                  <div>
+                    <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                      <BookmarkPlus className="w-6 h-6 text-amber-400" />
+                      Saved Leads
+                      {isLoadingSaved && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
+                    </h2>
+                    <p className="text-sm text-gray-400">
+                      {savedLeads.length} leads ready to save to CRM
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <Button
+                      variant="secondary"
+                      onClick={clearSavedLeads}
+                      disabled={savedLeads.length === 0 || isLoadingSaved}
+                      className="text-red-400 hover:text-red-300 hover:border-red-500"
+                    >
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      Clear All
+                    </Button>
+                    <Button
+                      onClick={handleSaveStagedToCRM}
+                      disabled={isSavingToCRM || savedLeads.length === 0}
+                      className="bg-green-600 hover:bg-green-700"
+                    >
+                      {isSavingToCRM ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Users className="w-4 h-4 mr-2" />
+                      )}
+                      Save All to CRM ({savedLeads.length})
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Save to CRM Success Message */}
+                {saveToCRMResult && (
+                  <div className="flex items-center gap-3 mt-4 p-3 bg-green-500/10 border border-green-500/30 rounded-lg">
+                    <CheckCircle className="w-5 h-5 text-green-400" />
+                    <span className="text-sm text-green-300">{saveToCRMResult.message}</span>
+                    <button
+                      onClick={() => setSaveToCRMResult(null)}
+                      className="ml-auto text-gray-400 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Bulk Actions for Saved Leads */}
+                {selectedIds.size > 0 && (
+                  <div className="flex items-center gap-3 mt-4 p-3 bg-cyan-500/10 border border-cyan-500/30 rounded-lg flex-wrap">
+                    <span className="text-sm text-cyan-300 font-medium">
+                      {selectedIds.size} selected
+                    </span>
+                    <select
+                      value={bulkStatus}
+                      onChange={(e) => setBulkStatus(e.target.value as LeadStatus)}
+                      className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                    >
+                      {Object.entries(statusLabels).map(([v, l]) => (
+                        <option key={v} value={v}>{l}</option>
+                      ))}
+                    </select>
+                    <Button size="sm" onClick={handleBulkStatusUpdate} disabled={isLoading}>
+                      {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Update Status'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={removeSelectedFromSaved}
+                      disabled={isLoadingSaved}
+                      className="bg-red-600 hover:bg-red-700"
+                    >
+                      <Trash2 className="w-4 h-4 mr-1" /> Remove Selected
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={deselectAll}>
+                      Clear Selection
+                    </Button>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Saved Leads List */}
+            {savedLeads.length === 0 ? (
+              <Card className="bg-navy-800/50 border-navy-600/50">
+                <CardContent className="py-12 text-center text-gray-400">
+                  <BookmarkPlus className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                  <p className="text-lg mb-2">No saved leads yet</p>
+                  <p className="text-sm">
+                    Go to search results and click "Add to Saved" to stage leads before saving to CRM.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="mt-4"
+                    onClick={() => setViewMode('search')}
+                  >
+                    <Search className="w-4 h-4 mr-2" />
+                    Start Searching
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : (
+              <div className="space-y-3">
+                {/* Select All Row */}
+                <div className="flex items-center gap-3 px-4">
+                  <button
+                    onClick={() => {
+                      const savedProspectIds = savedLeads.map(p => p.id)
+                      if (selectedIds.size === savedProspectIds.length) {
+                        deselectAll()
+                      } else {
+                        setSelectedIds(new Set(savedProspectIds))
+                      }
+                    }}
+                    className="flex items-center gap-2 text-sm text-gray-400 hover:text-cyan-400 transition-colors"
+                  >
+                    {selectedIds.size === savedLeads.length ? (
+                      <CheckSquare className="w-5 h-5 text-cyan-400" />
+                    ) : (
+                      <Square className="w-5 h-5" />
+                    )}
+                    {selectedIds.size === savedLeads.length ? 'Deselect all' : 'Select all'}
+                  </button>
+                  <span className="text-sm text-gray-500">
+                    {savedLeads.length} saved leads
+                  </span>
+                </div>
+
+                {/* Render saved leads from API */}
+                {savedLeads.map((prospect: Prospect) => (
+                  <Card
+                    key={prospect.id}
+                    className={`bg-navy-800/50 border-navy-600/50 transition-colors border-l-4 border-l-amber-500 ${
+                      selectedIds.has(prospect.id) ? 'ring-2 ring-cyan-500/50' : ''
+                    }`}
+                  >
+                    <CardContent className="p-4">
+                      <div className="flex items-start gap-4">
+                        {/* Checkbox */}
+                        <button
+                          onClick={() => toggleSelectProspect(prospect.id)}
+                          className="flex-shrink-0 mt-1"
+                        >
+                          {selectedIds.has(prospect.id) ? (
+                            <CheckSquare className="w-5 h-5 text-cyan-400" />
+                          ) : (
+                            <Square className="w-5 h-5 text-gray-500 hover:text-gray-300" />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-3 mb-2">
+                            <h3 className="text-lg font-semibold text-white truncate">
+                              {prospect.name}
+                            </h3>
+                            {!prospect.has_website && (
+                              <span className="px-2 py-0.5 bg-orange-500/20 text-orange-400 text-xs rounded-full border border-orange-500/30">
+                                No Website
+                              </span>
+                            )}
+                            {prospect.rating && (
+                              <span className="flex items-center gap-1 text-yellow-400 text-sm">
+                                <Star className="w-4 h-4 fill-current" />
+                                {prospect.rating.toFixed(1)}
+                                {prospect.user_ratings_total && (
+                                  <span className="text-gray-500">
+                                    ({prospect.user_ratings_total})
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1 text-sm">
+                            {prospect.formatted_address && (
+                              <p className="text-gray-400 flex items-center gap-2">
+                                <MapPin className="w-4 h-4 flex-shrink-0" />
+                                {prospect.formatted_address}
+                              </p>
+                            )}
+                            {prospect.phone && (
+                              <p className="text-gray-400 flex items-center gap-2">
+                                <Phone className="w-4 h-4 flex-shrink-0" />
+                                <a
+                                  href={`tel:${prospect.phone}`}
+                                  className="text-cyan-400 hover:underline"
+                                >
+                                  {prospect.phone}
+                                </a>
+                              </p>
+                            )}
+                          </div>
+
+                          {prospect.types && prospect.types.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {prospect.types.slice(0, 3).map((type) => (
+                                <span
+                                  key={type}
+                                  className="px-2 py-0.5 bg-navy-700/50 text-gray-400 text-xs rounded"
+                                >
+                                  {type.replace(/_/g, ' ')}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Status & Actions */}
+                        <div className="flex flex-col items-end gap-2">
+                          <select
+                            value={prospect.lead_status}
+                            onChange={(e) =>
+                              updateProspectStatus(prospect.id, e.target.value as LeadStatus)
+                            }
+                            className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${
+                              statusColors[prospect.lead_status as LeadStatus]
+                            } bg-navy-800 cursor-pointer`}
+                          >
+                            {Object.entries(statusLabels).map(([value, label]) => (
+                              <option key={value} value={value} style={{ backgroundColor: '#0f172a', color: 'white' }}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+
+                          {/* Remove Button */}
+                          <button
+                            onClick={() => removeFromSavedLeads(prospect.id)}
+                            className="flex items-center gap-1 px-2 py-1 text-sm text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
+                            title="Remove from saved"
+                          >
+                            <X className="w-4 h-4" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </main>

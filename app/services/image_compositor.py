@@ -18,8 +18,9 @@ class ImageCompositor:
     """Service for compositing text and logos onto images."""
 
     # Default font settings - sized for 1024x1024 images
-    DEFAULT_FONT_SIZE_HEADLINE = 72  # Larger headline
-    DEFAULT_FONT_SIZE_CTA = 42  # Larger CTA
+    # IMPORTANT: These need to be large for mobile-first Meta ads
+    DEFAULT_FONT_SIZE_HEADLINE = 100  # Large headline for readability
+    DEFAULT_FONT_SIZE_CTA = 60  # Larger CTA button text
     DEFAULT_PADDING = 50
 
     # Bundled font families
@@ -55,17 +56,27 @@ class ImageCompositor:
         """Get path to a suitable system font file."""
         # Common font paths on different systems
         font_paths = [
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",  # Linux
-            "/System/Library/Fonts/Helvetica.ttc",  # macOS
-            "/System/Library/Fonts/SFNSDisplay.ttf",  # macOS
-            "C:\\Windows\\Fonts\\arial.ttf",  # Windows
-            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",  # Alpine Linux
+            # Matplotlib bundled fonts (available in Docker containers with matplotlib)
+            "/usr/local/lib/python3.11/site-packages/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf",
+            "/usr/local/lib/python3.11/site-packages/matplotlib/mpl-data/fonts/ttf/DejaVuSans.ttf",
+            # Standard Linux paths
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            # macOS
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/System/Library/Fonts/SFNSDisplay.ttf",
+            # Windows
+            "C:\\Windows\\Fonts\\arial.ttf",
+            # Alpine Linux
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
         ]
 
         for path in font_paths:
             if os.path.exists(path):
+                logger.info(f"Found system font: {path}")
                 return path
 
+        logger.warning("No system font found!")
         return None
 
     def _init_font_cache(self):
@@ -385,11 +396,21 @@ class ImageCompositor:
 
         # Add headline text
         if headline_text:
-            headline_font = self._get_font(headline_font_size, font_family)
+            # Auto-scale font size if text is too wide for the image
+            max_text_width = width - (self.DEFAULT_PADDING * 2)  # Leave padding on both sides
+            current_font_size = headline_font_size
 
-            # Get text size for positioning
+            headline_font = self._get_font(current_font_size, font_family)
             bbox = draw.textbbox((0, 0), headline_text, font=headline_font)
             text_width = bbox[2] - bbox[0]
+
+            # Scale down font if text is too wide (minimum 40px)
+            while text_width > max_text_width and current_font_size > 40:
+                current_font_size -= 5
+                headline_font = self._get_font(current_font_size, font_family)
+                bbox = draw.textbbox((0, 0), headline_text, font=headline_font)
+                text_width = bbox[2] - bbox[0]
+                logger.info(f"Auto-scaled headline font from {headline_font_size} to {current_font_size}px (width: {text_width})")
 
             # Calculate x position based on alignment
             if text_alignment == "left":

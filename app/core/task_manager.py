@@ -26,7 +26,11 @@ celery_app = Celery(
         'app.workers.change_learning_tasks',
         'app.workers.search_term_tasks',
         'app.workers.search_term_learning_tasks',
-        'app.workers.fireflies_tasks'
+        'app.workers.fireflies_tasks',
+        'app.workers.ben_eligibility_tasks',
+        'app.workers.visual_grading_tasks',
+        'app.workers.copy_learning_tasks',
+        'app.workers.outbound_calling_tasks',
     ]
 )
 
@@ -395,6 +399,64 @@ celery_app.conf.beat_schedule = {
     'analyze-search-term-success': {
         'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
         'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM UTC (after learning extraction)
+        'options': {'expires': 3600}
+    },
+    # Visual Analysis & Ad Grading Tasks
+    'daily-visual-analysis-and-grading': {
+        'task': 'app.workers.visual_grading_tasks.daily_visual_analysis_and_grading',
+        'schedule': crontab(hour=1, minute=0),  # Run daily at 1 AM UTC (before other ML tasks)
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # Copy Learning ML Feedback Loop Tasks
+    'collect-copy-performance-daily': {
+        'task': 'app.workers.copy_learning_tasks.collect_copy_performance',
+        'schedule': crontab(hour=7, minute=30),  # Run daily at 7:30 AM UTC (after other ML tasks)
+        'kwargs': {'days': 7},
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    'retrain-copy-weights-weekly': {
+        'task': 'app.workers.copy_learning_tasks.retrain_copy_weights',
+        'schedule': crontab(day_of_week=0, hour=6, minute=0),  # Run weekly on Sunday at 6 AM
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # B.E.N. Eligibility Tasks
+    'ben-auto-reverify-census': {
+        'task': 'app.workers.ben_eligibility_tasks.auto_reverify_census',
+        'schedule': crontab(hour=8, minute=0),  # Run daily at 8 AM - re-verify stale eligibility checks
+        'options': {'expires': 3600}
+    },
+    'ben-check-expiring-coverage': {
+        'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
+        'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
+        'kwargs': {'days_ahead': 30},
+        'options': {'expires': 3600}
+    },
+    # AI Outbound Calling System Tasks
+    'outbound-poll-google-sheets': {
+        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
+        'schedule': crontab(minute='*/3'),  # Every 3 minutes
+        'options': {'expires': 180}  # 3 minute expiry
+    },
+    'outbound-process-pending-calls': {
+        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
+        'schedule': crontab(minute='*'),  # Every minute
+        'kwargs': {'batch_size': 10},
+        'options': {'expires': 60}  # 1 minute expiry
+    },
+    'outbound-process-callbacks': {
+        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
+        'schedule': crontab(minute='*/5'),  # Every 5 minutes
+        'kwargs': {'batch_size': 5},
+        'options': {'expires': 300}  # 5 minute expiry
+    },
+    'outbound-update-daily-stats': {
+        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
+        'schedule': crontab(minute=0),  # Every hour at :00
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    'outbound-reset-daily-phone-counts': {
+        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
+        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
         'options': {'expires': 3600}
     },
 }

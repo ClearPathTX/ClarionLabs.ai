@@ -1,0 +1,38 @@
+1. Dialer Logic: The "Available" Trigger
+The core of your system relies on a real-time "heartbeat" from your reps.
+Rep Status
+Dialer State
+Action
+1+ Reps Available
+ON
+System continuously dials from active campaigns.
+0 Reps Available
+OFF / PAUSE
+System stops dialing to prevent "dropped" calls or silent pick-ups.
+Call Connected
+BUSY
+Rep clicks "Busy" upon pick-up; system checks if any other rep is available to keep the dialer running.
+
+Key Feature: Local Presence (Caller ID)
+Trigger: System identifies the lead's Area Code (e.g., 239).
+Action: System dynamically swaps the Outbound Caller ID to a matching or neighboring local number (e.g., 954) to increase answer rates.
+
+2. Lead Cadence: The "Retry" Logic
+If a lead does not answer, they enter a structured re-dial sequence. This ensures maximum contact attempts without manual tracking.
+Attempt 1: Initial Call (No answer)
+Attempt 2: +15 Minutes
+Attempt 3: +1 Hour
+Attempt 4: +4 Hours
+Attempt 5: +1 Day
+Attempt 6: +2 Days
+
+3. Exclusion Logic: Lead Protection
+To maintain a professional reputation and avoid "burning" leads, the system must automatically remove a lead from the dialer under two conditions:
+A. The "Human Connection" Rule
+Trigger: A call is successfully transferred and a rep speaks to the person.
+System Action: Mark lead as "Contacted" and move to DNC (Do Not Call) / Blocked list for the auto-dialer.
+Result: The lead is never called by the automation again.
+B. Manual Override
+Trigger: At any point, a rep clicks a "Block" or "Opt-Out" button on a lead profile.
+System Action: Immediate removal from all active and future campaigns.
+

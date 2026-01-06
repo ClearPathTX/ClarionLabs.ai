@@ -789,6 +789,8 @@ class Prospect(Base):
     notes = Column(Text, nullable=True)
     contacted_at = Column(DateTime, nullable=True)
     converted_at = Column(DateTime, nullable=True)
+    is_saved = Column(Boolean, default=False, index=True)  # Saved/bookmarked for later action
+    saved_at = Column(DateTime, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -1832,6 +1834,11 @@ class BenBenefit(Base):
     place_of_service_code = Column(String(10), nullable=True, index=True)  # CMS POS code (e.g., "21")
 
     # Enhanced entity info
+    entity_identifier = Column(String(100), nullable=True)  # Entity identifier from related entity
+    entity_name = Column(String(255), nullable=True)  # Entity name
+    entity_member_id = Column(String(100), nullable=True)  # Entity member/identification value
+    entity_phone = Column(String(50), nullable=True)  # Entity phone number
+    entity_url = Column(String(500), nullable=True)  # Entity URL
     entity_address = Column(JSONB, nullable=True)  # Full address JSON
     entity_fax = Column(String(50), nullable=True)
     entity_contact_name = Column(String(255), nullable=True)  # e.g., "AUTHORIZATION DEPARTMENT"

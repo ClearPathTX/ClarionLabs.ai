@@ -99,6 +99,8 @@ class ProspectResponse(BaseModel):
     types: Optional[List[str]]
     lead_status: str
     notes: Optional[str]
+    is_saved: bool = False
+    saved_at: Optional[datetime] = None
     created_at: datetime
 
     class Config:
@@ -539,6 +541,8 @@ async def run_prospector_search(
             types=p.types,
             lead_status=p.lead_status,
             notes=p.notes,
+            is_saved=p.is_saved or False,
+            saved_at=p.saved_at,
             created_at=p.created_at
         ) for p in prospects]
     )
@@ -619,6 +623,8 @@ async def get_search(
             types=p.types,
             lead_status=p.lead_status,
             notes=p.notes,
+            is_saved=p.is_saved or False,
+            saved_at=p.saved_at,
             created_at=p.created_at
         ) for p in prospects]
     )
@@ -701,6 +707,8 @@ async def update_prospect(
         types=prospect.types,
         lead_status=prospect.lead_status,
         notes=prospect.notes,
+        is_saved=prospect.is_saved or False,
+        saved_at=prospect.saved_at,
         created_at=prospect.created_at
     )
 
@@ -857,6 +865,8 @@ async def get_all_no_website_prospects(
         types=p.types,
         lead_status=p.lead_status,
         notes=p.notes,
+        is_saved=p.is_saved or False,
+        saved_at=p.saved_at,
         created_at=p.created_at
     ) for p in prospects]
 
@@ -1101,6 +1111,8 @@ async def run_enhanced_prospector_search(
             types=p.types,
             lead_status=p.lead_status,
             notes=p.notes,
+            is_saved=p.is_saved or False,
+            saved_at=p.saved_at,
             created_at=p.created_at
         ) for p in prospects]
     )
@@ -1118,3 +1130,240 @@ async def get_available_keyword_variations(
         "variations": variations,
         "supported_types": list(KEYWORD_VARIATIONS.keys())
     }
+
+
+# =============================================================================
+# SAVE TO CRM ENDPOINT
+# =============================================================================
+
+class SaveToCRMRequest(BaseModel):
+    """Request model for saving prospects to CRM"""
+    prospect_ids: List[int] = Field(..., description="List of prospect IDs to save to CRM")
+
+
+class SavedLeadResponse(BaseModel):
+    """Response for a saved CRM lead"""
+    id: int
+    lead_id: str
+    business_name: str
+    phone: Optional[str]
+    address: Optional[str]
+    lead_source: str
+    status: str
+    prospect_id: int
+
+
+class SaveToCRMResponse(BaseModel):
+    """Response for save to CRM operation"""
+    success: bool
+    saved_count: int
+    skipped_count: int
+    message: str
+    saved_leads: List[SavedLeadResponse]
+
+
+@router.post("/save-to-crm", response_model=SaveToCRMResponse)
+async def save_prospects_to_crm(
+    request: SaveToCRMRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Save selected prospects to CRM as leads.
+
+    This creates new CRM lead records from prospector prospects,
+    allowing them to be tracked in the main CRM system.
+    """
+    from app.models.sqlalchemy_models import CRMEnhancement
+    import uuid
+
+    if not request.prospect_ids:
+        raise HTTPException(status_code=400, detail="No prospect IDs provided")
+
+    # Get prospects that belong to the current user
+    prospects = db.query(Prospect).join(ProspectorSearch).filter(
+        Prospect.id.in_(request.prospect_ids),
+        ProspectorSearch.user_id == current_user.id
+    ).all()
+
+    if not prospects:
+        raise HTTPException(status_code=404, detail="No valid prospects found")
+
+    saved_leads = []
+    skipped_count = 0
+
+    for prospect in prospects:
+        # Check if this prospect was already saved to CRM (by checking notes or a marker)
+        # We'll use the place_id to prevent duplicates
+        existing = db.query(CRMEnhancement).filter(
+            CRMEnhancement.lead_id == f"PROSP-{prospect.place_id[:20]}"
+        ).first()
+
+        if existing:
+            skipped_count += 1
+            continue
+
+        # Generate a unique lead ID
+        lead_id = f"PROSP-{prospect.place_id[:20]}"
+
+        # Create CRM lead record
+        crm_lead = CRMEnhancement(
+            lead_id=lead_id,
+            gclid=None,  # No GCLID for prospector leads
+            campaign_id=None,
+            campaign_name=prospect.name,  # Use business name as campaign for easy identification
+            ad_group_id=None,
+            ad_group_name=prospect.formatted_address,  # Use address as ad_group for visibility
+            status="new",
+            lead_created_at=datetime.utcnow(),
+            vob_verified=False,
+            admitted=False,
+            rate=None,
+            vob_status=None,
+            lead_source="prospector"  # Mark as from prospector
+        )
+
+        db.add(crm_lead)
+        db.flush()  # Get the ID
+
+        # Update the prospect to mark it as saved to CRM
+        prospect.lead_status = "contacted"
+        if prospect.notes:
+            prospect.notes = f"{prospect.notes}\n[Saved to CRM: {crm_lead.id}]"
+        else:
+            prospect.notes = f"[Saved to CRM: {crm_lead.id}]"
+
+        saved_leads.append(SavedLeadResponse(
+            id=crm_lead.id,
+            lead_id=lead_id,
+            business_name=prospect.name,
+            phone=prospect.phone,
+            address=prospect.formatted_address,
+            lead_source="prospector",
+            status="new",
+            prospect_id=prospect.id
+        ))
+
+    db.commit()
+
+    return SaveToCRMResponse(
+        success=True,
+        saved_count=len(saved_leads),
+        skipped_count=skipped_count,
+        message=f"Successfully saved {len(saved_leads)} leads to CRM" +
+                (f" ({skipped_count} already existed)" if skipped_count > 0 else ""),
+        saved_leads=saved_leads
+    )
+
+
+# =============================================================================
+# SAVED LEADS ENDPOINTS (Bookmark/Save for Later)
+# =============================================================================
+
+class ToggleSavedRequest(BaseModel):
+    """Request model for toggling saved status"""
+    prospect_ids: List[int] = Field(..., description="List of prospect IDs to toggle saved status")
+    is_saved: bool = Field(..., description="True to save, False to unsave")
+
+
+class ToggleSavedResponse(BaseModel):
+    """Response for toggle saved operation"""
+    success: bool
+    updated_count: int
+    message: str
+
+
+@router.post("/toggle-saved", response_model=ToggleSavedResponse)
+async def toggle_saved_prospects(
+    request: ToggleSavedRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """
+    Toggle the saved/bookmarked status for prospects.
+
+    This allows users to save prospects for later review without
+    adding them to the CRM yet.
+    """
+    if not request.prospect_ids:
+        raise HTTPException(status_code=400, detail="No prospect IDs provided")
+
+    # Get prospects that belong to the current user
+    prospects = db.query(Prospect).join(ProspectorSearch).filter(
+        Prospect.id.in_(request.prospect_ids),
+        ProspectorSearch.user_id == current_user.id
+    ).all()
+
+    if not prospects:
+        raise HTTPException(status_code=404, detail="No valid prospects found")
+
+    updated_count = 0
+    for prospect in prospects:
+        prospect.is_saved = request.is_saved
+        prospect.saved_at = datetime.utcnow() if request.is_saved else None
+        prospect.updated_at = datetime.utcnow()
+        updated_count += 1
+
+    db.commit()
+
+    action = "saved" if request.is_saved else "unsaved"
+    return ToggleSavedResponse(
+        success=True,
+        updated_count=updated_count,
+        message=f"Successfully {action} {updated_count} prospects"
+    )
+
+
+@router.get("/saved-prospects", response_model=List[ProspectResponse])
+async def get_saved_prospects(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get all saved/bookmarked prospects across all searches"""
+    prospects = db.query(Prospect).join(ProspectorSearch).filter(
+        ProspectorSearch.user_id == current_user.id,
+        Prospect.is_saved == True
+    ).order_by(desc(Prospect.saved_at)).offset(offset).limit(limit).all()
+
+    return [ProspectResponse(
+        id=p.id,
+        place_id=p.place_id,
+        name=p.name,
+        formatted_address=p.formatted_address,
+        phone=p.phone,
+        website=p.website,
+        has_website=p.has_website,
+        latitude=p.latitude,
+        longitude=p.longitude,
+        business_status=p.business_status,
+        rating=p.rating,
+        user_ratings_total=p.user_ratings_total,
+        types=p.types,
+        lead_status=p.lead_status,
+        notes=p.notes,
+        is_saved=p.is_saved or False,
+        saved_at=p.saved_at,
+        created_at=p.created_at
+    ) for p in prospects]
+
+
+@router.delete("/saved-prospects/clear")
+async def clear_saved_prospects(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Clear all saved/bookmarked prospects"""
+    result = db.query(Prospect).join(ProspectorSearch).filter(
+        ProspectorSearch.user_id == current_user.id,
+        Prospect.is_saved == True
+    ).update({
+        Prospect.is_saved: False,
+        Prospect.saved_at: None,
+        Prospect.updated_at: datetime.utcnow()
+    }, synchronize_session=False)
+
+    db.commit()
+
+    return {"message": f"Cleared {result} saved prospects", "cleared_count": result}
