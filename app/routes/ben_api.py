@@ -11,7 +11,7 @@ from datetime import datetime, date
 import uuid
 from loguru import logger
 
-from app.db.session import get_app_db
+from app.db.session import get_marketing_db
 from app.models.sqlalchemy_models import (
     BenPayer,
     BenPatient,
@@ -191,7 +191,7 @@ async def get_all_smart_payers():
 
 @router.get("/payers", response_model=PayerListResponse)
 async def list_payers(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     eligibility_only: bool = Query(True, description="Only show payers that support eligibility checks"),
 ):
     """
@@ -214,7 +214,7 @@ async def list_payers(
 @router.get("/payers/{payer_id}", response_model=PayerResponse)
 async def get_payer(
     payer_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get a specific payer by ID.
@@ -233,7 +233,7 @@ async def get_payer(
 @router.post("/patients", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
 async def create_patient(
     patient: PatientCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Create a new patient record.
@@ -266,7 +266,7 @@ async def create_patient(
 
 @router.get("/patients", response_model=List[PatientResponse])
 async def list_patients(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     search: Optional[str] = Query(None, description="Search by name"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -291,7 +291,7 @@ async def list_patients(
 @router.get("/patients/{patient_id}", response_model=PatientWithPolicies)
 async def get_patient(
     patient_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get a patient with their insurance policies.
@@ -311,7 +311,7 @@ async def get_patient(
 async def update_patient(
     patient_id: str,
     patient_update: PatientUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Update a patient record.
@@ -334,7 +334,7 @@ async def update_patient(
 @router.delete("/patients/{patient_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_patient(
     patient_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Delete a patient and all associated records.
@@ -356,7 +356,7 @@ async def delete_patient(
 @router.post("/policies", response_model=InsurancePolicyResponse, status_code=status.HTTP_201_CREATED)
 async def create_policy(
     policy: InsurancePolicyCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Add an insurance policy to a patient.
@@ -396,7 +396,7 @@ async def create_policy(
 @router.get("/policies/{policy_id}", response_model=InsurancePolicyResponse)
 async def get_policy(
     policy_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get a specific insurance policy.
@@ -412,7 +412,7 @@ async def get_policy(
 async def update_policy(
     policy_id: str,
     policy_update: InsurancePolicyUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Update an insurance policy.
@@ -435,7 +435,7 @@ async def update_policy(
 @router.delete("/policies/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_policy(
     policy_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Delete an insurance policy.
@@ -457,7 +457,7 @@ async def delete_policy(
 @router.post("/eligibility/check", response_model=EligibilityCheckResponse)
 async def check_eligibility(
     request: EligibilityCheckRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -819,7 +819,7 @@ async def check_eligibility(
 
 @router.get("/eligibility/checks", response_model=EligibilityCheckListResponse)
 async def list_eligibility_checks(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     patient_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="pending, success, error"),
     coverage_status: Optional[str] = Query(None, description="active, inactive"),
@@ -924,7 +924,7 @@ async def list_eligibility_checks(
 @router.get("/eligibility/checks/{check_id}", response_model=EligibilityCheckResponse)
 async def get_eligibility_check(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get a specific eligibility check with full details.
@@ -948,7 +948,7 @@ async def get_eligibility_check(
 @router.get("/eligibility/checks/{check_id}/history", response_model=List[CheckHistoryItem])
 async def get_check_history(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get history/audit log for an eligibility check.
@@ -971,7 +971,7 @@ async def get_check_history(
 @router.post("/eligibility/batch", response_model=BatchEligibilityResponse)
 async def submit_batch_eligibility(
     request: BatchEligibilityRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -1047,7 +1047,7 @@ async def submit_batch_eligibility(
 @router.get("/eligibility/batch/{batch_id}", response_model=BatchStatusResponse)
 async def get_batch_status(
     batch_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get the status and results of a batch eligibility check.
@@ -1078,7 +1078,7 @@ async def get_batch_status(
 @router.post("/insurance/discover", response_model=InsuranceDiscoveryResponse)
 async def discover_insurance(
     request: InsuranceDiscoveryRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -1220,7 +1220,7 @@ async def get_service_type_codes():
 async def get_cached_eligibility(
     patient_id: str,
     max_age_hours: int = Query(24, ge=1, le=168, description="Maximum age of cached result in hours"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get the most recent eligibility check for a patient if within cache age.
@@ -1268,7 +1268,7 @@ async def get_cached_eligibility(
 @router.post("/eligibility/refresh/{patient_id}")
 async def refresh_eligibility(
     patient_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -1315,7 +1315,7 @@ async def refresh_eligibility(
 @router.get("/eligibility/checks/{check_id}/export/json")
 async def export_check_json(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Export eligibility check as JSON for external use.
@@ -1453,7 +1453,7 @@ async def export_check_json(
 @router.get("/eligibility/checks/{check_id}/export/csv")
 async def export_check_csv(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Export eligibility check as CSV.
@@ -1594,7 +1594,7 @@ async def export_check_csv(
 @router.get("/eligibility/checks/{check_id}/export/pdf")
 async def export_check_pdf(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Export eligibility check as a professional PDF VOB report.
@@ -1882,7 +1882,7 @@ def _build_check_response(check: BenEligibilityCheck, db: Session) -> Eligibilit
 
 @router.get("/team/members", response_model=List[TeamMemberInfo])
 async def get_team_members(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Get list of team members for assignment dropdowns."""
     users = db.query(User).filter(User.is_active == True).all()
@@ -1899,7 +1899,7 @@ async def get_team_members(
 @router.get("/eligibility/checks/{check_id}/team", response_model=CheckTeamInfo)
 async def get_check_team_info(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Get team-related info for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -1930,7 +1930,7 @@ async def get_check_team_info(
 async def update_check_team_info(
     check_id: str,
     update: CheckAssignmentUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Update team assignment and workflow status for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -1974,7 +1974,7 @@ async def update_check_team_info(
 @router.get("/eligibility/checks/{check_id}/notes", response_model=List[CheckNoteResponse])
 async def get_check_notes(
     check_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Get all notes for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -2016,7 +2016,7 @@ async def get_check_notes(
 async def add_check_note(
     check_id: str,
     note: CheckNoteCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
     current_user = Depends(get_current_user_optional),
 ):
     """Add a note to an eligibility check."""
@@ -2073,7 +2073,7 @@ async def update_check_note(
     check_id: str,
     note_id: str,
     update: CheckNoteUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Update a note on an eligibility check."""
     note = db.query(BenCheckNote).filter(
@@ -2115,7 +2115,7 @@ async def update_check_note(
 async def delete_check_note(
     check_id: str,
     note_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """Delete a note from an eligibility check."""
     note = db.query(BenCheckNote).filter(
@@ -2170,7 +2170,7 @@ STATE_NAMES = {
 
 @router.get("/eligibility/filter-options")
 async def get_eligibility_filter_options(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get available filter options for the eligibility checks list.
@@ -2220,7 +2220,7 @@ async def get_eligibility_filter_options(
 async def get_dashboard_analytics(
     start_date: Optional[date] = Query(None, description="Start date for filtering (default: 7 days ago)"),
     end_date: Optional[date] = Query(None, description="End date for filtering (default: today)"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Get B.E.N. dashboard analytics data.
@@ -2634,7 +2634,7 @@ class WidgetVerifyResponse(PydanticBaseModel):
 @router.post("/widget/verify", response_model=WidgetVerifyResponse)
 async def widget_verify_eligibility(
     request: WidgetVerifyRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Quick eligibility verification endpoint for embedded widget.
@@ -2784,7 +2784,7 @@ async def widget_verify_eligibility(
 
 @router.post("/analytics/backfill-plan-types")
 async def backfill_plan_types(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_marketing_db),
 ):
     """
     Backfill plan_type field from stored response_payload JSONB for existing VOBs.
