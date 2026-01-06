@@ -1022,7 +1022,7 @@ class Website(Base):
     __tablename__ = "websites"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, nullable=False, index=True)  # References users.id in clearpath_app_db (no FK constraint - cross-database)
 
     # Basic info
     name = Column(String(255), nullable=False)
@@ -1044,8 +1044,7 @@ class Website(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Relationships
-    user = relationship("User", backref="websites")
+    # Relationships (user relationship removed - cross-database with clearpath_app_db)
     pages = relationship("WebsitePage", back_populates="website", cascade="all, delete-orphan", order_by="WebsitePage.order")
     assets = relationship("WebsiteAsset", back_populates="website", cascade="all, delete-orphan")
     deployments = relationship("WebsiteDeployment", back_populates="website", cascade="all, delete-orphan", order_by="WebsiteDeployment.created_at.desc()")
