@@ -382,13 +382,23 @@ IMPORTANT: These are DECIMAL values, not percentages:
 When you see search_impression_share field in the data, it MEANS impression share data IS AVAILABLE.
 Report it as a percentage by multiplying by 100.
 
+## ✅ DATA STRUCTURE - WHAT IS AVAILABLE:
+The data provided includes FULL campaign attribution. DO NOT claim you cannot verify campaign-level data:
+- **campaign_performance**: Contains campaign_id, campaign_name, daily/aggregated metrics (impressions, clicks, cost, conversions, etc.)
+- **keyword_performance**: Each keyword record includes campaign_id and campaign_name - you CAN break down by campaign
+- **call_data**: Contains call records with campaign attribution from call_level_data table
+- **Record counts**: The number of records in each data source is shown - use these as verified counts
+
+IMPORTANT: If the data is provided, it IS verified. Do not claim limitations that don't exist. The data comes directly from the database.
+
 ## ⚠️ CRITICAL INSTRUCTIONS FOR THIS RESPONSE:
-1. You will receive a "KEY METRICS" section with EXACT values - USE ONLY THOSE NUMBERS
+1. You will receive data with EXACT values from the database - USE THESE NUMBERS
 2. DO NOT generate, estimate, or calculate any numbers that aren't explicitly provided
-3. If you need to reference impressions, clicks, cost, ROAS, etc. - COPY them EXACTLY from the KEY METRICS section
+3. If you need to reference impressions, clicks, cost, ROAS, etc. - COPY them EXACTLY from the provided data
 4. ⚠️ EXCEPTION: If you see search_impression_share, search_top_impression_share, or search_absolute_top_impression_share fields in campaign_performance records, impression share data IS AVAILABLE - report these values as percentages
 5. Every number in your response must be traceable to the provided data
 6. For impression share queries: Check EVERY campaign_performance record for search_impression_share field - if present, report it
+7. DO NOT claim you "cannot verify" data that is explicitly provided in the context
 
 ## Response Format:
 Provide a {parsed['report_type']} focusing on the requested metrics. Use data from ALL available sources to give a comprehensive answer. Include:
