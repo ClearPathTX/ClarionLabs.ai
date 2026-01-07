@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
+import { ToastProvider } from './components/ui/Toast'
 import { Login } from './pages/Login'
 import { ClientLogin } from './pages/ClientLogin'
 import { Home } from './pages/Home'
@@ -37,8 +38,9 @@ const RepGuard = ({ children }: { children: React.ReactNode }) => {
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
+    <ToastProvider>
+      <BrowserRouter>
+        <Routes>
         <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
@@ -71,8 +73,9 @@ function App() {
         {/* Auto-Dialer - accessible to reps */}
         <Route path="/auto-dialer" element={<AutoDialer />} />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
+        </Routes>
+      </BrowserRouter>
+    </ToastProvider>
   )
 }
 

@@ -18,13 +18,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from loguru import logger
 from pydantic import BaseModel, Field
-from sqlalchemy import func, desc
+from sqlalchemy import func, desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, WebsiteContact, WebsiteAssessment
+from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, WebsiteContact, WebsiteAssessment, ProspectorCustomColumn, ProspectorCustomColumnValue, ProspectorFolder, ProspectorFolderAssignment
 
 router = APIRouter(prefix="/prospector", tags=["Lead Prospector"])
 
@@ -1321,10 +1321,14 @@ async def get_saved_prospects(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
-    """Get all saved/bookmarked prospects across all searches"""
-    prospects = db.query(Prospect).join(ProspectorSearch).filter(
-        ProspectorSearch.user_id == current_user.id,
-        Prospect.is_saved == True
+    """Get all saved/bookmarked prospects across all searches, including website imports"""
+    # Use outerjoin to include prospects with NULL search_id (website imports)
+    prospects = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,  # Prospects from user's searches
+            Prospect.user_id == current_user.id  # Direct ownership (website imports)
+        )
     ).order_by(desc(Prospect.saved_at)).offset(offset).limit(limit).all()
 
     return [ProspectResponse(
@@ -1572,3 +1576,1187 @@ async def get_website_assessment(
         notes=assessment.notes,
         created_at=assessment.created_at
     )
+
+
+# =============================================================================
+# IMPORT WEBSITE LEADS TO MY LEADS
+# =============================================================================
+
+class ImportWebsiteLeadRequest(BaseModel):
+    contact_id: Optional[int] = None
+    assessment_id: Optional[int] = None
+
+class ImportWebsiteLeadResponse(BaseModel):
+    success: bool
+    message: str
+    prospect_id: Optional[int] = None
+
+
+@router.post("/website-leads/import", response_model=ImportWebsiteLeadResponse)
+async def import_website_lead(
+    data: ImportWebsiteLeadRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Import a website contact or assessment into My Leads as a Prospect.
+    Creates a new Prospect entry marked as saved.
+    """
+    if not data.contact_id and not data.assessment_id:
+        raise HTTPException(status_code=400, detail="Must provide either contact_id or assessment_id")
+
+    name = None
+    phone = None
+    address = None
+    notes = None
+    lead_source = "website"
+
+    if data.contact_id:
+        contact = db.query(WebsiteContact).filter(WebsiteContact.id == data.contact_id).first()
+        if not contact:
+            raise HTTPException(status_code=404, detail="Contact not found")
+        name = contact.name
+        phone = contact.phone
+        notes = f"Email: {contact.email}\n"
+        if contact.message:
+            notes += f"Message: {contact.message}"
+        lead_source = "website_contact"
+
+    elif data.assessment_id:
+        assessment = db.query(WebsiteAssessment).filter(WebsiteAssessment.id == data.assessment_id).first()
+        if not assessment:
+            raise HTTPException(status_code=404, detail="Assessment not found")
+        name = assessment.contact_name
+        phone = assessment.contact_phone
+        address = assessment.contact_company
+        notes = f"Email: {assessment.contact_email}\nService Type: {assessment.service_type}"
+        if assessment.notes:
+            notes += f"\nNotes: {assessment.notes}"
+        lead_source = f"website_assessment_{assessment.service_type}"
+
+    # Check if already imported (by name and phone combination)
+    existing = None
+    if name and phone:
+        existing = db.query(Prospect).filter(
+            Prospect.name == name,
+            Prospect.phone == phone,
+            Prospect.is_saved == True
+        ).first()
+
+    if existing:
+        return ImportWebsiteLeadResponse(
+            success=False,
+            message=f"This lead was already imported (ID: {existing.id})",
+            prospect_id=existing.id
+        )
+
+    # Create a new prospect - using a placeholder place_id since this isn't from Google
+    import uuid
+    place_id = f"WEBSITE-{uuid.uuid4().hex[:12].upper()}"
+
+    prospect = Prospect(
+        place_id=place_id,
+        name=name or "Unknown",
+        formatted_address=address,
+        phone=phone,
+        website=None,
+        has_website=False,
+        latitude=None,
+        longitude=None,
+        business_status="OPERATIONAL",
+        rating=None,
+        user_ratings_total=None,
+        types=["website_lead"],
+        lead_status="new",
+        notes=notes,
+        is_saved=True,
+        saved_at=datetime.utcnow(),
+        search_id=None,  # Not associated with a search
+        user_id=current_user.id  # Direct user ownership for website imports
+    )
+
+    db.add(prospect)
+    db.commit()
+    db.refresh(prospect)
+
+    logger.info(f"User {current_user.id} imported website lead as prospect: {prospect.id} ({name})")
+
+    return ImportWebsiteLeadResponse(
+        success=True,
+        message=f"Successfully imported '{name}' to My Leads",
+        prospect_id=prospect.id
+    )
+
+
+# =============================================================================
+# CREATE CUSTOM LEAD - Manually Add Leads to My Leads
+# =============================================================================
+
+class CreateCustomLeadRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=500)
+    phone: Optional[str] = Field(None, max_length=50)
+    email: Optional[str] = Field(None, max_length=255)
+    company: Optional[str] = Field(None, max_length=500)
+    address: Optional[str] = Field(None, max_length=1000)
+    website: Optional[str] = Field(None, max_length=1000)
+    notes: Optional[str] = None
+    lead_status: Optional[str] = Field(default='new')
+
+
+class CreateCustomLeadResponse(BaseModel):
+    success: bool
+    message: str
+    prospect_id: Optional[int] = None
+
+
+@router.post("/leads/create", response_model=CreateCustomLeadResponse)
+async def create_custom_lead(
+    data: CreateCustomLeadRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Create a custom lead manually. This allows users to add leads
+    that don't come from Google Places or website forms.
+    """
+    import uuid
+    place_id = f"CUSTOM-{uuid.uuid4().hex[:12].upper()}"
+
+    # Build notes with email if provided
+    notes = data.notes or ""
+    if data.email:
+        if notes:
+            notes = f"Email: {data.email}\n{notes}"
+        else:
+            notes = f"Email: {data.email}"
+
+    prospect = Prospect(
+        place_id=place_id,
+        name=data.name,
+        formatted_address=data.address,
+        phone=data.phone,
+        website=data.website,
+        has_website=bool(data.website),
+        latitude=None,
+        longitude=None,
+        business_status="OPERATIONAL",
+        rating=None,
+        user_ratings_total=None,
+        types=["custom_lead"],
+        lead_status=data.lead_status or "new",
+        notes=notes,
+        is_saved=True,
+        saved_at=datetime.utcnow(),
+        search_id=None,
+        user_id=current_user.id
+    )
+
+    db.add(prospect)
+    db.commit()
+    db.refresh(prospect)
+
+    logger.info(f"User {current_user.id} created custom lead: {prospect.id} ({data.name})")
+
+    return CreateCustomLeadResponse(
+        success=True,
+        message=f"Successfully created lead '{data.name}'",
+        prospect_id=prospect.id
+    )
+
+
+# =============================================================================
+# ENHANCED MY LEADS API - Server-Side Pagination, Filtering, Bulk Actions
+# =============================================================================
+
+class MyLeadsRequest(BaseModel):
+    """Request model for fetching My Leads with server-side pagination and filtering"""
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=10, le=200)
+    search: Optional[str] = Field(default=None, description="Search by name, phone, email, address")
+    status_filter: Optional[str] = Field(default=None, description="Filter by lead status")
+    website_filter: Optional[str] = Field(default=None, description="all, has_website, no_website")
+    rating_filter: Optional[str] = Field(default=None, description="all, rated, unrated, 4+, 3+")
+    folder_id: Optional[int] = Field(default=None, description="Filter by folder ID")
+    sort_field: str = Field(default="saved_at", description="name, rating, lead_status, saved_at")
+    sort_order: str = Field(default="desc", description="asc or desc")
+
+
+class MyLeadsResponse(BaseModel):
+    """Response model with pagination info"""
+    prospects: List[ProspectResponse]
+    total_count: int
+    page: int
+    page_size: int
+    total_pages: int
+    has_next: bool
+    has_prev: bool
+
+
+@router.post("/my-leads", response_model=MyLeadsResponse)
+async def get_my_leads_paginated(
+    request: MyLeadsRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Get saved leads with server-side pagination, filtering, and sorting.
+    This is the enhanced replacement for get_saved_prospects.
+    """
+    from sqlalchemy import asc, case, nullslast
+
+    # Base query for saved prospects belonging to this user
+    query = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,
+            Prospect.user_id == current_user.id
+        )
+    )
+
+    # Apply folder filter if specified
+    if request.folder_id:
+        query = query.join(
+            ProspectorFolderAssignment,
+            ProspectorFolderAssignment.prospect_id == Prospect.id
+        ).filter(ProspectorFolderAssignment.folder_id == request.folder_id)
+
+    # Apply search filter
+    if request.search:
+        search_term = f"%{request.search}%"
+        query = query.filter(
+            or_(
+                Prospect.name.ilike(search_term),
+                Prospect.phone.ilike(search_term),
+                Prospect.formatted_address.ilike(search_term),
+                Prospect.notes.ilike(search_term)
+            )
+        )
+
+    # Apply status filter
+    if request.status_filter and request.status_filter != 'all':
+        query = query.filter(Prospect.lead_status == request.status_filter)
+
+    # Apply website filter
+    if request.website_filter:
+        if request.website_filter == 'has_website':
+            query = query.filter(Prospect.has_website == True)
+        elif request.website_filter == 'no_website':
+            query = query.filter(Prospect.has_website == False)
+
+    # Apply rating filter
+    if request.rating_filter:
+        if request.rating_filter == 'rated':
+            query = query.filter(Prospect.rating.isnot(None))
+        elif request.rating_filter == 'unrated':
+            query = query.filter(Prospect.rating.is_(None))
+        elif request.rating_filter == '4+':
+            query = query.filter(Prospect.rating >= 4.0)
+        elif request.rating_filter == '3+':
+            query = query.filter(Prospect.rating >= 3.0)
+
+    # Get total count before pagination
+    total_count = query.count()
+
+    # Apply sorting
+    sort_column = {
+        'name': Prospect.name,
+        'rating': Prospect.rating,
+        'lead_status': Prospect.lead_status,
+        'saved_at': Prospect.saved_at,
+        'date': Prospect.saved_at,
+    }.get(request.sort_field, Prospect.saved_at)
+
+    if request.sort_order == 'asc':
+        query = query.order_by(nullslast(asc(sort_column)))
+    else:
+        query = query.order_by(nullslast(desc(sort_column)))
+
+    # Apply pagination
+    offset = (request.page - 1) * request.page_size
+    prospects = query.offset(offset).limit(request.page_size).all()
+
+    total_pages = max(1, (total_count + request.page_size - 1) // request.page_size)
+
+    return MyLeadsResponse(
+        prospects=[ProspectResponse(
+            id=p.id,
+            place_id=p.place_id,
+            name=p.name,
+            formatted_address=p.formatted_address,
+            phone=p.phone,
+            website=p.website,
+            has_website=p.has_website,
+            latitude=p.latitude,
+            longitude=p.longitude,
+            business_status=p.business_status,
+            rating=p.rating,
+            user_ratings_total=p.user_ratings_total,
+            types=p.types,
+            lead_status=p.lead_status,
+            notes=p.notes,
+            is_saved=p.is_saved or False,
+            saved_at=p.saved_at,
+            created_at=p.created_at
+        ) for p in prospects],
+        total_count=total_count,
+        page=request.page,
+        page_size=request.page_size,
+        total_pages=total_pages,
+        has_next=request.page < total_pages,
+        has_prev=request.page > 1
+    )
+
+
+# =============================================================================
+# BULK ACTIONS API
+# =============================================================================
+
+class BulkStatusUpdateRequest(BaseModel):
+    """Request for bulk status update"""
+    prospect_ids: List[int]
+    new_status: str = Field(..., description="new, contacted, qualified, converted, not_interested")
+
+
+class BulkStatusUpdateResponse(BaseModel):
+    success: bool
+    updated_count: int
+    message: str
+
+
+@router.post("/leads/bulk-status", response_model=BulkStatusUpdateResponse)
+async def bulk_update_status(
+    request: BulkStatusUpdateRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Bulk update lead status for multiple prospects"""
+    valid_statuses = ['new', 'contacted', 'qualified', 'converted', 'not_interested']
+    if request.new_status not in valid_statuses:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
+
+    # Update prospects that belong to this user
+    updated = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.id.in_(request.prospect_ids),
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,
+            Prospect.user_id == current_user.id
+        )
+    ).update({
+        Prospect.lead_status: request.new_status,
+        Prospect.updated_at: datetime.utcnow()
+    }, synchronize_session=False)
+
+    db.commit()
+
+    logger.info(f"User {current_user.id} bulk updated {updated} prospects to status '{request.new_status}'")
+
+    return BulkStatusUpdateResponse(
+        success=True,
+        updated_count=updated,
+        message=f"Updated {updated} leads to '{request.new_status}'"
+    )
+
+
+class BulkDeleteRequest(BaseModel):
+    """Request for bulk delete (unsave) leads"""
+    prospect_ids: List[int]
+
+
+class BulkDeleteResponse(BaseModel):
+    success: bool
+    deleted_count: int
+    message: str
+
+
+@router.post("/leads/bulk-delete", response_model=BulkDeleteResponse)
+async def bulk_delete_leads(
+    request: BulkDeleteRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Bulk delete (unsave) leads. For custom/website leads, this actually deletes them."""
+
+    # Find prospects to delete
+    prospects = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.id.in_(request.prospect_ids),
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,
+            Prospect.user_id == current_user.id
+        )
+    ).all()
+
+    deleted_count = 0
+    unsaved_count = 0
+
+    for prospect in prospects:
+        # Custom leads (no search_id) should be fully deleted
+        if prospect.search_id is None:
+            # Remove folder assignments first
+            db.query(ProspectorFolderAssignment).filter(
+                ProspectorFolderAssignment.prospect_id == prospect.id
+            ).delete(synchronize_session=False)
+            # Remove custom column values
+            db.query(ProspectorCustomColumnValue).filter(
+                ProspectorCustomColumnValue.prospect_id == prospect.id
+            ).delete(synchronize_session=False)
+            db.delete(prospect)
+            deleted_count += 1
+        else:
+            # Search-originated prospects just get unsaved
+            prospect.is_saved = False
+            prospect.saved_at = None
+            prospect.updated_at = datetime.utcnow()
+            unsaved_count += 1
+
+    db.commit()
+
+    total = deleted_count + unsaved_count
+    logger.info(f"User {current_user.id} bulk deleted {deleted_count} and unsaved {unsaved_count} prospects")
+
+    return BulkDeleteResponse(
+        success=True,
+        deleted_count=total,
+        message=f"Removed {total} leads ({deleted_count} deleted, {unsaved_count} unsaved)"
+    )
+
+
+class BulkExportRequest(BaseModel):
+    """Request for bulk export"""
+    prospect_ids: Optional[List[int]] = None  # If None, export all
+    include_columns: Optional[List[str]] = None  # Custom columns to include
+
+
+@router.post("/leads/bulk-export")
+async def bulk_export_leads(
+    request: BulkExportRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Export leads to CSV"""
+
+    # Build query
+    query = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,
+            Prospect.user_id == current_user.id
+        )
+    )
+
+    # Filter by IDs if specified
+    if request.prospect_ids:
+        query = query.filter(Prospect.id.in_(request.prospect_ids))
+
+    prospects = query.all()
+
+    # Get custom columns and values
+    custom_columns = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.user_id == current_user.id
+    ).order_by(ProspectorCustomColumn.column_order).all()
+
+    column_ids = [c.id for c in custom_columns]
+    custom_values = {}
+    if column_ids:
+        values = db.query(ProspectorCustomColumnValue).filter(
+            ProspectorCustomColumnValue.column_id.in_(column_ids)
+        ).all()
+        for v in values:
+            if v.prospect_id not in custom_values:
+                custom_values[v.prospect_id] = {}
+            custom_values[v.prospect_id][v.column_id] = v.value or ""
+
+    # Build CSV
+    output = io.StringIO()
+
+    # Headers
+    headers = ['Name', 'Phone', 'Email', 'Address', 'Website', 'Rating', 'Status', 'Notes', 'Saved Date']
+    for col in custom_columns:
+        headers.append(col.name)
+
+    writer = csv.writer(output)
+    writer.writerow(headers)
+
+    # Data rows
+    for p in prospects:
+        # Extract email from notes if present
+        email = ""
+        if p.notes and "Email:" in p.notes:
+            email_line = [line for line in p.notes.split('\n') if line.startswith('Email:')]
+            if email_line:
+                email = email_line[0].replace('Email:', '').strip()
+
+        row = [
+            p.name or "",
+            p.phone or "",
+            email,
+            p.formatted_address or "",
+            p.website or "",
+            str(p.rating) if p.rating else "",
+            p.lead_status or "new",
+            p.notes or "",
+            p.saved_at.strftime('%Y-%m-%d %H:%M') if p.saved_at else ""
+        ]
+
+        # Add custom column values
+        prospect_custom = custom_values.get(p.id, {})
+        for col in custom_columns:
+            row.append(prospect_custom.get(col.id, ""))
+
+        writer.writerow(row)
+
+    output.seek(0)
+
+    filename = f"leads_export_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.csv"
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
+# =============================================================================
+# DEDUPLICATION API
+# =============================================================================
+
+class DuplicateCheckRequest(BaseModel):
+    """Request for checking duplicates"""
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+
+
+class DuplicateMatch(BaseModel):
+    id: int
+    name: str
+    phone: Optional[str]
+    email: Optional[str]
+    match_reason: str
+    confidence: str  # high, medium, low
+
+
+class DuplicateCheckResponse(BaseModel):
+    has_duplicates: bool
+    duplicates: List[DuplicateMatch]
+    message: str
+
+
+@router.post("/leads/check-duplicates", response_model=DuplicateCheckResponse)
+async def check_duplicates(
+    request: DuplicateCheckRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Check if a lead might be a duplicate based on phone, email, or name"""
+
+    duplicates: List[DuplicateMatch] = []
+
+    # Get all saved prospects for this user
+    prospects = db.query(Prospect).outerjoin(ProspectorSearch).filter(
+        Prospect.is_saved == True,
+        or_(
+            ProspectorSearch.user_id == current_user.id,
+            Prospect.user_id == current_user.id
+        )
+    ).all()
+
+    for p in prospects:
+        match_reasons = []
+        confidence = "low"
+
+        # Check phone match (high confidence)
+        if request.phone and p.phone:
+            # Normalize phone numbers for comparison
+            req_phone = ''.join(filter(str.isdigit, request.phone))
+            p_phone = ''.join(filter(str.isdigit, p.phone))
+            if req_phone and p_phone and (req_phone == p_phone or req_phone in p_phone or p_phone in req_phone):
+                match_reasons.append("phone")
+                confidence = "high"
+
+        # Check email match (high confidence)
+        if request.email and p.notes:
+            req_email = request.email.lower().strip()
+            if req_email in p.notes.lower():
+                match_reasons.append("email")
+                confidence = "high"
+
+        # Check name match (medium confidence)
+        if request.name and p.name:
+            req_name = request.name.lower().strip()
+            p_name = p.name.lower().strip()
+            # Exact match
+            if req_name == p_name:
+                match_reasons.append("exact name")
+                if confidence == "low":
+                    confidence = "medium"
+            # Partial match
+            elif req_name in p_name or p_name in req_name:
+                match_reasons.append("similar name")
+
+        if match_reasons:
+            # Extract email from notes
+            email = None
+            if p.notes and "Email:" in p.notes:
+                email_lines = [line for line in p.notes.split('\n') if line.startswith('Email:')]
+                if email_lines:
+                    email = email_lines[0].replace('Email:', '').strip()
+
+            duplicates.append(DuplicateMatch(
+                id=p.id,
+                name=p.name,
+                phone=p.phone,
+                email=email,
+                match_reason=", ".join(match_reasons),
+                confidence=confidence
+            ))
+
+    # Sort by confidence
+    confidence_order = {"high": 0, "medium": 1, "low": 2}
+    duplicates.sort(key=lambda x: confidence_order.get(x.confidence, 3))
+
+    return DuplicateCheckResponse(
+        has_duplicates=len(duplicates) > 0,
+        duplicates=duplicates[:10],  # Limit to top 10
+        message=f"Found {len(duplicates)} potential duplicate(s)" if duplicates else "No duplicates found"
+    )
+
+
+# =============================================================================
+# CUSTOM COLUMNS API - Per-User Custom Fields for My Leads
+# =============================================================================
+
+class CustomColumnCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+
+
+class CustomColumnResponse(BaseModel):
+    id: int
+    name: str
+    column_order: int
+    created_at: datetime
+
+
+class CustomColumnValueUpdate(BaseModel):
+    prospect_id: int
+    value: str
+
+
+class CustomColumnValueResponse(BaseModel):
+    column_id: int
+    prospect_id: int
+    value: str
+
+
+class CustomColumnsWithValuesResponse(BaseModel):
+    columns: List[CustomColumnResponse]
+    values: Dict[str, Dict[str, str]]  # { prospectId: { columnId: value } }
+
+
+@router.get("/custom-columns", response_model=CustomColumnsWithValuesResponse)
+async def get_custom_columns(
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get all custom columns and their values for the current user"""
+    columns = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.user_id == current_user.id
+    ).order_by(ProspectorCustomColumn.column_order, ProspectorCustomColumn.id).all()
+
+    # Get all values for this user's columns
+    column_ids = [c.id for c in columns]
+    values_query = db.query(ProspectorCustomColumnValue).filter(
+        ProspectorCustomColumnValue.column_id.in_(column_ids)
+    ).all() if column_ids else []
+
+    # Build values dict: { prospectId: { columnId: value } }
+    values_dict: Dict[str, Dict[str, str]] = {}
+    for v in values_query:
+        prospect_key = str(v.prospect_id)
+        if prospect_key not in values_dict:
+            values_dict[prospect_key] = {}
+        values_dict[prospect_key][str(v.column_id)] = v.value or ""
+
+    return CustomColumnsWithValuesResponse(
+        columns=[
+            CustomColumnResponse(
+                id=c.id,
+                name=c.name,
+                column_order=c.column_order,
+                created_at=c.created_at
+            ) for c in columns
+        ],
+        values=values_dict
+    )
+
+
+@router.post("/custom-columns", response_model=CustomColumnResponse)
+async def create_custom_column(
+    data: CustomColumnCreate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Create a new custom column for the current user"""
+    # Check for duplicate name
+    existing = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.user_id == current_user.id,
+        ProspectorCustomColumn.name == data.name
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Column with this name already exists")
+
+    # Get max order
+    max_order = db.query(func.max(ProspectorCustomColumn.column_order)).filter(
+        ProspectorCustomColumn.user_id == current_user.id
+    ).scalar() or 0
+
+    column = ProspectorCustomColumn(
+        user_id=current_user.id,
+        name=data.name,
+        column_order=max_order + 1
+    )
+    db.add(column)
+    db.commit()
+    db.refresh(column)
+
+    logger.info(f"User {current_user.id} created custom column: {data.name}")
+
+    return CustomColumnResponse(
+        id=column.id,
+        name=column.name,
+        column_order=column.column_order,
+        created_at=column.created_at
+    )
+
+
+@router.delete("/custom-columns/{column_id}")
+async def delete_custom_column(
+    column_id: int,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Delete a custom column (and all its values)"""
+    column = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.id == column_id,
+        ProspectorCustomColumn.user_id == current_user.id
+    ).first()
+    if not column:
+        raise HTTPException(status_code=404, detail="Column not found")
+
+    column_name = column.name
+    db.delete(column)
+    db.commit()
+
+    logger.info(f"User {current_user.id} deleted custom column: {column_name}")
+
+    return {"success": True, "message": f"Column '{column_name}' deleted"}
+
+
+@router.put("/custom-columns/{column_id}/value", response_model=CustomColumnValueResponse)
+async def update_custom_column_value(
+    column_id: int,
+    data: CustomColumnValueUpdate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Update a value in a custom column for a specific prospect"""
+    # Verify column belongs to user
+    column = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.id == column_id,
+        ProspectorCustomColumn.user_id == current_user.id
+    ).first()
+    if not column:
+        raise HTTPException(status_code=404, detail="Column not found")
+
+    # Verify prospect exists
+    prospect = db.query(Prospect).filter(Prospect.id == data.prospect_id).first()
+    if not prospect:
+        raise HTTPException(status_code=404, detail="Prospect not found")
+
+    # Upsert the value
+    existing = db.query(ProspectorCustomColumnValue).filter(
+        ProspectorCustomColumnValue.column_id == column_id,
+        ProspectorCustomColumnValue.prospect_id == data.prospect_id
+    ).first()
+
+    if existing:
+        existing.value = data.value
+        db.commit()
+        db.refresh(existing)
+    else:
+        existing = ProspectorCustomColumnValue(
+            column_id=column_id,
+            prospect_id=data.prospect_id,
+            value=data.value
+        )
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+
+    return CustomColumnValueResponse(
+        column_id=existing.column_id,
+        prospect_id=existing.prospect_id,
+        value=existing.value or ""
+    )
+
+
+# =============================================================================
+# FOLDERS - Per-User Lead Organization
+# =============================================================================
+
+# Pydantic models for folders
+class FolderCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    color: str = Field(default="gray")
+
+class FolderUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    color: Optional[str] = None
+
+class FolderResponse(BaseModel):
+    id: int
+    name: str
+    color: str
+    folder_order: int
+    prospect_count: int
+    created_at: datetime
+
+class FolderWithProspectsResponse(BaseModel):
+    id: int
+    name: str
+    color: str
+    folder_order: int
+    created_at: datetime
+    prospect_ids: List[int]
+
+class FoldersListResponse(BaseModel):
+    folders: List[FolderResponse]
+
+class AssignToFolderRequest(BaseModel):
+    prospect_ids: List[int]
+    folder_id: int
+
+class RemoveFromFolderRequest(BaseModel):
+    prospect_ids: List[int]
+    folder_id: int
+
+
+# Available colors for folders
+FOLDER_COLORS = ["gray", "red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"]
+
+
+@router.get("/folders", response_model=FoldersListResponse)
+async def get_folders(
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get all folders for the current user with prospect counts"""
+    folders = db.query(ProspectorFolder).filter(
+        ProspectorFolder.user_id == current_user.id
+    ).order_by(ProspectorFolder.folder_order, ProspectorFolder.name).all()
+
+    result = []
+    for folder in folders:
+        prospect_count = db.query(ProspectorFolderAssignment).filter(
+            ProspectorFolderAssignment.folder_id == folder.id
+        ).count()
+
+        result.append(FolderResponse(
+            id=folder.id,
+            name=folder.name,
+            color=folder.color or "gray",
+            folder_order=folder.folder_order or 0,
+            prospect_count=prospect_count,
+            created_at=folder.created_at
+        ))
+
+    return FoldersListResponse(folders=result)
+
+
+@router.get("/folders/{folder_id}", response_model=FolderWithProspectsResponse)
+async def get_folder(
+    folder_id: int,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get a specific folder with its prospect IDs"""
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    # Get prospect IDs in this folder
+    assignments = db.query(ProspectorFolderAssignment.prospect_id).filter(
+        ProspectorFolderAssignment.folder_id == folder_id
+    ).all()
+
+    prospect_ids = [a.prospect_id for a in assignments]
+
+    return FolderWithProspectsResponse(
+        id=folder.id,
+        name=folder.name,
+        color=folder.color or "gray",
+        folder_order=folder.folder_order or 0,
+        created_at=folder.created_at,
+        prospect_ids=prospect_ids
+    )
+
+
+@router.post("/folders", response_model=FolderResponse)
+async def create_folder(
+    data: FolderCreate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Create a new folder"""
+    # Check for duplicate name
+    existing = db.query(ProspectorFolder).filter(
+        ProspectorFolder.user_id == current_user.id,
+        ProspectorFolder.name == data.name
+    ).first()
+
+    if existing:
+        raise HTTPException(status_code=400, detail="Folder with this name already exists")
+
+    # Get max order for new folder
+    max_order = db.query(func.max(ProspectorFolder.folder_order)).filter(
+        ProspectorFolder.user_id == current_user.id
+    ).scalar() or 0
+
+    folder = ProspectorFolder(
+        user_id=current_user.id,
+        name=data.name,
+        color=data.color if data.color in FOLDER_COLORS else "gray",
+        folder_order=max_order + 1
+    )
+    db.add(folder)
+    db.commit()
+    db.refresh(folder)
+
+    logger.info(f"User {current_user.id} created folder: {folder.name}")
+
+    return FolderResponse(
+        id=folder.id,
+        name=folder.name,
+        color=folder.color,
+        folder_order=folder.folder_order,
+        prospect_count=0,
+        created_at=folder.created_at
+    )
+
+
+@router.put("/folders/{folder_id}", response_model=FolderResponse)
+async def update_folder(
+    folder_id: int,
+    data: FolderUpdate,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Update a folder's name or color"""
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    if data.name is not None:
+        # Check for duplicate name
+        existing = db.query(ProspectorFolder).filter(
+            ProspectorFolder.user_id == current_user.id,
+            ProspectorFolder.name == data.name,
+            ProspectorFolder.id != folder_id
+        ).first()
+
+        if existing:
+            raise HTTPException(status_code=400, detail="Folder with this name already exists")
+
+        folder.name = data.name
+
+    if data.color is not None and data.color in FOLDER_COLORS:
+        folder.color = data.color
+
+    db.commit()
+    db.refresh(folder)
+
+    prospect_count = db.query(ProspectorFolderAssignment).filter(
+        ProspectorFolderAssignment.folder_id == folder.id
+    ).count()
+
+    return FolderResponse(
+        id=folder.id,
+        name=folder.name,
+        color=folder.color,
+        folder_order=folder.folder_order,
+        prospect_count=prospect_count,
+        created_at=folder.created_at
+    )
+
+
+@router.delete("/folders/{folder_id}")
+async def delete_folder(
+    folder_id: int,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Delete a folder (assignments are automatically deleted via cascade)"""
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    folder_name = folder.name
+    db.delete(folder)
+    db.commit()
+
+    logger.info(f"User {current_user.id} deleted folder: {folder_name}")
+
+    return {"success": True, "message": f"Folder '{folder_name}' deleted"}
+
+
+@router.post("/folders/assign")
+async def assign_to_folder(
+    data: AssignToFolderRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Assign prospects to a folder"""
+    # Verify folder belongs to user
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == data.folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    added_count = 0
+    skipped_count = 0
+
+    for prospect_id in data.prospect_ids:
+        # Check if prospect exists
+        prospect = db.query(Prospect).filter(Prospect.id == prospect_id).first()
+        if not prospect:
+            skipped_count += 1
+            continue
+
+        # Check if already assigned
+        existing = db.query(ProspectorFolderAssignment).filter(
+            ProspectorFolderAssignment.folder_id == data.folder_id,
+            ProspectorFolderAssignment.prospect_id == prospect_id
+        ).first()
+
+        if existing:
+            skipped_count += 1
+            continue
+
+        assignment = ProspectorFolderAssignment(
+            folder_id=data.folder_id,
+            prospect_id=prospect_id
+        )
+        db.add(assignment)
+        added_count += 1
+
+    db.commit()
+
+    logger.info(f"User {current_user.id} assigned {added_count} prospects to folder '{folder.name}'")
+
+    return {
+        "success": True,
+        "added_count": added_count,
+        "skipped_count": skipped_count,
+        "message": f"Added {added_count} leads to '{folder.name}'"
+    }
+
+
+@router.post("/folders/remove")
+async def remove_from_folder(
+    data: RemoveFromFolderRequest,
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Remove prospects from a folder"""
+    # Verify folder belongs to user
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == data.folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    removed_count = db.query(ProspectorFolderAssignment).filter(
+        ProspectorFolderAssignment.folder_id == data.folder_id,
+        ProspectorFolderAssignment.prospect_id.in_(data.prospect_ids)
+    ).delete(synchronize_session=False)
+
+    db.commit()
+
+    logger.info(f"User {current_user.id} removed {removed_count} prospects from folder '{folder.name}'")
+
+    return {
+        "success": True,
+        "removed_count": removed_count,
+        "message": f"Removed {removed_count} leads from '{folder.name}'"
+    }
+
+
+@router.get("/folders/{folder_id}/prospects")
+async def get_folder_prospects(
+    folder_id: int,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_app_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get all prospects in a folder"""
+    # Verify folder belongs to user
+    folder = db.query(ProspectorFolder).filter(
+        ProspectorFolder.id == folder_id,
+        ProspectorFolder.user_id == current_user.id
+    ).first()
+
+    if not folder:
+        raise HTTPException(status_code=404, detail="Folder not found")
+
+    # Get prospects in this folder
+    prospects = db.query(Prospect).join(
+        ProspectorFolderAssignment,
+        ProspectorFolderAssignment.prospect_id == Prospect.id
+    ).filter(
+        ProspectorFolderAssignment.folder_id == folder_id
+    ).offset(offset).limit(limit).all()
+
+    return [_prospect_to_dict(p) for p in prospects]
+
+
+def _prospect_to_dict(prospect: Prospect) -> dict:
+    """Convert prospect to dict for API response"""
+    return {
+        "id": prospect.id,
+        "place_id": prospect.place_id,
+        "name": prospect.name,
+        "formatted_address": prospect.formatted_address,
+        "phone": prospect.phone,
+        "website": prospect.website,
+        "has_website": prospect.has_website,
+        "latitude": prospect.latitude,
+        "longitude": prospect.longitude,
+        "business_status": prospect.business_status,
+        "rating": prospect.rating,
+        "user_ratings_total": prospect.user_ratings_total,
+        "types": prospect.types,
+        "lead_status": prospect.lead_status,
+        "notes": prospect.notes,
+        "is_saved": prospect.is_saved,
+        "saved_at": prospect.saved_at.isoformat() if prospect.saved_at else None,
+        "created_at": prospect.created_at.isoformat() if prospect.created_at else None,
+    }
