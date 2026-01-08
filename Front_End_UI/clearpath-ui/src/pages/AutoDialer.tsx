@@ -721,30 +721,23 @@ export const AutoDialer = () => {
     }
   }
 
-  const handleUpdateAccountRep = async (accountId: string, transferPhone: string, repName: string, repId: number | null) => {
-    try {
-      // Format transfer phone if provided
-      const formattedTransferPhone = transferPhone
-        ? (transferPhone.startsWith('+1')
-          ? transferPhone
-          : `+1${transferPhone.replace(/\D/g, '')}`)
-        : ''
-
-      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transfer_phone: formattedTransferPhone || null,
-          rep_name: repName.trim() || null,
-          rep_id: repId,
-        }),
-      })
-      setEditingAccountId(null)
-      fetchAccounts()
-    } catch (err) {
-      console.error('Error updating account:', err)
-    }
-  }
+  // NOTE: Kept for future use - single rep update (currently using multi-rep system)
+  // const handleUpdateAccountRep = async (accountId: string, transferPhone: string, repName: string, repId: number | null) => {
+  //   try {
+  //     const formattedTransferPhone = transferPhone
+  //       ? (transferPhone.startsWith('+1') ? transferPhone : `+1${transferPhone.replace(/\D/g, '')}`)
+  //       : ''
+  //     await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
+  //       method: 'PUT',
+  //       headers: { 'Content-Type': 'application/json' },
+  //       body: JSON.stringify({ transfer_phone: formattedTransferPhone || null, rep_name: repName.trim() || null, rep_id: repId }),
+  //     })
+  //     setEditingAccountId(null)
+  //     fetchAccounts()
+  //   } catch (err) {
+  //     console.error('Error updating account:', err)
+  //   }
+  // }
 
   // Assign a rep to an account (supports multiple reps)
   const handleAssignRep = async (accountId: string, repId: number, transferPhone: string, priority: number = 1) => {
