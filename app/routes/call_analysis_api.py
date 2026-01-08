@@ -321,8 +321,20 @@ async def chat_analysis(
     - "Which keywords generate the most calls?"
     """
     try:
-        model = get_ml_model()
-        engine = CallOptimizationEngine(db, model)
+        # Try to load ML model, but fall back to LLM-only mode if not trained
+        model = None
+        engine = None
+        ml_available = False
+        try:
+            model = get_ml_model()
+            engine = CallOptimizationEngine(db, model)
+            ml_available = True
+        except HTTPException as e:
+            if e.status_code == 503:
+                logger.warning("ML model not trained - falling back to LLM-only mode")
+                ml_available = False
+            else:
+                raise
 
         # Determine intent and gather relevant data
         question_lower = request.question.lower()
@@ -397,47 +409,79 @@ async def chat_analysis(
         campaign_id = campaign_ids[0] if campaign_ids else None
 
         # Gather relevant data based on question
-        # If multiple campaigns detected (e.g., "X vs Y"), analyze all of them
-        if len(campaign_ids) > 1:
-            # Multi-campaign comparison
-            context_data['campaigns'] = {}
-            for cid in campaign_ids:
-                context_data['campaigns'][cid] = {
-                    'analysis': engine.analyze_campaign_performance(
-                        campaign_id=cid,
+        # If ML model is available, use it for analysis. Otherwise, fetch raw data.
+        if ml_available and engine:
+            # If multiple campaigns detected (e.g., "X vs Y"), analyze all of them
+            if len(campaign_ids) > 1:
+                # Multi-campaign comparison
+                context_data['campaigns'] = {}
+                for cid in campaign_ids:
+                    context_data['campaigns'][cid] = {
+                        'analysis': engine.analyze_campaign_performance(
+                            campaign_id=cid,
+                            lookback_days=request.lookback_days
+                        )
+                    }
+                    # Get campaign name for context
+                    campaign_query = text("SELECT campaign_name FROM campaign_performance WHERE campaign_id = :cid LIMIT 1")
+                    result = db.execute(campaign_query, {'cid': cid}).fetchone()
+                    if result:
+                        context_data['campaigns'][cid]['name'] = result[0]
+
+            elif campaign_ids:
+                # Single campaign analysis
+                if any(word in question_lower for word in ['compar', 'last week', 'previous']):
+                    context_data['comparison'] = engine.compare_periods(
+                        campaign_id=campaign_id,
+                        current_days=7,
+                        previous_days=7
+                    )
+                    context_data['analysis'] = engine.analyze_campaign_performance(
+                        campaign_id=campaign_id,
                         lookback_days=request.lookback_days
                     )
+
+                if any(word in question_lower for word in ['recommend', 'should', 'increase', 'improve']):
+                    context_data['recommendations'] = engine.generate_recommendations(
+                        campaign_id=campaign_id,
+                        top_n=10
+                    )
+
+                if any(word in question_lower for word in ['what worked', 'what didn\'t work', 'perform']):
+                    context_data['analysis'] = engine.analyze_campaign_performance(
+                        campaign_id=campaign_id,
+                        lookback_days=request.lookback_days
+                    )
+        else:
+            # ML model not available - use InsightsGenerator for LLM-only analysis
+            from app.llm.insights_generator import InsightsGenerator
+            logger.info("Using LLM-only mode (InsightsGenerator) for chat analysis")
+
+            insights_gen = InsightsGenerator(db)
+
+            # Use the smart insight generation which handles all query parsing
+            result = await insights_gen.generate_smart_insight(
+                user_message=request.question,
+                conversation_history=conversation_history if conversation_history else None
+            )
+
+            # Return the LLM-only response directly
+            return {
+                "status": "success",
+                "question": request.question,
+                "answer": result.get("response", ""),
+                "data_sources": ["llm_insights"],
+                "campaign_id": campaign_id,
+                "campaign_ids": campaign_ids,
+                "recommendations_saved": 0,
+                "ml_mode": "llm_only",
+                "conflict_summary": {
+                    "total_recommendations": 0,
+                    "recommendations_with_conflicts": 0,
+                    "high_severity_conflicts": 0,
+                    "recommendations": []
                 }
-                # Get campaign name for context
-                campaign_query = text("SELECT campaign_name FROM campaign_performance WHERE campaign_id = :cid LIMIT 1")
-                result = db.execute(campaign_query, {'cid': cid}).fetchone()
-                if result:
-                    context_data['campaigns'][cid]['name'] = result[0]
-
-        elif campaign_ids:
-            # Single campaign analysis
-            if any(word in question_lower for word in ['compar', 'last week', 'previous']):
-                context_data['comparison'] = engine.compare_periods(
-                    campaign_id=campaign_id,
-                    current_days=7,
-                    previous_days=7
-                )
-                context_data['analysis'] = engine.analyze_campaign_performance(
-                    campaign_id=campaign_id,
-                    lookback_days=request.lookback_days
-                )
-
-            if any(word in question_lower for word in ['recommend', 'should', 'increase', 'improve']):
-                context_data['recommendations'] = engine.generate_recommendations(
-                    campaign_id=campaign_id,
-                    top_n=10
-                )
-
-            if any(word in question_lower for word in ['what worked', 'what didn\'t work', 'perform']):
-                context_data['analysis'] = engine.analyze_campaign_performance(
-                    campaign_id=campaign_id,
-                    lookback_days=request.lookback_days
-                )
+            }
 
         # Generate AI response using Claude
         client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)

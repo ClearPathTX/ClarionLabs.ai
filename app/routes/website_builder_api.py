@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_app_db
+from app.db.session import get_marketing_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage, WebsiteAsset, WebsiteDeployment
 from app.integrations.image_api_client import image_api_client
 
@@ -877,7 +877,7 @@ async def list_section_categories(
 async def create_website(
     request: CreateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Create a new website project.
@@ -947,7 +947,7 @@ async def list_websites(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """List all websites for the current user"""
     query = db.query(Website).filter(Website.user_id == current_user.id)
@@ -984,7 +984,7 @@ async def list_websites(
 async def get_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Get a website with all its pages, assets, and deployments"""
     website = db.query(Website).filter(
@@ -1054,7 +1054,7 @@ async def update_website(
     website_id: int,
     request: UpdateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Update a website's settings"""
     website = db.query(Website).filter(
@@ -1087,7 +1087,7 @@ async def update_website(
 async def delete_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Delete a website and all its pages, assets, and deployments"""
     website = db.query(Website).filter(
@@ -1117,7 +1117,7 @@ async def create_page(
     website_id: int,
     request: CreatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Add a new page to a website"""
     website = db.query(Website).filter(
@@ -1187,7 +1187,7 @@ async def update_page(
     page_id: int,
     request: UpdatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Update a page's content and settings"""
     print(f"[UPDATE_PAGE] Called for website_id={website_id}, page_id={page_id}")
@@ -1270,7 +1270,7 @@ async def delete_page(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Delete a page from a website"""
     website = db.query(Website).filter(
@@ -1301,7 +1301,7 @@ async def reorder_pages(
     website_id: int,
     page_ids: List[int],
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Reorder pages by providing ordered list of page IDs"""
     website = db.query(Website).filter(
@@ -1337,7 +1337,7 @@ async def add_section(
     section: SectionConfig,
     position: Optional[int] = Query(None, description="Position to insert at (default: end)"),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Add a section to a page"""
     website = db.query(Website).filter(
@@ -1380,7 +1380,7 @@ async def remove_section(
     page_id: int,
     section_id: str,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Remove a section from a page"""
     website = db.query(Website).filter(
@@ -1415,7 +1415,7 @@ async def remove_section(
 @router.get("/stats/summary")
 async def get_website_stats(
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Get summary statistics for the user's websites"""
     total_websites = db.query(Website).filter(Website.user_id == current_user.id).count()
@@ -1508,7 +1508,7 @@ async def add_image_asset_from_url(
     website_id: int,
     request: AddImageAssetRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Download an image from a URL and add it as a website asset.
@@ -1589,7 +1589,7 @@ async def upload_image_asset(
     website_id: int,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Upload an image file from the user's computer.
@@ -1700,7 +1700,7 @@ async def upload_image_asset(
 async def serve_asset_file(
     website_id: int,
     asset_id: int,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Serve an uploaded asset file.
@@ -1732,7 +1732,7 @@ async def serve_asset_file(
 async def list_assets(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """List all assets for a website"""
     website = db.query(Website).filter(
@@ -1768,7 +1768,7 @@ async def delete_asset(
     website_id: int,
     asset_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Delete an asset from a website"""
     website = db.query(Website).filter(
@@ -1822,7 +1822,7 @@ async def generate_page_preview(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Generate a preview HTML for a page.
@@ -2481,7 +2481,7 @@ def _render_section_html(section: dict, primary_color: str, secondary_color: str
 async def get_website_preview(
     website_id: int,
     token: Optional[str] = None,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Generate a full website preview with navigation between pages.
@@ -2656,7 +2656,7 @@ async def get_website_preview(
 async def generate_website_code(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Generate the full Next.js project code for a website.
@@ -2929,7 +2929,7 @@ async def deploy_website(
     website_id: int,
     request: DeployRequest = None,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """
     Deploy a website to GitHub + Vercel.
@@ -3094,7 +3094,7 @@ async def deploy_website(
 async def list_deployments(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """List all deployments for a website."""
     website = db.query(Website).filter(
@@ -3126,7 +3126,7 @@ async def list_deployments(
 async def get_deployment_status(
     deployment_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_marketing_db)
 ):
     """Get the current status of a deployment."""
     from app.integrations.vercel_client import vercel_client

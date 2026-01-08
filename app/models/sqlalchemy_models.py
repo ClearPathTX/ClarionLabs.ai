@@ -1124,7 +1124,7 @@ class Website(Base):
     __tablename__ = "websites"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = Column(Integer, nullable=False, index=True)  # References users.id in clearpath_app_db (no FK constraint - cross-database)
 
     # Basic info
     name = Column(String(255), nullable=False)
@@ -1146,8 +1146,7 @@ class Website(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Relationships
-    user = relationship("User", backref="websites")
+    # Relationships (user relationship removed - cross-database with clearpath_app_db)
     pages = relationship("WebsitePage", back_populates="website", cascade="all, delete-orphan", order_by="WebsitePage.order")
     assets = relationship("WebsiteAsset", back_populates="website", cascade="all, delete-orphan")
     deployments = relationship("WebsiteDeployment", back_populates="website", cascade="all, delete-orphan", order_by="WebsiteDeployment.created_at.desc()")
@@ -1507,6 +1506,81 @@ class MetaAdsInsightsDemographics(Base):
     cost_per_action_type = Column(JSONB, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# =============================================================================
+# POWER DIALER LEADS (META ADS LEADS FROM GOOGLE SHEETS VIA ZAPIER)
+# =============================================================================
+
+class PowerDialerLead(Base):
+    """
+    Leads from Meta Ads captured via Google Sheets and Zapier webhook.
+
+    These leads come from Facebook/Instagram lead forms and are stored
+    in Google Sheets by customer. Zapier monitors the sheets and sends
+    new leads to this table via webhook.
+
+    Stored in clarion_postgres (marketing database) alongside other Meta Ads data.
+    """
+    __tablename__ = "power_dialer_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Meta Ads source identifiers (prefixes stripped: l:, ag:, as:, c:, f:)
+    meta_lead_id = Column(String(50), nullable=True, index=True)  # From 'id' column, strip 'l:'
+    form_id = Column(String(50), nullable=True, index=True)       # Strip 'f:'
+    ad_id = Column(String(50), nullable=True, index=True)         # Strip 'ag:'
+    adset_id = Column(String(50), nullable=True, index=True)      # Strip 'as:'
+    campaign_id = Column(String(50), nullable=True, index=True)   # Strip 'c:'
+
+    # Ad info (names)
+    ad_name = Column(String(500), nullable=True)
+    adset_name = Column(String(500), nullable=True)
+    campaign_name = Column(String(500), nullable=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Contact information
+    full_name = Column(String(500), nullable=True)
+    phone_number = Column(String(50), nullable=False, index=True)  # Normalized E.164 format
+    phone_raw = Column(String(100), nullable=True)                 # Original format from sheet (with p: prefix)
+
+    # Location
+    state = Column(String(50), nullable=True, index=True)  # Normalized to 2-letter code when possible
+
+    # Lead metadata from Meta Ads
+    created_time = Column(DateTime(timezone=True), nullable=True, index=True)  # From Meta Ads
+    platform = Column(String(20), nullable=True)   # 'fb' or 'ig'
+    is_organic = Column(Boolean, default=False)
+
+    # Customer/Facility identification (from Google Sheet tab name)
+    sheet_name = Column(String(255), nullable=False, index=True)   # Google Sheet tab name
+    facility_name = Column(String(255), nullable=True, index=True) # Derived from sheet name
+
+    # Status tracking
+    meta_lead_status = Column(String(50), nullable=True, index=True)  # Status from Meta/sheet (CREATED, etc.)
+    dialer_status = Column(String(50), default='new', nullable=False, index=True)
+    # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
+
+    # Form responses (custom form questions - varies by form/sheet)
+    # Stores all non-standard columns as key-value pairs for call center display
+    form_responses = Column(JSONB, nullable=True)
+
+    # Deduplication
+    is_duplicate = Column(Boolean, default=False, index=True)
+    duplicate_of_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='SET NULL'), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        # Unique constraint for deduplication (same lead from same form)
+        UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),
+        # Composite indexes for common queries
+        Index('ix_power_dialer_lead_phone_facility', 'phone_number', 'facility_name'),
+        Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
+        Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
+    )
 
 
 # =============================================================================

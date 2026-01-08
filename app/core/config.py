@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
 
+    # Zapier Webhook Authentication (for Power Dialer lead ingestion)
+    ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
+
     # JWT Authentication settings
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
     JWT_ALGORITHM: str = "HS256"

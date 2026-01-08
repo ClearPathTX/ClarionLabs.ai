@@ -206,6 +206,12 @@ class InsightsGenerator:
             # Extract campaign IDs
             campaign_ids = [c['campaign_id'] for c in matched_campaigns] if matched_campaigns else None
 
+            # Extract customer IDs (account filtering)
+            customer_ids = None
+            if parsed.get('accounts'):
+                customer_ids = [a['customer_id'] for a in parsed['accounts']]
+                logger.info(f"Account filter detected - customer_ids: {customer_ids}")
+
             logger.info(f"Initial campaign_ids: {campaign_ids}")
             logger.info(f"Conversation history provided: {conversation_history is not None}, length: {len(conversation_history) if conversation_history else 0}")
 
@@ -263,7 +269,9 @@ class InsightsGenerator:
             logger.info("INSIGHTS GENERATOR - Enhanced Query Context")
             logger.info(f"  User Query: {user_message}")
             logger.info(f"  Parsed Facilities: {parsed['facilities']}")
+            logger.info(f"  Parsed Accounts: {parsed.get('accounts', [])}")
             logger.info(f"  Matched Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs (Account Filter): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date} ({days} days)")
             logger.info(f"  Metrics Focus: {parsed['metrics']}")
             logger.info(f"  Entities: {parsed['entities']}")
@@ -276,6 +284,7 @@ class InsightsGenerator:
             # Fetch comprehensive data from ALL tables with enhanced filters, aggregations, and dimensions
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
                 campaign_ids=campaign_ids,
+                customer_ids=customer_ids,
                 start_date=start_date,
                 end_date=end_date,
                 metrics_focus=parsed['metrics'],
@@ -373,13 +382,23 @@ IMPORTANT: These are DECIMAL values, not percentages:
 When you see search_impression_share field in the data, it MEANS impression share data IS AVAILABLE.
 Report it as a percentage by multiplying by 100.
 
+## ✅ DATA STRUCTURE - WHAT IS AVAILABLE:
+The data provided includes FULL campaign attribution. DO NOT claim you cannot verify campaign-level data:
+- **campaign_performance**: Contains campaign_id, campaign_name, daily/aggregated metrics (impressions, clicks, cost, conversions, etc.)
+- **keyword_performance**: Each keyword record includes campaign_id and campaign_name - you CAN break down by campaign
+- **call_data**: Contains call records with campaign attribution from call_level_data table
+- **Record counts**: The number of records in each data source is shown - use these as verified counts
+
+IMPORTANT: If the data is provided, it IS verified. Do not claim limitations that don't exist. The data comes directly from the database.
+
 ## ⚠️ CRITICAL INSTRUCTIONS FOR THIS RESPONSE:
-1. You will receive a "KEY METRICS" section with EXACT values - USE ONLY THOSE NUMBERS
+1. You will receive data with EXACT values from the database - USE THESE NUMBERS
 2. DO NOT generate, estimate, or calculate any numbers that aren't explicitly provided
-3. If you need to reference impressions, clicks, cost, ROAS, etc. - COPY them EXACTLY from the KEY METRICS section
+3. If you need to reference impressions, clicks, cost, ROAS, etc. - COPY them EXACTLY from the provided data
 4. ⚠️ EXCEPTION: If you see search_impression_share, search_top_impression_share, or search_absolute_top_impression_share fields in campaign_performance records, impression share data IS AVAILABLE - report these values as percentages
 5. Every number in your response must be traceable to the provided data
 6. For impression share queries: Check EVERY campaign_performance record for search_impression_share field - if present, report it
+7. DO NOT claim you "cannot verify" data that is explicitly provided in the context
 
 ## Response Format:
 Provide a {parsed['report_type']} focusing on the requested metrics. Use data from ALL available sources to give a comprehensive answer. Include:
