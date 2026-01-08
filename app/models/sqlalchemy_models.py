@@ -36,6 +36,8 @@ class User(Base):
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
+    custom_columns = relationship("ProspectorCustomColumn", back_populates="user", cascade="all, delete-orphan")
+    prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
@@ -760,11 +762,12 @@ class ProspectorSearch(Base):
 
 
 class Prospect(Base):
-    """Stores individual business prospects from Google Places"""
+    """Stores individual business prospects from Google Places or website imports"""
     __tablename__ = "prospects"
 
     id = Column(Integer, primary_key=True, index=True)
-    search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=False, index=True)
+    search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=True, index=True)  # Nullable for website-imported leads
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)  # Direct user ownership for website imports
 
     # Google Places data
     place_id = Column(String(255), nullable=False, index=True)  # Google Place ID
@@ -804,6 +807,105 @@ class Prospect(Base):
         Index('ix_prospect_place_id', 'place_id'),
         Index('ix_prospect_lead_status', 'lead_status', 'created_at'),
         UniqueConstraint('search_id', 'place_id', name='uq_search_place'),
+    )
+
+
+# =============================================================================
+# PROSPECTOR CUSTOM COLUMNS (App DB - Per User Custom Fields)
+# =============================================================================
+
+class ProspectorCustomColumn(Base):
+    """
+    User-defined custom columns for the My Leads table.
+    Each user can create their own columns (e.g., "Call Back Date", "Priority", etc.)
+    """
+    __tablename__ = "prospector_custom_columns"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    column_order = Column(Integer, default=0)  # For ordering columns
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="custom_columns")
+    values = relationship("ProspectorCustomColumnValue", back_populates="column", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'name', name='uq_user_column_name'),
+    )
+
+
+class ProspectorCustomColumnValue(Base):
+    """
+    Values for custom columns per prospect.
+    Links a prospect to a custom column with the user-entered value.
+    """
+    __tablename__ = "prospector_custom_column_values"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    column_id = Column(Integer, ForeignKey("prospector_custom_columns.id", ondelete="CASCADE"), nullable=False, index=True)
+    prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
+    value = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    column = relationship("ProspectorCustomColumn", back_populates="values")
+    prospect = relationship("Prospect")
+
+    __table_args__ = (
+        UniqueConstraint('column_id', 'prospect_id', name='uq_column_prospect'),
+    )
+
+
+# =============================================================================
+# PROSPECTOR FOLDERS (App DB - Per User Lead Organization)
+# =============================================================================
+
+class ProspectorFolder(Base):
+    """
+    User-defined folders for organizing leads in My Leads.
+    Each user can create their own folders (e.g., "Hot Leads", "Follow Up", "Austin Area", etc.)
+    """
+    __tablename__ = "prospector_folders"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    color = Column(String(20), default="gray")  # Color for visual identification
+    folder_order = Column(Integer, default=0)  # For ordering folders in UI
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="prospector_folders")
+    prospect_assignments = relationship("ProspectorFolderAssignment", back_populates="folder", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'name', name='uq_user_folder_name'),
+    )
+
+
+class ProspectorFolderAssignment(Base):
+    """
+    Links prospects to folders. A prospect can be in multiple folders.
+    """
+    __tablename__ = "prospector_folder_assignments"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    folder_id = Column(Integer, ForeignKey("prospector_folders.id", ondelete="CASCADE"), nullable=False, index=True)
+    prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    folder = relationship("ProspectorFolder", back_populates="prospect_assignments")
+    prospect = relationship("Prospect")
+
+    __table_args__ = (
+        UniqueConstraint('folder_id', 'prospect_id', name='uq_folder_prospect'),
     )
 
 

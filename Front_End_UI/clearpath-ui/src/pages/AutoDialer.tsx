@@ -30,6 +30,10 @@ import {
   Volume2,
   VolumeX,
   Building2,
+  Ban,
+  ShieldOff,
+  CheckCheck,
+  Loader2,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 
@@ -59,6 +63,11 @@ interface DialerLead {
   account_name?: string
   status: string
   attempts: number
+  max_attempts?: number
+  last_outcome?: string
+  next_retry_at?: string
+  blocked_at?: string
+  blocked_reason?: string
   custom_data?: Record<string, string>
 }
 
@@ -721,31 +730,6 @@ export const AutoDialer = () => {
     }
   }
 
-  const handleUpdateAccountRep = async (accountId: string, transferPhone: string, repName: string, repId: number | null) => {
-    try {
-      // Format transfer phone if provided
-      const formattedTransferPhone = transferPhone
-        ? (transferPhone.startsWith('+1')
-          ? transferPhone
-          : `+1${transferPhone.replace(/\D/g, '')}`)
-        : ''
-
-      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transfer_phone: formattedTransferPhone || null,
-          rep_name: repName.trim() || null,
-          rep_id: repId,
-        }),
-      })
-      setEditingAccountId(null)
-      fetchAccounts()
-    } catch (err) {
-      console.error('Error updating account:', err)
-    }
-  }
-
   // Assign a rep to an account (supports multiple reps)
   const handleAssignRep = async (accountId: string, repId: number, transferPhone: string, priority: number = 1) => {
     const rep = reps.find(r => r.id === repId)
@@ -920,6 +904,48 @@ export const AutoDialer = () => {
   }
 
   // =========================================================================
+  // Block / Unblock Lead Handlers
+  // =========================================================================
+
+  const handleBlockLead = async (leadId: string, reason: 'manual' | 'opt-out') => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/block`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lead_id: leadId, reason })
+      })
+
+      if (response.ok) {
+        alert(`Lead blocked (${reason === 'manual' ? 'Do Not Contact' : 'Opt-Out'})`)
+        fetchStatus() // Refresh to update queue
+      } else {
+        alert('Failed to block lead')
+      }
+    } catch (error) {
+      console.error('Error blocking lead:', error)
+      alert('Error blocking lead')
+    }
+  }
+
+  const handleUnblockLead = async (phoneNumber: string) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/block/${encodeURIComponent(phoneNumber)}`, {
+        method: 'DELETE'
+      })
+
+      if (response.ok) {
+        alert('Lead unblocked - can be added back to queue')
+        fetchStatus() // Refresh to update queue
+      } else {
+        alert('Failed to unblock lead')
+      }
+    } catch (error) {
+      console.error('Error unblocking lead:', error)
+      alert('Error unblocking lead')
+    }
+  }
+
+  // =========================================================================
   // Helpers
   // =========================================================================
 
@@ -971,6 +997,106 @@ export const AutoDialer = () => {
       stopped: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
     }
     return colors[status] || colors.stopped
+  }
+
+  const getLeadStatusBadge = (lead: DialerLead) => {
+    // Priority: Check if blocked first
+    if (lead.status === 'blocked' || lead.status === 'contacted') {
+      const isContacted = lead.status === 'contacted' || lead.blocked_reason === 'contacted'
+      return (
+        <span className={`px-2 py-1 text-xs font-medium rounded flex items-center gap-1 ${
+          isContacted
+            ? 'bg-green-500/20 text-green-400'
+            : 'bg-red-500/20 text-red-400'
+        }`}>
+          {isContacted ? (
+            <>
+              <CheckCircle className="w-3 h-3" />
+              Contacted
+            </>
+          ) : (
+            <>
+              <Ban className="w-3 h-3" />
+              {lead.blocked_reason === 'opt-out' ? 'Opt-Out' : 'Blocked'}
+            </>
+          )}
+        </span>
+      )
+    }
+
+    // Show last outcome if available
+    if (lead.last_outcome) {
+      switch (lead.last_outcome) {
+        case 'voicemail':
+          return (
+            <span className="px-2 py-1 text-xs font-medium rounded bg-gray-500/20 text-gray-400 flex items-center gap-1">
+              <Voicemail className="w-3 h-3" />
+              Voicemail
+            </span>
+          )
+        case 'no_answer':
+        case 'no-answer':
+          return (
+            <span className="px-2 py-1 text-xs font-medium rounded bg-orange-500/20 text-orange-400 flex items-center gap-1">
+              <PhoneMissed className="w-3 h-3" />
+              No Answer
+            </span>
+          )
+        case 'answered':
+          return (
+            <span className="px-2 py-1 text-xs font-medium rounded bg-green-500/20 text-green-400 flex items-center gap-1">
+              <PhoneCall className="w-3 h-3" />
+              Answered
+            </span>
+          )
+        case 'busy':
+          return (
+            <span className="px-2 py-1 text-xs font-medium rounded bg-yellow-500/20 text-yellow-400 flex items-center gap-1">
+              <PhoneOff className="w-3 h-3" />
+              Busy
+            </span>
+          )
+      }
+    }
+
+    // Status-based badges
+    switch (lead.status) {
+      case 'in_progress':
+        return (
+          <span className="px-2 py-1 text-xs font-medium rounded bg-cyan-500/20 text-cyan-400 flex items-center gap-1">
+            <Loader2 className="w-3 h-3 animate-spin" />
+            Calling
+          </span>
+        )
+      case 'scheduled':
+        return (
+          <span className="px-2 py-1 text-xs font-medium rounded bg-orange-500/20 text-orange-400 flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            Scheduled
+          </span>
+        )
+      case 'failed':
+        return (
+          <span className="px-2 py-1 text-xs font-medium rounded bg-red-500/20 text-red-400 flex items-center gap-1">
+            <XCircle className="w-3 h-3" />
+            Failed
+          </span>
+        )
+      case 'completed':
+        return (
+          <span className="px-2 py-1 text-xs font-medium rounded bg-gray-500/20 text-gray-400 flex items-center gap-1">
+            <CheckCheck className="w-3 h-3" />
+            Complete
+          </span>
+        )
+      default:
+        return (
+          <span className="px-2 py-1 text-xs font-medium rounded bg-yellow-500/20 text-yellow-400 flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            Pending
+          </span>
+        )
+    }
   }
 
   // =========================================================================
@@ -1358,35 +1484,63 @@ export const AutoDialer = () => {
                         : 'bg-navy-700/30 hover:bg-navy-700/50'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
                       {idx === 0 && dialerState?.status === 'running' ? (
-                        <div className="w-8 h-8 rounded-full bg-cyan-500/30 flex items-center justify-center">
+                        <div className="w-8 h-8 rounded-full bg-cyan-500/30 flex items-center justify-center flex-shrink-0">
                           <Phone className="w-4 h-4 text-cyan-400 animate-pulse" />
                         </div>
                       ) : (
-                        <div className="w-8 h-8 rounded-full bg-navy-600 flex items-center justify-center text-gray-400 text-sm font-medium">
+                        <div className="w-8 h-8 rounded-full bg-navy-600 flex items-center justify-center text-gray-400 text-sm font-medium flex-shrink-0">
                           {idx + 1}
                         </div>
                       )}
-                      <div>
-                        <div className="text-white font-medium">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-white font-medium truncate">
                           {lead.name || formatPhoneDisplay(lead.phone_number)}
                         </div>
                         {lead.name && (
                           <div className="text-xs text-gray-400">{formatPhoneDisplay(lead.phone_number)}</div>
                         )}
+                        <div className="flex items-center gap-2 mt-1">
+                          {getLeadStatusBadge(lead)}
+                          <span className="text-xs text-gray-500">
+                            {lead.attempts || 0}/{lead.max_attempts || 6} attempts
+                          </span>
+                        </div>
                       </div>
                     </div>
-                    <div className="text-right flex flex-col items-end gap-1">
+                    <div className="flex items-center gap-2 ml-3 flex-shrink-0">
                       {lead.account_name && (
                         <span className="text-xs text-purple-400 bg-purple-500/20 px-2 py-0.5 rounded">
                           {lead.account_name}
                         </span>
                       )}
-                      {lead.source && !lead.account_name && (
-                        <span className="text-xs text-gray-500 bg-navy-600 px-2 py-0.5 rounded">
-                          {lead.source}
-                        </span>
+                      {/* Action Buttons */}
+                      {lead.status !== 'blocked' && lead.status !== 'contacted' ? (
+                        <div className="flex gap-1">
+                          <button
+                            onClick={() => handleBlockLead(lead.id, 'manual')}
+                            className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
+                            title="Block / Do Not Contact"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleBlockLead(lead.id, 'opt-out')}
+                            className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
+                            title="Opt-Out Request"
+                          >
+                            <ShieldOff className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => handleUnblockLead(lead.phone_number)}
+                          className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
+                          title="Unblock Lead"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>

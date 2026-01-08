@@ -492,7 +492,9 @@ class AutoDialerService:
 
         Logic:
         1. ALWAYS use HIPAA-compliant number if configured (required for healthcare)
-        2. Fall back to local presence / default only if no HIPAA number set
+        2. Try exact area code match
+        3. Fall back to same-state number if no exact match
+        4. Fall back to default if no state match
         """
         # HIPAA Compliance: ALWAYS use the HIPAA-compliant number when configured
         # This is REQUIRED for healthcare/rehab calls
@@ -533,6 +535,34 @@ class AutoDialerService:
                 if num_area == lead_area_code:
                     logger.info(f"Local Presence: Matched area code {lead_area_code} from pool -> {number}")
                     return number
+
+            # State-based fallback: If no exact area code match, try to match by state
+            from area_code_to_state_mapping import AREA_CODE_TO_STATE
+            lead_state = AREA_CODE_TO_STATE.get(lead_area_code)
+
+            if lead_state:
+                # Search for any number from the same state
+                if self._config.area_code_numbers:
+                    for area_code, phone_number in self._config.area_code_numbers.items():
+                        number_state = AREA_CODE_TO_STATE.get(area_code)
+                        if number_state == lead_state:
+                            logger.info(f"Local Presence: State match for {lead_area_code} ({lead_state}) -> {phone_number} (area {area_code})")
+                            return phone_number
+
+                # Also check from_numbers pool for state match
+                for number in self._config.from_numbers:
+                    num_digits = number.replace("+", "").replace("-", "").replace(" ", "")
+                    if num_digits.startswith("1") and len(num_digits) == 11:
+                        num_area = num_digits[1:4]
+                    elif len(num_digits) == 10:
+                        num_area = num_digits[0:3]
+                    else:
+                        continue
+
+                    number_state = AREA_CODE_TO_STATE.get(num_area)
+                    if number_state == lead_state:
+                        logger.info(f"Local Presence: State match for {lead_area_code} ({lead_state}) -> {number} (area {num_area})")
+                        return number
 
         # Fall back to default
         logger.info(f"Local Presence: No match for area code {lead_area_code}, using default")
@@ -767,11 +797,11 @@ class AutoDialerService:
         """
         Schedule a lead for retry based on the cadence:
         Attempt 1: Initial call (just happened)
-        Attempt 2: +15 minutes
-        Attempt 3: +1 hour
-        Attempt 4: +4 hours
-        Attempt 5: +1 day
-        Attempt 6: +2 days
+        Attempt 2: IMMEDIATE retry (call back right away)
+        Attempt 3: +15 minutes
+        Attempt 4: +1 hour
+        Attempt 5: +4 hours
+        Attempt 6: +1 day
         """
         # Check if max attempts reached
         if lead.attempts >= self._config.max_attempts:
@@ -779,24 +809,35 @@ class AutoDialerService:
             logger.info(f"Lead {lead.phone_number} reached max attempts ({lead.attempts}), marked complete")
             return
 
-        # Get retry delay based on attempt number (0-indexed into cadence list)
-        retry_index = lead.attempts - 1  # attempts already incremented in _place_call
-        if retry_index >= len(self._config.retry_cadence_minutes):
-            # No more retries configured
-            lead.status = LeadStatus.COMPLETED
-            return
+        # SPECIAL CASE: Attempt 2 is IMMEDIATE (0 minutes delay)
+        if lead.attempts == 1:
+            # First retry - call back immediately
+            delay_minutes = 0
+            lead.next_retry_at = datetime.utcnow()  # Call now
+            lead.status = LeadStatus.PENDING  # Put back in queue immediately
+            logger.info(
+                f"Lead {lead.phone_number} scheduled for IMMEDIATE retry #{lead.attempts + 1} "
+                f"(second call attempt)"
+            )
+        else:
+            # Get retry delay based on attempt number (0-indexed into cadence list)
+            # Subtract 1 because attempt 2 is now immediate, so attempts 3+ use the cadence
+            retry_index = lead.attempts - 2  # Adjust for immediate second attempt
+            if retry_index >= len(self._config.retry_cadence_minutes):
+                # No more retries configured
+                lead.status = LeadStatus.COMPLETED
+                return
 
-        delay_minutes = self._config.retry_cadence_minutes[retry_index]
-        lead.next_retry_at = datetime.utcnow() + timedelta(minutes=delay_minutes)
-        lead.status = LeadStatus.SCHEDULED
+            delay_minutes = self._config.retry_cadence_minutes[retry_index]
+            lead.next_retry_at = datetime.utcnow() + timedelta(minutes=delay_minutes)
+            lead.status = LeadStatus.SCHEDULED
+            logger.info(
+                f"Lead {lead.phone_number} scheduled for retry #{lead.attempts + 1} "
+                f"in {delay_minutes} minutes (at {lead.next_retry_at})"
+            )
 
         # Add to scheduled list
         self._scheduled_leads.append(lead)
-
-        logger.info(
-            f"Lead {lead.phone_number} scheduled for retry #{lead.attempts + 1} "
-            f"in {delay_minutes} minutes (at {lead.next_retry_at})"
-        )
 
     def get_scheduled_leads(self) -> List[DialerLead]:
         """Get all leads scheduled for retry."""
