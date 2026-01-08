@@ -234,6 +234,7 @@ class DialerState(BaseModel):
     """Current state of the auto-dialer."""
     status: DialerStatus = DialerStatus.STOPPED
     is_paused: bool = False
+    rep_available: bool = True  # At least one rep is available to take calls
     active_calls: int = 0
     queued_leads: int = 0
     completed_today: int = 0

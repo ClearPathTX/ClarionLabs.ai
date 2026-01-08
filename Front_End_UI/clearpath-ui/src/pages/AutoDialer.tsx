@@ -34,13 +34,19 @@ import {
   ShieldOff,
   CheckCheck,
   Loader2,
+  Search,
+  Filter,
+  Eye,
+  FileText,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { authApi } from '../services/authApi'
 
 // Types
 interface DialerState {
   status: 'running' | 'paused' | 'stopped'
   is_paused: boolean
+  rep_available: boolean
   active_calls: number
   queued_leads: number
   completed_today: number
@@ -68,7 +74,18 @@ interface DialerLead {
   next_retry_at?: string
   blocked_at?: string
   blocked_reason?: string
-  custom_data?: Record<string, string>
+  last_call_at?: string
+  custom_data?: Record<string, any>
+  // Additional fields from database for display
+  full_name?: string
+  facility_name?: string
+  sheet_name?: string
+  platform?: string
+  created_time?: string
+  campaign_name?: string
+  adset_name?: string
+  ad_name?: string
+  form_name?: string
 }
 
 interface DialerCall {
@@ -138,6 +155,28 @@ export const AutoDialer = () => {
   const [config, setConfig] = useState<DialerConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  // Filter state
+  const [searchTerm, setSearchTerm] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+
+  // Form responses modal
+  const [selectedLead, setSelectedLead] = useState<DialerLead | null>(null)
+  const [showFormResponsesModal, setShowFormResponsesModal] = useState(false)
+
+  // Helper function to get auth headers
+  const getAuthHeaders = () => {
+    const token = authApi.getToken()
+    return {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: `Bearer ${token}` }),
+    }
+  }
+
+  const handleViewFormResponses = (lead: DialerLead) => {
+    setSelectedLead(lead)
+    setShowFormResponsesModal(true)
+  }
 
   // Current active call tracking
   const [currentCall, setCurrentCall] = useState<DialerCall | null>(null)
@@ -283,11 +322,12 @@ export const AutoDialer = () => {
     isFetchingRef.current = true
 
     try {
+      const authHeaders = getAuthHeaders()
       const [stateRes, queueRes, callsRes, configRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/auto-dialer/status`),
-        fetch(`${API_BASE_URL}/auto-dialer/leads`),
-        fetch(`${API_BASE_URL}/auto-dialer/calls?limit=30`),
-        fetch(`${API_BASE_URL}/auto-dialer/config`),
+        fetch(`${API_BASE_URL}/auto-dialer/status`, { headers: authHeaders }),
+        fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000`, { headers: authHeaders }), // Fetch from database instead of in-memory queue
+        fetch(`${API_BASE_URL}/auto-dialer/calls?limit=30`, { headers: authHeaders }),
+        fetch(`${API_BASE_URL}/auto-dialer/config`, { headers: authHeaders }),
       ])
 
       if (stateRes.ok) {
@@ -295,7 +335,43 @@ export const AutoDialer = () => {
         setDialerState(state)
       }
       if (queueRes.ok) {
-        const leads = await queueRes.json()
+        const dbLeads = await queueRes.json()
+
+        // Convert database leads to dialer format
+        const leads = dbLeads.map((lead: any) => ({
+          id: lead.id.toString(),
+          phone_number: lead.phone_number,
+          name: lead.full_name || undefined,
+          state: lead.state || undefined,
+          source: 'database',
+          account_name: lead.facility_name || lead.sheet_name,
+          status: lead.dialer_status,
+          attempts: lead.attempts || 0,
+          max_attempts: lead.max_attempts || 7,
+          last_outcome: lead.last_outcome || undefined,
+          next_retry_at: lead.next_retry_at || undefined,
+          blocked_at: lead.blocked_at || undefined,
+          blocked_reason: lead.blocked_reason || undefined,
+          last_call_at: lead.last_call_at || undefined,
+          // Additional database fields for display
+          full_name: lead.full_name || undefined,
+          facility_name: lead.facility_name || undefined,
+          sheet_name: lead.sheet_name || undefined,
+          platform: lead.platform || undefined,
+          created_time: lead.created_time || undefined,
+          campaign_name: lead.campaign_name || undefined,
+          adset_name: lead.adset_name || undefined,
+          ad_name: lead.ad_name || undefined,
+          form_name: lead.form_name || undefined,
+          custom_data: {
+            created_at: lead.created_at,
+            campaign: lead.campaign_name,
+            ad_name: lead.ad_name,
+            form_name: lead.form_name,
+            ...lead.form_responses
+          }
+        }))
+
         setQueue(leads)
       }
       if (callsRes.ok) {
@@ -387,7 +463,7 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    const interval = setInterval(fetchStatus, 3000) // Poll every 3 seconds (prevents resource exhaustion)
+    const interval = setInterval(fetchStatus, 1000) // Poll every 1 second for real-time database sync
     return () => clearInterval(interval)
   }, [fetchStatus])
 
@@ -450,6 +526,25 @@ export const AutoDialer = () => {
       if (res.ok) fetchStatus()
     } catch (err) {
       console.error('Error toggling pause:', err)
+    }
+  }
+
+  const handleRepAvailabilityToggle = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/rep-available`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ available: !dialerState?.rep_available }),
+      })
+      if (res.ok) {
+        fetchStatus()
+        addActivity(
+          !dialerState?.rep_available ? 'Rep marked as available - dialing will resume' : 'Rep marked as unavailable - dialing will pause',
+          !dialerState?.rep_available ? 'resumed' : 'paused'
+        )
+      }
+    } catch (err) {
+      console.error('Error toggling rep availability:', err)
     }
   }
 
@@ -579,15 +674,6 @@ export const AutoDialer = () => {
     }
   }
 
-  const handleClearQueue = async () => {
-    if (!confirm('Clear all leads from queue?')) return
-    try {
-      await fetch(`${API_BASE_URL}/auto-dialer/leads`, { method: 'DELETE' })
-      fetchStatus()
-    } catch (err) {
-      console.error('Error clearing queue:', err)
-    }
-  }
 
   // =========================================================================
   // Account Management
@@ -999,6 +1085,58 @@ export const AutoDialer = () => {
     return colors[status] || colors.stopped
   }
 
+  const getLeadAge = (lead: DialerLead): { hours: number; display: string } => {
+    if (!lead.created_time) return { hours: 0, display: '—' }
+
+    const createdDate = new Date(lead.created_time)
+    const now = new Date()
+    const ageMs = now.getTime() - createdDate.getTime()
+    const ageHours = ageMs / (1000 * 60 * 60)
+
+    if (ageHours < 1) {
+      const mins = Math.floor((ageMs / (1000 * 60)))
+      return { hours: ageHours, display: `${mins}m` }
+    } else if (ageHours < 24) {
+      return { hours: ageHours, display: `${Math.floor(ageHours)}h` }
+    } else {
+      const days = Math.floor(ageHours / 24)
+      return { hours: ageHours, display: `${days}d` }
+    }
+  }
+
+  const getAgentIdForLead = (lead: DialerLead): number => {
+    const age = getLeadAge(lead).hours
+
+    // Match agent_cadences.py logic
+    if (age < 24) return 1        // Day 1 (0-24h)
+    if (age < 48) return 2        // Day 2 (24-48h)
+    if (age < 72) return 3        // Day 3 (48-72h)
+    if (age < 96) return 4        // Day 4 (72-96h)
+    if (age < 120) return 5       // Day 5 (96-120h)
+    if (age < 144) return 6       // Day 6 (120-144h)
+    if (age < 168) return 7       // Day 7 (144-168h)
+    return 8                      // Stale (168+h)
+  }
+
+  const getAgentBadge = (agentId: number) => {
+    const colors: Record<number, string> = {
+      1: 'bg-red-500/20 text-red-400 border-red-500/50',      // Day 1 - Hot
+      2: 'bg-orange-500/20 text-orange-400 border-orange-500/50', // Day 2
+      3: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50', // Day 3
+      4: 'bg-lime-500/20 text-lime-400 border-lime-500/50',   // Day 4
+      5: 'bg-green-500/20 text-green-400 border-green-500/50', // Day 5
+      6: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50',   // Day 6
+      7: 'bg-blue-500/20 text-blue-400 border-blue-500/50',   // Day 7
+      8: 'bg-gray-500/20 text-gray-400 border-gray-500/50',   // Stale
+    }
+
+    return (
+      <span className={`px-2 py-0.5 text-xs font-bold rounded border ${colors[agentId] || colors[8]}`}>
+        A{agentId}
+      </span>
+    )
+  }
+
   const getLeadStatusBadge = (lead: DialerLead) => {
     // Priority: Check if blocked first
     if (lead.status === 'blocked' || lead.status === 'contacted') {
@@ -1100,6 +1238,25 @@ export const AutoDialer = () => {
   }
 
   // =========================================================================
+  // Filter Leads
+  // =========================================================================
+
+  const filteredLeads = queue.filter(lead => {
+    // Search filter
+    const matchesSearch = searchTerm === '' ||
+      lead.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      lead.phone_number.includes(searchTerm) ||
+      lead.account_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      lead.custom_data?.campaign?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      lead.custom_data?.ad_name?.toLowerCase().includes(searchTerm.toLowerCase())
+
+    // Status filter
+    const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
+
+    return matchesSearch && matchesStatus
+  })
+
+  // =========================================================================
   // Render
   // =========================================================================
 
@@ -1197,31 +1354,162 @@ export const AutoDialer = () => {
           </div>
         )}
 
-        {/* Current Call Banner - Shows when there's an active call */}
-        {currentCall && (
-          <div className="mb-6 p-6 rounded-2xl bg-gradient-to-r from-green-500/20 to-emerald-500/20 border-2 border-green-500/50 animate-pulse-slow">
-            <div className="flex items-center justify-between">
+        {/* Current Call Banner - Shows FULL lead info when there's an active call */}
+        {currentCall && currentLead && (
+          <div className="mb-6 p-8 rounded-2xl bg-gradient-to-br from-green-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-green-500/50 shadow-2xl shadow-green-500/20">
+            {/* Header: Call Status & Timer */}
+            <div className="flex items-center justify-between mb-6 pb-6 border-b border-green-500/30">
               <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-full bg-green-500/30 flex items-center justify-center">
-                  <PhoneIncoming className="w-8 h-8 text-green-400 animate-bounce" />
+                <div className="w-20 h-20 rounded-full bg-green-500/30 flex items-center justify-center animate-pulse">
+                  <PhoneIncoming className="w-10 h-10 text-green-400 animate-bounce" />
                 </div>
                 <div>
-                  <div className="text-sm text-green-400 font-medium uppercase tracking-wide">
-                    {currentCall.status === 'dialing' ? 'Dialing...' : 'Connected!'}
+                  <div className="text-sm text-green-400 font-bold uppercase tracking-wider mb-1">
+                    {currentCall.status === 'dialing' ? '📞 Dialing...' : '✅ LIVE CALL'}
                   </div>
-                  <div className="text-2xl font-bold text-white">
-                    {currentLead?.name || formatPhoneDisplay(currentCall.to_number)}
+                  <div className="text-4xl font-bold text-white">
+                    {currentLead.full_name || currentLead.name || 'Unknown Caller'}
                   </div>
-                  {currentLead?.name && (
-                    <div className="text-gray-400">{formatPhoneDisplay(currentCall.to_number)}</div>
-                  )}
+                  <div className="text-xl text-gray-300 mt-1">{formatPhoneDisplay(currentCall.to_number)}</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-4xl font-mono font-bold text-white">
+                <div className="text-5xl font-mono font-bold text-white">
                   {formatTime(callTimer)}
                 </div>
-                <div className="text-sm text-gray-400">Call Duration</div>
+                <div className="text-sm text-gray-400 uppercase tracking-wide">Call Duration</div>
+              </div>
+            </div>
+
+            {/* Lead Information Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {/* Basic Info */}
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                <div className="flex items-center gap-2 mb-3">
+                  <Building2 className="w-5 h-5 text-cyan-400" />
+                  <h3 className="text-sm font-bold text-cyan-400 uppercase tracking-wide">Facility Info</h3>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <span className="text-xs text-gray-500">Facility Name</span>
+                    <p className="text-lg font-semibold text-white">{currentLead.facility_name || currentLead.account_name || '—'}</p>
+                  </div>
+                  {currentLead.state && (
+                    <div>
+                      <span className="text-xs text-gray-500">State</span>
+                      <p className="text-md text-white">{currentLead.state}</p>
+                    </div>
+                  )}
+                  {currentLead.sheet_name && (
+                    <div>
+                      <span className="text-xs text-gray-500">Source Sheet</span>
+                      <p className="text-md text-white">{currentLead.sheet_name}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Campaign Info */}
+              {(currentLead.campaign_name || currentLead.ad_name || currentLead.form_name) && (
+                <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Zap className="w-5 h-5 text-purple-400" />
+                    <h3 className="text-sm font-bold text-purple-400 uppercase tracking-wide">Campaign Source</h3>
+                  </div>
+                  <div className="space-y-2">
+                    {currentLead.campaign_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Campaign</span>
+                        <p className="text-md text-white">{currentLead.campaign_name}</p>
+                      </div>
+                    )}
+                    {currentLead.ad_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Ad</span>
+                        <p className="text-md text-white">{currentLead.ad_name}</p>
+                      </div>
+                    )}
+                    {currentLead.form_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Form</span>
+                        <p className="text-md text-white">{currentLead.form_name}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Call History */}
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                <div className="flex items-center gap-2 mb-3">
+                  <Clock className="w-5 h-5 text-yellow-400" />
+                  <h3 className="text-sm font-bold text-yellow-400 uppercase tracking-wide">Call History</h3>
+                </div>
+                <div className="space-y-2">
+                  <div>
+                    <span className="text-xs text-gray-500">Previous Attempts</span>
+                    <p className="text-lg font-semibold text-white">{currentLead.attempts || 0} / {currentLead.max_attempts || 7}</p>
+                  </div>
+                  {currentLead.last_outcome && (
+                    <div>
+                      <span className="text-xs text-gray-500">Last Outcome</span>
+                      <p className="text-md text-white capitalize">{currentLead.last_outcome.replace(/-|_/g, ' ')}</p>
+                    </div>
+                  )}
+                  {currentLead.created_time && (
+                    <div>
+                      <span className="text-xs text-gray-500">Lead Created</span>
+                      <p className="text-md text-white">{new Date(currentLead.created_time).toLocaleString()}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Form Responses - Key Questions */}
+            {currentLead.custom_data && Object.keys(currentLead.custom_data).length > 0 && (
+              <div className="mt-6 bg-cyan-500/10 rounded-xl p-5 border border-cyan-500/30">
+                <div className="flex items-center gap-2 mb-4">
+                  <FileText className="w-6 h-6 text-cyan-400" />
+                  <h3 className="text-lg font-bold text-cyan-400 uppercase tracking-wide">Form Responses - What They Want</h3>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {Object.entries(currentLead.custom_data)
+                    .filter(([key]) => !['created_at', 'campaign', 'ad_name', 'form_name'].includes(key))
+                    .slice(0, 6) // Show first 6 responses
+                    .map(([key, value]) => (
+                      <div key={key} className="bg-navy-800/50 rounded-lg p-3 border border-navy-600/50">
+                        <span className="text-xs text-gray-400 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
+                        <p className="text-white font-semibold mt-1 break-words">
+                          {typeof value === 'object' ? JSON.stringify(value) : String(value || '—')}
+                        </p>
+                      </div>
+                    ))}
+                </div>
+                {Object.keys(currentLead.custom_data).length > 6 && (
+                  <button
+                    onClick={() => handleViewFormResponses(currentLead)}
+                    className="mt-4 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 transition-colors"
+                  >
+                    <Eye className="w-4 h-4" />
+                    <span className="text-sm font-medium">View All {Object.keys(currentLead.custom_data).length} Responses</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Quick Action Reminder */}
+            <div className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="text-yellow-400 font-semibold">Rep Talking Points:</p>
+                <ul className="text-yellow-300 text-sm mt-2 space-y-1 list-disc list-inside">
+                  <li>Greet by name: "{currentLead.full_name || currentLead.name}"</li>
+                  {currentLead.facility_name && <li>Reference facility: "{currentLead.facility_name}"</li>}
+                  {currentLead.custom_data && Object.entries(currentLead.custom_data).slice(0, 2).map(([key, value]) => (
+                    <li key={key}>Address their {key.replace(/_/g, ' ')}: "{String(value)}"</li>
+                  ))}
+                </ul>
               </div>
             </div>
           </div>
@@ -1366,6 +1654,133 @@ export const AutoDialer = () => {
           </div>
         </div>
 
+        {/* Agent Status Dashboard */}
+        <div className="mb-6 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <Activity className="w-5 h-5 text-cyan-400" />
+              Age-Based Priority Agents
+            </h2>
+            <div className="text-xs text-gray-400">
+              3 concurrent calls per agent • 24 total capacity
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Agent 1: Day 1 - Fresh Leads */}
+            <div className="bg-green-500/10 rounded-xl border-2 border-green-500/30 p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-green-500/20 flex items-center justify-center">
+                    <span className="text-green-400 font-bold text-sm">A1</span>
+                  </div>
+                  <div>
+                    <div className="text-white font-semibold text-sm">Day 1</div>
+                    <div className="text-green-400 text-xs">0-24h old</div>
+                  </div>
+                </div>
+                <Zap className="w-5 h-5 text-green-400" />
+              </div>
+              <div className="space-y-1 text-xs text-gray-400">
+                <div>Max: 7 attempts</div>
+                <div>Priority: HIGHEST</div>
+                <div className="text-green-400 font-medium">IMMEDIATE callbacks</div>
+              </div>
+            </div>
+
+            {/* Agent 2-7: Days 2-7 - Warm Leads */}
+            <div className="bg-blue-500/10 rounded-xl border-2 border-blue-500/30 p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center">
+                    <span className="text-blue-400 font-bold text-sm">A2-7</span>
+                  </div>
+                  <div>
+                    <div className="text-white font-semibold text-sm">Days 2-7</div>
+                    <div className="text-blue-400 text-xs">24-168h old</div>
+                  </div>
+                </div>
+                <TrendingUp className="w-5 h-5 text-blue-400" />
+              </div>
+              <div className="space-y-1 text-xs text-gray-400">
+                <div>Max: 3 attempts/day</div>
+                <div>Priority: HIGH</div>
+                <div className="text-blue-400 font-medium">3-4hr follow-ups</div>
+              </div>
+            </div>
+
+            {/* Agent 8: Day 8+ - Stale Leads */}
+            <div className="bg-yellow-500/10 rounded-xl border-2 border-yellow-500/30 p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-yellow-500/20 flex items-center justify-center">
+                    <span className="text-yellow-400 font-bold text-sm">A8</span>
+                  </div>
+                  <div>
+                    <div className="text-white font-semibold text-sm">Day 8+</div>
+                    <div className="text-yellow-400 text-xs">168h+ old</div>
+                  </div>
+                </div>
+                <Clock className="w-5 h-5 text-yellow-400" />
+              </div>
+              <div className="space-y-1 text-xs text-gray-400">
+                <div>Max: 2 attempts</div>
+                <div>Priority: LOW</div>
+                <div className="text-yellow-400 font-medium">Random 3-12hr</div>
+              </div>
+            </div>
+
+            {/* System Status */}
+            <div className="bg-purple-500/10 rounded-xl border-2 border-purple-500/30 p-4">
+              <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center">
+                    <Activity className="w-4 h-4 text-purple-400" />
+                  </div>
+                  <div>
+                    <div className="text-white font-semibold text-sm">System</div>
+                    <div className="text-purple-400 text-xs">Status</div>
+                  </div>
+                </div>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-400">Active Calls:</span>
+                  <span className="text-white font-semibold">{dialerState?.active_calls || 0}/24</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-gray-400">Rep Status:</span>
+                  <button
+                    onClick={handleRepAvailabilityToggle}
+                    className={`px-3 py-1 rounded-lg font-semibold text-xs transition-all flex items-center gap-1.5 ${
+                      dialerState?.rep_available
+                        ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/50'
+                        : 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/50'
+                    }`}
+                    title="Toggle rep availability (controls whether dialer makes calls)"
+                  >
+                    <Users className="w-3 h-3" />
+                    {dialerState?.rep_available ? 'Available' : 'Unavailable'}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-gray-400">Queue Logic:</span>
+                  <span className="text-purple-400 font-semibold">NEWEST FIRST</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Priority Queue Explanation */}
+          <div className="mt-4 p-3 bg-navy-700/50 rounded-lg border border-navy-600/50">
+            <div className="text-xs text-gray-400 leading-relaxed">
+              <span className="text-cyan-400 font-semibold">Priority Queue:</span> Newest leads are ALWAYS called first.
+              Each agent handles leads in its age bracket with appropriate retry cadences.
+              When new leads arrive, they jump to #1 priority (Agent 1).
+            </div>
+          </div>
+        </div>
+
         {/* Queue Progress Bar */}
         {totalInQueue > 0 && (
           <div className="mb-6 bg-navy-800/50 rounded-xl border border-navy-600/50 p-4">
@@ -1435,122 +1850,277 @@ export const AutoDialer = () => {
         </div>
 
         {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Lead Queue */}
-          <div className="lg:col-span-1 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+        <div className="grid grid-cols-1 gap-6">
+          {/* Lead Queue - Full Width Table */}
+          <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Users className="w-5 h-5 text-cyan-400" />
-                Lead Queue
-              </h2>
+              <div className="flex items-center gap-3">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-cyan-400" />
+                  Lead Queue
+                </h2>
+                <span className="px-3 py-1 bg-cyan-500/20 text-cyan-400 rounded-lg text-sm font-semibold">
+                  {filteredLeads.length} {filteredLeads.length !== queue.length && `/ ${queue.length}`} leads
+                </span>
+              </div>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setShowAddLeadsModal(true)}
-                  className="p-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors"
-                  title="Add Leads"
+                  onClick={fetchStatus}
+                  className="p-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
+                  title="Refresh leads from database"
                 >
-                  <Plus className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4" />
                 </button>
-                <button
-                  onClick={handleClearQueue}
-                  disabled={queue.length === 0}
-                  className="p-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors disabled:opacity-50"
-                  title="Clear Queue"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <span className="text-xs text-gray-400 flex items-center gap-1.5">
+                  <Database className="w-3.5 h-3.5" />
+                  Live sync (1s)
+                </span>
               </div>
             </div>
 
-            {queue.length === 0 ? (
-              <div className="text-center py-12">
-                <Users className="w-16 h-16 mx-auto mb-4 text-gray-600" />
-                <p className="text-gray-500 mb-4">No leads in queue</p>
-                <button
-                  onClick={() => setShowAddLeadsModal(true)}
-                  className="px-4 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-xl transition-colors"
+            {/* Search and Filters */}
+            <div className="flex items-center gap-3 mb-4">
+              <div className="flex-1 relative">
+                <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-500" />
+                <input
+                  type="text"
+                  placeholder="Search by name, phone, campaign, ad..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Filter className="w-4 h-4 text-gray-400" />
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
                 >
-                  Add Leads to Get Started
-                </button>
+                  <option value="all">All Status</option>
+                  <option value="new">New</option>
+                  <option value="queued">Queued</option>
+                  <option value="calling">Calling</option>
+                  <option value="contacted">Contacted</option>
+                  <option value="blocked">Blocked</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="not_interested">Not Interested</option>
+                </select>
+              </div>
+            </div>
+
+            {filteredLeads.length === 0 ? (
+              <div className="text-center py-12">
+                {queue.length === 0 ? (
+                  <>
+                    <Database className="w-16 h-16 mx-auto mb-4 text-gray-600" />
+                    <p className="text-gray-500 mb-2">No leads in database</p>
+                    <p className="text-xs text-gray-600">
+                      Leads will appear here automatically when added to power_dialer_leads
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <Search className="w-16 h-16 mx-auto mb-4 text-gray-600" />
+                    <p className="text-gray-500 mb-2">No leads match your filters</p>
+                    <button
+                      onClick={() => {
+                        setSearchTerm('')
+                        setStatusFilter('all')
+                      }}
+                      className="px-4 py-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors text-sm"
+                    >
+                      Clear Filters
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
-              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
-                {queue.map((lead, idx) => (
-                  <div
-                    key={lead.id}
-                    className={`flex items-center justify-between p-3 rounded-xl transition-all ${
-                      idx === 0 && dialerState?.status === 'running'
-                        ? 'bg-cyan-500/20 border border-cyan-500/30'
-                        : 'bg-navy-700/30 hover:bg-navy-700/50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 flex-1 min-w-0">
-                      {idx === 0 && dialerState?.status === 'running' ? (
-                        <div className="w-8 h-8 rounded-full bg-cyan-500/30 flex items-center justify-center flex-shrink-0">
-                          <Phone className="w-4 h-4 text-cyan-400 animate-pulse" />
-                        </div>
-                      ) : (
-                        <div className="w-8 h-8 rounded-full bg-navy-600 flex items-center justify-center text-gray-400 text-sm font-medium flex-shrink-0">
-                          {idx + 1}
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="text-white font-medium truncate">
-                          {lead.name || formatPhoneDisplay(lead.phone_number)}
-                        </div>
-                        {lead.name && (
-                          <div className="text-xs text-gray-400">{formatPhoneDisplay(lead.phone_number)}</div>
-                        )}
-                        <div className="flex items-center gap-2 mt-1">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-navy-700/80 backdrop-blur-sm">
+                    <tr className="border-b border-navy-600">
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">#</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Age</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Agent</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Attempts</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Campaign</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ad</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Last Outcome</th>
+                      <th className="text-right px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-navy-700/50">
+                    {filteredLeads.map((lead, idx) => (
+                      <tr
+                        key={lead.id}
+                        className={`transition-colors ${
+                          idx === 0 && dialerState?.status === 'running'
+                            ? 'bg-cyan-500/10 hover:bg-cyan-500/20'
+                            : 'hover:bg-navy-700/30'
+                        }`}
+                      >
+                        <td className="px-3 py-3">
+                          {idx === 0 && dialerState?.status === 'running' ? (
+                            <div className="w-6 h-6 rounded-full bg-cyan-500/30 flex items-center justify-center">
+                              <Phone className="w-3 h-3 text-cyan-400 animate-pulse" />
+                            </div>
+                          ) : (
+                            <span className="text-gray-500 text-xs font-medium">{idx + 1}</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="text-white font-medium">{lead.name || '—'}</div>
+                          {lead.account_name && (
+                            <div className="text-xs text-purple-400 mt-0.5">{lead.account_name}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="text-cyan-400 font-mono text-xs">{formatPhoneDisplay(lead.phone_number)}</div>
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.state ? (
+                            <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
+                              {lead.state}
+                            </span>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="text-white font-mono text-sm font-semibold">{getLeadAge(lead).display}</span>
+                        </td>
+                        <td className="px-3 py-3">
+                          {getAgentBadge(getAgentIdForLead(lead))}
+                        </td>
+                        <td className="px-3 py-3">
                           {getLeadStatusBadge(lead)}
-                          <span className="text-xs text-gray-500">
-                            {lead.attempts || 0}/{lead.max_attempts || 6} attempts
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 ml-3 flex-shrink-0">
-                      {lead.account_name && (
-                        <span className="text-xs text-purple-400 bg-purple-500/20 px-2 py-0.5 rounded">
-                          {lead.account_name}
-                        </span>
-                      )}
-                      {/* Action Buttons */}
-                      {lead.status !== 'blocked' && lead.status !== 'contacted' ? (
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => handleBlockLead(lead.id, 'manual')}
-                            className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
-                            title="Block / Do Not Contact"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleBlockLead(lead.id, 'opt-out')}
-                            className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
-                            title="Opt-Out Request"
-                          >
-                            <ShieldOff className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => handleUnblockLead(lead.phone_number)}
-                          className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
-                          title="Unblock Lead"
-                        >
-                          <CheckCheck className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex items-center gap-1.5">
+                            <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  (lead.attempts || 0) >= (lead.max_attempts || 6)
+                                    ? 'bg-red-500'
+                                    : (lead.attempts || 0) > (lead.max_attempts || 6) / 2
+                                    ? 'bg-yellow-500'
+                                    : 'bg-green-500'
+                                }`}
+                                style={{ width: `${((lead.attempts || 0) / (lead.max_attempts || 6)) * 100}%` }}
+                              />
+                            </div>
+                            <span className="text-gray-400 text-xs font-mono whitespace-nowrap">
+                              {lead.attempts || 0}/{lead.max_attempts || 6}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.custom_data?.campaign ? (
+                            <div className="text-green-400 text-xs truncate max-w-[150px]" title={lead.custom_data.campaign}>
+                              {lead.custom_data.campaign}
+                            </div>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.custom_data?.ad_name ? (
+                            <div className="text-orange-400 text-xs truncate max-w-[120px]" title={lead.custom_data.ad_name}>
+                              {lead.custom_data.ad_name}
+                            </div>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.custom_data?.form_name ? (
+                            <div className="text-pink-400 text-xs truncate max-w-[120px]" title={lead.custom_data.form_name}>
+                              {lead.custom_data.form_name}
+                            </div>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.custom_data?.created_at ? (
+                            <div className="text-xs text-gray-400 whitespace-nowrap">
+                              {new Date(lead.custom_data.created_at).toLocaleDateString()}
+                              <div className="text-[10px] text-gray-600">
+                                {new Date(lead.custom_data.created_at).toLocaleTimeString()}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          {lead.last_outcome ? (
+                            <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
+                              lead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
+                              lead.last_outcome === 'voicemail' ? 'bg-yellow-500/20 text-yellow-400' :
+                              lead.last_outcome === 'no-answer' ? 'bg-orange-500/20 text-orange-400' :
+                              'bg-gray-500/20 text-gray-400'
+                            }`}>
+                              {lead.last_outcome}
+                            </span>
+                          ) : (
+                            <span className="text-gray-600">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex items-center justify-end gap-1">
+                            <button
+                              onClick={() => handleViewFormResponses(lead)}
+                              className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
+                              title="View Form Responses"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            {lead.status !== 'blocked' && lead.status !== 'contacted' ? (
+                              <>
+                                <button
+                                  onClick={() => handleBlockLead(lead.id, 'manual')}
+                                  className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
+                                  title="Block / Do Not Contact"
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleBlockLead(lead.id, 'opt-out')}
+                                  className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
+                                  title="Opt-Out Request"
+                                >
+                                  <ShieldOff className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                onClick={() => handleUnblockLead(lead.phone_number)}
+                                className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
+                                title="Unblock Lead"
+                              >
+                                <CheckCheck className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
 
           {/* Recent Calls */}
-          <div className="lg:col-span-2 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+          <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold text-white flex items-center gap-2">
                 <Clock className="w-5 h-5 text-cyan-400" />
@@ -2389,6 +2959,200 @@ export const AutoDialer = () => {
                 className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all"
               >
                 Save Selection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Form Responses Modal */}
+      {showFormResponsesModal && selectedLead && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-navy-800 rounded-2xl border border-navy-600 shadow-2xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
+            {/* Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-600">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-cyan-500/20 rounded-lg">
+                  <FileText className="w-6 h-6 text-cyan-400" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-semibold text-white">Lead Information</h3>
+                  <p className="text-sm text-gray-400 mt-0.5">
+                    {selectedLead.full_name || 'Unknown Name'} • {selectedLead.phone_number}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowFormResponsesModal(false)}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Basic Lead Info */}
+              <div>
+                <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Basic Information</h4>
+                <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                  <div>
+                    <span className="text-xs text-gray-500">Full Name</span>
+                    <p className="text-white mt-1">{selectedLead.full_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Phone Number</span>
+                    <p className="text-white mt-1">{selectedLead.phone_number}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">State</span>
+                    <p className="text-white mt-1">{selectedLead.state || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Facility</span>
+                    <p className="text-white mt-1">{selectedLead.facility_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Sheet Name</span>
+                    <p className="text-white mt-1">{selectedLead.sheet_name || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Platform</span>
+                    <p className="text-white mt-1">{selectedLead.platform || '—'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Created Time</span>
+                    <p className="text-white mt-1">
+                      {selectedLead.created_time
+                        ? new Date(selectedLead.created_time).toLocaleString()
+                        : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Status</span>
+                    <p className="text-white mt-1">
+                      <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                        selectedLead.status === 'new' ? 'bg-blue-500/20 text-blue-400' :
+                        selectedLead.status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
+                        selectedLead.status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
+                        selectedLead.status === 'contacted' ? 'bg-green-500/20 text-green-400' :
+                        selectedLead.status === 'blocked' ? 'bg-red-500/20 text-red-400' :
+                        'bg-gray-500/20 text-gray-400'
+                      }`}>
+                        {selectedLead.status}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Campaign/Ad Info */}
+              {(selectedLead.campaign_name || selectedLead.adset_name || selectedLead.ad_name || selectedLead.form_name) && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Campaign Information</h4>
+                  <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
+                    {selectedLead.campaign_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Campaign</span>
+                        <p className="text-white mt-1">{selectedLead.campaign_name}</p>
+                      </div>
+                    )}
+                    {selectedLead.adset_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Ad Set</span>
+                        <p className="text-white mt-1">{selectedLead.adset_name}</p>
+                      </div>
+                    )}
+                    {selectedLead.ad_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Ad</span>
+                        <p className="text-white mt-1">{selectedLead.ad_name}</p>
+                      </div>
+                    )}
+                    {selectedLead.form_name && (
+                      <div>
+                        <span className="text-xs text-gray-500">Form</span>
+                        <p className="text-white mt-1">{selectedLead.form_name}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Custom Data (form_responses) */}
+              {selectedLead.custom_data && Object.keys(selectedLead.custom_data).length > 0 && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses</h4>
+                  <div className="bg-navy-900/50 rounded-xl p-4 space-y-3">
+                    {Object.entries(selectedLead.custom_data).map(([key, value]) => (
+                      <div key={key} className="pb-3 border-b border-navy-700 last:border-0 last:pb-0">
+                        <span className="text-xs text-gray-500 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
+                        <p className="text-white mt-1 break-words">
+                          {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Call Tracking Info */}
+              {(selectedLead.attempts || selectedLead.last_call_at || selectedLead.last_outcome) && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Call History</h4>
+                  <div className="grid grid-cols-3 gap-4 bg-navy-900/50 rounded-xl p-4">
+                    {selectedLead.attempts !== undefined && (
+                      <div>
+                        <span className="text-xs text-gray-500">Attempts</span>
+                        <p className="text-white mt-1">{selectedLead.attempts} / {selectedLead.max_attempts || 6}</p>
+                      </div>
+                    )}
+                    {selectedLead.last_call_at && (
+                      <div>
+                        <span className="text-xs text-gray-500">Last Call</span>
+                        <p className="text-white mt-1">{new Date(selectedLead.last_call_at).toLocaleString()}</p>
+                      </div>
+                    )}
+                    {selectedLead.last_outcome && (
+                      <div>
+                        <span className="text-xs text-gray-500">Last Outcome</span>
+                        <p className="text-white mt-1">
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                            selectedLead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
+                            selectedLead.last_outcome === 'voicemail' ? 'bg-blue-500/20 text-blue-400' :
+                            selectedLead.last_outcome === 'no-answer' ? 'bg-yellow-500/20 text-yellow-400' :
+                            selectedLead.last_outcome === 'busy' ? 'bg-orange-500/20 text-orange-400' :
+                            'bg-gray-500/20 text-gray-400'
+                          }`}>
+                            {selectedLead.last_outcome}
+                          </span>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Raw JSON (for debugging) */}
+              {selectedLead.custom_data && (
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Raw JSON Data</h4>
+                  <div className="bg-navy-900 rounded-xl p-4 overflow-x-auto">
+                    <pre className="text-xs text-gray-300 font-mono">
+                      {JSON.stringify(selectedLead.custom_data, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-6 border-t border-navy-600">
+              <button
+                onClick={() => setShowFormResponsesModal(false)}
+                className="w-full px-4 py-3 bg-cyan-500 hover:bg-cyan-600 text-white font-medium rounded-xl transition-all"
+              >
+                Close
               </button>
             </div>
           </div>

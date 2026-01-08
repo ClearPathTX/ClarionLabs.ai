@@ -1561,6 +1561,15 @@ class PowerDialerLead(Base):
     dialer_status = Column(String(50), default='new', nullable=False, index=True)
     # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
 
+    # Auto Dialer tracking (added 2026-01-08)
+    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    max_attempts = Column(Integer, default=6, nullable=True)  # Max attempts before giving up
+    last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
+    last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
+    blocked_at = Column(DateTime(timezone=True), nullable=True)  # When added to DNC list
+    blocked_reason = Column(String(50), nullable=True)  # contacted, manual, opt-out
+
     # Form responses (custom form questions - varies by form/sheet)
     # Stores all non-standard columns as key-value pairs for call center display
     form_responses = Column(JSONB, nullable=True)
