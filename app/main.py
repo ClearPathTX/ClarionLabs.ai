@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_api_key
 from app.db.session import Base, app_engine, get_marketing_db
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, auto_dialer_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, auto_dialer_api, power_dialer_leads_api
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -88,6 +88,7 @@ app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern ana
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
 app.include_router(auto_dialer_api.router)  # Auto-Dialer - Transfer dialer for live reps
+app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
 
 
 @app.get("/")

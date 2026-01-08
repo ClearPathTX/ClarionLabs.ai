@@ -238,3 +238,41 @@ async def verify_api_key(x_api_key: str = Security(x_api_key_header)):
         raise HTTPException(status_code=403, detail="Invalid API Key")
 
     return x_api_key
+
+
+# =============================================================================
+# Zapier Webhook Authentication (for Power Dialer lead ingestion)
+# =============================================================================
+
+# Webhook secret header
+zapier_webhook_header = APIKeyHeader(name="X-Webhook-Secret", auto_error=False)
+
+
+async def verify_zapier_webhook(
+    webhook_secret: Optional[str] = Security(zapier_webhook_header),
+    x_api_key: Optional[str] = Security(x_api_key_header)
+) -> str:
+    """
+    Verify Zapier webhook request.
+
+    Accepts either:
+    1. X-Webhook-Secret header with ZAPIER_WEBHOOK_SECRET
+    2. X-API-Key header with standard API_KEY (for testing)
+
+    Returns the validated credential.
+    """
+    # Try webhook secret first
+    if webhook_secret:
+        expected = getattr(settings, 'ZAPIER_WEBHOOK_SECRET', None)
+        if expected and webhook_secret == expected:
+            return webhook_secret
+
+    # Fall back to API key for testing/admin access
+    if x_api_key:
+        if x_api_key == settings.API_KEY:
+            return x_api_key
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid webhook credentials. Provide X-Webhook-Secret or X-API-Key header."
+    )
