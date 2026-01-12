@@ -148,6 +148,14 @@ class DialerCall(BaseModel):
     account_id: Optional[str] = None          # Which account/facility this lead belongs to
     account_name: Optional[str] = None        # Account display name
 
+    # Lead context (embedded for instant rep visibility - no extra API call needed)
+    lead_name: Optional[str] = None           # Lead's full name
+    lead_state: Optional[str] = None          # Lead's state (e.g., "FL", "CA")
+    form_responses: Optional[Dict[str, Any]] = None  # Custom form answers (insurance, treatment type, etc.)
+    campaign_name: Optional[str] = None       # Meta Ads campaign name
+    ad_name: Optional[str] = None             # Meta Ads ad name
+    form_name: Optional[str] = None           # Meta Ads form name
+
     # Agent tracking (added for UI visibility)
     agent_id: Optional[int] = None  # Which agent (1-8) made this call
     agent_name: Optional[str] = None  # Human-readable agent name

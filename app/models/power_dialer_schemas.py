@@ -125,6 +125,7 @@ class PowerDialerLeadResponse(BaseModel):
     campaign_id: Optional[str] = None
     ad_name: Optional[str] = None
     campaign_name: Optional[str] = None
+    form_name: Optional[str] = None
     full_name: Optional[str] = None
     phone_number: str
     state: Optional[str] = None
@@ -137,6 +138,13 @@ class PowerDialerLeadResponse(BaseModel):
     form_responses: Optional[Dict[str, Any]] = None  # Custom form questions for call center
     is_duplicate: bool
     created_at: datetime
+
+    # Dialer retry tracking
+    attempts: Optional[int] = None
+    max_attempts: Optional[int] = None
+    last_call_at: Optional[datetime] = None
+    next_retry_at: Optional[datetime] = None
+    last_outcome: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

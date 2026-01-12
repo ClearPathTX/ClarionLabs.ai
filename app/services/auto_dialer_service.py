@@ -1122,6 +1122,18 @@ class AutoDialerService:
                 transfer_to_name=rep_name,
                 account_id=lead.account_id if hasattr(lead, 'account_id') else None,
                 account_name=account_name_for_call,
+                # Embed lead context for instant rep visibility
+                lead_name=lead.name if hasattr(lead, 'name') else None,
+                lead_state=lead.state if hasattr(lead, 'state') else None,
+                form_responses=lead.form_responses if hasattr(lead, 'form_responses') else None,
+                campaign_name=lead.campaign_name if hasattr(lead, 'campaign_name') else None,
+                ad_name=lead.ad_name if hasattr(lead, 'ad_name') else None,
+                form_name=lead.form_name if hasattr(lead, 'form_name') else None,
+                # Agent tracking
+                agent_id=lead.agent_id if hasattr(lead, 'agent_id') else None,
+                agent_name=lead.agent_name if hasattr(lead, 'agent_name') else None,
+                attempt_number=lead.attempts + 1 if hasattr(lead, 'attempts') else 1,
+                retry_step=lead.retry_step if hasattr(lead, 'retry_step') else None,
             )
             sys.stderr.write(f"[PLACE_CALL] Call record created with ID: {call_record.id}, transfer_to_number: {call_record.transfer_to_number}\n")
             sys.stderr.flush()
