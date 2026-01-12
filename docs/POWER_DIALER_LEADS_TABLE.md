@@ -167,7 +167,7 @@ The table has optimized indexes for common query patterns:
 
 ## API Endpoints
 
-Base path: `/api/v1/power-dialer-leads`
+Base path: `https://www.clarionlabs.ai/power-dialer-leads`
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
