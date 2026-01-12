@@ -511,7 +511,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/start`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ config: settingsForm }),
       })
       if (res.ok) fetchStatus()
@@ -522,7 +522,10 @@ export const AutoDialer = () => {
 
   const handleStop = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/stop`, { method: 'POST' })
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/stop`, {
+        method: 'POST',
+        headers: getAuthHeaders()
+      })
       if (res.ok) fetchStatus()
     } catch (err) {
       console.error('Error stopping dialer:', err)
@@ -533,7 +536,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/pause`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ paused: !dialerState?.is_paused }),
       })
       if (res.ok) fetchStatus()
@@ -546,7 +549,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/rep-available`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ available: !dialerState?.rep_available }),
       })
       if (res.ok) {
@@ -582,7 +585,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/leads`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
       })
       if (res.ok) {
@@ -606,7 +609,7 @@ export const AutoDialer = () => {
 
       const res = await fetch(`${API_BASE_URL}/auto-dialer/import/sheets`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ sheet_id: sheetId }),
       })
 
@@ -635,7 +638,9 @@ export const AutoDialer = () => {
       if (crmFilter !== 'all') params.append('status', crmFilter)
       params.append('limit', '100')
 
-      const res = await fetch(`${API_BASE_URL}/crm/leads?${params}`)
+      const res = await fetch(`${API_BASE_URL}/crm/leads?${params}`, {
+        headers: getAuthHeaders()
+      })
       if (res.ok) {
         const data = await res.json()
         interface CrmLeadData {
@@ -674,7 +679,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/leads`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
       })
       if (res.ok) {
@@ -696,8 +701,8 @@ export const AutoDialer = () => {
     setAccountsLoading(true)
     try {
       const [accountsRes, selectionRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/auto-dialer/accounts`),
-        fetch(`${API_BASE_URL}/auto-dialer/accounts/selection/current`),
+        fetch(`${API_BASE_URL}/auto-dialer/accounts`, { headers: getAuthHeaders() }),
+        fetch(`${API_BASE_URL}/auto-dialer/accounts/selection/current`, { headers: getAuthHeaders() }),
       ])
 
       if (accountsRes.ok) {
@@ -721,7 +726,9 @@ export const AutoDialer = () => {
   const fetchReps = async () => {
     setRepsLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/reps`)
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/reps`, {
+        headers: getAuthHeaders()
+      })
       if (res.ok) {
         const data = await res.json()
         setReps(data)
@@ -740,7 +747,7 @@ export const AutoDialer = () => {
       // Create the account first
       const res = await fetch(`${API_BASE_URL}/auto-dialer/accounts`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           name: newAccountName.trim(),
           description: newAccountDescription.trim() || undefined,
@@ -754,7 +761,7 @@ export const AutoDialer = () => {
         for (const rep of newAccountReps) {
           await fetch(`${API_BASE_URL}/auto-dialer/accounts/${account.id}/reps`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(),
             body: JSON.stringify({
               rep_id: rep.rep_id,
               rep_name: rep.rep_name,
@@ -821,6 +828,7 @@ export const AutoDialer = () => {
     try {
       await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
         method: 'DELETE',
+        headers: getAuthHeaders(),
       })
       fetchAccounts()
       fetchStatus()
@@ -841,7 +849,7 @@ export const AutoDialer = () => {
 
       await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}/reps`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           rep_id: repId,
           rep_name: rep.full_name || rep.email,
@@ -860,6 +868,7 @@ export const AutoDialer = () => {
     try {
       await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}/reps/${repId}`, {
         method: 'DELETE',
+        headers: getAuthHeaders(),
       })
       fetchAccounts()
     } catch (err) {
@@ -881,7 +890,7 @@ export const AutoDialer = () => {
     try {
       await fetch(`${API_BASE_URL}/auto-dialer/accounts/selection`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           dial_all_accounts: dialAllAccounts,
           selected_account_ids: Array.from(selectedAccountIds),
@@ -917,7 +926,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/accounts/${selectedAccountForLeads}/leads`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
       })
       if (res.ok) {
@@ -956,7 +965,7 @@ export const AutoDialer = () => {
 
       await fetch(`${API_BASE_URL}/auto-dialer/config`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           ...settingsForm,
           rep_phone_number: formattedPhone,
@@ -981,7 +990,7 @@ export const AutoDialer = () => {
     try {
       const res = await fetch(`${API_BASE_URL}/auto-dialer/test-call`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           to_phone: testPhone.startsWith('+1') ? testPhone : `+1${testPhone.replace(/\D/g, '')}`,
         }),
@@ -1010,7 +1019,7 @@ export const AutoDialer = () => {
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/block`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ lead_id: leadId, reason })
       })
 
@@ -1029,7 +1038,8 @@ export const AutoDialer = () => {
   const handleUnblockLead = async (phoneNumber: string) => {
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/block/${encodeURIComponent(phoneNumber)}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAuthHeaders()
       })
 
       if (response.ok) {
