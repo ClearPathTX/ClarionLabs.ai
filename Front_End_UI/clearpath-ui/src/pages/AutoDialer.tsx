@@ -1592,14 +1592,22 @@ export const AutoDialer = () => {
                         {Object.entries(detailLead.custom_data)
                           .filter(([key]) => !['created_at', 'campaign', 'ad_name', 'form_name'].includes(key))
                           .slice(0, 6) // Show first 6 responses
-                          .map(([key, value]) => (
-                            <div key={key} className="bg-navy-800/50 rounded-lg p-3 border border-navy-600/50">
-                              <span className="text-xs text-gray-400 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
-                              <p className="text-white font-semibold mt-1 break-words">
-                                {typeof value === 'object' ? JSON.stringify(value) : String(value || '—')}
-                              </p>
-                            </div>
-                          ))}
+                          .map(([key, value]) => {
+                            // Convert key to readable question format
+                            const question = key
+                              .split('_')
+                              .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                              .join(' ')
+
+                            return (
+                              <div key={key} className="bg-navy-800/50 rounded-lg p-3 border border-cyan-500/30">
+                                <span className="text-xs font-medium text-cyan-400 uppercase tracking-wide">{question}?</span>
+                                <p className="text-white font-semibold mt-2 break-words">
+                                  {typeof value === 'object' ? JSON.stringify(value) : String(value || '—')}
+                                </p>
+                              </div>
+                            )
+                          })}
                       </div>
                       {Object.keys(detailLead.custom_data).length > 6 && (
                         <button
@@ -3200,15 +3208,25 @@ export const AutoDialer = () => {
               {formResponsesLead.custom_data && Object.keys(formResponsesLead.custom_data).length > 0 && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses</h4>
-                  <div className="bg-navy-900/50 rounded-xl p-4 space-y-3">
-                    {Object.entries(formResponsesLead.custom_data).map(([key, value]) => (
-                      <div key={key} className="pb-3 border-b border-navy-700 last:border-0 last:pb-0">
-                        <span className="text-xs text-gray-500 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
-                        <p className="text-white mt-1 break-words">
-                          {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
-                        </p>
-                      </div>
-                    ))}
+                  <div className="bg-navy-900/50 rounded-xl p-4 space-y-4">
+                    {Object.entries(formResponsesLead.custom_data)
+                      .filter(([key]) => !['campaign', 'ad_name', 'form_name'].includes(key))
+                      .map(([key, value]) => {
+                        // Convert key to readable question format
+                        const question = key
+                          .split('_')
+                          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                          .join(' ')
+
+                        return (
+                          <div key={key} className="pb-4 border-b border-navy-700 last:border-0 last:pb-0">
+                            <span className="text-sm font-medium text-cyan-400 block mb-1">{question}?</span>
+                            <p className="text-white text-base break-words bg-navy-800/50 rounded-lg p-3">
+                              {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
+                            </p>
+                          </div>
+                        )
+                      })}
                   </div>
                 </div>
               )}
