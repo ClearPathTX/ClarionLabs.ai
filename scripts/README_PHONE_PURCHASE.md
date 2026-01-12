@@ -54,7 +54,7 @@ For each state, it:
 - Searches for available numbers in that state's primary area code
 - Purchases the first available number
 - Sets friendly name: `"StateName - ClearPath Power Dialer"`
-- Configures webhook: `https://clarion.clearpathtx.com/api/v1/auto-dialer/webhook/status`
+- Configures webhook: `https://www.clarionlabs.ai/api/v1/auto-dialer/webhook/status`
 - Waits 1 second between purchases (rate limiting)
 
 ### 2. Area Codes by State
@@ -101,7 +101,7 @@ PURCHASING PHONE NUMBERS FOR ALL 50 STATES + DC
    Already Owned: 1 (Florida 954)
    To Purchase: 50
    Estimated Cost: $50/month
-   Webhook URL: https://clarion.clearpathtx.com/api/v1/auto-dialer/webhook/status
+   Webhook URL: https://www.clarionlabs.ai/api/v1/auto-dialer/webhook/status
 
 ⚠️  This will purchase 50 phone numbers ($50/month). Continue? (yes/no): yes
 
@@ -182,7 +182,7 @@ class DialerConfig(BaseModel):
 **Option B:** Set via API when starting dialer:
 
 ```bash
-curl -X PUT https://clarion.clearpathtx.com/api/v1/auto-dialer/config \
+curl -X PUT https://www.clarionlabs.ai/api/v1/auto-dialer/config \
   -H "Content-Type: application/json" \
   -d '{
     "area_code_numbers": {

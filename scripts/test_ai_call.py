@@ -114,7 +114,7 @@ def main():
     twiml = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Response>
     <Say voice="Polly.Joanna">{FIRST_MESSAGE}</Say>
-    <Gather input="speech" timeout="5" speechTimeout="auto" action="https://clarion.clearpathtx.com/outbound-calling/webhooks/twilio/gather">
+    <Gather input="speech" timeout="5" speechTimeout="auto" action="https://www.clarionlabs.ai/outbound-calling/webhooks/twilio/gather">
         <Say voice="Polly.Joanna">I'm here to help you find treatment options.</Say>
     </Gather>
     <Say voice="Polly.Joanna">I didn't catch that. Let me transfer you to someone who can help.</Say>

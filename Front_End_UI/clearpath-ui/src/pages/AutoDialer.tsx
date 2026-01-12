@@ -99,6 +99,11 @@ interface DialerCall {
   duration_seconds?: number
   transferred_at?: string
   created_at: string
+  // Transfer info
+  transfer_to_number?: string
+  transfer_to_name?: string
+  account_id?: string
+  account_name?: string
 }
 
 interface DialerConfig {
@@ -161,7 +166,7 @@ export const AutoDialer = () => {
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
   // Form responses modal
-  const [selectedLead, setSelectedLead] = useState<DialerLead | null>(null)
+  const [formResponsesLead, setFormResponsesLead] = useState<DialerLead | null>(null)
   const [showFormResponsesModal, setShowFormResponsesModal] = useState(false)
 
   // Helper function to get auth headers
@@ -174,13 +179,14 @@ export const AutoDialer = () => {
   }
 
   const handleViewFormResponses = (lead: DialerLead) => {
-    setSelectedLead(lead)
+    setFormResponsesLead(lead)
     setShowFormResponsesModal(true)
   }
 
   // Current active call tracking
   const [currentCall, setCurrentCall] = useState<DialerCall | null>(null)
-  const [currentLead, setCurrentLead] = useState<DialerLead | null>(null)
+  const [activeCalls, setActiveCalls] = useState<DialerCall[]>([]) // All active calls
+  const [selectedCallId, setSelectedCallId] = useState<string | null>(null) // Which call is expanded
   const [callTimer, setCallTimer] = useState(0)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
@@ -422,18 +428,25 @@ export const AutoDialer = () => {
         lastCallIdsRef.current = currentIds
         lastCallCountRef.current = calls.length
 
-        // Find current active call
-        const activeCall = calls.find((c: DialerCall) =>
+        // Find ALL active calls (not just one)
+        const activeCallsList = calls.filter((c: DialerCall) =>
           c.status === 'dialing' || c.status === 'answered' || c.status === 'in-progress'
         )
+        setActiveCalls(activeCallsList)
+
+        // Keep currentCall logic for backward compatibility / fallback
+        const activeCall = activeCallsList[0] || null
         if (activeCall && activeCall.id !== currentCall?.id) {
           setCurrentCall(activeCall)
-          // Find matching lead
-          const lead = queue.find(l => l.id === activeCall.lead_id)
-          setCurrentLead(lead || null)
         } else if (!activeCall) {
           setCurrentCall(null)
-          setCurrentLead(null)
+        }
+
+        // Auto-select first call if nothing is selected
+        if (activeCallsList.length > 0 && !selectedCallId) {
+          setSelectedCallId(activeCallsList[0].id)
+        } else if (activeCallsList.length === 0) {
+          setSelectedCallId(null)
         }
       }
       if (configRes.ok) {
@@ -1271,6 +1284,10 @@ export const AutoDialer = () => {
     )
   }
 
+  // Compute selected call and lead for detail view
+  const detailCall = selectedCallId ? activeCalls.find(c => c.id === selectedCallId) : null
+  const detailLead = detailCall ? queue.find(l => l.id === detailCall.lead_id) : null
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
@@ -1354,164 +1371,254 @@ export const AutoDialer = () => {
           </div>
         )}
 
-        {/* Current Call Banner - Shows FULL lead info when there's an active call */}
-        {currentCall && currentLead && (
-          <div className="mb-6 p-8 rounded-2xl bg-gradient-to-br from-green-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-green-500/50 shadow-2xl shadow-green-500/20">
-            {/* Header: Call Status & Timer */}
-            <div className="flex items-center justify-between mb-6 pb-6 border-b border-green-500/30">
-              <div className="flex items-center gap-4">
-                <div className="w-20 h-20 rounded-full bg-green-500/30 flex items-center justify-center animate-pulse">
-                  <PhoneIncoming className="w-10 h-10 text-green-400 animate-bounce" />
-                </div>
-                <div>
-                  <div className="text-sm text-green-400 font-bold uppercase tracking-wider mb-1">
-                    {currentCall.status === 'dialing' ? '📞 Dialing...' : '✅ LIVE CALL'}
-                  </div>
-                  <div className="text-4xl font-bold text-white">
-                    {currentLead.full_name || currentLead.name || 'Unknown Caller'}
-                  </div>
-                  <div className="text-xl text-gray-300 mt-1">{formatPhoneDisplay(currentCall.to_number)}</div>
-                </div>
-              </div>
-              <div className="text-right">
-                <div className="text-5xl font-mono font-bold text-white">
-                  {formatTime(callTimer)}
-                </div>
-                <div className="text-sm text-gray-400 uppercase tracking-wide">Call Duration</div>
+        {/* Multi-Call View - Show ALL active calls */}
+        {activeCalls.length > 0 && (
+          <div className="mb-6">
+            {/* Active Calls Grid */}
+            <div className="mb-4">
+              <h2 className="text-xl font-bold text-white mb-3 flex items-center gap-2">
+                <PhoneIncoming className="w-6 h-6 text-green-400" />
+                Active Calls ({activeCalls.length})
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {activeCalls.map((call) => {
+                  const lead = queue.find(l => l.id === call.lead_id)
+                  const isSelected = selectedCallId === call.id
+                  const isTransferred = call.status === 'answered'
+
+                  return (
+                    <div
+                      key={call.id}
+                      onClick={() => setSelectedCallId(call.id)}
+                      className={`
+                        p-4 rounded-xl cursor-pointer transition-all
+                        ${isSelected
+                          ? 'bg-gradient-to-br from-green-500/30 via-emerald-500/30 to-cyan-500/30 border-2 border-green-400 shadow-lg shadow-green-500/30'
+                          : 'bg-navy-800/50 border border-navy-600/50 hover:border-green-500/50'
+                        }
+                        ${isTransferred ? 'ring-2 ring-purple-400/50' : ''}
+                      `}
+                    >
+                      {/* Call Status Badge */}
+                      <div className="flex items-center justify-between mb-2">
+                        <span className={`text-xs font-bold uppercase tracking-wider ${
+                          call.status === 'dialing' ? 'text-yellow-400' : 'text-green-400'
+                        }`}>
+                          {call.status === 'dialing' ? '📞 Dialing' : '✅ Live'}
+                        </span>
+                        {isTransferred && call.transfer_to_name && (
+                          <span className="text-xs px-2 py-0.5 bg-purple-500/30 border border-purple-500/50 rounded text-purple-300">
+                            → {call.transfer_to_name}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Lead Name */}
+                      <div className="text-lg font-bold text-white truncate">
+                        {lead?.full_name || lead?.name || 'Unknown'}
+                      </div>
+
+                      {/* Phone Number */}
+                      <div className="text-sm text-gray-300 mb-2">
+                        {formatPhoneDisplay(call.to_number)}
+                      </div>
+
+                      {/* Account/Facility */}
+                      {call.account_name && (
+                        <div className="text-xs text-cyan-400 truncate">
+                          {call.account_name}
+                        </div>
+                      )}
+
+                      {/* Click to expand hint */}
+                      {isSelected && (
+                        <div className="text-xs text-green-400 mt-2 flex items-center gap-1">
+                          <Eye className="w-3 h-3" />
+                          Details below
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             </div>
 
-            {/* Lead Information Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {/* Basic Info */}
-              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
-                <div className="flex items-center gap-2 mb-3">
-                  <Building2 className="w-5 h-5 text-cyan-400" />
-                  <h3 className="text-sm font-bold text-cyan-400 uppercase tracking-wide">Facility Info</h3>
-                </div>
-                <div className="space-y-2">
-                  <div>
-                    <span className="text-xs text-gray-500">Facility Name</span>
-                    <p className="text-lg font-semibold text-white">{currentLead.facility_name || currentLead.account_name || '—'}</p>
+            {/* Expanded Detail View - Only show for ANSWERED/TRANSFERRED calls */}
+            {detailCall && detailLead && (detailCall.status === 'answered' || detailCall.status === 'in-progress') && (
+              <div className="p-8 rounded-2xl bg-gradient-to-br from-green-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-green-500/50 shadow-2xl shadow-green-500/20">
+                  {/* Header: Call Status & Timer */}
+                  <div className="flex items-center justify-between mb-6 pb-6 border-b border-green-500/30">
+                    <div className="flex items-center gap-4">
+                      <div className="w-20 h-20 rounded-full bg-green-500/30 flex items-center justify-center animate-pulse">
+                        <PhoneIncoming className="w-10 h-10 text-green-400 animate-bounce" />
+                      </div>
+                      <div>
+                        <div className="text-sm text-green-400 font-bold uppercase tracking-wider mb-1 flex items-center gap-2">
+                          ✅ LIVE CALL
+                          {detailCall.transfer_to_name && (
+                            <span className="px-3 py-1 bg-purple-500/30 border border-purple-500/50 rounded-lg text-purple-300 text-xs font-bold">
+                              → Transferring to {detailCall.transfer_to_name}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-4xl font-bold text-white">
+                          {detailLead.full_name || detailLead.name || 'Unknown Caller'}
+                        </div>
+                        <div className="text-xl text-gray-300 mt-1">{formatPhoneDisplay(detailCall.to_number)}</div>
+                        {detailCall.transfer_to_number && (
+                          <div className="text-sm text-purple-300 mt-2 flex items-center gap-2">
+                            <Phone className="w-4 h-4" />
+                            <span>Rep Phone: {formatPhoneDisplay(detailCall.transfer_to_number)}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-5xl font-mono font-bold text-white">
+                        {formatTime(callTimer)}
+                      </div>
+                      <div className="text-sm text-gray-400 uppercase tracking-wide">Call Duration</div>
+                      {detailCall.account_name && (
+                        <div className="text-sm text-cyan-400 mt-2">
+                          Account: {detailCall.account_name}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  {currentLead.state && (
-                    <div>
-                      <span className="text-xs text-gray-500">State</span>
-                      <p className="text-md text-white">{currentLead.state}</p>
-                    </div>
-                  )}
-                  {currentLead.sheet_name && (
-                    <div>
-                      <span className="text-xs text-gray-500">Source Sheet</span>
-                      <p className="text-md text-white">{currentLead.sheet_name}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
 
-              {/* Campaign Info */}
-              {(currentLead.campaign_name || currentLead.ad_name || currentLead.form_name) && (
-                <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
-                  <div className="flex items-center gap-2 mb-3">
-                    <Zap className="w-5 h-5 text-purple-400" />
-                    <h3 className="text-sm font-bold text-purple-400 uppercase tracking-wide">Campaign Source</h3>
+                  {/* Lead Information Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {/* Basic Info */}
+                    <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Building2 className="w-5 h-5 text-cyan-400" />
+                        <h3 className="text-sm font-bold text-cyan-400 uppercase tracking-wide">Facility Info</h3>
+                      </div>
+                      <div className="space-y-2">
+                        <div>
+                          <span className="text-xs text-gray-500">Facility Name</span>
+                          <p className="text-lg font-semibold text-white">{detailLead.facility_name || detailLead.account_name || '—'}</p>
+                        </div>
+                        {detailLead.state && (
+                          <div>
+                            <span className="text-xs text-gray-500">State</span>
+                            <p className="text-md text-white">{detailLead.state}</p>
+                          </div>
+                        )}
+                        {detailLead.sheet_name && (
+                          <div>
+                            <span className="text-xs text-gray-500">Source Sheet</span>
+                            <p className="text-md text-white">{detailLead.sheet_name}</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Campaign Info */}
+                    {(detailLead.campaign_name || detailLead.ad_name || detailLead.form_name) && (
+                      <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                        <div className="flex items-center gap-2 mb-3">
+                          <Zap className="w-5 h-5 text-purple-400" />
+                          <h3 className="text-sm font-bold text-purple-400 uppercase tracking-wide">Campaign Source</h3>
+                        </div>
+                        <div className="space-y-2">
+                          {detailLead.campaign_name && (
+                            <div>
+                              <span className="text-xs text-gray-500">Campaign</span>
+                              <p className="text-md text-white">{detailLead.campaign_name}</p>
+                            </div>
+                          )}
+                          {detailLead.ad_name && (
+                            <div>
+                              <span className="text-xs text-gray-500">Ad</span>
+                              <p className="text-md text-white">{detailLead.ad_name}</p>
+                            </div>
+                          )}
+                          {detailLead.form_name && (
+                            <div>
+                              <span className="text-xs text-gray-500">Form</span>
+                              <p className="text-md text-white">{detailLead.form_name}</p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Call History */}
+                    <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
+                      <div className="flex items-center gap-2 mb-3">
+                        <Clock className="w-5 h-5 text-yellow-400" />
+                        <h3 className="text-sm font-bold text-yellow-400 uppercase tracking-wide">Call History</h3>
+                      </div>
+                      <div className="space-y-2">
+                        <div>
+                          <span className="text-xs text-gray-500">Previous Attempts</span>
+                          <p className="text-lg font-semibold text-white">{detailLead.attempts || 0} / {detailLead.max_attempts || 7}</p>
+                        </div>
+                        {detailLead.last_outcome && (
+                          <div>
+                            <span className="text-xs text-gray-500">Last Outcome</span>
+                            <p className="text-md text-white capitalize">{detailLead.last_outcome.replace(/-|_/g, ' ')}</p>
+                          </div>
+                        )}
+                        {detailLead.created_time && (
+                          <div>
+                            <span className="text-xs text-gray-500">Lead Created</span>
+                            <p className="text-md text-white">{new Date(detailLead.created_time).toLocaleString()}</p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="space-y-2">
-                    {currentLead.campaign_name && (
-                      <div>
-                        <span className="text-xs text-gray-500">Campaign</span>
-                        <p className="text-md text-white">{currentLead.campaign_name}</p>
+
+                  {/* Form Responses - Key Questions */}
+                  {detailLead.custom_data && Object.keys(detailLead.custom_data).length > 0 && (
+                    <div className="mt-6 bg-cyan-500/10 rounded-xl p-5 border border-cyan-500/30">
+                      <div className="flex items-center gap-2 mb-4">
+                        <FileText className="w-6 h-6 text-cyan-400" />
+                        <h3 className="text-lg font-bold text-cyan-400 uppercase tracking-wide">Form Responses - What They Want</h3>
                       </div>
-                    )}
-                    {currentLead.ad_name && (
-                      <div>
-                        <span className="text-xs text-gray-500">Ad</span>
-                        <p className="text-md text-white">{currentLead.ad_name}</p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {Object.entries(detailLead.custom_data)
+                          .filter(([key]) => !['created_at', 'campaign', 'ad_name', 'form_name'].includes(key))
+                          .slice(0, 6) // Show first 6 responses
+                          .map(([key, value]) => (
+                            <div key={key} className="bg-navy-800/50 rounded-lg p-3 border border-navy-600/50">
+                              <span className="text-xs text-gray-400 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
+                              <p className="text-white font-semibold mt-1 break-words">
+                                {typeof value === 'object' ? JSON.stringify(value) : String(value || '—')}
+                              </p>
+                            </div>
+                          ))}
                       </div>
-                    )}
-                    {currentLead.form_name && (
-                      <div>
-                        <span className="text-xs text-gray-500">Form</span>
-                        <p className="text-md text-white">{currentLead.form_name}</p>
-                      </div>
-                    )}
+                      {Object.keys(detailLead.custom_data).length > 6 && (
+                        <button
+                          onClick={() => handleViewFormResponses(detailLead)}
+                          className="mt-4 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 transition-colors"
+                        >
+                          <Eye className="w-4 h-4" />
+                          <span className="text-sm font-medium">View All {Object.keys(detailLead.custom_data).length} Responses</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Quick Action Reminder */}
+                  <div className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-start gap-3">
+                    <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-yellow-400 font-semibold">Rep Talking Points:</p>
+                      <ul className="text-yellow-300 text-sm mt-2 space-y-1 list-disc list-inside">
+                        <li>Greet by name: "{detailLead.full_name || detailLead.name}"</li>
+                        {detailLead.facility_name && <li>Reference facility: "{detailLead.facility_name}"</li>}
+                        {detailLead.custom_data && Object.entries(detailLead.custom_data).slice(0, 2).map(([key, value]) => (
+                          <li key={key}>Address their {key.replace(/_/g, ' ')}: "{String(value)}"</li>
+                        ))}
+                      </ul>
+                    </div>
                   </div>
                 </div>
               )}
-
-              {/* Call History */}
-              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-600/50">
-                <div className="flex items-center gap-2 mb-3">
-                  <Clock className="w-5 h-5 text-yellow-400" />
-                  <h3 className="text-sm font-bold text-yellow-400 uppercase tracking-wide">Call History</h3>
-                </div>
-                <div className="space-y-2">
-                  <div>
-                    <span className="text-xs text-gray-500">Previous Attempts</span>
-                    <p className="text-lg font-semibold text-white">{currentLead.attempts || 0} / {currentLead.max_attempts || 7}</p>
-                  </div>
-                  {currentLead.last_outcome && (
-                    <div>
-                      <span className="text-xs text-gray-500">Last Outcome</span>
-                      <p className="text-md text-white capitalize">{currentLead.last_outcome.replace(/-|_/g, ' ')}</p>
-                    </div>
-                  )}
-                  {currentLead.created_time && (
-                    <div>
-                      <span className="text-xs text-gray-500">Lead Created</span>
-                      <p className="text-md text-white">{new Date(currentLead.created_time).toLocaleString()}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Form Responses - Key Questions */}
-            {currentLead.custom_data && Object.keys(currentLead.custom_data).length > 0 && (
-              <div className="mt-6 bg-cyan-500/10 rounded-xl p-5 border border-cyan-500/30">
-                <div className="flex items-center gap-2 mb-4">
-                  <FileText className="w-6 h-6 text-cyan-400" />
-                  <h3 className="text-lg font-bold text-cyan-400 uppercase tracking-wide">Form Responses - What They Want</h3>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {Object.entries(currentLead.custom_data)
-                    .filter(([key]) => !['created_at', 'campaign', 'ad_name', 'form_name'].includes(key))
-                    .slice(0, 6) // Show first 6 responses
-                    .map(([key, value]) => (
-                      <div key={key} className="bg-navy-800/50 rounded-lg p-3 border border-navy-600/50">
-                        <span className="text-xs text-gray-400 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
-                        <p className="text-white font-semibold mt-1 break-words">
-                          {typeof value === 'object' ? JSON.stringify(value) : String(value || '—')}
-                        </p>
-                      </div>
-                    ))}
-                </div>
-                {Object.keys(currentLead.custom_data).length > 6 && (
-                  <button
-                    onClick={() => handleViewFormResponses(currentLead)}
-                    className="mt-4 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 transition-colors"
-                  >
-                    <Eye className="w-4 h-4" />
-                    <span className="text-sm font-medium">View All {Object.keys(currentLead.custom_data).length} Responses</span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Quick Action Reminder */}
-            <div className="mt-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0 mt-0.5" />
-              <div>
-                <p className="text-yellow-400 font-semibold">Rep Talking Points:</p>
-                <ul className="text-yellow-300 text-sm mt-2 space-y-1 list-disc list-inside">
-                  <li>Greet by name: "{currentLead.full_name || currentLead.name}"</li>
-                  {currentLead.facility_name && <li>Reference facility: "{currentLead.facility_name}"</li>}
-                  {currentLead.custom_data && Object.entries(currentLead.custom_data).slice(0, 2).map(([key, value]) => (
-                    <li key={key}>Address their {key.replace(/_/g, ' ')}: "{String(value)}"</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
           </div>
         )}
 
@@ -2966,7 +3073,7 @@ export const AutoDialer = () => {
       )}
 
       {/* Form Responses Modal */}
-      {showFormResponsesModal && selectedLead && (
+      {showFormResponsesModal && formResponsesLead && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
           <div className="bg-navy-800 rounded-2xl border border-navy-600 shadow-2xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
             {/* Header */}
@@ -2978,7 +3085,7 @@ export const AutoDialer = () => {
                 <div>
                   <h3 className="text-xl font-semibold text-white">Lead Information</h3>
                   <p className="text-sm text-gray-400 mt-0.5">
-                    {selectedLead.full_name || 'Unknown Name'} • {selectedLead.phone_number}
+                    {formResponsesLead.full_name || 'Unknown Name'} • {formResponsesLead.phone_number}
                   </p>
                 </div>
               </div>
@@ -2998,33 +3105,33 @@ export const AutoDialer = () => {
                 <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
                   <div>
                     <span className="text-xs text-gray-500">Full Name</span>
-                    <p className="text-white mt-1">{selectedLead.full_name || '—'}</p>
+                    <p className="text-white mt-1">{formResponsesLead.full_name || '—'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">Phone Number</span>
-                    <p className="text-white mt-1">{selectedLead.phone_number}</p>
+                    <p className="text-white mt-1">{formResponsesLead.phone_number}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">State</span>
-                    <p className="text-white mt-1">{selectedLead.state || '—'}</p>
+                    <p className="text-white mt-1">{formResponsesLead.state || '—'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">Facility</span>
-                    <p className="text-white mt-1">{selectedLead.facility_name || '—'}</p>
+                    <p className="text-white mt-1">{formResponsesLead.facility_name || '—'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">Sheet Name</span>
-                    <p className="text-white mt-1">{selectedLead.sheet_name || '—'}</p>
+                    <p className="text-white mt-1">{formResponsesLead.sheet_name || '—'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">Platform</span>
-                    <p className="text-white mt-1">{selectedLead.platform || '—'}</p>
+                    <p className="text-white mt-1">{formResponsesLead.platform || '—'}</p>
                   </div>
                   <div>
                     <span className="text-xs text-gray-500">Created Time</span>
                     <p className="text-white mt-1">
-                      {selectedLead.created_time
-                        ? new Date(selectedLead.created_time).toLocaleString()
+                      {formResponsesLead.created_time
+                        ? new Date(formResponsesLead.created_time).toLocaleString()
                         : '—'}
                     </p>
                   </div>
@@ -3032,14 +3139,14 @@ export const AutoDialer = () => {
                     <span className="text-xs text-gray-500">Status</span>
                     <p className="text-white mt-1">
                       <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                        selectedLead.status === 'new' ? 'bg-blue-500/20 text-blue-400' :
-                        selectedLead.status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
-                        selectedLead.status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
-                        selectedLead.status === 'contacted' ? 'bg-green-500/20 text-green-400' :
-                        selectedLead.status === 'blocked' ? 'bg-red-500/20 text-red-400' :
+                        formResponsesLead.status === 'new' ? 'bg-blue-500/20 text-blue-400' :
+                        formResponsesLead.status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
+                        formResponsesLead.status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
+                        formResponsesLead.status === 'contacted' ? 'bg-green-500/20 text-green-400' :
+                        formResponsesLead.status === 'blocked' ? 'bg-red-500/20 text-red-400' :
                         'bg-gray-500/20 text-gray-400'
                       }`}>
-                        {selectedLead.status}
+                        {formResponsesLead.status}
                       </span>
                     </p>
                   </div>
@@ -3047,32 +3154,32 @@ export const AutoDialer = () => {
               </div>
 
               {/* Campaign/Ad Info */}
-              {(selectedLead.campaign_name || selectedLead.adset_name || selectedLead.ad_name || selectedLead.form_name) && (
+              {(formResponsesLead.campaign_name || formResponsesLead.adset_name || formResponsesLead.ad_name || formResponsesLead.form_name) && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Campaign Information</h4>
                   <div className="grid grid-cols-2 gap-4 bg-navy-900/50 rounded-xl p-4">
-                    {selectedLead.campaign_name && (
+                    {formResponsesLead.campaign_name && (
                       <div>
                         <span className="text-xs text-gray-500">Campaign</span>
-                        <p className="text-white mt-1">{selectedLead.campaign_name}</p>
+                        <p className="text-white mt-1">{formResponsesLead.campaign_name}</p>
                       </div>
                     )}
-                    {selectedLead.adset_name && (
+                    {formResponsesLead.adset_name && (
                       <div>
                         <span className="text-xs text-gray-500">Ad Set</span>
-                        <p className="text-white mt-1">{selectedLead.adset_name}</p>
+                        <p className="text-white mt-1">{formResponsesLead.adset_name}</p>
                       </div>
                     )}
-                    {selectedLead.ad_name && (
+                    {formResponsesLead.ad_name && (
                       <div>
                         <span className="text-xs text-gray-500">Ad</span>
-                        <p className="text-white mt-1">{selectedLead.ad_name}</p>
+                        <p className="text-white mt-1">{formResponsesLead.ad_name}</p>
                       </div>
                     )}
-                    {selectedLead.form_name && (
+                    {formResponsesLead.form_name && (
                       <div>
                         <span className="text-xs text-gray-500">Form</span>
-                        <p className="text-white mt-1">{selectedLead.form_name}</p>
+                        <p className="text-white mt-1">{formResponsesLead.form_name}</p>
                       </div>
                     )}
                   </div>
@@ -3080,11 +3187,11 @@ export const AutoDialer = () => {
               )}
 
               {/* Custom Data (form_responses) */}
-              {selectedLead.custom_data && Object.keys(selectedLead.custom_data).length > 0 && (
+              {formResponsesLead.custom_data && Object.keys(formResponsesLead.custom_data).length > 0 && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses</h4>
                   <div className="bg-navy-900/50 rounded-xl p-4 space-y-3">
-                    {Object.entries(selectedLead.custom_data).map(([key, value]) => (
+                    {Object.entries(formResponsesLead.custom_data).map(([key, value]) => (
                       <div key={key} className="pb-3 border-b border-navy-700 last:border-0 last:pb-0">
                         <span className="text-xs text-gray-500 uppercase tracking-wide">{key.replace(/_/g, ' ')}</span>
                         <p className="text-white mt-1 break-words">
@@ -3097,34 +3204,34 @@ export const AutoDialer = () => {
               )}
 
               {/* Call Tracking Info */}
-              {(selectedLead.attempts || selectedLead.last_call_at || selectedLead.last_outcome) && (
+              {(formResponsesLead.attempts || formResponsesLead.last_call_at || formResponsesLead.last_outcome) && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Call History</h4>
                   <div className="grid grid-cols-3 gap-4 bg-navy-900/50 rounded-xl p-4">
-                    {selectedLead.attempts !== undefined && (
+                    {formResponsesLead.attempts !== undefined && (
                       <div>
                         <span className="text-xs text-gray-500">Attempts</span>
-                        <p className="text-white mt-1">{selectedLead.attempts} / {selectedLead.max_attempts || 6}</p>
+                        <p className="text-white mt-1">{formResponsesLead.attempts} / {formResponsesLead.max_attempts || 6}</p>
                       </div>
                     )}
-                    {selectedLead.last_call_at && (
+                    {formResponsesLead.last_call_at && (
                       <div>
                         <span className="text-xs text-gray-500">Last Call</span>
-                        <p className="text-white mt-1">{new Date(selectedLead.last_call_at).toLocaleString()}</p>
+                        <p className="text-white mt-1">{new Date(formResponsesLead.last_call_at).toLocaleString()}</p>
                       </div>
                     )}
-                    {selectedLead.last_outcome && (
+                    {formResponsesLead.last_outcome && (
                       <div>
                         <span className="text-xs text-gray-500">Last Outcome</span>
                         <p className="text-white mt-1">
                           <span className={`px-2 py-1 rounded-full text-xs font-medium ${
-                            selectedLead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
-                            selectedLead.last_outcome === 'voicemail' ? 'bg-blue-500/20 text-blue-400' :
-                            selectedLead.last_outcome === 'no-answer' ? 'bg-yellow-500/20 text-yellow-400' :
-                            selectedLead.last_outcome === 'busy' ? 'bg-orange-500/20 text-orange-400' :
+                            formResponsesLead.last_outcome === 'answered' ? 'bg-green-500/20 text-green-400' :
+                            formResponsesLead.last_outcome === 'voicemail' ? 'bg-blue-500/20 text-blue-400' :
+                            formResponsesLead.last_outcome === 'no-answer' ? 'bg-yellow-500/20 text-yellow-400' :
+                            formResponsesLead.last_outcome === 'busy' ? 'bg-orange-500/20 text-orange-400' :
                             'bg-gray-500/20 text-gray-400'
                           }`}>
-                            {selectedLead.last_outcome}
+                            {formResponsesLead.last_outcome}
                           </span>
                         </p>
                       </div>
@@ -3134,12 +3241,12 @@ export const AutoDialer = () => {
               )}
 
               {/* Raw JSON (for debugging) */}
-              {selectedLead.custom_data && (
+              {formResponsesLead.custom_data && (
                 <div>
                   <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Raw JSON Data</h4>
                   <div className="bg-navy-900 rounded-xl p-4 overflow-x-auto">
                     <pre className="text-xs text-gray-300 font-mono">
-                      {JSON.stringify(selectedLead.custom_data, null, 2)}
+                      {JSON.stringify(formResponsesLead.custom_data, null, 2)}
                     </pre>
                   </div>
                 </div>

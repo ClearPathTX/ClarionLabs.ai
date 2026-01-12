@@ -91,11 +91,49 @@ async def pause_dialer(request: PauseDialerRequest):
     return state
 
 
+class RepAvailableRequest(BaseModel):
+    available: bool
+
+
+@router.post("/rep-available", response_model=DialerState)
+async def set_rep_availability(request: RepAvailableRequest):
+    """Set rep availability status (controls whether dialer makes calls)."""
+    service = get_auto_dialer_service()
+    service.set_rep_available(request.available)
+    return service.get_state()
+
+
 @router.get("/status", response_model=DialerState)
 async def get_dialer_status():
     """Get current dialer status."""
     service = get_auto_dialer_service()
     return service.get_state()
+
+
+@router.get("/debug")
+async def get_dialer_debug():
+    """Get debug info about dialing task."""
+    service = get_auto_dialer_service()
+    task_running = service._dialing_task is not None and not service._dialing_task.done()
+    task_cancelled = service._dialing_task.cancelled() if service._dialing_task else False
+    task_exception = None
+    if service._dialing_task and service._dialing_task.done():
+        try:
+            service._dialing_task.exception()
+        except Exception as e:
+            task_exception = str(e)
+
+    return {
+        "status": service._state.status.value,
+        "is_paused": service._state.is_paused,
+        "rep_available": service._state.rep_available,
+        "task_exists": service._dialing_task is not None,
+        "task_running": task_running,
+        "task_cancelled": task_cancelled,
+        "task_exception": task_exception,
+        "active_calls_count": len(service._active_calls),
+        "agent_active_calls": {k: len(v) for k, v in service._agent_active_calls.items()}
+    }
 
 
 @router.get("/stats")
@@ -167,6 +205,7 @@ async def make_test_call(request: TestCallRequest):
         to_phone=request.to_phone,
         from_phone=request.from_phone,
         message=request.message,
+        transfer_to=request.transfer_to,
     )
 
     if not call:
@@ -183,16 +222,35 @@ async def make_test_call(request: TestCallRequest):
 async def webhook_call_answered(
     request: Request,
     CallSid: str = Form(...),
+    AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, fax, unknown
 ):
     """
     Twilio webhook: Called when outbound call is answered.
 
-    Returns TwiML to play message and enqueue caller.
+    With machine_detection enabled, this is only called if:
+    - A human answered (AnsweredBy='human')
+    - AMD timed out/couldn't determine (AnsweredBy='unknown')
+
+    If voicemail detected, Twilio hangs up and doesn't call this webhook.
+
+    Returns TwiML to play message and dial rep.
     """
     service = get_auto_dialer_service()
 
-    logger.info(f"Webhook: Call answered - {CallSid}")
+    logger.info(f"Webhook: Call answered - {CallSid}, AnsweredBy={AnsweredBy}")
+    logger.info(f"Active calls in memory: {list(service._active_calls.keys())}")
 
+    # If it's a machine, hang up immediately
+    if AnsweredBy in ["machine_start", "machine_end_beep", "fax"]:
+        logger.info(f"Voicemail/machine detected for {CallSid} - hanging up")
+        service.handle_amd_result(CallSid, "completed", AnsweredBy)
+        # Return empty TwiML to hang up
+        return Response(
+            content='<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>',
+            media_type="application/xml"
+        )
+
+    # Human answered - play message and transfer
     twiml = service.handle_call_answered(CallSid)
 
     return Response(

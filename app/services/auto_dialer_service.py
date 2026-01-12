@@ -245,8 +245,9 @@ class AutoDialerService:
         Index 0 = delay after attempt 1, Index 1 = delay after attempt 2, etc.
         """
         if age_hours < 24:
-            # Day 1: Aggressive - IMMEDIATE, 15min, 30min, 1hr, 4hr, 1day
-            return [0, 15, 30, 60, 240, 1440]
+            # Day 1: Aggressive - IMMEDIATE, 3min (TESTING - was 15min), 30min, 1hr, 4hr, 1day
+            # TODO: Change back to [0, 15, 30, 60, 240, 1440] after testing
+            return [0, 3, 30, 60, 240, 1440]
         elif age_hours < 168:
             # Days 2-7: Moderate - 3hr, 4hr
             return [180, 240]
@@ -339,7 +340,10 @@ class AutoDialerService:
 
         except Exception as e:
             logger.error(f"Failed to update lead {lead_id} in database: {e}")
-            db.rollback()
+            try:
+                self._db_session.rollback()
+            except Exception:
+                pass  # Session may not exist
             return False
 
     def _update_lead_in_db(
@@ -428,7 +432,10 @@ class AutoDialerService:
 
         except Exception as e:
             logger.error(f"Failed to update lead {lead_id} in database: {e}")
-            db.rollback()
+            try:
+                self._db_session.rollback()
+            except Exception:
+                pass  # Session may not exist
             return False
 
     def get_next_leads_from_db(self, agent_id: int, count: int = 1) -> List[DialerLead]:
@@ -997,19 +1004,30 @@ class AutoDialerService:
             # Select from_number based on lead's area code (Local Presence)
             from_number = self._select_from_number(lead)
 
-            # Determine transfer number - account-level takes priority over global config
-            # This allows different facilities/accounts to route to different reps (e.g., James)
-            rep_number = self._get_transfer_number_for_lead(lead)
+            # Check if this is a RETRY call with preserved transfer info
+            # This avoids mutating global config (race condition fix)
+            if hasattr(lead, '_retry_transfer_to') and lead._retry_transfer_to:
+                rep_number = lead._retry_transfer_to
+                rep_name = getattr(lead, '_retry_transfer_name', None)
+                import sys
+                sys.stderr.write(f"[PLACE_CALL] Using RETRY transfer_to: {rep_number} (preserved from previous call)\n")
+                sys.stderr.flush()
+                logger.info(f"[PLACE_CALL] Using retry transfer_to: {rep_number}")
+            else:
+                # Determine transfer number - account-level takes priority over global config
+                # This allows different facilities/accounts to route to different reps (e.g., James)
+                rep_number = self._get_transfer_number_for_lead(lead)
+                rep_name = None
+
             import sys
             sys.stderr.write(f"[PLACE_CALL] Got rep_number: {rep_number}\n")
             sys.stderr.flush()
 
             # Get rep name and account info for display in UI
-            rep_name = None
             account_name_for_call = lead.account_name if hasattr(lead, 'account_name') else None
 
-            # Try to get rep name from account assignment
-            if lead.account_id and lead.account_id in self._accounts:
+            # Try to get rep name from account assignment (only if not already set from retry)
+            if rep_name is None and lead.account_id and lead.account_id in self._accounts:
                 account = self._accounts[lead.account_id]
                 account_name_for_call = account.name
 
@@ -1072,17 +1090,30 @@ class AutoDialerService:
                 "status_callback_method": "POST",
             }
 
+            import sys
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured:\n")
+            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered\n")
+            sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
+            sys.stderr.flush()
             logger.info(f"[PLACE_CALL] Webhook URLs configured:")
             logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
             logger.info(f"  - timeout: 12 seconds (will trigger retry if no answer)")
 
+            sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
+            sys.stderr.flush()
             print(f"[PLACE_CALL] Creating Twilio call...")
             call = client.calls.create(**call_params)
             print(f"[PLACE_CALL] Twilio call created: {call.sid}")
+            sys.stderr.write(f"[PLACE_CALL] Twilio call created: {call.sid}\n")
+            sys.stderr.flush()
 
+            # CRITICAL: Add to _active_calls IMMEDIATELY after getting SID (before any webhooks arrive)
+            # This prevents race condition where webhook fires before call is in _active_calls
             call_record.call_sid = call.sid
             self._active_calls[call.sid] = call_record
+            sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
+            sys.stderr.flush()
 
             # Track this call for the agent (age bracket)
             if hasattr(lead, 'created_at') and lead.created_at:
@@ -1109,7 +1140,13 @@ class AutoDialerService:
 
             # Schedule automatic cancellation after 9 seconds if not answered
             # (9 seconds to allow ringing, then hang up before voicemail)
-            asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 9))
+            import sys
+            sys.stderr.write(f"[TIMEOUT-SCHEDULE] Creating timeout task for {call.sid} to {lead.phone_number}\n")
+            sys.stderr.flush()
+            # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
+            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 9, lead))
+            sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created: {task}\n")
+            sys.stderr.flush()
             logger.info(f"[TIMEOUT] Scheduled 9-second timeout for call {call.sid}")
 
             logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
@@ -1130,48 +1167,125 @@ class AutoDialerService:
 
             return None
 
-    async def _cancel_call_if_not_answered(self, call_sid: str, timeout_seconds: int):
+    async def _cancel_call_if_not_answered(self, call_sid: str, timeout_seconds: int, lead: DialerLead):
         """
         Cancel a call after timeout_seconds if it's still ringing (not answered).
 
         This prevents calls from going to voicemail. If the call rings for 9+ seconds,
         we cancel it and trigger retry logic for immediate callback.
+
+        Args:
+            call_sid: The Twilio call SID
+            timeout_seconds: How long to wait before canceling
+            lead: The ORIGINAL DialerLead object (preserved for retry)
         """
+        import sys
         try:
+            sys.stderr.write(f"[TIMEOUT-HANDLER] Starting {timeout_seconds}s countdown for call {call_sid} (lead: {lead.id})\n")
+            sys.stderr.flush()
             logger.info(f"[TIMEOUT] Starting {timeout_seconds}s countdown for call {call_sid}")
 
             # Wait for timeout
             await asyncio.sleep(timeout_seconds)
 
+            sys.stderr.write(f"[TIMEOUT-HANDLER] {timeout_seconds}s ELAPSED for {call_sid} - checking Twilio status\n")
+            sys.stderr.flush()
             logger.info(f"[TIMEOUT] {timeout_seconds}s elapsed for call {call_sid} - checking status")
 
             # Check if call is still in our active calls
-            call = self._active_calls.get(call_sid)
-            if not call:
+            call_record = self._active_calls.get(call_sid)
+            if not call_record:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Call {call_sid} already removed from active calls\n")
+                sys.stderr.flush()
                 logger.info(f"[TIMEOUT] Call {call_sid} already completed/removed from active calls")
                 return
+
+            # SAVE all context BEFORE canceling
+            transfer_to_number = call_record.transfer_to_number
+            transfer_to_name = call_record.transfer_to_name
+            account_id = call_record.account_id
+            account_name = call_record.account_name
+            phone_number = call_record.to_number
+
+            sys.stderr.write(f"[TIMEOUT-HANDLER] Saved context - transfer_to: {transfer_to_number}, account: {account_name}\n")
+            sys.stderr.flush()
 
             # Check current status via Twilio API
             client = self._get_twilio_client()
             twilio_call = client.calls(call_sid).fetch()
 
+            sys.stderr.write(f"[TIMEOUT-HANDLER] Twilio status: {twilio_call.status}\n")
+            sys.stderr.flush()
             logger.info(f"[TIMEOUT] Twilio status for {call_sid}: {twilio_call.status}")
 
             # If still ringing or queued, cancel it to prevent voicemail
             if twilio_call.status in ['ringing', 'queued', 'initiated']:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ CANCELING call {call_sid} - still ringing\n")
+                sys.stderr.flush()
                 logger.info(f"[TIMEOUT] ✅ CANCELING call {call_sid} - still ringing after {timeout_seconds}s")
 
-                # Cancel the call
+                # Cancel the call via Twilio
                 client.calls(call_sid).update(status='canceled')
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Call canceled via Twilio API\n")
+                sys.stderr.flush()
 
-                # Trigger no-answer handling
-                self.handle_call_status(call_sid, 'canceled', duration=0)
+                # Clean up state manually (don't call handle_call_status - it schedules delayed retry)
+                if call_sid in self._active_calls:
+                    del self._active_calls[call_sid]
+                self._remove_call_from_agent_tracking(call_sid)
+                self._state.no_answers_today += 1
 
-                logger.info(f"[TIMEOUT] Call {call_sid} canceled - will retry immediately")
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state\n")
+                sys.stderr.flush()
+
+                # IMMEDIATE RETRY: Only for first 2 attempts (call 1 and call 2)
+                # After that, use scheduled retry to prevent runaway calling
+                if lead.attempts >= 2:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry (not immediate)\n")
+                    sys.stderr.flush()
+                    logger.info(f"[TIMEOUT] Attempt #{lead.attempts} - scheduling delayed retry instead of immediate")
+
+                    # Schedule for later retry using the cadence
+                    lead.status = LeadStatus.PENDING
+                    lead.last_outcome = CallOutcome.NO_ANSWER
+                    self._schedule_retry(lead)
+                    return
+
+                # IMMEDIATE RETRY: Reuse the SAME lead object to preserve tracking
+                sys.stderr.write(f"[TIMEOUT-HANDLER] 🔁 IMMEDIATE RETRY (attempt #{lead.attempts + 1}) - Calling {phone_number} again NOW\n")
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Using SAME lead ID: {lead.id}, transfer_to: {transfer_to_number}\n")
+                sys.stderr.flush()
+                logger.info(f"[TIMEOUT] 🔁 IMMEDIATE RETRY for {phone_number} (lead: {lead.id})")
+
+                # Update the lead object for retry - DON'T create a new one
+                lead.status = LeadStatus.PENDING
+                # Note: attempts was already incremented in _place_call, so this is attempt #2
+
+                # Store transfer info directly on the lead for _place_call to use
+                # This avoids mutating global config (race condition fix)
+                lead._retry_transfer_to = transfer_to_number
+                lead._retry_transfer_name = transfer_to_name
+
+                # Place the retry call with the SAME lead
+                retry_call = await self._place_call(lead)
+
+                if retry_call:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ Retry call placed: {retry_call.call_sid}\n")
+                    sys.stderr.flush()
+                    logger.info(f"[TIMEOUT] ✅ Retry call placed: {retry_call.call_sid} for lead {lead.id}")
+                else:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ Retry call FAILED\n")
+                    sys.stderr.flush()
+                    logger.error(f"[TIMEOUT] ❌ Retry call FAILED for lead {lead.id}")
+
             else:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - no cancellation\n")
+                sys.stderr.flush()
                 logger.info(f"[TIMEOUT] Call {call_sid} status is {twilio_call.status} - no cancellation needed")
 
         except Exception as e:
+            sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ EXCEPTION: {e}\n")
+            sys.stderr.flush()
             logger.error(f"[TIMEOUT] ERROR in timeout handler for {call_sid}: {e}", exc_info=True)
 
     def _select_from_number(self, lead: DialerLead) -> str:
@@ -1265,14 +1379,35 @@ class AutoDialerService:
         Handle when a call is answered (human detected).
         Returns TwiML to play message and dial rep.
         """
+        import sys
+        sys.stderr.write(f"[ANSWERED] handle_call_answered called for {call_sid}\n")
+        sys.stderr.flush()
         response = VoiceResponse()
 
         # Get the call record to find which rep to transfer to
         call_record = self._active_calls.get(call_sid)
         if not call_record:
-            logger.warning(f"Call {call_sid} not found in active calls")
-            response.say("We're sorry, there was an error connecting your call.")
-            return response
+            sys.stderr.write(f"[ANSWERED] Call {call_sid} NOT in active calls - checking call_history\n")
+            sys.stderr.flush()
+
+            # RACE CONDITION FIX: Check if call was moved to history (status webhook arrived first)
+            for hist_call in reversed(self._call_history[-20:]):  # Check recent history
+                if hist_call.call_sid == call_sid:
+                    call_record = hist_call
+                    sys.stderr.write(f"[ANSWERED] Found call {call_sid} in call_history!\n")
+                    sys.stderr.flush()
+                    break
+
+            if not call_record:
+                logger.warning(f"Call {call_sid} not found in active calls or history")
+                response.say("We're sorry, there was an error connecting your call.")
+                return response
+
+        # Mark as answered so handle_call_status doesn't remove it prematurely
+        call_record.status = CallOutcome.ANSWERED
+
+        sys.stderr.write(f"[ANSWERED] Call {call_sid} found, transfer_to: {call_record.transfer_to_number}\n")
+        sys.stderr.flush()
 
         # Get rep number from call record
         rep_number = call_record.transfer_to_number or self._config.rep_phone_number
@@ -1287,16 +1422,23 @@ class AutoDialerService:
         audio_url = f"{settings.TWILIO_WEBHOOK_BASE_URL or 'http://localhost:8000'}/auto-dialer/audio/{message_hash}"
         audio_bytes = self.get_cached_audio(self._config.transfer_message)
 
-        if audio_bytes:
-            # Play ElevenLabs audio
-            response.play(audio_url)
-        else:
-            # Fallback to Polly voice
-            response.say(
-                self._config.transfer_message,
-                voice="Polly.Joanna",
-                language="en-US"
-            )
+        sys.stderr.write(f"[ANSWERED] Audio cached: {audio_bytes is not None}, URL: {audio_url}\n")
+        sys.stderr.write(f"[ANSWERED] Message: {self._config.transfer_message}\n")
+        sys.stderr.flush()
+
+        # TEMPORARY: Always use Polly TTS for reliability (ElevenLabs audio URL not accessible via Twilio)
+        sys.stderr.write(f"[ANSWERED] Using Polly TTS\n")
+        sys.stderr.flush()
+        response.say(
+            self._config.transfer_message,
+            voice="Polly.Joanna",
+            language="en-US"
+        )
+
+        # Add a 1-second pause to ensure the message completes before transfer
+        response.pause(length=1)
+        sys.stderr.write(f"[ANSWERED] Added 1s pause before transfer\n")
+        sys.stderr.flush()
 
         # Dial the rep
         # answerOnBridge=true means the moment the rep picks up, they're connected (no delay)
@@ -1339,6 +1481,9 @@ class AutoDialerService:
 
     def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""
+        import sys
+        sys.stderr.write(f"[STATUS] handle_call_status: {call_sid} -> {status} (duration={duration})\n")
+        sys.stderr.flush()
         logger.info(f"Call status update: {call_sid} -> {status}")
 
         # Try to get call from memory first
@@ -1389,7 +1534,8 @@ class AutoDialerService:
                 return
 
         if status == "in-progress":
-            # Call was answered! Auto-pause the dialer so rep can take this call
+            # Call was answered! Mark as answered but DON'T remove from active_calls yet
+            # The call is still active during the transfer phase
             call.status = CallOutcome.ANSWERED
             call.transferred_at = datetime.utcnow()
             self._state.transferred_today += 1
@@ -1400,6 +1546,10 @@ class AutoDialerService:
 
             # NOTE: Auto-pause disabled for multi-rep mode
             # Multiple reps can handle multiple concurrent calls
+            # NOTE: Don't remove from _active_calls yet - wait for "completed" status
+            import sys
+            sys.stderr.write(f"[STATUS] Call {call_sid} in-progress (answered) - keeping in active_calls for transfer\n")
+            sys.stderr.flush()
             logger.info(f"Call {call_sid} answered - transferred to rep {call.transfer_to_name or 'unknown'}")
 
         elif status == "completed":
@@ -1424,7 +1574,8 @@ class AutoDialerService:
 
             # Move to history
             self._call_history.append(call)
-            del self._active_calls[call_sid]
+            if call_sid in self._active_calls:
+                del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
             self._state.completed_today += 1
 
@@ -1442,10 +1593,11 @@ class AutoDialerService:
                 self._update_lead_status_in_db(lead.id, 'new')
 
             self._call_history.append(call)
-            del self._active_calls[call_sid]
+            if call_sid in self._active_calls:
+                del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
 
-            logger.info(f"Call {call_sid} {'canceled (12s timeout)' if status == 'canceled' else 'no-answer'} - scheduled for retry")
+            logger.info(f"Call {call_sid} {'canceled (9s timeout)' if status == 'canceled' else 'no-answer'} - scheduled for retry")
 
         elif status == "busy":
             call.status = CallOutcome.BUSY
@@ -1459,7 +1611,8 @@ class AutoDialerService:
                 self._update_lead_status_in_db(lead.id, 'new')
 
             self._call_history.append(call)
-            del self._active_calls[call_sid]
+            if call_sid in self._active_calls:
+                del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
             logger.info(f"Call {call_sid} busy - scheduled for retry")
 
@@ -1473,7 +1626,8 @@ class AutoDialerService:
                 self._update_lead_status_in_db(lead.id, 'invalid')
 
             self._call_history.append(call)
-            del self._active_calls[call_sid]
+            if call_sid in self._active_calls:
+                del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
             logger.info(f"Call {call_sid} failed - not retrying")
 

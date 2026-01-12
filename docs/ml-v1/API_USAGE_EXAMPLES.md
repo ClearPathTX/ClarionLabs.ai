@@ -21,7 +21,7 @@ export API_KEY="your-api-key-here"
 ## Base URL
 
 **Development:** `http://localhost:8000`
-**Production:** `https://clarion.clearpathtx.com/api`
+**Production:** `https://clarionlabs.ai/api`
 
 ---
 

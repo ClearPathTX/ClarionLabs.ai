@@ -30,7 +30,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 | Parameter | Default | Example | Description |
 |-----------|---------|---------|-------------|
-| `aws-host` | **Required** | `3.15.24.114` or `clarion.clearpathtx.com` | AWS server IP or domain |
+| `aws-host` | **Required** | `3.15.24.114` or `clarionlabs.ai` | AWS server IP or domain |
 | `aws-user` | `ubuntu` | `ec2-user` | SSH user on EC2 instance |
 | `ssh-key` | `~/.ssh/clearpath-prod-key.pem` | `~/.ssh/custom-key.pem` | Path to SSH private key |
 | `remote-dir` | `/opt/clearpath-ml-analytics` | `/home/ubuntu/app` | Application directory on server |
@@ -54,7 +54,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 **With domain name:**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh clarion.clearpathtx.com
+./scripts/deployment/deploy-to-aws-complete.sh clarionlabs.ai
 ```
 
 ### What It Does

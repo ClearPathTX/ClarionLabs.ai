@@ -142,14 +142,14 @@ class Settings(BaseSettings):
     # Base URL for Twilio webhooks (must be publicly accessible)
     TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
         "TWILIO_WEBHOOK_BASE_URL",
-        "https://clarion.clearpathtx.com/api/v1/outbound-calling"
+        "https://www.clarionlabs.ai/api/v1/outbound-calling"
     )
 
     # WebSocket host for OpenAI Real-Time API bridge
     # Must support wss:// connections
     WEBSOCKET_HOST: str = os.getenv(
         "WEBSOCKET_HOST",
-        "wss://clarion.clearpathtx.com/api/v1/outbound-calling"
+        "wss://www.clarionlabs.ai/api/v1/outbound-calling"
     )
 
     # OpenAI API for Real-Time Voice API

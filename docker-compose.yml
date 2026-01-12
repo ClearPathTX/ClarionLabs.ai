@@ -77,6 +77,16 @@ services:
       # Fireflies API (for Tasks/Meeting Transcripts)
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
 
+      # Twilio API (for AutoDialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+
+      # ElevenLabs API (for Voice)
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 
@@ -151,6 +161,16 @@ services:
 
       # Fireflies API (for Tasks/Meeting Transcripts)
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
+
+      # Twilio API (for AutoDialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+
+      # ElevenLabs API (for Voice)
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
 
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}

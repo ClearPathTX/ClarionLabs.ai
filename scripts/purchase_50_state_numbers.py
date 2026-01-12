@@ -89,7 +89,7 @@ def main():
     # Get Twilio credentials
     account_sid = os.getenv('TWILIO_ACCOUNT_SID')
     auth_token = os.getenv('TWILIO_AUTH_TOKEN')
-    webhook_base = os.getenv('TWILIO_WEBHOOK_BASE_URL', 'https://clarion.clearpathtx.com')
+    webhook_base = os.getenv('TWILIO_WEBHOOK_BASE_URL', 'https://www.clarionlabs.ai')
 
     if not account_sid or not auth_token:
         print("❌ ERROR: Twilio credentials not found in .env")

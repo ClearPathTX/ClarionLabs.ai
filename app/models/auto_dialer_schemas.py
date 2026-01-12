@@ -127,6 +127,12 @@ class DialerCall(BaseModel):
     ended_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
+    # Transfer/Rep info - where this call is being routed to
+    transfer_to_number: Optional[str] = None  # Rep's phone number receiving the call
+    transfer_to_name: Optional[str] = None    # Rep's name (e.g., "James", "Russell")
+    account_id: Optional[str] = None          # Which account/facility this lead belongs to
+    account_name: Optional[str] = None        # Account display name
+
 
 class DialerConfig(BaseModel):
     """Configuration for the auto-dialer."""
@@ -134,7 +140,7 @@ class DialerConfig(BaseModel):
     transfer_message: str = "This is Ver Rehab. Please hold while I transfer you to a live representative."
 
     # Rep phone number - where to transfer answered calls
-    rep_phone_number: str = ""  # Required: Rep's phone to receive transfers
+    rep_phone_number: str = "+18447079193"  # Required: Rep's phone to receive transfers
 
     # Twilio settings
     from_numbers: List[str] = []  # Pool of numbers to dial from (for local presence)
@@ -277,6 +283,7 @@ class TestCallRequest(BaseModel):
     to_phone: str
     from_phone: Optional[str] = None  # Use default if not specified
     message: Optional[str] = None  # Custom message to play
+    transfer_to: Optional[str] = None  # Phone number to transfer to if answered
 
 
 class BlockLeadRequest(BaseModel):

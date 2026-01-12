@@ -104,7 +104,7 @@ class TwilioOpenAIService:
         Args:
             to_phone: Customer phone number (E.164 format)
             from_phone: Outbound phone number (E.164 format)
-            webhook_url: Base URL for webhooks (e.g., https://clarion.clearpathtx.com)
+            webhook_url: Base URL for webhooks (e.g., https://www.clarionlabs.ai)
             assistant_config: AI assistant configuration (system_prompt, first_message, etc.)
             customer_name: Optional customer name for personalization
             metadata: Optional metadata to pass through
