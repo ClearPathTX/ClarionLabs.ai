@@ -122,8 +122,8 @@ echo "Current directory contents:"
 ls -la
 
 echo ""
-echo "Building new images (services stay running during build)..."
-docker-compose build
+echo "Building new images WITHOUT CACHE (ensures all code changes are applied)..."
+docker-compose build --no-cache
 
 echo ""
 echo "Restarting services with new images (minimal downtime)..."
