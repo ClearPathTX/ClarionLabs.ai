@@ -74,8 +74,8 @@ class ZapierLeadPayload(BaseModel):
     # Lead status from sheet
     lead_status: Optional[str] = None
 
-    # Allow extra fields (custom form questions, etc.) - they will be ignored
-    model_config = ConfigDict(extra="ignore")
+    # Allow extra fields (custom form questions, etc.) - they will be passed to mapper
+    model_config = ConfigDict(extra="allow")
 
 
 class BulkZapierPayload(BaseModel):
