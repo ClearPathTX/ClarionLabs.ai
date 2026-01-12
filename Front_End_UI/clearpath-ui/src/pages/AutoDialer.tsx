@@ -75,6 +75,7 @@ interface DialerLead {
   blocked_at?: string
   blocked_reason?: string
   last_call_at?: string
+  form_responses?: Record<string, any>
   custom_data?: Record<string, any>
   // Additional fields from database for display
   full_name?: string
@@ -369,12 +370,13 @@ export const AutoDialer = () => {
           adset_name: lead.adset_name || undefined,
           ad_name: lead.ad_name || undefined,
           form_name: lead.form_name || undefined,
+          form_responses: lead.form_responses || {},
           custom_data: {
             created_at: lead.created_at,
             campaign: lead.campaign_name,
             ad_name: lead.ad_name,
             form_name: lead.form_name,
-            ...lead.form_responses
+            ...(lead.form_responses || {})
           }
         }))
 
@@ -1582,15 +1584,14 @@ export const AutoDialer = () => {
                   </div>
 
                   {/* Form Responses - Key Questions */}
-                  {detailLead.custom_data && Object.keys(detailLead.custom_data).length > 0 && (
+                  {detailLead.form_responses && Object.keys(detailLead.form_responses).length > 0 && (
                     <div className="mt-6 bg-cyan-500/10 rounded-xl p-5 border border-cyan-500/30">
                       <div className="flex items-center gap-2 mb-4">
                         <FileText className="w-6 h-6 text-cyan-400" />
-                        <h3 className="text-lg font-bold text-cyan-400 uppercase tracking-wide">Form Responses - What They Want</h3>
+                        <h3 className="text-lg font-bold text-cyan-400 uppercase tracking-wide">Form Responses - What They Want ({Object.keys(detailLead.form_responses).length} questions)</h3>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {Object.entries(detailLead.custom_data)
-                          .filter(([key]) => !['created_at', 'campaign', 'ad_name', 'form_name'].includes(key))
+                        {Object.entries(detailLead.form_responses)
                           .slice(0, 6) // Show first 6 responses
                           .map(([key, value]) => {
                             // Convert key to readable question format
@@ -1609,13 +1610,13 @@ export const AutoDialer = () => {
                             )
                           })}
                       </div>
-                      {Object.keys(detailLead.custom_data).length > 6 && (
+                      {Object.keys(detailLead.form_responses).length > 6 && (
                         <button
                           onClick={() => handleViewFormResponses(detailLead)}
                           className="mt-4 flex items-center gap-2 text-cyan-400 hover:text-cyan-300 transition-colors"
                         >
                           <Eye className="w-4 h-4" />
-                          <span className="text-sm font-medium">View All {Object.keys(detailLead.custom_data).length} Responses</span>
+                          <span className="text-sm font-medium">View All {Object.keys(detailLead.form_responses).length} Responses</span>
                         </button>
                       )}
                     </div>
@@ -3205,29 +3206,35 @@ export const AutoDialer = () => {
               )}
 
               {/* Custom Data (form_responses) */}
-              {formResponsesLead.custom_data && Object.keys(formResponsesLead.custom_data).length > 0 && (
+              {formResponsesLead.form_responses && Object.keys(formResponsesLead.form_responses).length > 0 ? (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses</h4>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Form Responses ({Object.keys(formResponsesLead.form_responses).length} questions)</h4>
                   <div className="bg-navy-900/50 rounded-xl p-4 space-y-4">
-                    {Object.entries(formResponsesLead.custom_data)
-                      .filter(([key]) => !['campaign', 'ad_name', 'form_name'].includes(key))
-                      .map(([key, value]) => {
-                        // Convert key to readable question format
-                        const question = key
-                          .split('_')
-                          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-                          .join(' ')
+                    {Object.entries(formResponsesLead.form_responses).map(([key, value]) => {
+                      // Convert key to readable question format
+                      const question = key
+                        .split('_')
+                        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                        .join(' ')
 
-                        return (
-                          <div key={key} className="pb-4 border-b border-navy-700 last:border-0 last:pb-0">
-                            <span className="text-sm font-medium text-cyan-400 block mb-1">{question}?</span>
-                            <p className="text-white text-base break-words bg-navy-800/50 rounded-lg p-3">
-                              {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
-                            </p>
-                          </div>
-                        )
-                      })}
+                      return (
+                        <div key={key} className="pb-4 border-b border-navy-700 last:border-0 last:pb-0">
+                          <span className="text-sm font-medium text-cyan-400 block mb-1">{question}?</span>
+                          <p className="text-white text-base break-words bg-navy-800/50 rounded-lg p-3">
+                            {typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value || '—')}
+                          </p>
+                        </div>
+                      )
+                    })}
                   </div>
+                </div>
+              ) : (
+                <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4">
+                  <div className="flex items-center gap-2 text-yellow-400">
+                    <AlertCircle className="w-5 h-5" />
+                    <p className="text-sm font-medium">No form responses available for this lead</p>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-2">This lead may have been imported without form data, or the form questions were not captured.</p>
                 </div>
               )}
 
@@ -3269,12 +3276,12 @@ export const AutoDialer = () => {
               )}
 
               {/* Raw JSON (for debugging) */}
-              {formResponsesLead.custom_data && (
+              {formResponsesLead.form_responses && Object.keys(formResponsesLead.form_responses).length > 0 && (
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Raw JSON Data</h4>
+                  <h4 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Raw Form Responses JSON</h4>
                   <div className="bg-navy-900 rounded-xl p-4 overflow-x-auto">
                     <pre className="text-xs text-gray-300 font-mono">
-                      {JSON.stringify(formResponsesLead.custom_data, null, 2)}
+                      {JSON.stringify(formResponsesLead.form_responses, null, 2)}
                     </pre>
                   </div>
                 </div>
