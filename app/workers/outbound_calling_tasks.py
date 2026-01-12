@@ -311,7 +311,7 @@ def process_pending_calls(batch_size: int = 10):
                 db.commit()
 
                 # Get webhook URL from settings
-                webhook_url = getattr(settings, 'TWILIO_WEBHOOK_URL', 'https://clarion.clearpathtx.com')
+                webhook_url = getattr(settings, 'TWILIO_WEBHOOK_URL', 'https://www.clarionlabs.ai')
 
                 # Build assistant configuration for OpenAI
                 assistant_config = {

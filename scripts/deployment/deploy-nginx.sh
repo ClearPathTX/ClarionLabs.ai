@@ -15,7 +15,7 @@ if [ -z "$AWS_HOST" ]; then
     echo ""
     echo "Examples:"
     echo "  $0 3.15.24.114"
-    echo "  $0 clarion.clearpathtx.com ubuntu ~/.ssh/clearpath-prod-key.pem /opt/clearpath-ml-analytics"
+    echo "  $0 clarionlabs.ai ubuntu ~/.ssh/clearpath-prod-key.pem /opt/clearpath-ml-analytics"
     echo ""
     exit 1
 fi

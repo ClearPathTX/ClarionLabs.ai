@@ -127,6 +127,12 @@ class DialerCall(BaseModel):
     ended_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
+    # Transfer/Rep info - where this call is being routed to
+    transfer_to_number: Optional[str] = None  # Rep's phone number receiving the call
+    transfer_to_name: Optional[str] = None    # Rep's name (e.g., "James", "Russell")
+    account_id: Optional[str] = None          # Which account/facility this lead belongs to
+    account_name: Optional[str] = None        # Account display name
+
 
 class DialerConfig(BaseModel):
     """Configuration for the auto-dialer."""
@@ -134,11 +140,11 @@ class DialerConfig(BaseModel):
     transfer_message: str = "This is Ver Rehab. Please hold while I transfer you to a live representative."
 
     # Rep phone number - where to transfer answered calls
-    rep_phone_number: str = ""  # Required: Rep's phone to receive transfers
+    rep_phone_number: str = "+18447079193"  # Required: Rep's phone to receive transfers
 
     # Twilio settings
     from_numbers: List[str] = []  # Pool of numbers to dial from (for local presence)
-    calls_per_minute: int = 5  # Rate limit
+    calls_per_minute: int = 3  # Rate limit - max concurrent calls
 
     # HIPAA Compliance - Twilio HIPAA-eligible number
     # This number should be from a HIPAA-eligible Twilio subaccount
@@ -147,7 +153,58 @@ class DialerConfig(BaseModel):
 
     # Local Presence - map area codes to caller IDs
     # Format: {"239": "+19541234567", "954": "+19541234567", ...}
-    area_code_numbers: Dict[str, str] = {}
+    # One number per state (49 states covered - Alaska & New Hampshire unavailable)
+    area_code_numbers: Dict[str, str] = {
+        "202": "+12027308995",  # Washington DC
+        "207": "+12073877853",  # Maine
+        "208": "+12087429521",  # Idaho
+        "217": "+12176724835",  # Illinois
+        "218": "+12185229566",  # Minnesota
+        "231": "+12316672317",  # Michigan
+        "240": "+12406232030",  # Maryland
+        "270": "+12709006069",  # Kentucky
+        "302": "+13027512517",  # Delaware
+        "307": "+13073439067",  # Wyoming
+        "308": "+13083376165",  # Nebraska
+        "315": "+13153558852",  # New York
+        "318": "+13187144256",  # Louisiana
+        "361": "+13613043212",  # Texas
+        "385": "+13854215388",  # Utah
+        "401": "+14015357339",  # Rhode Island
+        "405": "+14055542504",  # Oklahoma
+        "406": "+14065004797",  # Montana
+        "417": "+14176689052",  # Missouri
+        "419": "+14198699768",  # Ohio
+        "425": "+14253577354",  # Washington
+        "475": "+14752424139",  # Connecticut
+        "478": "+14784198529",  # Georgia
+        "540": "+15407302945",  # Virginia
+        "541": "+15419816420",  # Oregon
+        "570": "+15707154636",  # Pennsylvania
+        "575": "+15753439555",  # New Mexico
+        "605": "+16053075666",  # South Dakota
+        "620": "+16204624179",  # Kansas
+        "629": "+16295295597",  # Tennessee
+        "641": "+16413819289",  # Iowa
+        "659": "+16592125170",  # Alabama
+        "662": "+16627299158",  # Mississippi
+        "681": "+16814122114",  # West Virginia
+        "701": "+17015993883",  # North Dakota
+        "707": "+17077026936",  # California
+        "715": "+17156528657",  # Wisconsin
+        "775": "+17752350830",  # Nevada
+        "802": "+18024813396",  # Vermont
+        "808": "+18085566517",  # Hawaii
+        "812": "+18125346207",  # Indiana
+        "854": "+18542392687",  # South Carolina
+        "862": "+18622074896",  # New Jersey
+        "870": "+18705683751",  # Arkansas
+        "910": "+19105972737",  # North Carolina
+        "928": "+19283783113",  # Arizona
+        "954": "+19543028437",  # Florida
+        "970": "+19707139623",  # Colorado
+        "978": "+19784401970",  # Massachusetts
+    }
     default_from_number: str = "+19543028437"  # Default if no area code match
     enable_local_presence: bool = True  # Enable area code matching
 
@@ -183,6 +240,7 @@ class DialerState(BaseModel):
     """Current state of the auto-dialer."""
     status: DialerStatus = DialerStatus.STOPPED
     is_paused: bool = False
+    rep_available: bool = True  # At least one rep is available to take calls
     active_calls: int = 0
     queued_leads: int = 0
     completed_today: int = 0
@@ -225,6 +283,7 @@ class TestCallRequest(BaseModel):
     to_phone: str
     from_phone: Optional[str] = None  # Use default if not specified
     message: Optional[str] = None  # Custom message to play
+    transfer_to: Optional[str] = None  # Phone number to transfer to if answered
 
 
 class BlockLeadRequest(BaseModel):

@@ -136,6 +136,38 @@ export interface ToggleSavedResponse {
   message: string
 }
 
+// Website Leads Types
+export interface WebsiteContact {
+  id: number
+  name: string
+  email: string
+  phone: string | null
+  message: string | null
+  created_at: string
+}
+
+export interface WebsiteAssessment {
+  id: number
+  service_type: string
+  answers: Record<string, unknown>
+  contact_name: string
+  contact_email: string
+  contact_phone: string | null
+  contact_company: string | null
+  notes: string | null
+  created_at: string
+}
+
+export interface WebsiteLeadsStats {
+  total_contacts: number
+  total_assessments: number
+  contacts_today: number
+  assessments_today: number
+  contacts_this_week: number
+  assessments_this_week: number
+  service_type_breakdown: Record<string, number>
+}
+
 class ProspectorApiService {
   private getHeaders(): HeadersInit {
     const token = authApi.getToken()
@@ -413,6 +445,614 @@ class ProspectorApiService {
 
     return response.json()
   }
+
+  // =============================================================================
+  // WEBSITE LEADS - Contact & Assessment Submissions
+  // =============================================================================
+
+  /**
+   * Get website leads statistics
+   */
+  async getWebsiteLeadsStats(): Promise<WebsiteLeadsStats> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/stats`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website leads stats')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get website contact submissions
+   */
+  async getWebsiteContacts(
+    limit = 50,
+    offset = 0,
+    search?: string
+  ): Promise<WebsiteContact[]> {
+    let url = `${API_BASE_URL}/website-leads/contacts?limit=${limit}&offset=${offset}`
+    if (search) {
+      url += `&search=${encodeURIComponent(search)}`
+    }
+
+    const response = await fetch(url, { headers: this.getHeaders() })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website contacts')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get website assessment submissions
+   */
+  async getWebsiteAssessments(
+    limit = 50,
+    offset = 0,
+    serviceType?: string,
+    search?: string
+  ): Promise<WebsiteAssessment[]> {
+    let url = `${API_BASE_URL}/website-leads/assessments?limit=${limit}&offset=${offset}`
+    if (serviceType) {
+      url += `&service_type=${encodeURIComponent(serviceType)}`
+    }
+    if (search) {
+      url += `&search=${encodeURIComponent(search)}`
+    }
+
+    const response = await fetch(url, { headers: this.getHeaders() })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website assessments')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific website contact
+   */
+  async getWebsiteContact(contactId: number): Promise<WebsiteContact> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/contacts/${contactId}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website contact')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific website assessment
+   */
+  async getWebsiteAssessment(assessmentId: number): Promise<WebsiteAssessment> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/assessments/${assessmentId}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch website assessment')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Import a website contact or assessment into My Leads
+   */
+  async importWebsiteLead(contactId?: number, assessmentId?: number): Promise<ImportWebsiteLeadResponse> {
+    const response = await fetch(`${API_BASE_URL}/website-leads/import`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        contact_id: contactId || null,
+        assessment_id: assessmentId || null,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to import lead' }))
+      throw new Error(error.detail || 'Failed to import website lead')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create a custom lead manually
+   */
+  async createCustomLead(data: CreateCustomLeadRequest): Promise<CreateCustomLeadResponse> {
+    const response = await fetch(`${API_BASE_URL}/leads/create`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create lead' }))
+      throw new Error(error.detail || 'Failed to create custom lead')
+    }
+
+    return response.json()
+  }
+
+  // =============================================================================
+  // ENHANCED MY LEADS API - Server-Side Pagination, Filtering, Bulk Actions
+  // =============================================================================
+
+  /**
+   * Get My Leads with server-side pagination and filtering
+   */
+  async getMyLeads(request: MyLeadsRequest = {}): Promise<MyLeadsResponse> {
+    const response = await fetch(`${API_BASE_URL}/my-leads`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        page: request.page || 1,
+        page_size: request.page_size || 50,
+        search: request.search || null,
+        status_filter: request.status_filter || null,
+        website_filter: request.website_filter || null,
+        rating_filter: request.rating_filter || null,
+        folder_id: request.folder_id || null,
+        sort_field: request.sort_field || 'saved_at',
+        sort_order: request.sort_order || 'desc',
+      }),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch leads')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Bulk update lead status for multiple prospects
+   */
+  async bulkUpdateStatus(prospectIds: number[], newStatus: string): Promise<BulkStatusUpdateResponse> {
+    const response = await fetch(`${API_BASE_URL}/leads/bulk-status`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        prospect_ids: prospectIds,
+        new_status: newStatus,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update status' }))
+      throw new Error(error.detail || 'Failed to update lead status')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Bulk delete (unsave) leads
+   */
+  async bulkDeleteLeads(prospectIds: number[]): Promise<BulkDeleteResponse> {
+    const response = await fetch(`${API_BASE_URL}/leads/bulk-delete`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        prospect_ids: prospectIds,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to delete leads' }))
+      throw new Error(error.detail || 'Failed to delete leads')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Export leads to CSV
+   */
+  async exportLeads(prospectIds?: number[]): Promise<Blob> {
+    const response = await fetch(`${API_BASE_URL}/leads/bulk-export`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({
+        prospect_ids: prospectIds || null,
+      }),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to export leads')
+    }
+
+    return response.blob()
+  }
+
+  /**
+   * Check for duplicate leads
+   */
+  async checkDuplicates(data: DuplicateCheckRequest): Promise<DuplicateCheckResponse> {
+    const response = await fetch(`${API_BASE_URL}/leads/check-duplicates`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to check duplicates')
+    }
+
+    return response.json()
+  }
+
+  // =============================================================================
+  // CUSTOM COLUMNS - Per-User Custom Fields for My Leads
+  // =============================================================================
+
+  /**
+   * Get all custom columns and their values for the current user
+   */
+  async getCustomColumns(): Promise<CustomColumnsWithValues> {
+    const response = await fetch(`${API_BASE_URL}/custom-columns`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch custom columns')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create a new custom column
+   */
+  async createCustomColumn(name: string): Promise<CustomColumn> {
+    const response = await fetch(`${API_BASE_URL}/custom-columns`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create column' }))
+      throw new Error(error.detail || 'Failed to create custom column')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Delete a custom column
+   */
+  async deleteCustomColumn(columnId: number): Promise<{ success: boolean; message: string }> {
+    const response = await fetch(`${API_BASE_URL}/custom-columns/${columnId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to delete custom column')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Update a value in a custom column for a specific prospect
+   */
+  async updateCustomColumnValue(
+    columnId: number,
+    prospectId: number,
+    value: string
+  ): Promise<CustomColumnValue> {
+    const response = await fetch(`${API_BASE_URL}/custom-columns/${columnId}/value`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ prospect_id: prospectId, value }),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to update custom column value')
+    }
+
+    return response.json()
+  }
+
+  // =============================================================================
+  // FOLDERS - Per-User Lead Organization
+  // =============================================================================
+
+  /**
+   * Get all folders for the current user
+   */
+  async getFolders(): Promise<FoldersListResponse> {
+    const response = await fetch(`${API_BASE_URL}/folders`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch folders')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get a specific folder with prospect IDs
+   */
+  async getFolder(folderId: number): Promise<FolderWithProspects> {
+    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create a new folder
+   */
+  async createFolder(name: string, color: string = 'gray'): Promise<Folder> {
+    const response = await fetch(`${API_BASE_URL}/folders`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name, color }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create folder' }))
+      throw new Error(error.detail || 'Failed to create folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Update a folder
+   */
+  async updateFolder(folderId: number, data: { name?: string; color?: string }): Promise<Folder> {
+    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+      method: 'PUT',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update folder' }))
+      throw new Error(error.detail || 'Failed to update folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Delete a folder
+   */
+  async deleteFolder(folderId: number): Promise<{ success: boolean; message: string }> {
+    const response = await fetch(`${API_BASE_URL}/folders/${folderId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to delete folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Assign prospects to a folder
+   */
+  async assignToFolder(prospectIds: number[], folderId: number): Promise<AssignToFolderResponse> {
+    const response = await fetch(`${API_BASE_URL}/folders/assign`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ prospect_ids: prospectIds, folder_id: folderId }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to assign to folder' }))
+      throw new Error(error.detail || 'Failed to assign to folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Remove prospects from a folder
+   */
+  async removeFromFolder(prospectIds: number[], folderId: number): Promise<RemoveFromFolderResponse> {
+    const response = await fetch(`${API_BASE_URL}/folders/remove`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ prospect_ids: prospectIds, folder_id: folderId }),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to remove from folder')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get all prospects in a folder
+   */
+  async getFolderProspects(folderId: number, limit = 100, offset = 0): Promise<Prospect[]> {
+    const response = await fetch(
+      `${API_BASE_URL}/folders/${folderId}/prospects?limit=${limit}&offset=${offset}`,
+      { headers: this.getHeaders() }
+    )
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch folder prospects')
+    }
+
+    return response.json()
+  }
 }
+
+// Custom columns types
+export interface CustomColumn {
+  id: number
+  name: string
+  column_order: number
+  created_at: string
+}
+
+export interface CustomColumnValue {
+  column_id: number
+  prospect_id: number
+  value: string
+}
+
+export interface CustomColumnsWithValues {
+  columns: CustomColumn[]
+  values: Record<string, Record<string, string>> // { prospectId: { columnId: value } }
+}
+
+// Folder types
+export interface Folder {
+  id: number
+  name: string
+  color: string
+  folder_order: number
+  prospect_count: number
+  created_at: string
+}
+
+export interface FolderWithProspects {
+  id: number
+  name: string
+  color: string
+  folder_order: number
+  created_at: string
+  prospect_ids: number[]
+}
+
+export interface FoldersListResponse {
+  folders: Folder[]
+}
+
+export interface AssignToFolderResponse {
+  success: boolean
+  added_count: number
+  skipped_count: number
+  message: string
+}
+
+export interface RemoveFromFolderResponse {
+  success: boolean
+  removed_count: number
+  message: string
+}
+
+export interface ImportWebsiteLeadResponse {
+  success: boolean
+  message: string
+  prospect_id: number | null
+}
+
+export interface CreateCustomLeadRequest {
+  name: string
+  phone?: string
+  email?: string
+  company?: string
+  address?: string
+  website?: string
+  notes?: string
+  lead_status?: string
+}
+
+export interface CreateCustomLeadResponse {
+  success: boolean
+  message: string
+  prospect_id: number | null
+}
+
+// Enhanced My Leads API types
+export interface MyLeadsRequest {
+  page?: number
+  page_size?: number
+  search?: string
+  status_filter?: string
+  website_filter?: string
+  rating_filter?: string
+  folder_id?: number | null
+  sort_field?: string
+  sort_order?: string
+}
+
+export interface MyLeadsResponse {
+  prospects: Prospect[]
+  total_count: number
+  page: number
+  page_size: number
+  total_pages: number
+  has_next: boolean
+  has_prev: boolean
+}
+
+// Bulk actions types
+export interface BulkStatusUpdateRequest {
+  prospect_ids: number[]
+  new_status: string
+}
+
+export interface BulkStatusUpdateResponse {
+  success: boolean
+  updated_count: number
+  message: string
+}
+
+export interface BulkDeleteRequest {
+  prospect_ids: number[]
+}
+
+export interface BulkDeleteResponse {
+  success: boolean
+  deleted_count: number
+  message: string
+}
+
+export interface BulkExportRequest {
+  prospect_ids?: number[]
+  include_columns?: string[]
+}
+
+// Deduplication types
+export interface DuplicateCheckRequest {
+  name?: string
+  phone?: string
+  email?: string
+}
+
+export interface DuplicateMatch {
+  id: number
+  name: string
+  phone: string | null
+  email: string | null
+  match_reason: string
+  confidence: 'high' | 'medium' | 'low'
+}
+
+export interface DuplicateCheckResponse {
+  has_duplicates: boolean
+  duplicates: DuplicateMatch[]
+  message: string
+}
+
+export const FOLDER_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'] as const
+export type FolderColor = typeof FOLDER_COLORS[number]
 
 export const prospectorApi = new ProspectorApiService()

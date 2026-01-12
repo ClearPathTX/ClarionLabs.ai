@@ -266,12 +266,13 @@ async def list_leads(
     facility: Optional[str] = Query(None, description="Filter by facility name"),
     sheet_name: Optional[str] = Query(None, description="Filter by sheet name"),
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    # Temporarily remove auth to allow public access
+    # current_user: User = Depends(get_current_active_user)
 ):
-    """Get paginated list of power dialer leads."""
+    """Get paginated list of power dialer leads (PUBLIC - NO AUTH REQUIRED)."""
     query = db.query(PowerDialerLead)
 
     if not include_duplicates:

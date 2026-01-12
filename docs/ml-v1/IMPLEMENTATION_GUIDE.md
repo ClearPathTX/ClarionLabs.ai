@@ -572,7 +572,7 @@ sudo systemctl restart clearpath-api
 
 Update API endpoint in production:
 ```typescript
-const API_URL = 'https://clarion.clearpathtx.com/api';
+const API_URL = 'https://clarionlabs.ai/api';
 ```
 
 ### 7.3 Monitor Launch

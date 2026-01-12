@@ -7,7 +7,7 @@ Deploy ClearPath to AWS in under 30 minutes.
 ## Prerequisites
 
 - ✅ AWS Account
-- ✅ Domain name configured (clarion.clearpathtx.com)
+- ✅ Domain name configured (clarionlabs.ai)
 - ✅ AWS RDS already set up (you have this)
 - ✅ GitHub repository access
 - ✅ AWS CLI installed locally
@@ -180,13 +180,13 @@ sudo nano /etc/nginx/sites-available/clearpath
 ```nginx
 server {
     listen 80;
-    server_name clarion.clearpathtx.com;
+    server_name clarionlabs.ai;
     return 301 https://$server_name$request_uri;
 }
 
 server {
     listen 443 ssl http2;
-    server_name clarion.clearpathtx.com;
+    server_name clarionlabs.ai;
 
     add_header X-Content-Type-Options nosniff;
     add_header X-Frame-Options SAMEORIGIN;
@@ -227,7 +227,7 @@ sudo ln -s /etc/nginx/sites-available/clearpath /etc/nginx/sites-enabled/
 sudo nginx -t
 
 # Get SSL certificate
-sudo certbot --nginx -d clarion.clearpathtx.com
+sudo certbot --nginx -d clarionlabs.ai
 
 # Start nginx
 sudo systemctl enable nginx
@@ -240,11 +240,11 @@ sudo systemctl restart nginx
 
 ### Test URLs:
 
-✅ **Frontend**: https://clarion.clearpathtx.com
+✅ **Frontend**: https://clarionlabs.ai
 
-✅ **API Docs**: https://clarion.clearpathtx.com/api/docs
+✅ **API Docs**: https://clarionlabs.ai/api/docs
 
-✅ **Health Check**: https://clarion.clearpathtx.com/api/health
+✅ **Health Check**: https://clarionlabs.ai/api/health
 
 ### Test Login:
 

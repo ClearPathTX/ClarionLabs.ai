@@ -70,6 +70,7 @@ rsync -avz --progress \
   --include 'Dockerfile*' \
   --include 'docker-compose.yml' \
   --include '.dockerignore' \
+  --include 'area_code_to_state_mapping.py' \
   --exclude '*' \
   "$LOCAL_DIR/" \
   "$AWS_USER@$AWS_HOST:$REMOTE_DIR/"
