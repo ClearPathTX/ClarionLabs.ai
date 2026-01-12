@@ -92,6 +92,9 @@ class AutoDialerService:
         # Scheduled retries - leads waiting for retry
         self._scheduled_leads: List[DialerLead] = []
 
+        # Background tasks that need to stay alive (prevent garbage collection)
+        self._background_tasks: set = set()
+
         # Lead lookup for status updates
         self._lead_lookup: Dict[str, DialerLead] = {}  # {lead_id: lead}
 
@@ -1241,14 +1244,31 @@ class AutoDialerService:
                 # IMMEDIATE RETRY: Only for first 2 attempts (call 1 and call 2)
                 # After that, use scheduled retry to prevent runaway calling
                 if lead.attempts >= 2:
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry (not immediate)\n")
-                    sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] Attempt #{lead.attempts} - scheduling delayed retry instead of immediate")
+                    # Get the retry delay from cadence
+                    lead_age_hours = 0
+                    if hasattr(lead, 'created_at') and lead.created_at:
+                        lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
+                    retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
+                    attempt_index = min(lead.attempts - 1, len(retry_cadence) - 1)
+                    delay_minutes = retry_cadence[attempt_index]
 
-                    # Schedule for later retry using the cadence
-                    lead.status = LeadStatus.PENDING
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes\n")
+                    sys.stderr.flush()
+                    logger.info(f"[TIMEOUT] Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes")
+
+                    # Store transfer info for the delayed retry
+                    lead._retry_transfer_to = transfer_to_number
+                    lead._retry_transfer_name = transfer_to_name
+                    lead.status = LeadStatus.SCHEDULED
                     lead.last_outcome = CallOutcome.NO_ANSWER
-                    self._schedule_retry(lead)
+
+                    # Create async task to place call after delay (works for test calls too)
+                    # IMPORTANT: Store reference to prevent garbage collection
+                    task = asyncio.create_task(self._delayed_retry_call(lead, delay_minutes))
+                    self._background_tasks.add(task)
+                    task.add_done_callback(self._background_tasks.discard)
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Created delayed retry task: {task}\n")
+                    sys.stderr.flush()
                     return
 
                 # IMMEDIATE RETRY: Reuse the SAME lead object to preserve tracking
@@ -1287,6 +1307,50 @@ class AutoDialerService:
             sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ EXCEPTION: {e}\n")
             sys.stderr.flush()
             logger.error(f"[TIMEOUT] ERROR in timeout handler for {call_sid}: {e}", exc_info=True)
+
+    async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
+        """
+        Place a retry call after a specified delay.
+        This works for both test calls and regular dialer calls.
+        """
+        import sys
+        try:
+            delay_seconds = delay_minutes * 60
+            sys.stderr.write(f"[DELAYED-RETRY] 🕐 START - Waiting {delay_minutes} minutes ({delay_seconds}s) before retry for {lead.phone_number}\n")
+            sys.stderr.flush()
+            logger.info(f"[DELAYED-RETRY] Waiting {delay_minutes} minutes before retry for {lead.phone_number}")
+
+            # Log progress every 30 seconds so we know the task is alive
+            elapsed = 0
+            while elapsed < delay_seconds:
+                wait_time = min(30, delay_seconds - elapsed)
+                await asyncio.sleep(wait_time)
+                elapsed += wait_time
+                remaining = delay_seconds - elapsed
+                if remaining > 0:
+                    sys.stderr.write(f"[DELAYED-RETRY] ⏳ {elapsed}s elapsed, {remaining}s remaining for {lead.phone_number}\n")
+                    sys.stderr.flush()
+
+            sys.stderr.write(f"[DELAYED-RETRY] ⏰ Delay complete! Placing retry call to {lead.phone_number}\n")
+            sys.stderr.flush()
+            logger.info(f"[DELAYED-RETRY] Placing retry call to {lead.phone_number} (attempt #{lead.attempts + 1})")
+
+            # Update status and place the call
+            lead.status = LeadStatus.PENDING
+            retry_call = await self._place_call(lead)
+
+            if retry_call:
+                sys.stderr.write(f"[DELAYED-RETRY] ✅ Retry call placed: {retry_call.call_sid}\n")
+                sys.stderr.flush()
+                logger.info(f"[DELAYED-RETRY] ✅ Retry call placed: {retry_call.call_sid}")
+            else:
+                sys.stderr.write(f"[DELAYED-RETRY] ❌ Retry call FAILED\n")
+                sys.stderr.flush()
+                logger.error(f"[DELAYED-RETRY] ❌ Retry call FAILED for {lead.phone_number}")
+        except Exception as e:
+            sys.stderr.write(f"[DELAYED-RETRY] ❌ EXCEPTION: {type(e).__name__}: {e}\n")
+            sys.stderr.flush()
+            logger.error(f"[DELAYED-RETRY] Exception: {e}", exc_info=True)
 
     def _select_from_number(self, lead: DialerLead) -> str:
         """
