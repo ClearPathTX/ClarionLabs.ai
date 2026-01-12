@@ -101,6 +101,15 @@ class DialerLead(BaseModel):
     source: Optional[str] = None  # Where the lead came from
     account_id: Optional[str] = None  # Which account/customer this lead belongs to
     account_name: Optional[str] = None  # Account name for display
+
+    # Form responses from Meta Ads lead forms (insurance, treatment type, etc.)
+    form_responses: Optional[Dict[str, Any]] = None  # Custom form questions & answers
+
+    # Campaign attribution data (shows rep where lead came from)
+    campaign_name: Optional[str] = None  # Meta Ads campaign name
+    ad_name: Optional[str] = None  # Meta Ads ad name
+    form_name: Optional[str] = None  # Meta Ads form name
+
     custom_data: Optional[Dict[str, Any]] = None
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
@@ -111,6 +120,12 @@ class DialerLead(BaseModel):
     blocked_at: Optional[datetime] = None  # When lead was blocked/DNC'd
     blocked_reason: Optional[str] = None  # Why blocked: "contacted", "manual", "opt-out"
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    # Agent tracking (added for UI visibility)
+    agent_id: Optional[int] = None  # Which agent (1-8) is handling this lead
+    agent_name: Optional[str] = None  # Human-readable agent name (e.g., "Agent 1 - Day 1")
+    lead_age_hours: Optional[float] = None  # Current age of lead in hours
+    retry_step: Optional[str] = None  # Current step in retry cadence (e.g., "Attempt 2: IMMEDIATE", "Attempt 3: +15min")
 
 
 class DialerCall(BaseModel):
@@ -132,6 +147,12 @@ class DialerCall(BaseModel):
     transfer_to_name: Optional[str] = None    # Rep's name (e.g., "James", "Russell")
     account_id: Optional[str] = None          # Which account/facility this lead belongs to
     account_name: Optional[str] = None        # Account display name
+
+    # Agent tracking (added for UI visibility)
+    agent_id: Optional[int] = None  # Which agent (1-8) made this call
+    agent_name: Optional[str] = None  # Human-readable agent name
+    attempt_number: Optional[int] = None  # Which attempt this was (1-7 for Agent 1, etc.)
+    retry_step: Optional[str] = None  # What step in cadence (e.g., "Attempt 2: IMMEDIATE")
 
 
 class DialerConfig(BaseModel):

@@ -259,6 +259,41 @@ class AutoDialerService:
             import random
             return [random.randint(180, 720)]
 
+    def _get_retry_step_description(self, lead_age_hours: float, attempts: int) -> str:
+        """
+        Get human-readable description of current retry step.
+
+        Examples:
+        - "Attempt 1: Initial call"
+        - "Attempt 2: IMMEDIATE callback"
+        - "Attempt 3: +3 minutes"
+        - "Attempt 4: +30 minutes"
+        """
+        if attempts == 0:
+            return "Ready: Not yet called"
+        elif attempts == 1 and lead_age_hours < 24:
+            return "Next: IMMEDIATE callback (0 min)"
+        else:
+            # Get the retry cadence
+            retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
+            attempt_index = min(attempts - 1, len(retry_cadence) - 1)
+
+            if attempt_index < len(retry_cadence):
+                delay_minutes = retry_cadence[attempt_index]
+
+                if delay_minutes == 0:
+                    return f"Next: IMMEDIATE callback"
+                elif delay_minutes < 60:
+                    return f"Next: +{delay_minutes} minutes"
+                elif delay_minutes < 1440:
+                    hours = delay_minutes / 60
+                    return f"Next: +{hours:.0f} hour{'s' if hours > 1 else ''}"
+                else:
+                    days = delay_minutes / 1440
+                    return f"Next: +{days:.0f} day{'s' if days > 1 else ''}"
+            else:
+                return f"Exhausted: {attempts} attempts completed"
+
     # =========================================================================
     # Database Operations (power_dialer_leads table)
     # =========================================================================
@@ -290,11 +325,21 @@ class AutoDialerService:
 
         status = status_mapping.get(db_lead.dialer_status or 'new', LeadStatus.PENDING)
 
+        # Calculate agent info
+        lead_age_hours = 0
+        if db_lead.created_at:
+            lead_age_hours = (datetime.utcnow() - db_lead.created_at).total_seconds() / 3600
+
+        agent_id = self._get_agent_id_for_age(lead_age_hours)
+        agent_name = f"Agent {agent_id} - Day {agent_id}"
+        retry_step = self._get_retry_step_description(lead_age_hours, db_lead.attempts or 0)
+
         return DialerLead(
             id=str(db_lead.id),
             phone_number=db_lead.phone_number,
             name=db_lead.full_name,
             area_code=area_code,
+            state=db_lead.state,
             status=status,
             attempts=db_lead.attempts or 0,
             max_attempts=db_lead.max_attempts or 6,
@@ -304,6 +349,17 @@ class AutoDialerService:
             blocked_at=db_lead.blocked_at,
             blocked_reason=db_lead.blocked_reason,
             account_name=db_lead.facility_name,
+            # Form responses for rep context
+            form_responses=db_lead.form_responses,
+            # Campaign attribution
+            campaign_name=db_lead.campaign_name,
+            ad_name=db_lead.ad_name,
+            form_name=db_lead.form_name,
+            # Agent tracking
+            agent_id=agent_id,
+            agent_name=agent_name,
+            lead_age_hours=round(lead_age_hours, 1),
+            retry_step=retry_step,
         )
 
     def _update_lead_status_in_db(self, lead_id: str, dialer_status: str) -> bool:
