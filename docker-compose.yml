@@ -102,6 +102,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models
+      - ./app:/app/app  # Mount local code for live updates (dev mode)
     depends_on:
       redis:
         condition: service_healthy
