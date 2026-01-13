@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
 from collections import deque
 import uuid
+import pytz
 
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func, case
@@ -37,6 +38,147 @@ from app.models.auto_dialer_schemas import (
 )
 from app.models.sqlalchemy_models import PowerDialerLead
 from app.db.session import MarketingSessionLocal
+
+# ============================================================================
+# TIMEZONE-BASED CALLING HOURS COMPLIANCE
+# ============================================================================
+# We call from Eastern Time (ET). To comply with TCPA and state regulations,
+# we must ensure calls are placed during acceptable hours in the LEAD'S local time.
+# Calling hours: 10:00 AM - 6:00 PM (18:00) local time
+#
+# Example: If it's 9:00 PM ET, Pacific leads (3 hours behind) would receive
+# the call at 6:00 PM PT - the cutoff. So we block Pacific leads at 9:00 PM ET.
+
+# Hours behind Eastern Time for each timezone
+TIMEZONE_OFFSET_FROM_ET = {
+    'ET': 0,   # Eastern Time (NY, FL, GA, etc.)
+    'CT': -1,  # Central Time (TX, IL, WI, etc.)
+    'MT': -2,  # Mountain Time (CO, AZ, UT, etc.)
+    'PT': -3,  # Pacific Time (CA, WA, OR, NV)
+    'AK': -4,  # Alaska Time
+    'HI': -5,  # Hawaii Time
+}
+
+# Map state codes to timezone
+STATE_TO_TIMEZONE = {
+    # Eastern Time (ET)
+    'CT': 'ET', 'DE': 'ET', 'DC': 'ET', 'FL': 'ET', 'GA': 'ET', 'IN': 'ET',
+    'KY': 'ET', 'ME': 'ET', 'MD': 'ET', 'MA': 'ET', 'MI': 'ET', 'NH': 'ET',
+    'NJ': 'ET', 'NY': 'ET', 'NC': 'ET', 'OH': 'ET', 'PA': 'ET', 'RI': 'ET',
+    'SC': 'ET', 'VT': 'ET', 'VA': 'ET', 'WV': 'ET',
+
+    # Central Time (CT)
+    'AL': 'CT', 'AR': 'CT', 'IL': 'CT', 'IA': 'CT', 'KS': 'CT', 'LA': 'CT',
+    'MN': 'CT', 'MS': 'CT', 'MO': 'CT', 'NE': 'CT', 'ND': 'CT', 'OK': 'CT',
+    'SD': 'CT', 'TN': 'CT', 'TX': 'CT', 'WI': 'CT',
+
+    # Mountain Time (MT)
+    'AZ': 'MT', 'CO': 'MT', 'ID': 'MT', 'MT': 'MT', 'NM': 'MT', 'UT': 'MT',
+    'WY': 'MT',
+
+    # Pacific Time (PT)
+    'CA': 'PT', 'NV': 'PT', 'OR': 'PT', 'WA': 'PT',
+
+    # Alaska Time (AK)
+    'AK': 'AK',
+
+    # Hawaii Time (HI)
+    'HI': 'HI',
+}
+
+# Calling hours in local time (24-hour format)
+CALLING_HOURS_START = 10  # 10:00 AM local time
+CALLING_HOURS_END = 18    # 6:00 PM local time (18:00)
+
+# Eastern timezone for reference
+EASTERN_TZ = pytz.timezone('America/New_York')
+
+
+def get_current_eastern_hour() -> int:
+    """Get the current hour in Eastern Time (handles DST automatically)."""
+    now_et = datetime.now(EASTERN_TZ)
+    return now_et.hour
+
+
+def is_within_calling_hours(state: Optional[str], current_et_hour: Optional[int] = None) -> bool:
+    """
+    Check if a lead in the given state can be called based on their local time.
+
+    Args:
+        state: Two-letter state code (e.g., 'CA', 'FL')
+        current_et_hour: Current hour in Eastern Time (0-23). If None, auto-detect.
+
+    Returns:
+        True if the lead can be called, False if outside calling hours
+    """
+    if current_et_hour is None:
+        current_et_hour = get_current_eastern_hour()
+
+    if not state:
+        # If no state, assume Eastern Time (safe default)
+        return CALLING_HOURS_START <= current_et_hour < CALLING_HOURS_END
+
+    state = state.upper().strip()
+    tz_name = STATE_TO_TIMEZONE.get(state, 'ET')  # Default to ET if unknown
+    offset = TIMEZONE_OFFSET_FROM_ET.get(tz_name, 0)
+
+    # Calculate lead's local hour
+    local_hour = current_et_hour + offset
+
+    # Handle day wraparound
+    if local_hour < 0:
+        local_hour += 24
+    elif local_hour >= 24:
+        local_hour -= 24
+
+    return CALLING_HOURS_START <= local_hour < CALLING_HOURS_END
+
+
+def get_calling_hours_info(state: Optional[str]) -> Dict[str, Any]:
+    """
+    Get detailed calling hours info for a state (for logging/debugging).
+
+    Returns dict with: can_call, local_hour, timezone, et_hour, reason
+    """
+    et_hour = get_current_eastern_hour()
+
+    if not state:
+        can_call = CALLING_HOURS_START <= et_hour < CALLING_HOURS_END
+        return {
+            'can_call': can_call,
+            'local_hour': et_hour,
+            'timezone': 'ET (assumed)',
+            'et_hour': et_hour,
+            'reason': 'No state - assuming Eastern Time'
+        }
+
+    state = state.upper().strip()
+    tz_name = STATE_TO_TIMEZONE.get(state, 'ET')
+    offset = TIMEZONE_OFFSET_FROM_ET.get(tz_name, 0)
+    local_hour = et_hour + offset
+
+    if local_hour < 0:
+        local_hour += 24
+    elif local_hour >= 24:
+        local_hour -= 24
+
+    can_call = CALLING_HOURS_START <= local_hour < CALLING_HOURS_END
+
+    reason = ''
+    if not can_call:
+        if local_hour < CALLING_HOURS_START:
+            reason = f'Too early - {local_hour}:00 {tz_name} (before {CALLING_HOURS_START}:00 AM)'
+        else:
+            reason = f'Too late - {local_hour}:00 {tz_name} (after {CALLING_HOURS_END}:00 / 6 PM)'
+
+    return {
+        'can_call': can_call,
+        'local_hour': local_hour,
+        'timezone': tz_name,
+        'et_hour': et_hour,
+        'state': state,
+        'reason': reason
+    }
 
 logger = logging.getLogger(__name__)
 
@@ -248,9 +390,8 @@ class AutoDialerService:
         Index 0 = delay after attempt 1, Index 1 = delay after attempt 2, etc.
         """
         if age_hours < 24:
-            # Day 1: Aggressive - IMMEDIATE, 3min (TESTING - was 15min), 30min, 1hr, 4hr, 1day
-            # TODO: Change back to [0, 15, 30, 60, 240, 1440] after testing
-            return [0, 3, 30, 60, 240, 1440]
+            # Day 1: Aggressive - IMMEDIATE, +15min, +30min, +1hr, +4hr, +1day
+            return [0, 15, 30, 60, 240, 1440]
         elif age_hours < 168:
             # Days 2-7: Moderate - 3hr, 4hr
             return [180, 240]
@@ -528,10 +669,12 @@ class AutoDialerService:
             lead_age_hours = func.extract('epoch', now - PowerDialerLead.created_at) / 3600
 
             # Query leads for this specific agent's age bracket
+            # Fetch extra leads to account for timezone/blocked filtering
+            fetch_count = count * 10  # Fetch 10x to ensure we get enough after filtering
             db_leads = db.query(PowerDialerLead).filter(
                 and_(
-                    # Must be callable status
-                    PowerDialerLead.dialer_status == 'new',
+                    # Must be callable status (new, retry, or queued)
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued']),
 
                     # Must be in this agent's age range
                     lead_age_hours >= age_min,
@@ -552,10 +695,14 @@ class AutoDialerService:
             ).order_by(
                 # Newest first within this agent's bracket
                 PowerDialerLead.created_at.desc()
-            ).limit(count).all()
+            ).limit(fetch_count).all()
 
-            # Convert and validate each lead
+            # Convert and validate each lead (with timezone compliance check)
             for db_lead in db_leads:
+                # Stop if we have enough leads
+                if len(leads) >= count:
+                    break
+
                 # Skip blocked numbers
                 if db_lead.phone_number in self._blocked_numbers:
                     logger.info(f"Skipping blocked number: {db_lead.phone_number}")
@@ -565,6 +712,17 @@ class AutoDialerService:
                         blocked=True,
                         blocked_reason='manual'
                     )
+                    continue
+
+                # ========== CALLING HOURS COMPLIANCE CHECK ==========
+                # Check if lead is within calling hours based on their timezone
+                calling_info = get_calling_hours_info(db_lead.state)
+                if not calling_info['can_call']:
+                    logger.debug(
+                        f"[TIMEZONE] Agent {agent_id} skipping lead {db_lead.phone_number} - {calling_info['reason']} "
+                        f"(state: {db_lead.state}, local time: {calling_info['local_hour']}:00 {calling_info['timezone']})"
+                    )
+                    # Don't change status - just skip for now, will be callable later
                     continue
 
                 # Convert to DialerLead
@@ -619,10 +777,11 @@ class AutoDialerService:
             )
 
             # Query with priority: NEWEST FIRST
-            db_lead = db.query(PowerDialerLead).filter(
+            # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
+            db_leads = db.query(PowerDialerLead).filter(
                 and_(
-                    # Must be callable status
-                    PowerDialerLead.dialer_status == 'new',
+                    # Must be callable status (new, retry, or queued)
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued']),
 
                     # Must be ready to call (retry time passed or never called)
                     or_(
@@ -639,23 +798,45 @@ class AutoDialerService:
             ).order_by(
                 # PRIMARY SORT: Newest first (highest priority)
                 PowerDialerLead.created_at.desc()
-            ).first()
+            ).limit(100).all()  # Fetch batch to filter by timezone
 
-            if not db_lead:
+            if not db_leads:
                 return None
 
-            # Check if phone number is blocked
-            if db_lead.phone_number in self._blocked_numbers:
-                logger.info(f"Skipping blocked number from DB: {db_lead.phone_number}")
-                # Mark as do_not_call
-                self._update_lead_in_db(
-                    str(db_lead.id),
-                    dialer_status='do_not_call',
-                    blocked=True,
-                    blocked_reason='manual'
-                )
-                # Recursively get next lead
-                return self.get_next_lead_from_db()
+            # Find first lead that passes all checks (blocked, timezone, attempts)
+            db_lead = None
+            for candidate in db_leads:
+                # Check if phone number is blocked
+                if candidate.phone_number in self._blocked_numbers:
+                    logger.info(f"Skipping blocked number from DB: {candidate.phone_number}")
+                    # Mark as do_not_call
+                    self._update_lead_in_db(
+                        str(candidate.id),
+                        dialer_status='do_not_call',
+                        blocked=True,
+                        blocked_reason='manual'
+                    )
+                    continue
+
+                # ========== CALLING HOURS COMPLIANCE CHECK ==========
+                # Check if lead is within calling hours based on their timezone
+                calling_info = get_calling_hours_info(candidate.state)
+                if not calling_info['can_call']:
+                    logger.debug(
+                        f"[TIMEZONE] Skipping lead {candidate.phone_number} - {calling_info['reason']} "
+                        f"(state: {candidate.state}, local time: {calling_info['local_hour']}:00 {calling_info['timezone']})"
+                    )
+                    # Don't change status - just skip for now, will be callable later
+                    continue
+
+                # This lead passes all checks
+                db_lead = candidate
+                break
+
+            if not db_lead:
+                # No leads available within calling hours
+                logger.info("[TIMEZONE] No leads available within calling hours for any timezone")
+                return None
 
             # Calculate actual age for this lead
             lead_age_hours_actual = (now - db_lead.created_at).total_seconds() / 3600
@@ -788,6 +969,61 @@ class AutoDialerService:
     # Dialer Control
     # =========================================================================
 
+    def _cleanup_stuck_leads(self) -> int:
+        """
+        Reset leads stuck in 'calling' status from a previous session.
+
+        Leads can get stuck in 'calling' status if:
+        - Server crashes mid-call
+        - Docker container restarts
+        - Network issues disconnect during call
+
+        This resets any lead with 'calling' status older than 5 minutes to 'new',
+        allowing them to be called again.
+
+        Returns:
+            Number of leads reset
+        """
+        try:
+            db = self._get_db_session()
+            now = datetime.utcnow()
+            cutoff_time = now - timedelta(minutes=5)
+
+            # Find leads stuck in 'calling' status for more than 5 minutes
+            stuck_leads = db.query(PowerDialerLead).filter(
+                and_(
+                    PowerDialerLead.dialer_status == 'calling',
+                    PowerDialerLead.updated_at < cutoff_time
+                )
+            ).all()
+
+            if not stuck_leads:
+                logger.info("[STARTUP] No stuck leads found")
+                return 0
+
+            # Reset each stuck lead
+            reset_count = 0
+            for lead in stuck_leads:
+                lead.dialer_status = 'new'
+                lead.updated_at = now
+                reset_count += 1
+                logger.info(
+                    f"[STARTUP] Reset stuck lead {lead.phone_number} "
+                    f"(was 'calling' since {lead.updated_at}, attempts: {lead.attempts})"
+                )
+
+            db.commit()
+            logger.info(f"[STARTUP] Reset {reset_count} stuck leads to 'new' status")
+            return reset_count
+
+        except Exception as e:
+            logger.error(f"[STARTUP] Failed to cleanup stuck leads: {e}")
+            try:
+                self._db_session.rollback()
+            except Exception:
+                pass
+            return 0
+
     async def start(self, config: Optional[DialerConfig] = None) -> DialerState:
         """Start the auto-dialer."""
         if config:
@@ -796,6 +1032,11 @@ class AutoDialerService:
         if self._state.status == DialerStatus.RUNNING:
             logger.warning("Dialer already running")
             return self._state
+
+        # Clean up any stuck leads from previous session BEFORE starting
+        stuck_count = self._cleanup_stuck_leads()
+        if stuck_count > 0:
+            logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
 
         self._state.status = DialerStatus.RUNNING
         self._state.is_paused = False
@@ -1147,14 +1388,14 @@ class AutoDialerService:
                 logger.info("Audio pre-generated and cached for transfer message")
 
             # Place the call with URL webhook (NOT inline TwiML)
-            # Simple timeout approach: if call rings for 12+ seconds without answer, hang up and retry
+            # Our app cancels at 15 seconds, Twilio timeout is fallback at 20 seconds
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",  # Webhook handles TwiML after answer
                 "method": "POST",
-                # Timeout: hang up after 12 seconds if not answered
-                "timeout": 12,
+                # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
+                "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed"],
@@ -1169,7 +1410,7 @@ class AutoDialerService:
             logger.info(f"[PLACE_CALL] Webhook URLs configured:")
             logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - timeout: 12 seconds (will trigger retry if no answer)")
+            logger.info(f"  - timeout: 20 seconds (app cancels at 15s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
             sys.stderr.flush()
@@ -1209,16 +1450,16 @@ class AutoDialerService:
 
             self._state.last_call_at = datetime.utcnow()
 
-            # Schedule automatic cancellation after 9 seconds if not answered
-            # (9 seconds to allow ringing, then hang up before voicemail)
+            # Schedule automatic cancellation after 15 seconds if not answered
+            # (15 seconds to allow ringing, then hang up before voicemail)
             import sys
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Creating timeout task for {call.sid} to {lead.phone_number}\n")
             sys.stderr.flush()
             # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
-            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 9, lead))
+            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 15, lead))
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created: {task}\n")
             sys.stderr.flush()
-            logger.info(f"[TIMEOUT] Scheduled 9-second timeout for call {call.sid}")
+            logger.info(f"[TIMEOUT] Scheduled 15-second timeout for call {call.sid}")
 
             logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
             return call_record
@@ -1242,7 +1483,7 @@ class AutoDialerService:
         """
         Cancel a call after timeout_seconds if it's still ringing (not answered).
 
-        This prevents calls from going to voicemail. If the call rings for 9+ seconds,
+        This prevents calls from going to voicemail. If the call rings for 15+ seconds,
         we cancel it and trigger retry logic for immediate callback.
 
         Args:
@@ -1329,6 +1570,18 @@ class AutoDialerService:
                     lead._retry_transfer_name = transfer_to_name
                     lead.status = LeadStatus.SCHEDULED
                     lead.last_outcome = CallOutcome.NO_ANSWER
+
+                    # CRITICAL: Update database status back to 'new' so lead can be picked up later
+                    # Without this, leads get stuck in 'calling' status forever!
+                    next_retry_time = datetime.utcnow() + timedelta(minutes=delay_minutes)
+                    self._update_lead_in_db(
+                        lead.id,
+                        dialer_status='new',
+                        outcome='no_answer',
+                        next_retry_at=next_retry_time
+                    )
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Reset DB status to 'new', next_retry_at={next_retry_time}\n")
+                    sys.stderr.flush()
 
                     # Create async task to place call after delay (works for test calls too)
                     # IMPORTANT: Store reference to prevent garbage collection
@@ -1712,7 +1965,7 @@ class AutoDialerService:
             self._state.completed_today += 1
 
         elif status in ["no-answer", "canceled"]:
-            # Treat canceled (timeout after 12s) same as no-answer
+            # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
             call.status = CallOutcome.NO_ANSWER
             self._state.no_answers_today += 1
 
@@ -1969,9 +2222,13 @@ class AutoDialerService:
         """
         Block a lead - add to DNC list, never call again.
 
+        Works whether dialer is on or off by querying database if needed.
+
         Reasons: "contacted", "manual", "opt-out"
         """
         lead = self._lead_lookup.get(lead_id)
+        phone_number = None
+
         if not lead:
             # Try to find in queue
             for q_lead in self._lead_queue:
@@ -1980,27 +2237,45 @@ class AutoDialerService:
                     break
 
         if not lead:
-            logger.warning(f"Lead {lead_id} not found for blocking")
-            return False
+            # Lead not in memory - query database directly
+            try:
+                db = self._get_db_session()
+                lead_id_int = int(lead_id)
+                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
 
-        # Mark lead as blocked
-        lead.status = LeadStatus.BLOCKED
-        lead.blocked_at = datetime.utcnow()
-        lead.blocked_reason = reason
+                if not db_lead:
+                    logger.warning(f"Lead {lead_id} not found in database for blocking")
+                    return False
+
+                # Get phone number from database
+                phone_number = db_lead.phone_number
+                logger.info(f"Found lead {lead_id} in database (not in memory), phone: {phone_number}")
+
+            except Exception as e:
+                logger.error(f"Error querying database for lead {lead_id}: {e}")
+                return False
+        else:
+            # Lead found in memory
+            phone_number = lead.phone_number
+
+            # Mark in-memory lead as blocked
+            lead.status = LeadStatus.BLOCKED
+            lead.blocked_at = datetime.utcnow()
+            lead.blocked_reason = reason
+
+            # Remove from queue if present
+            self._lead_queue = deque([l for l in self._lead_queue if l.id != lead_id])
+
+            # Remove from scheduled retries
+            self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
         # Add to blocked numbers (in-memory DNC list)
-        self._blocked_numbers[lead.phone_number] = reason
+        self._blocked_numbers[phone_number] = reason
 
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
 
-        # Remove from queue if present
-        self._lead_queue = deque([l for l in self._lead_queue if l.id != lead_id])
-
-        # Remove from scheduled retries
-        self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
-
-        logger.info(f"Blocked lead {lead.phone_number} (reason: {reason})")
+        logger.info(f"Blocked lead {phone_number} (ID: {lead_id}, reason: {reason})")
         return True
 
     def unblock_lead(self, phone_number: str) -> bool:
