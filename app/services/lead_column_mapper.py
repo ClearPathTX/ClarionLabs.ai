@@ -345,7 +345,7 @@ def map_zapier_payload_to_lead(payload: Dict[str, Any]) -> Dict[str, Any]:
     mapped = {
         # Sheet/facility identification
         'sheet_name': sheet_name,
-        'facility_name': sheet_name,  # Use sheet name as facility name
+        'facility_name': payload.get('facility_name', '').strip() or None,
 
         # Meta IDs (strip prefixes)
         'meta_lead_id': strip_prefix(payload.get('id', ''), 'id'),
