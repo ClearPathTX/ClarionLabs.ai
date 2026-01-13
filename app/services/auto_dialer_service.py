@@ -1902,28 +1902,6 @@ class AutoDialerService:
         logger.info(f"Call {call_sid} answered (human) - playing message and dialing rep {rep_number}")
         return response
 
-    def handle_amd_result(self, call_sid: str, amd_status: str, answered_by: str):
-        """Handle AMD (Answering Machine Detection) result."""
-        logger.info(f"AMD result for {call_sid}: status={amd_status}, answered_by={answered_by}")
-
-        if call_sid not in self._active_calls:
-            return
-
-        call = self._active_calls[call_sid]
-        call.amd_result = answered_by
-
-        if answered_by == "machine_start" or answered_by == "machine_end_beep":
-            # It's a voicemail - hang up
-            call.status = CallOutcome.VOICEMAIL
-            self._state.voicemails_today += 1
-
-            try:
-                client = self._get_twilio_client()
-                client.calls(call_sid).update(status="completed")
-                logger.info(f"Hung up on voicemail: {call_sid}")
-            except Exception as e:
-                logger.error(f"Failed to hang up voicemail call: {e}")
-
     def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""
         import sys
@@ -2178,7 +2156,6 @@ class AutoDialerService:
             "queued_leads": len(self._lead_queue),
             "completed_today": self._state.completed_today,
             "transferred_today": self._state.transferred_today,
-            "voicemails_today": self._state.voicemails_today,
             "no_answers_today": self._state.no_answers_today,
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "last_call_at": self._state.last_call_at.isoformat() if self._state.last_call_at else None,
@@ -2188,7 +2165,6 @@ class AutoDialerService:
         """Reset daily statistics (call at midnight)."""
         self._state.completed_today = 0
         self._state.transferred_today = 0
-        self._state.voicemails_today = 0
         self._state.no_answers_today = 0
         logger.info("Daily stats reset")
 

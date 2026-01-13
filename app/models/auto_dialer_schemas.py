@@ -71,7 +71,6 @@ class CallOutcome(str, Enum):
     PENDING = "pending"
     DIALING = "dialing"
     ANSWERED = "answered"  # Human answered
-    VOICEMAIL = "voicemail"  # AMD detected voicemail
     NO_ANSWER = "no_answer"
     BUSY = "busy"
     FAILED = "failed"
@@ -136,7 +135,6 @@ class DialerCall(BaseModel):
     from_number: str
     to_number: str
     status: CallOutcome = CallOutcome.PENDING
-    amd_result: Optional[str] = None  # Answering Machine Detection result
     duration_seconds: Optional[int] = None
     transferred_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
@@ -242,9 +240,6 @@ class DialerConfig(BaseModel):
     retry_cadence_minutes: List[int] = [15, 60, 240, 1440, 2880]  # Minutes after no-answer
     max_attempts: int = 6  # Maximum call attempts per lead
 
-    # AMD settings
-    use_amd: bool = True  # Use Answering Machine Detection
-    amd_timeout: int = 30  # Seconds to wait for AMD
 
     # Queue settings
     queue_name: str = "ver-rehab-queue"
@@ -274,7 +269,6 @@ class DialerState(BaseModel):
     queued_leads: int = 0
     completed_today: int = 0
     transferred_today: int = 0
-    voicemails_today: int = 0
     no_answers_today: int = 0
     started_at: Optional[datetime] = None
     paused_at: Optional[datetime] = None
