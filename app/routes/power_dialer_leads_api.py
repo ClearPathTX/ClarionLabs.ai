@@ -277,10 +277,9 @@ async def list_leads(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_marketing_db),
-    # Temporarily remove auth to allow public access
-    # current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user)
 ):
-    """Get paginated list of power dialer leads (PUBLIC - NO AUTH REQUIRED)."""
+    """Get paginated list of power dialer leads (requires authentication)."""
     query = db.query(PowerDialerLead)
 
     if not include_duplicates:

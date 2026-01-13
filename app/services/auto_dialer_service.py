@@ -269,6 +269,13 @@ class AutoDialerService:
         except Exception as e:
             logger.warning(f"Could not load accounts from database on init (table may not exist yet): {e}")
 
+        # Load blocked/DNC numbers from database on initialization
+        # This ensures DNC list persists across server restarts
+        try:
+            self._load_blocked_numbers_from_db()
+        except Exception as e:
+            logger.warning(f"Could not load blocked numbers from database on init (table may not exist yet): {e}")
+
     def _get_twilio_client(self) -> Client:
         """Get or create Twilio client."""
         if self._twilio_client is None:
@@ -2401,6 +2408,48 @@ class AutoDialerService:
                 logger.info(f"Loaded {len(db_accounts)} accounts from database")
         except Exception as e:
             logger.error(f"Failed to load accounts from database: {e}")
+
+    def _load_blocked_numbers_from_db(self):
+        """
+        Load all blocked/DNC phone numbers from database into memory cache.
+
+        Loads numbers where:
+        - blocked_at IS NOT NULL (explicitly blocked)
+        - dialer_status = 'do_not_call' (marked as DNC)
+        - dialer_status = 'contacted' (successfully contacted - auto-DNC)
+
+        This ensures the DNC list persists across server restarts.
+        """
+        try:
+            with self._db_session_scope() as db:
+                # Query for blocked leads
+                blocked_leads = db.query(PowerDialerLead).filter(
+                    or_(
+                        PowerDialerLead.blocked_at.isnot(None),
+                        PowerDialerLead.dialer_status == 'do_not_call',
+                        PowerDialerLead.dialer_status == 'contacted'
+                    )
+                ).all()
+
+                loaded_count = 0
+                for lead in blocked_leads:
+                    if lead.phone_number and lead.phone_number not in self._blocked_numbers:
+                        # Determine reason based on status
+                        if lead.blocked_reason:
+                            reason = lead.blocked_reason
+                        elif lead.dialer_status == 'contacted':
+                            reason = 'contacted'
+                        elif lead.dialer_status == 'do_not_call':
+                            reason = 'do_not_call'
+                        else:
+                            reason = 'blocked'
+
+                        self._blocked_numbers[lead.phone_number] = reason
+                        loaded_count += 1
+
+                logger.info(f"Loaded {loaded_count} blocked/DNC numbers from database")
+        except Exception as e:
+            logger.error(f"Failed to load blocked numbers from database: {e}")
 
     def create_account(self, name: str, description: Optional[str] = None,
                        contact_email: Optional[str] = None, contact_phone: Optional[str] = None,
