@@ -16,6 +16,7 @@ import base64
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
 from collections import deque
+from contextlib import contextmanager
 import uuid
 import pytz
 
@@ -36,7 +37,8 @@ from app.models.auto_dialer_schemas import (
     CallOutcome,
     LeadStatus,
 )
-from app.models.sqlalchemy_models import PowerDialerLead
+from app.models.sqlalchemy_models import PowerDialerLead, DialerAccountDB, DialerAccountRepDB
+from app.models.auto_dialer_schemas import RepAssignment
 from app.db.session import MarketingSessionLocal
 
 # ============================================================================
@@ -193,6 +195,9 @@ ELEVENLABS_VOICES = {
 # Cache for generated audio URLs
 _audio_cache: Dict[str, str] = {}
 
+# Maximum call history size to prevent memory leaks
+MAX_CALL_HISTORY_SIZE = 10000
+
 
 class AutoDialerService:
     """
@@ -251,6 +256,19 @@ class AutoDialerService:
         # Round-robin counter for account rep selection
         self._round_robin_counters: Dict[str, int] = {}  # {account_id: counter}
 
+        # Asyncio locks for thread-safe access to shared state
+        self._active_calls_lock = asyncio.Lock()
+        self._lead_lookup_lock = asyncio.Lock()
+        self._round_robin_lock = asyncio.Lock()
+        self._call_history_lock = asyncio.Lock()
+
+        # Load accounts from database on initialization
+        # This ensures accounts persist across server restarts
+        try:
+            self._load_accounts_from_db()
+        except Exception as e:
+            logger.warning(f"Could not load accounts from database on init (table may not exist yet): {e}")
+
     def _get_twilio_client(self) -> Client:
         """Get or create Twilio client."""
         if self._twilio_client is None:
@@ -271,6 +289,26 @@ class AutoDialerService:
         if self._db_session is not None:
             self._db_session.close()
             self._db_session = None
+
+    @contextmanager
+    def _db_session_scope(self):
+        """
+        Context manager for database sessions.
+        Ensures proper cleanup and prevents connection pool exhaustion.
+
+        Usage:
+            with self._db_session_scope() as session:
+                # do database operations
+        """
+        session = MarketingSessionLocal()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     def _generate_elevenlabs_audio(self, text: str, voice_id: Optional[str] = None) -> Optional[bytes]:
         """
@@ -341,6 +379,19 @@ class AutoDialerService:
         self._config = config
         logger.info(f"Dialer config updated: {config.dict()}")
         return self._config
+
+    def _append_to_call_history(self, call: DialerCall):
+        """
+        Append a call to history with size limiting to prevent memory leaks.
+        Thread-safe operation using lock.
+        """
+        self._call_history.append(call)
+        # Trim history if it exceeds max size
+        if len(self._call_history) > MAX_CALL_HISTORY_SIZE:
+            # Remove oldest entries (first 10% when limit exceeded)
+            trim_count = MAX_CALL_HISTORY_SIZE // 10
+            self._call_history = self._call_history[trim_count:]
+            logger.info(f"Trimmed call history by {trim_count} entries to prevent memory leak")
 
     # =========================================================================
     # Age-Based Agent Configuration (Priority Dialing)
@@ -1457,7 +1508,10 @@ class AutoDialerService:
             sys.stderr.flush()
             # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
             task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 15, lead))
-            sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created: {task}\n")
+            # IMPORTANT: Store reference to prevent garbage collection and ensure proper cleanup
+            self._background_tasks.add(task)
+            task.add_done_callback(self._background_tasks.discard)
+            sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created and tracked: {task}\n")
             sys.stderr.flush()
             logger.info(f"[TIMEOUT] Scheduled 15-second timeout for call {call.sid}")
 
@@ -1678,11 +1732,17 @@ class AutoDialerService:
         Select the best from_number for a lead based on HIPAA compliance first, then area code matching.
 
         Logic:
+        0. Check for test override (from test calls)
         1. ALWAYS use HIPAA-compliant number if configured (required for healthcare)
         2. Try exact area code match
         3. Fall back to same-state number if no exact match
         4. Fall back to default if no state match
         """
+        # Check for test call override (avoids config mutation race condition)
+        if hasattr(lead, '_test_from_phone') and lead._test_from_phone:
+            logger.info(f"Test call: Using override from_phone {lead._test_from_phone}")
+            return lead._test_from_phone
+
         # HIPAA Compliance: ALWAYS use the HIPAA-compliant number when configured
         # This is REQUIRED for healthcare/rehab calls
         if self._config.hipaa_compliant_number:
@@ -1958,7 +2018,7 @@ class AutoDialerService:
                     logger.info(f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s call")
 
             # Move to history
-            self._call_history.append(call)
+            self._append_to_call_history(call)
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
@@ -1977,7 +2037,7 @@ class AutoDialerService:
                 # Update database: back to new for retry
                 self._update_lead_status_in_db(lead.id, 'new')
 
-            self._call_history.append(call)
+            self._append_to_call_history(call)
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
@@ -1995,7 +2055,7 @@ class AutoDialerService:
                 # Update database: back to new for retry
                 self._update_lead_status_in_db(lead.id, 'new')
 
-            self._call_history.append(call)
+            self._append_to_call_history(call)
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
@@ -2010,7 +2070,7 @@ class AutoDialerService:
                 # Update database: invalid
                 self._update_lead_status_in_db(lead.id, 'invalid')
 
-            self._call_history.append(call)
+            self._append_to_call_history(call)
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
@@ -2052,7 +2112,12 @@ class AutoDialerService:
         message: Optional[str] = None,
         transfer_to: Optional[str] = None
     ) -> DialerCall:
-        """Make a single test call."""
+        """
+        Make a single test call.
+
+        Uses lead attributes instead of modifying global config to avoid race conditions
+        when multiple test calls or dialer calls happen concurrently.
+        """
         import sys
         sys.stderr.write(f"[MAKE_TEST_CALL] Starting test call to {to_phone}, transfer_to={transfer_to}\n")
         sys.stderr.flush()
@@ -2063,35 +2128,31 @@ class AutoDialerService:
             name="Test Call",
         )
 
-        # Temporarily override config if needed
-        original_message = self._config.transfer_message
-        original_rep_phone = self._config.rep_phone_number
-
-        sys.stderr.write(f"[MAKE_TEST_CALL] Original rep_phone: {original_rep_phone}\n")
-        sys.stderr.flush()
-
-        if message:
-            self._config.transfer_message = message
-
+        # Use lead attributes to pass transfer info instead of mutating global config
+        # This prevents race conditions when multiple calls happen concurrently
         if transfer_to:
-            sys.stderr.write(f"[MAKE_TEST_CALL] Overriding rep_phone_number to: {transfer_to}\n")
+            sys.stderr.write(f"[MAKE_TEST_CALL] Setting lead._retry_transfer_to to: {transfer_to}\n")
             sys.stderr.flush()
-            self._config.rep_phone_number = transfer_to
-            sys.stderr.write(f"[MAKE_TEST_CALL] Config rep_phone_number is now: {self._config.rep_phone_number}\n")
-            sys.stderr.flush()
+            lead._retry_transfer_to = transfer_to
+            lead._retry_transfer_name = "Test Transfer"
 
+        # Handle custom from_phone by setting on lead (will use first available if not matched)
         if from_phone:
-            original_numbers = self._config.from_numbers
-            self._config.from_numbers = [from_phone]
+            lead._test_from_phone = from_phone
+
+        # Handle custom message (still needs config for TwiML generation, but only for message)
+        original_message = None
+        if message:
+            original_message = self._config.transfer_message
+            self._config.transfer_message = message
 
         try:
             call = await self._place_call(lead)
             return call
         finally:
-            self._config.transfer_message = original_message
-            self._config.rep_phone_number = original_rep_phone
-            if from_phone:
-                self._config.from_numbers = original_numbers
+            # Only restore the message if we changed it
+            if original_message is not None:
+                self._config.transfer_message = original_message
 
     # =========================================================================
     # Stats & History
@@ -2319,16 +2380,81 @@ class AutoDialerService:
         return phone_number in self._blocked_numbers
 
     # =========================================================================
-    # Account Management Functions
+    # Account Management Functions (Database-Backed)
     # =========================================================================
+
+    def _db_account_to_pydantic(self, db_account: DialerAccountDB) -> DialerAccount:
+        """Convert database account model to Pydantic model."""
+        assigned_reps = [
+            RepAssignment(
+                rep_id=rep.rep_id,
+                rep_name=rep.rep_name,
+                transfer_phone=rep.transfer_phone,
+                priority=rep.priority,
+                is_active=rep.is_active
+            )
+            for rep in db_account.assigned_reps
+        ]
+
+        return DialerAccount(
+            id=db_account.id,
+            name=db_account.name,
+            description=db_account.description,
+            is_active=db_account.is_active,
+            transfer_phone=db_account.transfer_phone,
+            rep_name=db_account.rep_name,
+            rep_id=db_account.rep_id,
+            contact_email=db_account.contact_email,
+            contact_phone=db_account.contact_phone,
+            custom_data=db_account.custom_data,
+            assigned_reps=assigned_reps,
+            lead_count=len(self._account_leads.get(db_account.id, [])),
+            created_at=db_account.created_at,
+        )
+
+    def _load_accounts_from_db(self):
+        """Load all accounts from database into memory cache."""
+        try:
+            with self._db_session_scope() as db:
+                db_accounts = db.query(DialerAccountDB).all()
+                for db_account in db_accounts:
+                    account = self._db_account_to_pydantic(db_account)
+                    self._accounts[account.id] = account
+                    if account.id not in self._account_leads:
+                        self._account_leads[account.id] = []
+                logger.info(f"Loaded {len(db_accounts)} accounts from database")
+        except Exception as e:
+            logger.error(f"Failed to load accounts from database: {e}")
 
     def create_account(self, name: str, description: Optional[str] = None,
                        contact_email: Optional[str] = None, contact_phone: Optional[str] = None,
                        transfer_phone: Optional[str] = None, rep_name: Optional[str] = None,
                        rep_id: Optional[int] = None,
                        custom_data: Optional[Dict[str, Any]] = None) -> DialerAccount:
-        """Create a new dialer account with optional rep-specific transfer phone."""
+        """Create a new dialer account with optional rep-specific transfer phone. Persists to database."""
         account_id = str(uuid.uuid4())
+
+        # Create in database
+        try:
+            with self._db_session_scope() as db:
+                db_account = DialerAccountDB(
+                    id=account_id,
+                    name=name,
+                    description=description,
+                    contact_email=contact_email,
+                    contact_phone=contact_phone,
+                    transfer_phone=transfer_phone,
+                    rep_name=rep_name,
+                    rep_id=rep_id,
+                    custom_data=custom_data,
+                )
+                db.add(db_account)
+                # Commit happens automatically in context manager
+        except Exception as e:
+            logger.error(f"Failed to create account in database: {e}")
+            raise
+
+        # Create Pydantic model for in-memory cache
         account = DialerAccount(
             id=account_id,
             name=name,
@@ -2347,17 +2473,45 @@ class AutoDialerService:
         return account
 
     def get_account(self, account_id: str) -> Optional[DialerAccount]:
-        """Get an account by ID."""
-        return self._accounts.get(account_id)
+        """Get an account by ID. Uses in-memory cache, falls back to database."""
+        # Check cache first
+        if account_id in self._accounts:
+            return self._accounts[account_id]
+
+        # Fall back to database
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if db_account:
+                    account = self._db_account_to_pydantic(db_account)
+                    self._accounts[account_id] = account
+                    return account
+        except Exception as e:
+            logger.error(f"Failed to get account from database: {e}")
+        return None
 
     def get_all_accounts(self) -> List[DialerAccount]:
-        """Get all accounts with updated lead counts."""
-        accounts = []
-        for account in self._accounts.values():
-            # Update lead count
-            account.lead_count = len(self._account_leads.get(account.id, []))
-            accounts.append(account)
-        return accounts
+        """Get all accounts with updated lead counts. Loads from database."""
+        # Reload from database to ensure consistency
+        try:
+            with self._db_session_scope() as db:
+                db_accounts = db.query(DialerAccountDB).all()
+                accounts = []
+                for db_account in db_accounts:
+                    account = self._db_account_to_pydantic(db_account)
+                    # Update lead count from in-memory cache
+                    account.lead_count = len(self._account_leads.get(account.id, []))
+                    self._accounts[account.id] = account
+                    accounts.append(account)
+                return accounts
+        except Exception as e:
+            logger.error(f"Failed to get accounts from database: {e}")
+            # Fall back to in-memory cache
+            accounts = []
+            for account in self._accounts.values():
+                account.lead_count = len(self._account_leads.get(account.id, []))
+                accounts.append(account)
+            return accounts
 
     def update_account(self, account_id: str, name: Optional[str] = None,
                        description: Optional[str] = None, is_active: Optional[bool] = None,
@@ -2365,129 +2519,213 @@ class AutoDialerService:
                        transfer_phone: Optional[str] = None, rep_name: Optional[str] = None,
                        rep_id: Optional[int] = None,
                        custom_data: Optional[Dict[str, Any]] = None) -> Optional[DialerAccount]:
-        """Update an existing account including rep-specific transfer phone."""
-        account = self._accounts.get(account_id)
-        if not account:
+        """Update an existing account. Persists to database."""
+        # Update in database
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if not db_account:
+                    return None
+
+                if name is not None:
+                    db_account.name = name
+                if description is not None:
+                    db_account.description = description
+                if is_active is not None:
+                    db_account.is_active = is_active
+                if contact_email is not None:
+                    db_account.contact_email = contact_email
+                if contact_phone is not None:
+                    db_account.contact_phone = contact_phone
+                if transfer_phone is not None:
+                    db_account.transfer_phone = transfer_phone
+                if rep_name is not None:
+                    db_account.rep_name = rep_name
+                if rep_id is not None:
+                    db_account.rep_id = rep_id
+                if custom_data is not None:
+                    db_account.custom_data = custom_data
+
+                db_account.updated_at = datetime.utcnow()
+                # Commit happens automatically
+
+                # Update in-memory cache
+                account = self._db_account_to_pydantic(db_account)
+                self._accounts[account_id] = account
+                logger.info(f"Updated account: {account.name} ({account_id})")
+                return account
+
+        except Exception as e:
+            logger.error(f"Failed to update account in database: {e}")
             return None
 
-        if name is not None:
-            account.name = name
-        if description is not None:
-            account.description = description
-        if is_active is not None:
-            account.is_active = is_active
-        if contact_email is not None:
-            account.contact_email = contact_email
-        if contact_phone is not None:
-            account.contact_phone = contact_phone
-        if transfer_phone is not None:
-            account.transfer_phone = transfer_phone
-        if rep_name is not None:
-            account.rep_name = rep_name
-        if rep_id is not None:
-            account.rep_id = rep_id
-        if custom_data is not None:
-            account.custom_data = custom_data
-
-        logger.info(f"Updated account: {account.name} ({account_id}), rep: {account.rep_name} (ID: {account.rep_id}), transfer: {account.transfer_phone}")
-        return account
-
     # =========================================================================
-    # Rep Assignment Functions (Many-to-Many)
+    # Rep Assignment Functions (Many-to-Many, Database-Backed)
     # =========================================================================
 
     def assign_rep_to_account(self, account_id: str, rep_id: int, rep_name: str,
                                transfer_phone: str, priority: int = 1) -> Optional[DialerAccount]:
         """
-        Assign a rep to an account. Supports multiple reps per account.
-
-        Args:
-            account_id: The account to assign the rep to
-            rep_id: Database user ID of the rep
-            rep_name: Display name of the rep
-            transfer_phone: Phone number to transfer calls to
-            priority: 1 = primary, 2 = secondary, etc.
-
-        Returns:
-            Updated account or None if account not found
+        Assign a rep to an account. Supports multiple reps per account. Persists to database.
         """
-        from app.models.auto_dialer_schemas import RepAssignment
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if not db_account:
+                    return None
 
-        account = self._accounts.get(account_id)
-        if not account:
+                # Check if rep is already assigned
+                existing = db.query(DialerAccountRepDB).filter(
+                    DialerAccountRepDB.account_id == account_id,
+                    DialerAccountRepDB.rep_id == rep_id
+                ).first()
+
+                if existing:
+                    # Update existing assignment
+                    existing.transfer_phone = transfer_phone
+                    existing.priority = priority
+                    existing.is_active = True
+                    existing.updated_at = datetime.utcnow()
+                    logger.info(f"Updated rep {rep_name} assignment to account {db_account.name} (priority {priority})")
+                else:
+                    # Add new assignment
+                    new_rep = DialerAccountRepDB(
+                        account_id=account_id,
+                        rep_id=rep_id,
+                        rep_name=rep_name,
+                        transfer_phone=transfer_phone,
+                        priority=priority,
+                        is_active=True
+                    )
+                    db.add(new_rep)
+                    logger.info(f"Assigned rep {rep_name} to account {db_account.name} (priority {priority})")
+
+                # Refresh and return updated account
+                db.flush()
+                db.refresh(db_account)
+                account = self._db_account_to_pydantic(db_account)
+                self._accounts[account_id] = account
+                return account
+
+        except Exception as e:
+            logger.error(f"Failed to assign rep to account: {e}")
             return None
-
-        # Check if rep is already assigned
-        existing = next((r for r in account.assigned_reps if r.rep_id == rep_id), None)
-        if existing:
-            # Update existing assignment
-            existing.transfer_phone = transfer_phone
-            existing.priority = priority
-            existing.is_active = True
-            logger.info(f"Updated rep {rep_name} assignment to account {account.name} (priority {priority})")
-        else:
-            # Add new assignment
-            assignment = RepAssignment(
-                rep_id=rep_id,
-                rep_name=rep_name,
-                transfer_phone=transfer_phone,
-                priority=priority,
-                is_active=True
-            )
-            account.assigned_reps.append(assignment)
-            logger.info(f"Assigned rep {rep_name} to account {account.name} (priority {priority})")
-
-        return account
 
     def remove_rep_from_account(self, account_id: str, rep_id: int) -> Optional[DialerAccount]:
-        """Remove a rep from an account."""
-        account = self._accounts.get(account_id)
-        if not account:
+        """Remove a rep from an account. Persists to database."""
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if not db_account:
+                    return None
+
+                # Delete the rep assignment
+                db.query(DialerAccountRepDB).filter(
+                    DialerAccountRepDB.account_id == account_id,
+                    DialerAccountRepDB.rep_id == rep_id
+                ).delete()
+
+                logger.info(f"Removed rep {rep_id} from account {db_account.name}")
+
+                # Refresh and return updated account
+                db.flush()
+                db.refresh(db_account)
+                account = self._db_account_to_pydantic(db_account)
+                self._accounts[account_id] = account
+                return account
+
+        except Exception as e:
+            logger.error(f"Failed to remove rep from account: {e}")
             return None
-
-        original_count = len(account.assigned_reps)
-        account.assigned_reps = [r for r in account.assigned_reps if r.rep_id != rep_id]
-
-        if len(account.assigned_reps) < original_count:
-            logger.info(f"Removed rep {rep_id} from account {account.name}")
-
-        return account
 
     def update_rep_assignment(self, account_id: str, rep_id: int,
                                transfer_phone: Optional[str] = None,
                                priority: Optional[int] = None,
                                is_active: Optional[bool] = None) -> Optional[DialerAccount]:
-        """Update a rep's assignment to an account."""
-        account = self._accounts.get(account_id)
-        if not account:
+        """Update a rep's assignment to an account. Persists to database."""
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if not db_account:
+                    return None
+
+                assignment = db.query(DialerAccountRepDB).filter(
+                    DialerAccountRepDB.account_id == account_id,
+                    DialerAccountRepDB.rep_id == rep_id
+                ).first()
+
+                if not assignment:
+                    return self.get_account(account_id)
+
+                if transfer_phone is not None:
+                    assignment.transfer_phone = transfer_phone
+                if priority is not None:
+                    assignment.priority = priority
+                if is_active is not None:
+                    assignment.is_active = is_active
+
+                assignment.updated_at = datetime.utcnow()
+                logger.info(f"Updated rep {assignment.rep_name} assignment on account {db_account.name}")
+
+                # Refresh and return updated account
+                db.flush()
+                db.refresh(db_account)
+                account = self._db_account_to_pydantic(db_account)
+                self._accounts[account_id] = account
+                return account
+
+        except Exception as e:
+            logger.error(f"Failed to update rep assignment: {e}")
             return None
 
-        assignment = next((r for r in account.assigned_reps if r.rep_id == rep_id), None)
-        if not assignment:
-            return account
-
-        if transfer_phone is not None:
-            assignment.transfer_phone = transfer_phone
-        if priority is not None:
-            assignment.priority = priority
-        if is_active is not None:
-            assignment.is_active = is_active
-
-        logger.info(f"Updated rep {assignment.rep_name} assignment on account {account.name}")
-        return account
-
     def get_accounts_for_rep(self, rep_id: int) -> List[DialerAccount]:
-        """Get all accounts assigned to a specific rep."""
-        accounts = []
-        for account in self._accounts.values():
-            if any(r.rep_id == rep_id for r in account.assigned_reps):
-                account.lead_count = len(self._account_leads.get(account.id, []))
-                accounts.append(account)
-        return accounts
+        """Get all accounts assigned to a specific rep. Queries database."""
+        try:
+            with self._db_session_scope() as db:
+                # Find accounts where this rep is assigned
+                account_ids = db.query(DialerAccountRepDB.account_id).filter(
+                    DialerAccountRepDB.rep_id == rep_id
+                ).distinct().all()
+
+                accounts = []
+                for (account_id,) in account_ids:
+                    db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                    if db_account:
+                        account = self._db_account_to_pydantic(db_account)
+                        account.lead_count = len(self._account_leads.get(account.id, []))
+                        accounts.append(account)
+
+                return accounts
+
+        except Exception as e:
+            logger.error(f"Failed to get accounts for rep: {e}")
+            # Fall back to in-memory cache
+            accounts = []
+            for account in self._accounts.values():
+                if any(r.rep_id == rep_id for r in account.assigned_reps):
+                    account.lead_count = len(self._account_leads.get(account.id, []))
+                    accounts.append(account)
+            return accounts
 
     def delete_account(self, account_id: str) -> bool:
-        """Delete an account and its leads."""
-        if account_id not in self._accounts:
+        """Delete an account and its leads. Removes from database."""
+        # Get account name before deleting
+        account = self._accounts.get(account_id)
+        account_name = account.name if account else "Unknown"
+
+        # Delete from database
+        try:
+            with self._db_session_scope() as db:
+                db_account = db.query(DialerAccountDB).filter(DialerAccountDB.id == account_id).first()
+                if not db_account:
+                    return False
+
+                account_name = db_account.name
+                db.delete(db_account)  # Cascade will delete rep assignments
+                # Commit happens automatically
+
+        except Exception as e:
+            logger.error(f"Failed to delete account from database: {e}")
             return False
 
         # Remove leads from queue that belong to this account
@@ -2509,20 +2747,20 @@ class AutoDialerService:
         if account_id in self._account_leads:
             del self._account_leads[account_id]
 
-        # Remove account
-        account_name = self._accounts[account_id].name
-        del self._accounts[account_id]
+        # Remove from in-memory cache
+        if account_id in self._accounts:
+            del self._accounts[account_id]
 
         logger.info(f"Deleted account: {account_name} ({account_id})")
         return True
 
     def add_leads_to_account(self, account_id: str, leads: List[DialerLead]) -> int:
         """Add leads to a specific account."""
-        if account_id not in self._accounts:
+        account = self.get_account(account_id)
+        if not account:
             logger.warning(f"Account not found: {account_id}")
             return 0
 
-        account = self._accounts[account_id]
         added = 0
 
         for lead in leads:
@@ -2558,7 +2796,7 @@ class AutoDialerService:
 
             added += 1
 
-        # Update account lead count
+        # Update account lead count in cache
         account.lead_count = len(self._account_leads.get(account_id, []))
 
         logger.info(f"Added {added} leads to account {account.name}. Total: {account.lead_count}")

@@ -1593,6 +1593,79 @@ class PowerDialerLead(Base):
 
 
 # =============================================================================
+# DIALER ACCOUNTS (PERSISTENT ACCOUNT STORAGE FOR AUTO-DIALER)
+# =============================================================================
+
+class DialerAccountDB(Base):
+    """
+    Persistent storage for dialer accounts/facilities.
+
+    Previously accounts were stored in-memory and lost on server restart.
+    This table persists account configuration including rep assignments.
+    """
+    __tablename__ = "dialer_accounts"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    name = Column(String(255), nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, index=True)
+
+    # Legacy single-rep fields (for backwards compatibility)
+    transfer_phone = Column(String(50), nullable=True)
+    rep_name = Column(String(255), nullable=True)
+    rep_id = Column(Integer, nullable=True)
+
+    # Contact info
+    contact_email = Column(String(255), nullable=True)
+    contact_phone = Column(String(50), nullable=True)
+
+    # Custom metadata
+    custom_data = Column(JSONB, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship to rep assignments
+    assigned_reps = relationship("DialerAccountRepDB", back_populates="account", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_dialer_account_name_active', 'name', 'is_active'),
+    )
+
+
+class DialerAccountRepDB(Base):
+    """
+    Rep assignments for dialer accounts.
+
+    Supports multiple reps per account with priority-based routing.
+    """
+    __tablename__ = "dialer_account_reps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(String(36), ForeignKey('dialer_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Rep info
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID
+    rep_name = Column(String(255), nullable=False)
+    transfer_phone = Column(String(50), nullable=False)  # Phone to transfer calls to
+    priority = Column(Integer, default=1, nullable=False)  # 1 = primary, 2 = secondary, etc.
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship
+    account = relationship("DialerAccountDB", back_populates="assigned_reps")
+
+    __table_args__ = (
+        UniqueConstraint('account_id', 'rep_id', name='uq_dialer_account_rep'),
+        Index('ix_dialer_account_rep_priority', 'account_id', 'priority'),
+    )
+
+
+# =============================================================================
 # B.E.N. (BENEFITS ELIGIBILITY NAVIGATOR) MODELS
 # =============================================================================
 

@@ -41,6 +41,8 @@ import {
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
+import { useToast } from '../components/ui/Toast'
+import { ConfirmationModal } from '../components/ui/ConfirmationModal'
 
 // Call Timer Component - shows elapsed time since call started
 const CallTimer = ({ startTime }: { startTime: string }) => {
@@ -190,6 +192,7 @@ type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 export const AutoDialer = () => {
   const navigate = useNavigate()
+  const toast = useToast()
 
   // Core state
   const [dialerState, setDialerState] = useState<DialerState | null>(null)
@@ -201,7 +204,17 @@ export const AutoDialer = () => {
 
   // Filter state
   const [searchTerm, setSearchTerm] = useState('')
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+
+  // Debounce search term to avoid excessive filtering on every keystroke
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm)
+    }, 300) // 300ms debounce
+
+    return () => clearTimeout(timer)
+  }, [searchTerm])
 
   // Form responses modal
   const [formResponsesLead, setFormResponsesLead] = useState<DialerLead | null>(null)
@@ -268,6 +281,11 @@ export const AutoDialer = () => {
   const [accountsLoading, setAccountsLoading] = useState(false)
   const [selectedAccountForLeads, setSelectedAccountForLeads] = useState<string | null>(null)
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+
+  // Delete account confirmation modal
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [accountToDelete, setAccountToDelete] = useState<string | null>(null)
+  const [deleteLoading, setDeleteLoading] = useState(false)
 
   // Reps from database
   const [reps, setReps] = useState<Rep[]>([])
@@ -521,7 +539,9 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    const interval = setInterval(fetchStatus, 1000) // Poll every 1 second for real-time database sync
+    // Poll every 2 seconds - balances real-time feel with resource efficiency
+    // 1 second was too aggressive and could cause ERR_INSUFFICIENT_RESOURCES
+    const interval = setInterval(fetchStatus, 2000)
     return () => clearInterval(interval)
   }, [fetchStatus])
 
@@ -663,14 +683,14 @@ export const AutoDialer = () => {
         setShowAddLeadsModal(false)
         setSheetsUrl('')
         fetchStatus()
-        alert(`Imported ${data.added} leads from Google Sheets`)
+        toast.success(`Imported ${data.added} leads from Google Sheets`)
       } else {
         const err = await res.json()
-        alert(`Failed to import: ${err.detail || 'Unknown error'}`)
+        toast.error(`Failed to import: ${err.detail || 'Unknown error'}`)
       }
     } catch (err) {
       console.error('Error importing from sheets:', err)
-      alert('Failed to import from Google Sheets')
+      toast.error('Failed to import from Google Sheets')
     } finally {
       setSheetsLoading(false)
     }
@@ -832,7 +852,7 @@ export const AutoDialer = () => {
   // Add rep to new account (before creating)
   const handleAddRepToNewAccount = () => {
     if (!newAccountRepId || !newAccountTransferPhone.trim()) {
-      alert('Please select a rep and enter their phone number')
+      toast.warning('Please select a rep and enter their phone number')
       return
     }
 
@@ -841,7 +861,7 @@ export const AutoDialer = () => {
 
     // Check if already added
     if (newAccountReps.some(r => r.rep_id === newAccountRepId)) {
-      alert('This rep is already added')
+      toast.warning('This rep is already added')
       return
     }
 
@@ -867,18 +887,31 @@ export const AutoDialer = () => {
     setNewAccountReps(newAccountReps.filter(r => r.rep_id !== repId))
   }
 
-  const handleDeleteAccount = async (accountId: string) => {
-    if (!confirm('Delete this account and all its leads?')) return
+  const handleDeleteAccount = (accountId: string) => {
+    // Open confirmation modal instead of using browser confirm()
+    setAccountToDelete(accountId)
+    setShowDeleteConfirm(true)
+  }
 
+  const confirmDeleteAccount = async () => {
+    if (!accountToDelete) return
+
+    setDeleteLoading(true)
     try {
-      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountId}`, {
+      await fetch(`${API_BASE_URL}/auto-dialer/accounts/${accountToDelete}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
       })
+      toast.success('Account deleted successfully')
       fetchAccounts()
       fetchStatus()
     } catch (err) {
       console.error('Error deleting account:', err)
+      toast.error('Failed to delete account')
+    } finally {
+      setDeleteLoading(false)
+      setShowDeleteConfirm(false)
+      setAccountToDelete(null)
     }
   }
 
@@ -1044,13 +1077,14 @@ export const AutoDialer = () => {
         setShowTestModal(false)
         setTestPhone('')
         fetchStatus()
+        toast.success('Test call initiated')
       } else {
         const err = await res.json()
-        alert(`Failed: ${err.detail || 'Unknown error'}`)
+        toast.error(`Failed: ${err.detail || 'Unknown error'}`)
       }
     } catch (err) {
       console.error('Error making test call:', err)
-      alert('Failed to make test call')
+      toast.error('Failed to make test call')
     } finally {
       setTestLoading(false)
     }
@@ -1069,14 +1103,14 @@ export const AutoDialer = () => {
       })
 
       if (response.ok) {
-        alert(`Lead blocked (${reason === 'manual' ? 'Do Not Contact' : 'Opt-Out'})`)
+        toast.success(`Lead blocked (${reason === 'manual' ? 'Do Not Contact' : 'Opt-Out'})`)
         fetchStatus() // Refresh to update queue
       } else {
-        alert('Failed to block lead')
+        toast.error('Failed to block lead')
       }
     } catch (error) {
       console.error('Error blocking lead:', error)
-      alert('Error blocking lead')
+      toast.error('Error blocking lead')
     }
   }
 
@@ -1088,14 +1122,14 @@ export const AutoDialer = () => {
       })
 
       if (response.ok) {
-        alert('Lead unblocked - can be added back to queue')
+        toast.success('Lead unblocked - can be added back to queue')
         fetchStatus() // Refresh to update queue
       } else {
-        alert('Failed to unblock lead')
+        toast.error('Failed to unblock lead')
       }
     } catch (error) {
       console.error('Error unblocking lead:', error)
-      alert('Error unblocking lead')
+      toast.error('Error unblocking lead')
     }
   }
 
@@ -1310,13 +1344,13 @@ export const AutoDialer = () => {
   // =========================================================================
 
   const filteredLeads = queue.filter(lead => {
-    // Search filter
-    const matchesSearch = searchTerm === '' ||
-      lead.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      lead.phone_number.includes(searchTerm) ||
-      lead.account_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      lead.custom_data?.campaign?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      lead.custom_data?.ad_name?.toLowerCase().includes(searchTerm.toLowerCase())
+    // Search filter (using debounced value for performance)
+    const matchesSearch = debouncedSearchTerm === '' ||
+      lead.name?.toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      lead.phone_number.includes(debouncedSearchTerm) ||
+      lead.account_name?.toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      lead.custom_data?.campaign?.toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      lead.custom_data?.ad_name?.toLowerCase().includes(debouncedSearchTerm.toLowerCase())
 
     // Status filter
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
@@ -3069,11 +3103,11 @@ export const AutoDialer = () => {
                                     const phoneInput = document.getElementById(`transfer-phone-${account.id}`) as HTMLInputElement
                                     const prioritySelect = document.getElementById(`priority-${account.id}`) as HTMLSelectElement
                                     if (!repSelect.value) {
-                                      alert('Please select a rep from the dropdown')
+                                      toast.warning('Please select a rep from the dropdown')
                                       return
                                     }
                                     if (!phoneInput.value) {
-                                      alert('Please enter a phone number for call transfers')
+                                      toast.warning('Please enter a phone number for call transfers')
                                       return
                                     }
                                     handleAssignRep(account.id, parseInt(repSelect.value), phoneInput.value, parseInt(prioritySelect.value))
@@ -3390,6 +3424,22 @@ export const AutoDialer = () => {
           animation: pulse-slow 2s ease-in-out infinite;
         }
       `}</style>
+
+      {/* Delete Account Confirmation Modal */}
+      <ConfirmationModal
+        isOpen={showDeleteConfirm}
+        onClose={() => {
+          setShowDeleteConfirm(false)
+          setAccountToDelete(null)
+        }}
+        onConfirm={confirmDeleteAccount}
+        title="Delete Account"
+        message="Are you sure you want to delete this account? This will remove all leads associated with it. This action cannot be undone."
+        confirmText="Delete Account"
+        cancelText="Cancel"
+        isDestructive={true}
+        isLoading={deleteLoading}
+      />
     </div>
   )
 }

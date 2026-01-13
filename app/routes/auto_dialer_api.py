@@ -342,12 +342,17 @@ async def webhook_inbound_call(
     """
     from twilio.twiml.voice_response import VoiceResponse, Dial
 
+    import sys
     service = get_auto_dialer_service()
 
+    sys.stderr.write(f"[INBOUND] Call from {From} to {To} (CallSid: {CallSid})\n")
+    sys.stderr.flush()
     logger.info(f"Inbound call received: {From} -> {To} (CallSid: {CallSid})")
 
     # Get the rep phone number from config
     rep_number = service._config.rep_phone_number or "+18447079193"
+    sys.stderr.write(f"[INBOUND] Forwarding to rep: {rep_number}\n")
+    sys.stderr.flush()
 
     response = VoiceResponse()
 
@@ -379,6 +384,8 @@ async def webhook_inbound_status(
     request: Request,
     DialCallStatus: str = Form(None),
     CallSid: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
 ):
     """
     Twilio webhook: Called after inbound call dial completes.
@@ -386,12 +393,16 @@ async def webhook_inbound_status(
     Handles cases where rep doesn't answer.
     """
     from twilio.twiml.voice_response import VoiceResponse
+    import sys
 
+    sys.stderr.write(f"[INBOUND-STATUS] DialCallStatus={DialCallStatus}, CallSid={CallSid}, DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
     logger.info(f"Inbound call status: {DialCallStatus} (CallSid: {CallSid})")
 
     response = VoiceResponse()
 
-    if DialCallStatus in ["no-answer", "busy", "failed"]:
+    # Only show "not available" message for actual failures
+    if DialCallStatus in ["no-answer", "busy", "failed", "canceled"]:
         response.say(
             "We're sorry, no one is available to take your call right now. "
             "Please try again later or leave a message after the beep.",
