@@ -303,7 +303,7 @@ export const AutoDialer = () => {
 
   // Settings State
   const [settingsForm, setSettingsForm] = useState({
-    transfer_message: 'This is Ver Rehab. Please hold while I transfer you to a live representative.',
+    transfer_message: 'This is Forward Recovery. Please hold while I transfer you to a live representative.',
     rep_phone_number: '',
     calls_per_minute: 5,
     use_amd: true,
