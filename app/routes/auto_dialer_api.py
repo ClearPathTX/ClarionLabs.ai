@@ -361,7 +361,7 @@ async def webhook_inbound_call(
     dial = Dial(
         caller_id=To,  # Use the Twilio number they called as caller ID
         timeout=30,
-        action=f"/api/v1/auto-dialer/webhook/inbound-status"
+        action="/auto-dialer/webhook/inbound-status"
     )
     dial.number(rep_number)
     response.append(dial)
