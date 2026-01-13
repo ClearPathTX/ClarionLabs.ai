@@ -327,6 +327,89 @@ async def webhook_queue_wait(request: Request):
     )
 
 
+@router.post("/webhook/inbound")
+async def webhook_inbound_call(
+    request: Request,
+    CallSid: str = Form(None),
+    From: str = Form(None),
+    To: str = Form(None),
+):
+    """
+    Twilio webhook: Handle inbound calls to any of our Twilio numbers.
+
+    When a lead calls back one of our numbers, this forwards the call
+    to the configured rep phone number.
+    """
+    from twilio.twiml.voice_response import VoiceResponse, Dial
+
+    service = get_auto_dialer_service()
+
+    logger.info(f"Inbound call received: {From} -> {To} (CallSid: {CallSid})")
+
+    # Get the rep phone number from config
+    rep_number = service._config.rep_phone_number or "+18447079193"
+
+    response = VoiceResponse()
+
+    # Play a brief message
+    response.say(
+        "Thank you for calling back. Please hold while we connect you.",
+        voice="Polly.Matthew"
+    )
+
+    # Dial the rep
+    dial = Dial(
+        caller_id=To,  # Use the Twilio number they called as caller ID
+        timeout=30,
+        action=f"/api/v1/auto-dialer/webhook/inbound-status"
+    )
+    dial.number(rep_number)
+    response.append(dial)
+
+    logger.info(f"Forwarding inbound call from {From} to rep {rep_number}")
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/inbound-status")
+async def webhook_inbound_status(
+    request: Request,
+    DialCallStatus: str = Form(None),
+    CallSid: str = Form(None),
+):
+    """
+    Twilio webhook: Called after inbound call dial completes.
+
+    Handles cases where rep doesn't answer.
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+
+    logger.info(f"Inbound call status: {DialCallStatus} (CallSid: {CallSid})")
+
+    response = VoiceResponse()
+
+    if DialCallStatus in ["no-answer", "busy", "failed"]:
+        response.say(
+            "We're sorry, no one is available to take your call right now. "
+            "Please try again later or leave a message after the beep.",
+            voice="Polly.Matthew"
+        )
+        # Optionally record a voicemail
+        response.record(
+            max_length=120,
+            transcribe=False,
+            play_beep=True
+        )
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
 # =============================================================================
 # Rep Dequeue
 # =============================================================================
