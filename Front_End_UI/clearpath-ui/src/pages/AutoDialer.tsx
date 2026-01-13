@@ -42,6 +42,39 @@ import {
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 
+// Call Timer Component - shows elapsed time since call started
+const CallTimer = ({ startTime }: { startTime: string }) => {
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    if (!startTime) return
+
+    const start = new Date(startTime).getTime()
+    if (isNaN(start)) return
+
+    // Update immediately
+    const now = Date.now()
+    setElapsed(Math.max(0, Math.floor((now - start) / 1000)))
+
+    // Then update every second
+    const interval = setInterval(() => {
+      const now = Date.now()
+      setElapsed(Math.max(0, Math.floor((now - start) / 1000)))
+    }, 1000)
+
+    return () => clearInterval(interval)
+  }, [startTime])
+
+  const minutes = Math.floor(elapsed / 60)
+  const seconds = elapsed % 60
+
+  return (
+    <span className="font-mono text-sm">
+      {minutes}:{seconds.toString().padStart(2, '0')}
+    </span>
+  )
+}
+
 // Types
 interface DialerState {
   status: 'running' | 'paused' | 'stopped'
@@ -105,6 +138,10 @@ interface DialerCall {
   transfer_to_name?: string
   account_id?: string
   account_name?: string
+  // Agent info
+  agent_id?: number
+  agent_name?: string
+  lead_name?: string
 }
 
 interface DialerConfig {
@@ -180,6 +217,12 @@ export const AutoDialer = () => {
   }
 
   const handleViewFormResponses = (lead: DialerLead) => {
+    console.log('=== VIEW FORM RESPONSES DEBUG ===')
+    console.log('Lead ID:', lead.id)
+    console.log('form_responses type:', typeof lead.form_responses)
+    console.log('form_responses value:', lead.form_responses)
+    console.log('form_responses keys:', lead.form_responses ? Object.keys(lead.form_responses) : 'null/undefined')
+    console.log('================================')
     setFormResponsesLead(lead)
     setShowFormResponsesModal(true)
   }
@@ -352,7 +395,7 @@ export const AutoDialer = () => {
           state: lead.state || undefined,
           source: 'database',
           account_name: lead.facility_name || lead.sheet_name,
-          status: lead.dialer_status,
+          status: lead.dialer_status === 'do_not_call' ? 'blocked' : lead.dialer_status,
           attempts: lead.attempts || 0,
           max_attempts: lead.max_attempts || 7,
           last_outcome: lead.last_outcome || undefined,
@@ -370,7 +413,7 @@ export const AutoDialer = () => {
           adset_name: lead.adset_name || undefined,
           ad_name: lead.ad_name || undefined,
           form_name: lead.form_name || undefined,
-          form_responses: lead.form_responses || {},
+          form_responses: lead.form_responses || undefined,
           custom_data: {
             created_at: lead.created_at,
             campaign: lead.campaign_name,
@@ -1411,6 +1454,25 @@ export const AutoDialer = () => {
                         ${isTransferred ? 'ring-2 ring-purple-400/50' : ''}
                       `}
                     >
+                      {/* Header: Agent Badge + Timer */}
+                      <div className="flex items-center justify-between mb-2">
+                        {/* Agent Badge */}
+                        {call.agent_name ? (
+                          <span className="text-xs px-2 py-0.5 bg-blue-500/30 border border-blue-500/50 rounded text-blue-300 font-bold">
+                            {call.agent_name.split(' - ')[0]}
+                          </span>
+                        ) : (
+                          <span className="text-xs px-2 py-0.5 bg-gray-500/30 border border-gray-500/50 rounded text-gray-400">
+                            Agent
+                          </span>
+                        )}
+                        {/* Live Timer */}
+                        <div className="flex items-center gap-1 text-green-400">
+                          <Clock className="w-3 h-3" />
+                          <CallTimer startTime={call.created_at} />
+                        </div>
+                      </div>
+
                       {/* Call Status Badge */}
                       <div className="flex items-center justify-between mb-2">
                         <span className={`text-xs font-bold uppercase tracking-wider ${
@@ -1427,7 +1489,7 @@ export const AutoDialer = () => {
 
                       {/* Lead Name */}
                       <div className="text-lg font-bold text-white truncate">
-                        {lead?.full_name || lead?.name || 'Unknown'}
+                        {lead?.full_name || lead?.name || call.lead_name || 'Unknown'}
                       </div>
 
                       {/* Phone Number */}

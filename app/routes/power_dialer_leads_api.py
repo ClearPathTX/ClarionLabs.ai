@@ -64,6 +64,14 @@ async def ingest_lead_webhook(
     try:
         # Convert payload to dict and map columns
         payload_dict = payload.model_dump(exclude_none=True)
+
+        logger.info("=" * 80)
+        logger.info("RECEIVED ZAPIER WEBHOOK")
+        logger.info(f"Sheet name: {payload.sheet_name}")
+        logger.info(f"Payload keys: {list(payload_dict.keys())}")
+        logger.info(f"Full payload: {payload_dict}")
+        logger.info("=" * 80)
+
         mapped_data = map_zapier_payload_to_lead(payload_dict)
 
         # Validate phone number exists

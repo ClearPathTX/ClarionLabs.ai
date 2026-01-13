@@ -284,22 +284,39 @@ def extract_form_responses(payload: Dict[str, Any]) -> Dict[str, str]:
     Returns:
         Dict of cleaned form response keys to values
     """
+    logger.info("=" * 80)
+    logger.info("EXTRACTING FORM RESPONSES")
+    logger.info(f"Payload keys: {list(payload.keys())}")
+
     form_responses = {}
+    skipped_standard = []
+    skipped_empty = []
 
     for key, value in payload.items():
         # Skip standard columns
         key_lower = key.lower().strip()
         if key_lower in STANDARD_COLUMNS:
+            skipped_standard.append(key)
             continue
 
         # Skip empty values
         if value is None or (isinstance(value, str) and not value.strip()):
+            skipped_empty.append(f"{key}={value}")
             continue
 
         # Clean the key and store the value
         cleaned_key = clean_form_response_key(key)
         if cleaned_key:
             form_responses[cleaned_key] = str(value).strip()
+            logger.info(f"  ✓ Captured form response: {cleaned_key} = {str(value).strip()[:50]}")
+        else:
+            logger.warning(f"  ✗ Cleaned key is empty for: {key}")
+
+    logger.info(f"Skipped {len(skipped_standard)} standard columns: {skipped_standard}")
+    logger.info(f"Skipped {len(skipped_empty)} empty values: {skipped_empty}")
+    logger.info(f"Final form_responses: {form_responses}")
+    logger.info(f"Returning: {'None (empty)' if not form_responses else f'{len(form_responses)} responses'}")
+    logger.info("=" * 80)
 
     return form_responses if form_responses else None
 
