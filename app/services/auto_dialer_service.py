@@ -1577,7 +1577,7 @@ class AutoDialerService:
                     self._update_lead_in_db(
                         lead.id,
                         dialer_status='new',
-                        last_outcome='no_answer',
+                        outcome='no_answer',
                         next_retry_at=next_retry_time
                     )
                     sys.stderr.write(f"[TIMEOUT-HANDLER] Reset DB status to 'new', next_retry_at={next_retry_time}\n")
