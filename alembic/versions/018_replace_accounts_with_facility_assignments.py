@@ -22,30 +22,16 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Create facility_rep_assignments table and drop account tables"""
+    """Drop old account tables (facility_rep_assignments created in marketing DB)"""
 
     # ==========================================================================
-    # 1. Create facility_rep_assignments table
+    # NOTE: facility_rep_assignments is created directly in the MARKETING database
+    # (clarion_postgres) via SQL, not via Alembic (which runs against APP database).
+    # This is because the table needs to be alongside power_dialer_leads for joins.
     # ==========================================================================
-    op.create_table(
-        'facility_rep_assignments',
-        sa.Column('id', sa.Integer(), nullable=False, autoincrement=True),
-        sa.Column('facility_name', sa.String(255), nullable=False),
-        sa.Column('rep_id', sa.Integer(), nullable=False),
-        sa.Column('rep_name', sa.String(255), nullable=False),
-        sa.Column('is_active', sa.Boolean(), nullable=False, server_default='true'),
-        sa.Column('created_at', sa.DateTime(), nullable=False, server_default=sa.func.now()),
-        sa.Column('updated_at', sa.DateTime(), nullable=True),
-        sa.PrimaryKeyConstraint('id'),
-        sa.UniqueConstraint('facility_name', 'rep_id', name='uq_facility_rep_assignment'),
-    )
-
-    # Indexes
-    op.create_index('ix_facility_rep_facility_name', 'facility_rep_assignments', ['facility_name'])
-    op.create_index('ix_facility_rep_rep_id', 'facility_rep_assignments', ['rep_id'])
 
     # ==========================================================================
-    # 2. Drop old account tables (if they exist)
+    # Drop old account tables (if they exist in app DB)
     # ==========================================================================
     # Drop dialer_account_reps first (has FK to dialer_accounts)
     try:
@@ -69,12 +55,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Recreate account tables and drop facility_rep_assignments"""
+    """Recreate account tables"""
 
-    # Drop facility_rep_assignments
-    op.drop_index('ix_facility_rep_rep_id', table_name='facility_rep_assignments')
-    op.drop_index('ix_facility_rep_facility_name', table_name='facility_rep_assignments')
-    op.drop_table('facility_rep_assignments')
+    # NOTE: facility_rep_assignments is in the marketing database, not managed by Alembic
 
     # Recreate dialer_accounts
     op.create_table(

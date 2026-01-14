@@ -117,25 +117,19 @@ def upgrade() -> None:
     # ==========================================================================
     # 3. Add assigned_rep_id column to power_dialer_leads
     # ==========================================================================
-    op.add_column(
-        'power_dialer_leads',
-        sa.Column('assigned_rep_id', sa.Integer(), nullable=True)
-    )
-
-    # Index for efficient querying of leads by assigned rep
-    op.create_index(
-        'ix_power_dialer_lead_assigned_rep',
-        'power_dialer_leads',
-        ['assigned_rep_id', 'dialer_status']
-    )
+    # NOTE: power_dialer_leads is in the MARKETING database (clarion_postgres),
+    # but this migration runs against APP database (clearpath_app_db).
+    # The column should be added directly via SQL on the marketing DB:
+    #
+    # ALTER TABLE power_dialer_leads ADD COLUMN IF NOT EXISTS assigned_rep_id INTEGER;
+    # CREATE INDEX IF NOT EXISTS ix_power_dialer_lead_assigned_rep
+    #   ON power_dialer_leads(assigned_rep_id, dialer_status);
+    #
+    # Skipping here to avoid cross-database errors.
 
 
 def downgrade() -> None:
-    """Drop per-rep dialer session tables and remove lead assignment column"""
-
-    # 1. Remove assigned_rep_id from power_dialer_leads
-    op.drop_index('ix_power_dialer_lead_assigned_rep', table_name='power_dialer_leads')
-    op.drop_column('power_dialer_leads', 'assigned_rep_id')
+    """Drop per-rep dialer session tables"""
 
     # 2. Drop rep_active_calls table
     op.drop_index('ix_rep_active_calls_rep_status', table_name='rep_active_calls')

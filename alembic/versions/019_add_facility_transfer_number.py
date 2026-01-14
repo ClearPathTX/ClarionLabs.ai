@@ -19,17 +19,14 @@ depends_on = None
 
 def upgrade() -> None:
     """Add facility_transfer_number column to power_dialer_leads"""
-    # Column may already exist if added directly to production
-    try:
-        op.add_column(
-            'power_dialer_leads',
-            sa.Column('facility_transfer_number', sa.String(20), nullable=True)
-        )
-    except Exception:
-        # Column already exists, skip
-        pass
+    # NOTE: power_dialer_leads is in the MARKETING database (clarion_postgres),
+    # but Alembic runs against the APP database (clearpath_app_db).
+    # The column was added directly via SQL to the marketing database.
+    # This migration is a no-op placeholder to maintain version history.
+    pass
 
 
 def downgrade() -> None:
     """Remove facility_transfer_number column from power_dialer_leads"""
-    op.drop_column('power_dialer_leads', 'facility_transfer_number')
+    # NOTE: Column is in marketing database, not managed by Alembic.
+    pass
