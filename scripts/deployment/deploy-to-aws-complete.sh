@@ -168,6 +168,8 @@ if [ "$SKIP_BACKEND" = false ]; then
       --include 'alembic.ini' \
       --include 'Dockerfile*' \
       --include 'docker-compose.yml' \
+      --include 'docker-compose.prod.yml' \
+      --include 'nginx/***' \
       --include '.dockerignore' \
       --include 'area_code_to_state_mapping.py' \
       --exclude '*' \
@@ -246,11 +248,11 @@ ls -la | head -20
 
 echo ""
 echo "🔨 Building Docker images ($BUILD_MODE)..."
-docker-compose build $BUILD_CACHE_FLAG
+docker-compose -f docker-compose.prod.yml build $BUILD_CACHE_FLAG
 
 echo ""
 echo "🔄 Restarting services with new images (zero-downtime)..."
-docker-compose up -d --force-recreate
+docker-compose -f docker-compose.prod.yml up -d --force-recreate --remove-orphans
 
 echo ""
 echo "⏳ Waiting for services to start..."
@@ -258,11 +260,11 @@ sleep 15
 
 echo ""
 echo "📊 Container status:"
-docker-compose ps
+docker-compose -f docker-compose.prod.yml ps
 
 echo ""
 echo "📋 Recent logs:"
-docker-compose logs --tail=20
+docker-compose -f docker-compose.prod.yml logs --tail=20
 ENDSSH
 
 echo ""
@@ -325,10 +327,11 @@ echo "   Backend API: http://$AWS_HOST:8000/health"
 echo "   API Docs: http://$AWS_HOST:8000/docs"
 echo ""
 echo "📊 Useful commands:"
-echo "   View backend logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose logs -f backend'"
-echo "   View frontend logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose logs -f frontend'"
-echo "   Check status: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose ps'"
-echo "   Restart services: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose restart'"
+echo "   View backend logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml logs -f backend'"
+echo "   View frontend logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml logs -f frontend'"
+echo "   View nginx logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml logs -f nginx'"
+echo "   Check status: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml ps'"
+echo "   Restart services: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml restart'"
 echo ""
 
 # Show warning if health checks failed
