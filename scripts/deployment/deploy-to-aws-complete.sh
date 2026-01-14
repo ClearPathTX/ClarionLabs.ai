@@ -17,6 +17,7 @@ set -e  # Exit on error
 FULL_REBUILD=false
 SKIP_FRONTEND=false
 SKIP_BACKEND=false
+CODE_ONLY=false
 POSITIONAL_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -33,6 +34,11 @@ while [[ $# -gt 0 ]]; do
       SKIP_BACKEND=true
       shift
       ;;
+    --code-only)
+      CODE_ONLY=true
+      SKIP_FRONTEND=true
+      shift
+      ;;
     --help)
       echo "Usage: $0 <aws-host> [aws-user] [ssh-key] [remote-dir] [options]"
       echo ""
@@ -40,6 +46,7 @@ while [[ $# -gt 0 ]]; do
       echo "  --full-rebuild    Force complete Docker rebuild (slow, use when dependencies change)"
       echo "  --skip-frontend   Skip frontend build and sync (backend only)"
       echo "  --skip-backend    Skip backend sync (frontend only)"
+      echo "  --code-only       FASTEST: Sync code + restart containers (no Docker build)"
       echo "  --help           Show this help message"
       echo ""
       echo "Examples:"
@@ -51,6 +58,9 @@ while [[ $# -gt 0 ]]; do
       echo ""
       echo "  # Backend only (code changes)"
       echo "  $0 3.15.24.114 --skip-frontend"
+      echo ""
+      echo "  # Code-only deploy (FASTEST - just sync and restart)"
+      echo "  $0 3.15.24.114 --code-only"
       echo ""
       echo "  # Frontend only (UI changes)"
       echo "  $0 3.15.24.114 --skip-backend"
@@ -74,8 +84,8 @@ set -- "${POSITIONAL_ARGS[@]}"
 # Configuration - use arguments or defaults
 AWS_HOST="${1:-}"
 AWS_USER="${2:-ubuntu}"
-SSH_KEY="${3:-$HOME/.ssh/clearpath-prod-key.pem}"
-REMOTE_DIR="${4:-/opt/clearpath-ml-analytics}"
+SSH_KEY="${3:-$HOME/Documents/ssh/clearpath-prod-key.pem}"
+REMOTE_DIR="${4:-/home/ubuntu/clearpath}"
 
 # Validate required parameters
 if [ -z "$AWS_HOST" ]; then
@@ -93,11 +103,14 @@ LOCAL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Start deployment timer
 DEPLOY_START_TIME=$(date +%s)
 
-# Smart dependency change detection (only if not forced)
+# Smart dependency change detection (skip if CODE_ONLY or forced)
 DEPS_CHANGED=false
-if [ "$FULL_REBUILD" = false ]; then
+if [ "$CODE_ONLY" = true ]; then
+    echo "🚀 Code-only mode - skipping dependency check and Docker build"
+elif [ "$FULL_REBUILD" = false ]; then
     echo "🔍 Checking for dependency changes..."
-    if git diff HEAD~1 --name-only 2>/dev/null | grep -q -E "(requirements\.txt|package\.json|Dockerfile)"; then
+    # Check all commits not yet on origin/main (handles multiple local commits)
+    if git diff origin/main --name-only 2>/dev/null | grep -q -E "(requirements\.txt|package\.json|package-lock\.json|Dockerfile)"; then
         DEPS_CHANGED=true
         echo "⚠️  Dependency files changed - will force full rebuild"
         FULL_REBUILD=true
@@ -114,7 +127,13 @@ echo "User:         $AWS_USER"
 echo "Remote Dir:   $REMOTE_DIR"
 echo "Local Dir:    $LOCAL_DIR"
 echo "SSH Key:      $SSH_KEY"
-echo "Mode:         $([ "$FULL_REBUILD" = true ] && echo "FULL REBUILD 🐌" || echo "FAST (cached) ⚡")"
+if [ "$CODE_ONLY" = true ]; then
+    echo "Mode:         CODE-ONLY (sync + restart) 🚀"
+elif [ "$FULL_REBUILD" = true ]; then
+    echo "Mode:         FULL REBUILD 🐌"
+else
+    echo "Mode:         FAST (Docker cached) ⚡"
+fi
 echo "Backend:      $([ "$SKIP_BACKEND" = true ] && echo "SKIPPED" || echo "ENABLED")"
 echo "Frontend:     $([ "$SKIP_FRONTEND" = true ] && echo "SKIPPED" || echo "ENABLED")"
 echo "================================================"
@@ -229,18 +248,44 @@ fi
 echo ""
 
 # Step 5: Rebuild and restart Docker containers
-echo "🐳 Step 5/5: Rebuilding Docker containers on AWS..."
+if [ "$CODE_ONLY" = true ]; then
+    echo "🐳 Step 5/5: Restarting Docker containers (no rebuild)..."
 
-# Pass rebuild flag to remote server
-if [ "$FULL_REBUILD" = true ]; then
-    BUILD_CACHE_FLAG="--no-cache"
-    BUILD_MODE="FULL REBUILD (no cache)"
+    ssh -i "$SSH_KEY" "$AWS_USER@$AWS_HOST" << ENDSSH
+cd $REMOTE_DIR
+
+echo "📁 Current directory contents:"
+ls -la | head -20
+
+echo ""
+echo "🔄 Restarting backend and celery services..."
+docker-compose -f docker-compose.prod.yml restart backend celery
+
+echo ""
+echo "⏳ Waiting for services to restart..."
+sleep 10
+
+echo ""
+echo "📊 Container status:"
+docker-compose -f docker-compose.prod.yml ps
+
+echo ""
+echo "📋 Recent logs:"
+docker-compose -f docker-compose.prod.yml logs --tail=20 backend celery
+ENDSSH
 else
-    BUILD_CACHE_FLAG=""
-    BUILD_MODE="FAST (with cache)"
-fi
+    echo "🐳 Step 5/5: Rebuilding Docker containers on AWS..."
 
-ssh -i "$SSH_KEY" "$AWS_USER@$AWS_HOST" << ENDSSH
+    # Pass rebuild flag to remote server
+    if [ "$FULL_REBUILD" = true ]; then
+        BUILD_CACHE_FLAG="--no-cache"
+        BUILD_MODE="FULL REBUILD (no cache)"
+    else
+        BUILD_CACHE_FLAG=""
+        BUILD_MODE="FAST (with cache)"
+    fi
+
+    ssh -i "$SSH_KEY" "$AWS_USER@$AWS_HOST" << ENDSSH
 cd $REMOTE_DIR
 
 echo "📁 Current directory contents:"
@@ -266,15 +311,16 @@ echo ""
 echo "📋 Recent logs:"
 docker-compose -f docker-compose.prod.yml logs --tail=20
 ENDSSH
+fi
 
 echo ""
 echo "🏥 Verifying deployment health..."
 
-# Health check for backend
+# Health check for backend (via nginx - port 8000 is not exposed externally in production)
 BACKEND_HEALTHY=false
 for i in {1..3}; do
     echo "   Attempt $i/3: Checking backend health..."
-    if curl -sf -m 10 "http://$AWS_HOST:8000/health" > /dev/null 2>&1; then
+    if curl -sf -m 10 "http://$AWS_HOST/health" > /dev/null 2>&1; then
         BACKEND_HEALTHY=true
         echo "   ✅ Backend is healthy"
         break
@@ -286,7 +332,7 @@ for i in {1..3}; do
     fi
 done
 
-# Health check for frontend
+# Health check for frontend (via nginx)
 FRONTEND_HEALTHY=false
 echo "   Checking frontend health..."
 if curl -sf -m 10 "http://$AWS_HOST/" > /dev/null 2>&1; then
@@ -323,8 +369,8 @@ fi
 echo ""
 echo "🌐 Application URLs:"
 echo "   Frontend: http://$AWS_HOST/"
-echo "   Backend API: http://$AWS_HOST:8000/health"
-echo "   API Docs: http://$AWS_HOST:8000/docs"
+echo "   Backend Health: http://$AWS_HOST/health"
+echo "   API Docs: http://$AWS_HOST/docs"
 echo ""
 echo "📊 Useful commands:"
 echo "   View backend logs: ssh -i $SSH_KEY $AWS_USER@$AWS_HOST 'cd $REMOTE_DIR && docker-compose -f docker-compose.prod.yml logs -f backend'"

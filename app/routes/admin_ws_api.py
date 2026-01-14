@@ -153,12 +153,14 @@ def verify_admin_token(token: str) -> Optional[User]:
     Returns None if token is invalid or user is not an admin.
     """
     try:
+        # Disable subject validation since our tokens use integer sub claims
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=["HS256"]
+            algorithms=["HS256"],
+            options={"verify_sub": False}
         )
-        user_id: int = payload.get("sub")
+        user_id = payload.get("sub")
         if user_id is None:
             return None
 
@@ -171,6 +173,9 @@ def verify_admin_token(token: str) -> Optional[User]:
     except JWTError as e:
         logger.warning(f"JWT verification failed: {e}")
         return None
+    except Exception as e:
+        logger.error(f"Error in verify_admin_token: {e}")
+        return None
 
 
 def verify_rep_token(token: str) -> Optional[User]:
@@ -180,12 +185,14 @@ def verify_rep_token(token: str) -> Optional[User]:
     Returns None if token is invalid or user is not a rep.
     """
     try:
+        # Disable subject validation since our tokens use integer sub claims
         payload = jwt.decode(
             token,
             settings.SECRET_KEY,
-            algorithms=["HS256"]
+            algorithms=["HS256"],
+            options={"verify_sub": False}
         )
-        user_id: int = payload.get("sub")
+        user_id = payload.get("sub")
         if user_id is None:
             return None
 
@@ -197,6 +204,9 @@ def verify_rep_token(token: str) -> Optional[User]:
 
     except JWTError as e:
         logger.warning(f"JWT verification failed: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Error in verify_rep_token: {e}")
         return None
 
 

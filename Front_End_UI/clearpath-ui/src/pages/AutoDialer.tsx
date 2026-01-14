@@ -3300,9 +3300,11 @@ export const AutoDialer = () => {
                               <div className="flex flex-col gap-1 text-sm">
                                 <span className="text-gray-400">
                                   Transfers to: <span className="text-green-400 font-medium">
-                                    {formatPhoneDisplay('+18447079193')}
+                                    {formatPhoneDisplay(facility.transfer_number || '+18447079193')}
                                   </span>
-                                  <span className="text-gray-500 text-xs ml-1">(default)</span>
+                                  {!facility.transfer_number && (
+                                    <span className="text-gray-500 text-xs ml-1">(default)</span>
+                                  )}
                                 </span>
                                 {facility.assigned_reps && facility.assigned_reps.length > 0 ? (
                                   <span className="text-gray-500 text-xs">
