@@ -1092,6 +1092,11 @@ class AutoDialerService:
                 )
             ]
 
+            # TEST MODE: Only dial specific test phone number
+            if self._config.test_mode and self._config.test_phone_number:
+                filters.append(PowerDialerLead.phone_number == self._config.test_phone_number)
+                logger.info(f"[TEST MODE] Filtering to test phone only: {self._config.test_phone_number}")
+
             # Per-rep filtering: Only get leads from rep's assigned facilities
             if self._rep_id:
                 assigned_facilities = self.get_facilities_for_rep(self._rep_id)
@@ -1556,10 +1561,16 @@ class AutoDialerService:
         Get the transfer phone number for a lead.
 
         Priority order:
+        0. Test mode transfer number (when test_mode is enabled)
         1. Lead's facility_transfer_number (from power_dialer_leads table)
         2. Config rep_phone_number (global config)
         3. Default transfer number
         """
+        # Priority 0: TEST MODE - use configured test transfer number
+        if self._config.test_mode and self._config.test_transfer_number:
+            logger.info(f"[TEST MODE] Using test transfer number: {self._config.test_transfer_number}")
+            return self._config.test_transfer_number
+
         # Priority 1: Facility-specific transfer number from the lead
         if hasattr(lead, 'facility_transfer_number') and lead.facility_transfer_number:
             transfer_num = lead.facility_transfer_number
