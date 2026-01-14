@@ -628,7 +628,8 @@ class AutoDialerService:
         else:
             # Get the retry cadence
             retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
-            attempt_index = min(attempts - 1, len(retry_cadence) - 1)
+            # Use max(0, ...) to prevent negative indexing if attempts is 0
+            attempt_index = max(0, min(attempts - 1, len(retry_cadence) - 1))
 
             if attempt_index < len(retry_cadence):
                 delay_minutes = retry_cadence[attempt_index]
@@ -1594,11 +1595,16 @@ class AutoDialerService:
         try:
             # ATOMIC CLAIM: Prevent race condition when multiple reps share facilities
             # This atomically marks the lead as 'calling' - only one rep can succeed
-            if not self._claim_lead_atomically(lead.id):
+            # Skip atomic claim for test calls (UUID lead IDs) - only claim real DB leads (integer IDs)
+            is_test_call = not str(lead.id).isdigit()
+            if not is_test_call and not self._claim_lead_atomically(lead.id):
                 sys.stderr.write(f"[PLACE_CALL] Lead {lead.id} already claimed by another rep, skipping\n")
                 sys.stderr.flush()
                 logger.info(f"[PLACE_CALL] Lead {lead.id} ({lead.phone_number}) already claimed, skipping")
                 return None
+            if is_test_call:
+                sys.stderr.write(f"[PLACE_CALL] Test call detected (UUID lead_id), skipping atomic claim\n")
+                sys.stderr.flush()
 
             client = self._get_twilio_client()
             sys.stderr.write(f"[PLACE_CALL] Got Twilio client\n")
@@ -1716,7 +1722,7 @@ class AutoDialerService:
                 # AMD (Answering Machine Detection) - only transfer to rep if HUMAN answers
                 # AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 5,  # Seconds to wait for AMD decision (3-60, default 30)
+                "machine_detection_timeout": 10,  # Seconds to wait for AMD decision (3-60, default 30)
             }
 
             import sys
@@ -1877,7 +1883,8 @@ class AutoDialerService:
                     if hasattr(lead, 'created_at') and lead.created_at:
                         lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
                     retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
-                    attempt_index = min(lead.attempts - 1, len(retry_cadence) - 1)
+                    # Use max(0, ...) to prevent negative indexing if attempts is 0
+                    attempt_index = max(0, min(lead.attempts - 1, len(retry_cadence) - 1))
                     delay_minutes = retry_cadence[attempt_index]
 
                     sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes\n")
@@ -1921,22 +1928,76 @@ class AutoDialerService:
                 lead.status = LeadStatus.PENDING
                 # Note: attempts was already incremented in _place_call, so this is attempt #2
 
-                # Store transfer info directly on the lead for _place_call to use
-                # This avoids mutating global config (race condition fix)
-                lead._retry_transfer_to = transfer_to_number
-                lead._retry_transfer_name = transfer_to_name
+                # IMMEDIATE RETRY: Place call directly without atomic claim
+                # We already "own" this lead, so bypass _place_call() to avoid race with main loop
+                # Keep DB status as 'calling' to prevent main loop from picking it up
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Placing DIRECT retry call (bypassing atomic claim)...\n")
+                sys.stderr.flush()
 
-                # Place the retry call with the SAME lead
-                retry_call = await self._place_call(lead)
+                try:
+                    # Get from number (local presence or default)
+                    from_number = self._select_from_number(lead) if lead else self._config.default_from_number
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Using from_number: {from_number}\n")
+                    sys.stderr.flush()
 
-                if retry_call:
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ Retry call placed: {retry_call.call_sid}\n")
+                    # Create call record for retry (use DialerCall, same as _place_call)
+                    retry_call_record = DialerCall(
+                        id=str(uuid.uuid4()),
+                        lead_id=lead.id,
+                        call_sid="",  # Will be set after Twilio call
+                        from_number=from_number,
+                        to_number=phone_number,
+                        status=CallOutcome.INITIATED,
+                        transfer_to_number=transfer_to_number,
+                        transfer_to_name=transfer_to_name,
+                        account_name=lead.account_name if hasattr(lead, 'account_name') else transfer_to_name,
+                        lead_name=lead.name if hasattr(lead, 'name') else None,
+                    )
+
+                    # Create Twilio call directly
+                    twilio_retry = self._twilio_client.calls.create(
+                        to=phone_number,
+                        from_=from_number,
+                        url=f"{self._config.webhook_base_url}/auto-dialer/webhook/answered",
+                        method='POST',
+                        timeout=20,
+                        status_callback=f"{self._config.webhook_base_url}/auto-dialer/webhook/status",
+                        status_callback_event=['initiated', 'ringing', 'answered', 'completed'],
+                        status_callback_method='POST',
+                        machine_detection='Enable',
+                        machine_detection_timeout=10
+                    )
+
+                    # Update call record with Twilio SID
+                    retry_call_record.call_sid = twilio_retry.sid
+                    retry_call = retry_call_record
+
+                    # Add to active calls
+                    self._active_calls[twilio_retry.sid] = retry_call_record
+                    self._lead_lookup[lead.id] = lead
+
+                    # Update DB status to 'calling' (keep it locked from main loop)
+                    self._update_lead_status_in_db(lead.id, 'calling')
+
+                    # Increment attempts
+                    lead.attempts += 1
+
+                    # Schedule timeout for this retry call
+                    timeout_task = asyncio.create_task(
+                        self._cancel_call_if_not_answered(twilio_retry.sid, 15, lead)
+                    )
+                    self._background_tasks.add(timeout_task)
+                    timeout_task.add_done_callback(self._background_tasks.discard)
+
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ Direct retry call created: {twilio_retry.sid}\n")
                     sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] ✅ Retry call placed: {retry_call.call_sid} for lead {lead.id}")
-                else:
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ Retry call FAILED\n")
+                    logger.info(f"[TIMEOUT] ✅ Retry call placed: {twilio_retry.sid} for lead {lead.id}")
+
+                except Exception as retry_err:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ Direct retry call FAILED: {retry_err}\n")
                     sys.stderr.flush()
-                    logger.error(f"[TIMEOUT] ❌ Retry call FAILED for lead {lead.id}")
+                    logger.error(f"[TIMEOUT] Direct retry call failed: {retry_err}")
+                    retry_call = None
 
             else:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - no cancellation\n")
@@ -2127,9 +2188,12 @@ class AutoDialerService:
         from_number = self._select_from_number(lead) if lead else self._config.default_from_number
 
         # Build dynamic transfer message based on facility name
+        # Check lead first, then fall back to call_record.account_name
         facility_name = None
         if lead and hasattr(lead, 'account_name') and lead.account_name:
             facility_name = lead.account_name
+        elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
+            facility_name = call_record.account_name
 
         if facility_name:
             # Dynamic message with facility name
@@ -2489,7 +2553,8 @@ class AutoDialerService:
             return
 
         # Get retry delay for this attempt (0-indexed)
-        attempt_index = min(lead.attempts - 1, len(retry_cadence) - 1)
+        # Use max(0, ...) to prevent negative indexing if attempts is 0
+        attempt_index = max(0, min(lead.attempts - 1, len(retry_cadence) - 1))
 
         # SPECIAL: Day 1, Attempt 2 is IMMEDIATE
         if lead_age_hours < 24 and lead.attempts == 1:
@@ -2715,28 +2780,30 @@ class AutoDialerService:
 
     def get_all_facilities(self) -> List[Facility]:
         """
-        Get all facilities with their lead counts and assigned reps.
+        Get all facilities with their lead counts, transfer numbers, and assigned reps.
         Facility names come from power_dialer_leads.facility_name.
         """
         facilities = []
         try:
             with self._db_session_scope() as db:
-                # Get distinct facility names and their lead counts from leads table
+                # Get distinct facility names, lead counts, and transfer numbers from leads table
                 from sqlalchemy import func
-                facility_counts = db.query(
+                facility_data = db.query(
                     PowerDialerLead.facility_name,
-                    func.count(PowerDialerLead.id).label('count')
+                    func.count(PowerDialerLead.id).label('count'),
+                    func.max(PowerDialerLead.facility_transfer_number).label('transfer_number')
                 ).filter(
                     PowerDialerLead.facility_name.isnot(None),
                     PowerDialerLead.facility_name != ''
                 ).group_by(PowerDialerLead.facility_name).all()
 
-                for facility_name, lead_count in facility_counts:
+                for facility_name, lead_count, transfer_number in facility_data:
                     # Get assigned reps for this facility
                     assigned_reps = self._facility_assignments.get(facility_name, [])
                     facilities.append(Facility(
                         name=facility_name,
                         lead_count=lead_count,
+                        transfer_number=transfer_number,
                         assigned_reps=assigned_reps
                     ))
 

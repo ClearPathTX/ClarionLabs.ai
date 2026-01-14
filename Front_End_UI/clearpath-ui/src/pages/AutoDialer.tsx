@@ -225,6 +225,7 @@ interface FacilityRepAssignment {
 interface Facility {
   name: string
   lead_count: number
+  transfer_number: string | null
   assigned_reps: FacilityRepAssignment[]
 }
 
@@ -3202,6 +3203,12 @@ export const AutoDialer = () => {
                             <div className="flex-1">
                               <div className="flex items-center gap-3 flex-wrap">
                                 <span className="text-white font-medium">{facility.name}</span>
+                                {/* Transfer Number */}
+                                {facility.transfer_number && (
+                                  <span className="px-2 py-0.5 text-xs text-gray-400 bg-navy-800 rounded border border-navy-600">
+                                    Transfer: {facility.transfer_number}
+                                  </span>
+                                )}
                                 {/* Rep Badges */}
                                 {facility.assigned_reps && facility.assigned_reps.length > 0 && (
                                   facility.assigned_reps.map((assignment) => (

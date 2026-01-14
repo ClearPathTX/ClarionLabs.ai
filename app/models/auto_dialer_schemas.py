@@ -31,6 +31,7 @@ class Facility(BaseModel):
     """
     name: str                # Facility name from leads
     lead_count: int = 0      # Number of leads for this facility
+    transfer_number: Optional[str] = None  # Transfer number for this facility
     assigned_reps: List[FacilityRepAssignment] = Field(default_factory=list)
 
 
