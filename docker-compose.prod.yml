@@ -141,12 +141,11 @@ services:
     networks:
       - clearpath-network
 
-  # Celery Worker
+  # Celery Worker (no container_name due to replicas: 2)
   celery:
     build:
       context: .
       dockerfile: Dockerfile.celery
-    container_name: clearpath-celery
     environment:
       # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
