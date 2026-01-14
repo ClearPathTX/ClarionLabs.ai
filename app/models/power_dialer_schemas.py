@@ -74,6 +74,10 @@ class ZapierLeadPayload(BaseModel):
     # Lead status from sheet
     lead_status: Optional[str] = None
 
+    # Facility info (for routing calls)
+    facility_name: Optional[str] = Field(None, description="Facility name (e.g., 'Flagler', 'Stone River')")
+    facility_transfer_number: Optional[str] = Field(None, description="Phone number for call transfers")
+
     # Allow extra fields (custom form questions, etc.) - they will be passed to mapper
     model_config = ConfigDict(extra="allow")
 

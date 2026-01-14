@@ -346,6 +346,7 @@ def map_zapier_payload_to_lead(payload: Dict[str, Any]) -> Dict[str, Any]:
         # Sheet/facility identification
         'sheet_name': sheet_name,
         'facility_name': payload.get('facility_name', '').strip() or None,
+        'facility_transfer_number': payload.get('facility_transfer_number', '').strip() or None,
 
         # Meta IDs (strip prefixes)
         'meta_lead_id': strip_prefix(payload.get('id', ''), 'id'),
@@ -384,7 +385,8 @@ def map_zapier_payload_to_lead(payload: Dict[str, Any]) -> Dict[str, Any]:
     # Clean up None/empty values for string fields
     for key in ['meta_lead_id', 'form_id', 'ad_id', 'adset_id', 'campaign_id',
                 'ad_name', 'adset_name', 'campaign_name', 'form_name',
-                'full_name', 'state', 'platform', 'meta_lead_status']:
+                'full_name', 'state', 'platform', 'meta_lead_status',
+                'facility_name', 'facility_transfer_number']:
         if mapped.get(key) == '':
             mapped[key] = None
 
