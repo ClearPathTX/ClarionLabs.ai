@@ -107,6 +107,7 @@ class PowerDialerLeadCreate(BaseModel):
     is_organic: bool = False
     sheet_name: str
     facility_name: Optional[str] = None
+    facility_transfer_number: Optional[str] = None
     meta_lead_status: Optional[str] = None
     dialer_status: str = "new"
     form_responses: Optional[Dict[str, Any]] = None  # Custom form questions
@@ -133,6 +134,7 @@ class PowerDialerLeadResponse(BaseModel):
     platform: Optional[str] = None
     sheet_name: str
     facility_name: Optional[str] = None
+    facility_transfer_number: Optional[str] = None
     meta_lead_status: Optional[str] = None
     dialer_status: str
     form_responses: Optional[Dict[str, Any]] = None  # Custom form questions for call center

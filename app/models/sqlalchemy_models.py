@@ -1555,6 +1555,7 @@ class PowerDialerLead(Base):
     # Customer/Facility identification (from Google Sheet tab name)
     sheet_name = Column(String(255), nullable=False, index=True)   # Google Sheet tab name
     facility_name = Column(String(255), nullable=True, index=True) # Derived from sheet name
+    facility_transfer_number = Column(String(20), nullable=True)   # Phone number for call transfers
 
     # Status tracking
     meta_lead_status = Column(String(50), nullable=True, index=True)  # Status from Meta/sheet (CREATED, etc.)
