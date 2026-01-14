@@ -235,12 +235,6 @@ class DialerConfig(BaseModel):
     selected_account_ids: List[str] = []  # Empty = all accounts
     dial_all_accounts: bool = True  # True = ignore selected_account_ids, dial all
 
-    # Test Mode Settings
-    # When enabled, only dials the specified test phone number and transfers to test number
-    test_mode: bool = False
-    test_phone_number: Optional[str] = None  # E.164 format, e.g., "+12392706650"
-    test_transfer_number: Optional[str] = None  # Where to transfer test calls, e.g., "+18447079193"
-
 
 class DialerState(BaseModel):
     """Current state of the auto-dialer."""
