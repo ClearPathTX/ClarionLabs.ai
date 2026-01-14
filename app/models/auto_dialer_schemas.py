@@ -11,52 +11,27 @@ from pydantic import BaseModel, Field
 
 
 # =============================================================================
-# Rep Assignment Model - Links reps to accounts with priority
+# Facility Rep Assignment - Links reps to facilities from leads
 # =============================================================================
 
-class RepAssignment(BaseModel):
+class FacilityRepAssignment(BaseModel):
     """
-    Assignment of a rep to an account/facility.
-    Supports multiple reps per facility and multiple facilities per rep.
+    Assignment of a rep to a facility.
+    Facility names come from power_dialer_leads.facility_name.
     """
     rep_id: int              # Database user ID
     rep_name: str            # Rep's display name
-    transfer_phone: str      # Phone to transfer calls to
-    priority: int = 1        # 1 = primary, 2 = secondary, etc. (for round-robin or fallback)
     is_active: bool = True   # Can be temporarily disabled
 
 
-# =============================================================================
-# Account Model for Multi-Account Lead Assignment
-# =============================================================================
-
-class DialerAccount(BaseModel):
+class Facility(BaseModel):
     """
-    An account/customer that has leads to be dialed.
-    Rep admin can select which accounts to call.
-    Supports MULTIPLE reps per account with priority-based routing.
+    A facility that has leads to be dialed.
+    Facility names come from power_dialer_leads.facility_name (not a separate table).
     """
-    id: str
-    name: str
-    description: Optional[str] = None
-    is_active: bool = True
-    lead_count: int = 0
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-
-    # MULTIPLE reps can be assigned to this account
-    # Calls are routed based on priority (1=primary) or round-robin
-    assigned_reps: List[RepAssignment] = Field(default_factory=list)
-
-    # Legacy single-rep fields (for backwards compatibility)
-    # If assigned_reps is empty, falls back to these
-    transfer_phone: Optional[str] = None
-    rep_name: Optional[str] = None
-    rep_id: Optional[int] = None
-
-    # Optional metadata
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    custom_data: Optional[Dict[str, Any]] = None
+    name: str                # Facility name from leads
+    lead_count: int = 0      # Number of leads for this facility
+    assigned_reps: List[FacilityRepAssignment] = Field(default_factory=list)
 
 
 class DialerStatus(str, Enum):
@@ -100,6 +75,7 @@ class DialerLead(BaseModel):
     source: Optional[str] = None  # Where the lead came from
     account_id: Optional[str] = None  # Which account/customer this lead belongs to
     account_name: Optional[str] = None  # Account name for display
+    facility_transfer_number: Optional[str] = None  # Phone number to transfer calls to for this facility
 
     # Form responses from Meta Ads lead forms (insurance, treatment type, etc.)
     form_responses: Optional[Dict[str, Any]] = None  # Custom form questions & answers
@@ -326,66 +302,103 @@ class LocalPresenceConfig(BaseModel):
 # Account Management Request/Response Models
 # =============================================================================
 
-class CreateAccountRequest(BaseModel):
-    """Request to create a new dialer account."""
-    name: str
-    description: Optional[str] = None
-    transfer_phone: Optional[str] = None  # Rep phone for this account
-    rep_name: Optional[str] = None  # Name of rep handling this account
-    rep_id: Optional[int] = None  # Database user ID of the rep
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    custom_data: Optional[Dict[str, Any]] = None
-
-
-class UpdateAccountRequest(BaseModel):
-    """Request to update a dialer account."""
-    name: Optional[str] = None
-    description: Optional[str] = None
-    is_active: Optional[bool] = None
-    transfer_phone: Optional[str] = None  # Rep phone for this account
-    rep_name: Optional[str] = None  # Name of rep handling this account
-    rep_id: Optional[int] = None  # Database user ID of the rep
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    custom_data: Optional[Dict[str, Any]] = None
-
-
-class AccountSelectionRequest(BaseModel):
-    """Request to update which accounts to dial."""
-    dial_all_accounts: bool = True
-    selected_account_ids: List[str] = []
-
-
-class AssignRepRequest(BaseModel):
-    """Request to assign a rep to an account."""
+class AssignRepToFacilityRequest(BaseModel):
+    """Request to assign a rep to a facility."""
+    facility_name: str
     rep_id: int
     rep_name: str
-    transfer_phone: str
-    priority: int = 1  # 1 = primary, 2 = secondary, etc.
 
 
-class RemoveRepRequest(BaseModel):
-    """Request to remove a rep from an account."""
+class RemoveRepFromFacilityRequest(BaseModel):
+    """Request to remove a rep from a facility."""
+    facility_name: str
     rep_id: int
 
 
-class UpdateRepAssignmentRequest(BaseModel):
-    """Request to update a rep's assignment (priority, phone, active status)."""
+class FacilitySelectionRequest(BaseModel):
+    """Request to update which facilities to dial."""
+    dial_all_facilities: bool = True
+    selected_facilities: List[str] = []  # List of facility names
+
+
+# =============================================================================
+# ADMIN DASHBOARD SCHEMAS (Per-Rep Session Management)
+# =============================================================================
+
+class RepSessionStatus(BaseModel):
+    """Status of a single rep's dialer session for admin dashboard."""
     rep_id: int
-    transfer_phone: Optional[str] = None
-    priority: Optional[int] = None
-    is_active: Optional[bool] = None
+    rep_name: Optional[str] = None
+    is_logged_in: bool = False
+    dialer_active: bool = False
+    dialer_status: str = "stopped"  # running, paused, stopped
+    is_available: bool = False
+    active_calls: int = 0
+    current_call: Optional[DialerCall] = None
+    stats_today: Optional[Dict[str, int]] = None  # completed, transferred, no_answers
+    started_at: Optional[datetime] = None
+    paused_at: Optional[datetime] = None
 
 
-class AddLeadsToAccountRequest(BaseModel):
-    """Request to add leads to a specific account."""
-    account_id: str
-    leads: List[DialerLead]
+class AdminDashboardResponse(BaseModel):
+    """Full admin dashboard response with all rep statuses."""
+    reps: List[RepSessionStatus]
+    total_active_calls: int = 0
+    total_completed_today: int = 0
+    total_reps_online: int = 0
+    total_reps_dialing: int = 0
 
 
-class AccountLeadsResponse(BaseModel):
-    """Response with leads for an account."""
-    account: DialerAccount
-    leads: List[DialerLead]
-    total_count: int
+class LeadAssignmentRequest(BaseModel):
+    """
+    Request to assign leads to a rep.
+
+    Supports two modes:
+    1. Individual assignment: Provide lead_ids list
+    2. Bulk facility assignment: Provide facility_name
+
+    The overwrite_existing flag determines behavior when leads
+    are already assigned to another rep.
+    """
+    lead_ids: Optional[List[int]] = None      # For individual assignment
+    facility_name: Optional[str] = None       # For bulk facility assignment
+    rep_id: int                               # Target rep to assign to
+    overwrite_existing: bool = False          # If true, reassign already-assigned leads
+
+
+class LeadAssignmentResponse(BaseModel):
+    """Response from lead assignment operation."""
+    assigned_count: int
+    skipped_count: int = 0  # Already assigned and overwrite=False
+    overwritten_count: int = 0  # Reassigned from other reps
+    rep_id: int
+    rep_name: Optional[str] = None
+
+
+class UnassignLeadsRequest(BaseModel):
+    """Request to unassign leads (remove rep assignment)."""
+    lead_ids: Optional[List[int]] = None      # Specific leads
+    facility_name: Optional[str] = None       # All leads from facility
+    rep_id: Optional[int] = None              # Unassign all from this rep
+
+
+class UnassignLeadsResponse(BaseModel):
+    """Response from unassigning leads."""
+    unassigned_count: int
+
+
+class WebSocketMessage(BaseModel):
+    """Message format for admin WebSocket broadcasts."""
+    type: str  # rep_status_update, call_started, call_ended, rep_availability_changed
+    rep_id: Optional[int] = None
+    timestamp: Optional[datetime] = None
+    data: Dict[str, Any] = Field(default_factory=dict)
+
+
+class FacilityLeadSummary(BaseModel):
+    """Summary of leads for a facility."""
+    facility_name: str
+    total_leads: int
+    unassigned_leads: int
+    assigned_leads: int
+    assignments: Dict[str, int] = Field(default_factory=dict)  # {rep_name: count}

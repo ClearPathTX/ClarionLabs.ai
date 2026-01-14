@@ -7,23 +7,31 @@ Endpoints for:
 - Twilio webhooks for call handling
 - Rep dequeue functionality
 - Statistics and monitoring
+- Admin dashboard (per-rep session management)
+- Lead assignment management
 """
 
 import logging
 from typing import List, Optional
+from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request, Form, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
+from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
-from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User
+from app.db.session import get_app_db, MarketingSessionLocal
+from app.models.sqlalchemy_models import User, PowerDialerLead, RepDialerSessionDB
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
     DialerState,
     DialerCall,
-    DialerAccount,
+    Facility,
+    FacilityRepAssignment,
+    AssignRepToFacilityRequest,
+    RemoveRepFromFacilityRequest,
+    FacilitySelectionRequest,
     StartDialerRequest,
     PauseDialerRequest,
     AddLeadsRequest,
@@ -31,15 +39,23 @@ from app.models.auto_dialer_schemas import (
     TestCallRequest,
     BlockLeadRequest,
     LocalPresenceConfig,
-    CreateAccountRequest,
-    UpdateAccountRequest,
-    AccountSelectionRequest,
-    AddLeadsToAccountRequest,
-    AssignRepRequest,
-    RemoveRepRequest,
-    UpdateRepAssignmentRequest,
+    # Admin schemas
+    RepSessionStatus,
+    AdminDashboardResponse,
+    LeadAssignmentRequest,
+    LeadAssignmentResponse,
+    UnassignLeadsRequest,
+    UnassignLeadsResponse,
+    FacilityLeadSummary,
 )
-from app.services.auto_dialer_service import get_auto_dialer_service
+from app.services.auto_dialer_service import (
+    get_auto_dialer_service,
+    get_rep_dialer_session_sync,
+    get_service_for_call,
+    RepDialerSessionManager,
+    AutoDialerService,
+)
+from app.core.security import get_current_user, get_current_active_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auto-dialer", tags=["Auto-Dialer"])
@@ -222,18 +238,44 @@ async def make_test_call(request: TestCallRequest):
 async def webhook_call_answered(
     request: Request,
     CallSid: str = Form(...),
+    AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, etc.
 ):
     """
     Twilio webhook: Called when outbound call is answered.
 
-    Returns TwiML to play message and dial rep.
+    With AMD enabled, checks AnsweredBy to determine if human or machine.
+    Only transfers to rep if a HUMAN answered the call.
     """
-    service = get_auto_dialer_service()
+    from twilio.twiml.voice_response import VoiceResponse
 
-    logger.info(f"Webhook: Call answered - {CallSid}")
-    logger.info(f"Active calls in memory: {list(service._active_calls.keys())}")
+    # Find the service that owns this call (per-rep or legacy singleton)
+    service = get_service_for_call(CallSid)
 
-    # Human answered - play message and transfer
+    logger.info(f"[AMD] Webhook: Call answered - {CallSid}, AnsweredBy: {AnsweredBy}")
+    logger.info(f"[AMD] Active calls in memory: {list(service._active_calls.keys())}")
+
+    # Check AMD result - only transfer if human answered
+    if AnsweredBy and AnsweredBy != "human":
+        # Machine/voicemail detected - hang up immediately, don't transfer
+        logger.info(f"[AMD] Machine detected ({AnsweredBy}) for {CallSid} - hanging up, will retry later")
+
+        # Update the call record to mark as no-answer (for retry logic)
+        service.handle_call_status(
+            call_sid=CallSid,
+            status="no-answer",  # Treat machine as no-answer for retry
+            duration=0,
+        )
+
+        # Return TwiML to hang up
+        response = VoiceResponse()
+        response.hangup()
+        return Response(
+            content=str(response),
+            media_type="application/xml"
+        )
+
+    # Human answered (or AMD not available) - play message and transfer
+    logger.info(f"[AMD] Human detected for {CallSid} - proceeding with transfer")
     twiml = service.handle_call_answered(CallSid)
 
     return Response(
@@ -254,7 +296,8 @@ async def webhook_call_status(
 
     Tracks call lifecycle: initiated, ringing, answered, completed, etc.
     """
-    service = get_auto_dialer_service()
+    # Find the service that owns this call (per-rep or legacy singleton)
+    service = get_service_for_call(CallSid)
 
     duration = int(CallDuration) if CallDuration else None
 
@@ -714,224 +757,63 @@ async def list_reps(db: Session = Depends(get_app_db)):
 
 
 # =============================================================================
-# Account Management
+# Facility Management (Facilities come from power_dialer_leads)
 # =============================================================================
 
-@router.post("/accounts", response_model=DialerAccount)
-async def create_account(request: CreateAccountRequest):
+@router.get("/facilities", response_model=List[Facility])
+async def get_all_facilities():
     """
-    Create a new dialer account.
-
-    Accounts are used to group leads. Rep admin can select which accounts to dial.
-    Each account can have a specific transfer_phone so calls from that account
-    route to a specific rep (e.g., James handles Facility A, Sarah handles Facility B).
+    Get all facilities with their lead counts and assigned reps.
+    Facility names come from power_dialer_leads.facility_name.
     """
     service = get_auto_dialer_service()
-    account = service.create_account(
-        name=request.name,
-        description=request.description,
-        contact_email=request.contact_email,
-        contact_phone=request.contact_phone,
-        transfer_phone=request.transfer_phone,
-        rep_name=request.rep_name,
+    return service.get_all_facilities()
+
+
+@router.post("/facilities/assign-rep")
+async def assign_rep_to_facility(request: AssignRepToFacilityRequest):
+    """
+    Assign a rep to a facility.
+    The rep will be able to handle leads from this facility.
+    """
+    service = get_auto_dialer_service()
+    success = service.assign_rep_to_facility(
+        facility_name=request.facility_name,
         rep_id=request.rep_id,
-        custom_data=request.custom_data,
+        rep_name=request.rep_name
     )
-    return account
-
-
-@router.get("/accounts", response_model=List[DialerAccount])
-async def list_accounts():
-    """Get all dialer accounts."""
-    service = get_auto_dialer_service()
-    return service.get_all_accounts()
-
-
-@router.get("/accounts/{account_id}", response_model=DialerAccount)
-async def get_account(account_id: str):
-    """Get a specific account by ID."""
-    service = get_auto_dialer_service()
-    account = service.get_account(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return account
-
-
-@router.put("/accounts/{account_id}", response_model=DialerAccount)
-async def update_account(account_id: str, request: UpdateAccountRequest):
-    """
-    Update an existing account.
-
-    Use transfer_phone and rep_name to route calls from this account to a specific rep.
-    """
-    service = get_auto_dialer_service()
-    account = service.update_account(
-        account_id=account_id,
-        name=request.name,
-        description=request.description,
-        is_active=request.is_active,
-        contact_email=request.contact_email,
-        contact_phone=request.contact_phone,
-        transfer_phone=request.transfer_phone,
-        rep_name=request.rep_name,
-        rep_id=request.rep_id,
-        custom_data=request.custom_data,
-    )
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return account
-
-
-@router.delete("/accounts/{account_id}")
-async def delete_account(account_id: str):
-    """Delete an account and all its leads."""
-    service = get_auto_dialer_service()
-    success = service.delete_account(account_id)
     if not success:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return {"success": True, "message": "Account deleted"}
+        raise HTTPException(status_code=500, detail="Failed to assign rep to facility")
+    return {"success": True, "message": f"Rep assigned to {request.facility_name}"}
 
 
-# =============================================================================
-# Rep Assignment Management (Many-to-Many)
-# =============================================================================
-
-@router.post("/accounts/{account_id}/reps", response_model=DialerAccount)
-async def assign_rep_to_account(account_id: str, request: AssignRepRequest):
-    """
-    Assign a rep to an account/facility.
-
-    Supports multiple reps per facility:
-    - priority=1 is primary rep
-    - priority=2 is secondary (backup or round-robin)
-    - Same priority = round-robin distribution
-
-    Example: Assign James (priority 1) and Russell (priority 1) to Facility A
-    -> Calls will alternate between James and Russell
-    """
+@router.post("/facilities/remove-rep")
+async def remove_rep_from_facility(request: RemoveRepFromFacilityRequest):
+    """Remove a rep from a facility."""
     service = get_auto_dialer_service()
-    account = service.assign_rep_to_account(
-        account_id=account_id,
-        rep_id=request.rep_id,
-        rep_name=request.rep_name,
-        transfer_phone=request.transfer_phone,
-        priority=request.priority
+    success = service.remove_rep_from_facility(
+        facility_name=request.facility_name,
+        rep_id=request.rep_id
     )
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    if not success:
+        raise HTTPException(status_code=500, detail="Failed to remove rep from facility")
+    return {"success": True, "message": f"Rep removed from {request.facility_name}"}
 
 
-@router.delete("/accounts/{account_id}/reps/{rep_id}", response_model=DialerAccount)
-async def remove_rep_from_account(account_id: str, rep_id: int):
-    """Remove a rep from an account."""
+@router.get("/facilities/stats")
+async def get_facility_stats():
+    """Get statistics about facilities and their leads."""
     service = get_auto_dialer_service()
-    account = service.remove_rep_from_account(account_id, rep_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return service.get_facility_stats()
 
 
-@router.put("/accounts/{account_id}/reps/{rep_id}", response_model=DialerAccount)
-async def update_rep_assignment(account_id: str, rep_id: int, request: UpdateRepAssignmentRequest):
-    """
-    Update a rep's assignment to an account.
-
-    Can update:
-    - transfer_phone: Change the phone number
-    - priority: Change routing priority (1=primary, 2=secondary)
-    - is_active: Temporarily disable/enable without removing
-    """
+@router.get("/reps/{rep_id}/facilities")
+async def get_facilities_for_rep(rep_id: int):
+    """Get all facilities assigned to a specific rep."""
     service = get_auto_dialer_service()
-    account = service.update_rep_assignment(
-        account_id=account_id,
-        rep_id=rep_id,
-        transfer_phone=request.transfer_phone,
-        priority=request.priority,
-        is_active=request.is_active
-    )
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return account
+    return {"facilities": service.get_facilities_for_rep(rep_id)}
 
 
-@router.get("/reps/{rep_id}/accounts", response_model=List[DialerAccount])
-async def get_accounts_for_rep(rep_id: int):
-    """
-    Get all accounts/facilities assigned to a specific rep.
-
-    Useful for reps to see which facilities they handle.
-    """
-    service = get_auto_dialer_service()
-    return service.get_accounts_for_rep(rep_id)
-
-
-@router.get("/accounts/{account_id}/leads", response_model=List[DialerLead])
-async def get_account_leads(account_id: str):
-    """Get all leads for a specific account."""
-    service = get_auto_dialer_service()
-    account = service.get_account(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-    return service.get_account_leads(account_id)
-
-
-@router.post("/accounts/{account_id}/leads")
-async def add_leads_to_account(account_id: str, request: AddLeadsRequest):
-    """Add leads to a specific account."""
-    service = get_auto_dialer_service()
-    account = service.get_account(account_id)
-    if not account:
-        raise HTTPException(status_code=404, detail="Account not found")
-
-    added = service.add_leads_to_account(account_id, request.leads)
-    return {
-        "added": added,
-        "account_id": account_id,
-        "account_name": account.name,
-        "total_leads": account.lead_count,
-    }
-
-
-@router.put("/accounts/selection")
-async def update_account_selection(request: AccountSelectionRequest):
-    """
-    Update which accounts to dial.
-
-    Set dial_all_accounts=True to dial all accounts.
-    Set dial_all_accounts=False and provide selected_account_ids to dial only specific accounts.
-    """
-    service = get_auto_dialer_service()
-    service.update_account_selection(
-        dial_all=request.dial_all_accounts,
-        selected_ids=request.selected_account_ids,
-    )
-
-    config = service.get_config()
-    return {
-        "success": True,
-        "dial_all_accounts": config.dial_all_accounts,
-        "selected_account_ids": config.selected_account_ids,
-        "queued_leads": len(service.get_queue()),
-    }
-
-
-@router.get("/accounts/selection/current")
-async def get_account_selection():
-    """Get current account selection settings."""
-    service = get_auto_dialer_service()
-    config = service.get_config()
-    return {
-        "dial_all_accounts": config.dial_all_accounts,
-        "selected_account_ids": config.selected_account_ids,
-    }
-
-
-@router.get("/accounts/stats/summary")
-async def get_account_stats():
-    """Get statistics about accounts and their leads."""
-    service = get_auto_dialer_service()
-    return service.get_account_stats()
 
 
 # =============================================================================
@@ -983,3 +865,417 @@ async def list_twilio_phone_numbers():
     except Exception as e:
         logger.error(f"Error fetching Twilio phone numbers: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to fetch phone numbers: {str(e)}")
+
+
+# =============================================================================
+# Admin Dashboard & Lead Assignment (Per-Rep Sessions)
+# =============================================================================
+
+async def require_rep_admin(current_user: User = Depends(get_current_active_user)) -> User:
+    """
+    Dependency to require rep_admin role.
+
+    Rep admins can:
+    - View all reps' session status
+    - Assign leads to reps
+    - Control other reps' dialers
+    """
+    if current_user.role != 'rep_admin':
+        raise HTTPException(
+            status_code=403,
+            detail="Rep admin access required"
+        )
+    return current_user
+
+
+@router.get("/admin/reps/status", response_model=AdminDashboardResponse)
+async def get_all_reps_status(
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Get status of all rep dialer sessions for admin dashboard.
+
+    Returns:
+    - List of all reps with their session status
+    - Whether they're logged in, dialer active, available, on call
+    - Total active calls across all reps
+    """
+    # Get all rep users from app database
+    reps = db.query(User).filter(
+        User.role.in_(['rep', 'rep_admin']),
+        User.is_active == True
+    ).all()
+
+    # Get session manager for live status
+    manager = await RepDialerSessionManager.get_instance()
+    live_sessions = {s['rep_id']: s for s in manager.get_all_sessions_status()}
+
+    # Get persisted sessions from marketing database
+    with MarketingSessionLocal() as mkt_db:
+        persisted_sessions = mkt_db.query(RepDialerSessionDB).all()
+        persisted_map = {s.rep_id: s for s in persisted_sessions}
+
+    rep_statuses = []
+    total_active = 0
+
+    for rep in reps:
+        # Check live session first, then persisted
+        live = live_sessions.get(rep.id)
+        persisted = persisted_map.get(rep.id)
+
+        if live:
+            status = RepSessionStatus(
+                rep_id=rep.id,
+                rep_name=rep.full_name or rep.email,
+                dialer_status=live.get('status', 'stopped'),
+                is_available=live.get('is_available', False),
+                active_calls=live.get('active_calls', 0),
+                completed_today=live.get('completed_today', 0),
+                transferred_today=live.get('transferred_today', 0),
+                no_answers_today=live.get('no_answers_today', 0),
+            )
+            total_active += live.get('active_calls', 0)
+        elif persisted:
+            status = RepSessionStatus(
+                rep_id=rep.id,
+                rep_name=rep.full_name or rep.email,
+                dialer_status=persisted.status,
+                is_available=persisted.is_available,
+                active_calls=persisted.active_calls,
+                completed_today=persisted.completed_today,
+                transferred_today=persisted.transferred_today,
+                no_answers_today=persisted.no_answers_today,
+            )
+        else:
+            # No session exists yet for this rep
+            status = RepSessionStatus(
+                rep_id=rep.id,
+                rep_name=rep.full_name or rep.email,
+                dialer_status='stopped',
+                is_available=False,
+                active_calls=0,
+            )
+
+        rep_statuses.append(status)
+
+    return AdminDashboardResponse(
+        reps=rep_statuses,
+        total_active_calls=total_active,
+    )
+
+
+@router.post("/admin/leads/assign", response_model=LeadAssignmentResponse)
+async def assign_leads_to_rep(
+    request: LeadAssignmentRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Assign leads to a specific rep.
+
+    Can assign:
+    - Individual leads by ID list
+    - All leads from a facility (by facility_name)
+
+    Options:
+    - overwrite_existing=False: Only assign unassigned leads (default)
+    - overwrite_existing=True: Reassign even if already assigned to another rep
+    """
+    with MarketingSessionLocal() as db:
+        query = db.query(PowerDialerLead)
+
+        if request.lead_ids:
+            # Individual lead assignment
+            query = query.filter(PowerDialerLead.id.in_(request.lead_ids))
+        elif request.facility_name:
+            # Bulk facility assignment
+            query = query.filter(PowerDialerLead.facility_name == request.facility_name)
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Must provide either lead_ids or facility_name"
+            )
+
+        # Filter by assignment status if not overwriting
+        if not request.overwrite_existing:
+            query = query.filter(PowerDialerLead.assigned_rep_id == None)
+
+        # Update leads
+        leads = query.all()
+        assigned_count = 0
+        skipped_count = 0
+
+        for lead in leads:
+            if lead.assigned_rep_id is not None and not request.overwrite_existing:
+                skipped_count += 1
+            else:
+                lead.assigned_rep_id = request.rep_id
+                assigned_count += 1
+
+        db.commit()
+
+        logger.info(f"Admin {current_user.email} assigned {assigned_count} leads to rep {request.rep_id}")
+
+        return LeadAssignmentResponse(
+            assigned_count=assigned_count,
+            skipped_count=skipped_count,
+        )
+
+
+@router.post("/admin/leads/unassign", response_model=UnassignLeadsResponse)
+async def unassign_leads(
+    request: UnassignLeadsRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Unassign leads (set assigned_rep_id to NULL).
+
+    Can unassign:
+    - Individual leads by ID list
+    - All leads from a facility
+    - All leads assigned to a specific rep
+    """
+    with MarketingSessionLocal() as db:
+        query = db.query(PowerDialerLead)
+
+        if request.lead_ids:
+            query = query.filter(PowerDialerLead.id.in_(request.lead_ids))
+        elif request.facility_name:
+            query = query.filter(PowerDialerLead.facility_name == request.facility_name)
+        elif request.rep_id:
+            query = query.filter(PowerDialerLead.assigned_rep_id == request.rep_id)
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="Must provide lead_ids, facility_name, or rep_id"
+            )
+
+        # Only update assigned leads
+        query = query.filter(PowerDialerLead.assigned_rep_id != None)
+
+        leads = query.all()
+        unassigned_count = len(leads)
+
+        for lead in leads:
+            lead.assigned_rep_id = None
+
+        db.commit()
+
+        logger.info(f"Admin {current_user.email} unassigned {unassigned_count} leads")
+
+        return UnassignLeadsResponse(unassigned_count=unassigned_count)
+
+
+@router.get("/admin/leads/unassigned", response_model=List[FacilityLeadSummary])
+async def get_unassigned_leads_summary(
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Get summary of unassigned leads by facility.
+
+    Returns count of unassigned leads per facility for assignment UI.
+    """
+    with MarketingSessionLocal() as db:
+        # Group unassigned leads by facility
+        results = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id).label('count')
+        ).filter(
+            PowerDialerLead.assigned_rep_id == None,
+            PowerDialerLead.dialer_status.in_(['pending', 'retry_scheduled']),
+        ).group_by(
+            PowerDialerLead.facility_name
+        ).all()
+
+        return [
+            FacilityLeadSummary(
+                facility_name=row.facility_name or "Unknown",
+                unassigned_count=row.count,
+            )
+            for row in results
+        ]
+
+
+@router.get("/admin/leads/by-rep/{rep_id}", response_model=List[FacilityLeadSummary])
+async def get_rep_lead_summary(
+    rep_id: int,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Get summary of leads assigned to a specific rep, grouped by facility.
+    """
+    with MarketingSessionLocal() as db:
+        results = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id).label('count')
+        ).filter(
+            PowerDialerLead.assigned_rep_id == rep_id,
+            PowerDialerLead.dialer_status.in_(['pending', 'retry_scheduled']),
+        ).group_by(
+            PowerDialerLead.facility_name
+        ).all()
+
+        return [
+            FacilityLeadSummary(
+                facility_name=row.facility_name or "Unknown",
+                unassigned_count=row.count,  # Reusing field for count
+            )
+            for row in results
+        ]
+
+
+# =============================================================================
+# Per-Rep Session Endpoints (JWT-authenticated)
+# =============================================================================
+
+@router.post("/my/start", response_model=DialerState)
+async def start_my_dialer(
+    request: StartDialerRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Start the dialer for the current authenticated rep.
+
+    Each rep has their own independent dialer session.
+    """
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    if request.leads:
+        session.add_leads(request.leads)
+
+    if request.config:
+        session.update_config(request.config)
+
+    state = await session.start(request.config)
+    return state
+
+
+@router.post("/my/stop", response_model=DialerState)
+async def stop_my_dialer(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Stop the current rep's dialer."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    state = await session.stop()
+    return state
+
+
+@router.post("/my/pause", response_model=DialerState)
+async def pause_my_dialer(
+    request: PauseDialerRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Pause or resume the current rep's dialer."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    if request.paused:
+        state = await session.pause()
+    else:
+        state = await session.resume()
+
+    return state
+
+
+@router.post("/my/available", response_model=DialerState)
+async def set_my_availability(
+    request: RepAvailableRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Set current rep's availability status."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    await session.set_rep_available(request.available)
+    return session.get_state()
+
+
+@router.get("/my/status", response_model=DialerState)
+async def get_my_dialer_status(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get current rep's dialer status."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_state()
+
+
+@router.get("/my/leads")
+async def get_my_assigned_leads(
+    current_user: User = Depends(get_current_active_user),
+    status: Optional[str] = None,
+    facility: Optional[str] = None,
+    limit: int = 100,
+):
+    """
+    Get leads assigned to the current rep.
+
+    Shows combined view of all assigned facilities.
+    """
+    with MarketingSessionLocal() as db:
+        query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.assigned_rep_id == current_user.id
+        )
+
+        if status:
+            query = query.filter(PowerDialerLead.dialer_status == status)
+
+        if facility:
+            query = query.filter(PowerDialerLead.facility_name == facility)
+
+        leads = query.limit(limit).all()
+
+        return [
+            {
+                "id": lead.id,
+                "phone": lead.phone,
+                "first_name": lead.first_name,
+                "last_name": lead.last_name,
+                "facility_name": lead.facility_name,
+                "dialer_status": lead.dialer_status,
+                "call_attempts": lead.call_attempts,
+                "last_call_at": lead.last_call_at,
+            }
+            for lead in leads
+        ]
+
+
+@router.get("/my/facilities")
+async def get_my_facilities(
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Get list of facilities with leads assigned to current rep.
+    """
+    with MarketingSessionLocal() as db:
+        results = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id).label('total'),
+            func.sum(
+                func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
+            ).label('pending'),
+        ).filter(
+            PowerDialerLead.assigned_rep_id == current_user.id
+        ).group_by(
+            PowerDialerLead.facility_name
+        ).all()
+
+        return [
+            {
+                "facility_name": row.facility_name or "Unknown",
+                "total_leads": row.total,
+                "pending_leads": row.pending or 0,
+            }
+            for row in results
+        ]

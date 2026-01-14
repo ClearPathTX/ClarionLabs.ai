@@ -1579,6 +1579,9 @@ class PowerDialerLead(Base):
     is_duplicate = Column(Boolean, default=False, index=True)
     duplicate_of_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='SET NULL'), nullable=True)
 
+    # Rep assignment (for per-rep dialer sessions)
+    assigned_rep_id = Column(Integer, nullable=True, index=True)  # User ID (no FK - cross-db)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -1590,79 +1593,136 @@ class PowerDialerLead(Base):
         Index('ix_power_dialer_lead_phone_facility', 'phone_number', 'facility_name'),
         Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
         Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
+        Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
     )
 
 
 # =============================================================================
-# DIALER ACCOUNTS (PERSISTENT ACCOUNT STORAGE FOR AUTO-DIALER)
+# FACILITY REP ASSIGNMENTS (LINKS REPS TO FACILITIES FROM LEADS)
 # =============================================================================
 
-class DialerAccountDB(Base):
+class FacilityRepAssignmentDB(Base):
     """
-    Persistent storage for dialer accounts/facilities.
+    Links reps to facilities. Facilities come from power_dialer_leads.facility_name.
 
-    Previously accounts were stored in-memory and lost on server restart.
-    This table persists account configuration including rep assignments.
+    This is a simple many-to-many relationship between facility names and rep IDs.
+    No need to duplicate facility data - we just reference the facility_name string.
     """
-    __tablename__ = "dialer_accounts"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    name = Column(String(255), nullable=False, index=True)
-    description = Column(Text, nullable=True)
-    is_active = Column(Boolean, default=True, index=True)
-
-    # Legacy single-rep fields (for backwards compatibility)
-    transfer_phone = Column(String(50), nullable=True)
-    rep_name = Column(String(255), nullable=True)
-    rep_id = Column(Integer, nullable=True)
-
-    # Contact info
-    contact_email = Column(String(255), nullable=True)
-    contact_phone = Column(String(50), nullable=True)
-
-    # Custom metadata
-    custom_data = Column(JSONB, nullable=True)
-
-    # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationship to rep assignments
-    assigned_reps = relationship("DialerAccountRepDB", back_populates="account", cascade="all, delete-orphan")
-
-    __table_args__ = (
-        Index('ix_dialer_account_name_active', 'name', 'is_active'),
-    )
-
-
-class DialerAccountRepDB(Base):
-    """
-    Rep assignments for dialer accounts.
-
-    Supports multiple reps per account with priority-based routing.
-    """
-    __tablename__ = "dialer_account_reps"
+    __tablename__ = "facility_rep_assignments"
 
     id = Column(Integer, primary_key=True, index=True)
-    account_id = Column(String(36), ForeignKey('dialer_accounts.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Facility name (matches power_dialer_leads.facility_name)
+    facility_name = Column(String(255), nullable=False, index=True)
 
     # Rep info
-    rep_id = Column(Integer, nullable=False, index=True)  # User ID
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
     rep_name = Column(String(255), nullable=False)
-    transfer_phone = Column(String(50), nullable=False)  # Phone to transfer calls to
-    priority = Column(Integer, default=1, nullable=False)  # 1 = primary, 2 = secondary, etc.
     is_active = Column(Boolean, default=True, nullable=False)
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Relationship
-    account = relationship("DialerAccountDB", back_populates="assigned_reps")
+    __table_args__ = (
+        UniqueConstraint('facility_name', 'rep_id', name='uq_facility_rep_assignment'),
+        Index('ix_facility_rep_facility_name', 'facility_name'),
+        Index('ix_facility_rep_rep_id', 'rep_id'),
+    )
+
+
+# =============================================================================
+# PER-REP DIALER SESSIONS (INDEPENDENT DIALER STATE PER REP)
+# =============================================================================
+
+class RepDialerSessionDB(Base):
+    """
+    Tracks each rep's independent dialer session state.
+
+    Each rep has their own dialer session that runs independently.
+    When a rep starts their dialer, only their leads are processed.
+    Admin dashboard monitors all sessions in real-time.
+    """
+    __tablename__ = "rep_dialer_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rep_id = Column(Integer, nullable=False, unique=True, index=True)  # User ID (no FK - cross-db)
+
+    # Session state
+    status = Column(String(20), default='stopped', nullable=False, index=True)  # running, paused, stopped
+    is_available = Column(Boolean, default=False, nullable=False)  # Auto-pause when false
+
+    # Stats (reset daily or on session start)
+    active_calls = Column(Integer, default=0, nullable=False)
+    completed_today = Column(Integer, default=0, nullable=False)
+    transferred_today = Column(Integer, default=0, nullable=False)
+    no_answers_today = Column(Integer, default=0, nullable=False)
+
+    # Timestamps
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    paused_at = Column(DateTime(timezone=True), nullable=True)
+    last_call_at = Column(DateTime(timezone=True), nullable=True)
+    stats_reset_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Rep config (cached from user for quick access)
+    transfer_phone = Column(String(50), nullable=True)
+    rep_name = Column(String(255), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship to active calls
+    active_calls_rel = relationship("RepActiveCallDB", back_populates="session", cascade="all, delete-orphan")
 
     __table_args__ = (
-        UniqueConstraint('account_id', 'rep_id', name='uq_dialer_account_rep'),
-        Index('ix_dialer_account_rep_priority', 'account_id', 'priority'),
+        Index('ix_rep_dialer_sessions_status_available', 'status', 'is_available'),
+    )
+
+
+class RepActiveCallDB(Base):
+    """
+    Real-time call tracking for admin dashboard.
+
+    Tracks active calls per rep for the admin dashboard to display
+    which reps are on calls and call details.
+    """
+    __tablename__ = "rep_active_calls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    session_id = Column(Integer, ForeignKey('rep_dialer_sessions.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Call identifiers
+    call_sid = Column(String(50), nullable=False, unique=True, index=True)
+    lead_id = Column(Integer, nullable=True)  # No FK - power_dialer_leads may be in different DB
+
+    # Phone numbers
+    from_number = Column(String(50), nullable=True)
+    to_number = Column(String(50), nullable=True)
+
+    # Status tracking
+    status = Column(String(30), nullable=False, index=True)  # dialing, ringing, answered, transferred, completed
+    started_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+    transferred_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+
+    # Lead context (denormalized for quick dashboard display)
+    lead_name = Column(String(255), nullable=True)
+    lead_state = Column(String(10), nullable=True)
+    facility_name = Column(String(255), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # Relationships
+    session = relationship("RepDialerSessionDB", back_populates="active_calls_rel")
+    # Note: No relationship to PowerDialerLead - may be in different database
+
+    __table_args__ = (
+        Index('ix_rep_active_calls_rep_status', 'rep_id', 'status'),
     )
 
 
