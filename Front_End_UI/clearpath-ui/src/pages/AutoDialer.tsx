@@ -473,8 +473,8 @@ export const AutoDialer = () => {
       const [stateRes, queueRes, callsRes, configRes] = await Promise.all([
         fetch(`${API_BASE_URL}/auto-dialer/my/status`, { headers: authHeaders }),
         fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000`, { headers: authHeaders }), // Fetch from database instead of in-memory queue
-        fetch(`${API_BASE_URL}/auto-dialer/calls?limit=30`, { headers: authHeaders }),
-        fetch(`${API_BASE_URL}/auto-dialer/config`, { headers: authHeaders }),
+        fetch(`${API_BASE_URL}/auto-dialer/my/calls?limit=30`, { headers: authHeaders }),
+        fetch(`${API_BASE_URL}/auto-dialer/my/config`, { headers: authHeaders }),
       ])
 
       if (stateRes.ok) {
@@ -727,7 +727,7 @@ export const AutoDialer = () => {
     if (leads.length === 0) return
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/leads`, {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
@@ -821,7 +821,7 @@ export const AutoDialer = () => {
     if (leads.length === 0) return
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/leads`, {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
@@ -1190,7 +1190,7 @@ export const AutoDialer = () => {
           : `+1${settingsForm.hipaa_compliant_number.replace(/\D/g, '')}`)
         : ''
 
-      await fetch(`${API_BASE_URL}/auto-dialer/config`, {
+      await fetch(`${API_BASE_URL}/auto-dialer/my/config`, {
         method: 'PUT',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -1215,7 +1215,7 @@ export const AutoDialer = () => {
     setTestLoading(true)
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/test-call`, {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/test-call`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -1245,7 +1245,7 @@ export const AutoDialer = () => {
 
   const handleBlockLead = async (leadId: string, reason: 'manual' | 'opt-out') => {
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/block`, {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/block`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ lead_id: leadId, reason })
@@ -1265,7 +1265,7 @@ export const AutoDialer = () => {
 
   const handleUnblockLead = async (phoneNumber: string) => {
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/block/${encodeURIComponent(phoneNumber)}`, {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/block/${encodeURIComponent(phoneNumber)}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       })

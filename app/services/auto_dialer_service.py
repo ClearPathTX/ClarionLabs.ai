@@ -932,6 +932,10 @@ class AutoDialerService:
             age_max = agent_config["age_max_hours"]
             max_attempts = agent_config["max_attempts"]
 
+            # Debug: Log the age range being queried
+            age_max_str = f"{age_max}h" if age_max != float('inf') else "∞"
+            logger.info(f"[AGENT {agent_id}] Querying leads with age {age_min}h-{age_max_str}")
+
             # Calculate lead age in hours
             lead_age_hours = func.extract('epoch', now - PowerDialerLead.created_at) / 3600
 
@@ -940,13 +944,14 @@ class AutoDialerService:
             fetch_count = count * 10  # Fetch 10x to ensure we get enough after filtering
 
             # Build base filters
+            # NOTE: 'queued' is EXCLUDED - once a lead is claimed by any agent,
+            # it should not be grabbed by other agents
             base_filters = [
-                # Must be callable status (new, retry, or queued)
-                PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued']),
+                # Must be callable status (new or retry only - NOT queued!)
+                PowerDialerLead.dialer_status.in_(['new', 'retry']),
 
-                # Must be in this agent's age range
+                # Must be in this agent's age range (lower bound)
                 lead_age_hours >= age_min,
-                lead_age_hours < age_max if age_max != float('inf') else True,
 
                 # Must be ready to call
                 or_(
@@ -961,10 +966,16 @@ class AutoDialerService:
                 )
             ]
 
+            # Age filter - upper bound (only if not infinite, for Agent 8)
+            if age_max != float('inf'):
+                base_filters.append(lead_age_hours < age_max)
+
             # Per-rep filtering: Only get leads from rep's assigned facilities
+            print(f"[DIALER] get_next_leads_from_db: rep_id={self._rep_id}", flush=True)
             if self._rep_id:
                 # Get facilities assigned to this rep
                 assigned_facilities = self.get_facilities_for_rep(self._rep_id)
+                print(f"[DIALER] Rep {self._rep_id} assigned_facilities: {assigned_facilities}", flush=True)
 
                 if assigned_facilities:
                     # Only dial leads from assigned facilities
@@ -988,6 +999,8 @@ class AutoDialerService:
                     )
                 )
 
+            # Use FOR UPDATE SKIP LOCKED to prevent race condition where
+            # multiple agents grab the same leads simultaneously
             db_leads = db.query(PowerDialerLead).filter(
                 and_(*base_filters)
             ).order_by(
@@ -998,7 +1011,32 @@ class AutoDialerService:
                 ),
                 # Then newest first within this agent's bracket
                 PowerDialerLead.created_at.desc()
-            ).limit(fetch_count).all()
+            ).with_for_update(skip_locked=True).limit(fetch_count).all()
+
+            # Debug: Log leads found and their actual ages
+            if db_leads:
+                logger.info(f"[AGENT {agent_id}] Found {len(db_leads)} leads. First 3 ages:")
+                for i, lead in enumerate(db_leads[:3]):
+                    actual_age_h = (now - lead.created_at).total_seconds() / 3600
+                    logger.info(f"  Lead {lead.id}: age={actual_age_h:.1f}h, status={lead.dialer_status}, phone={lead.phone_number[-4:]}")
+            else:
+                logger.info(f"[AGENT {agent_id}] Found 0 leads in age range {age_min}h-{age_max_str}")
+
+            # ========== ATOMIC LEAD CLAIMING (CRITICAL) ==========
+            # Immediately mark ALL fetched leads as 'queued' BEFORE processing
+            # This prevents other agents from grabbing the same leads
+            # because: 1) 'queued' is excluded from our status filter
+            #          2) db.flush() makes changes visible to subsequent queries
+            if db_leads:
+                claimed_ids = [lead.id for lead in db_leads]
+                db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id.in_(claimed_ids)
+                ).update(
+                    {"dialer_status": "queued", "updated_at": datetime.utcnow()},
+                    synchronize_session=False
+                )
+                db.flush()  # CRITICAL: Make visible to other agents immediately
+                logger.info(f"Agent {agent_id}: Claimed {len(claimed_ids)} leads (age range {age_min}-{age_max}h)")
 
             # Convert and validate each lead (with timezone compliance check)
             for db_lead in db_leads:
@@ -1031,11 +1069,11 @@ class AutoDialerService:
                 # Convert to DialerLead
                 dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
 
-                # Mark as queued
-                self._update_lead_status_in_db(str(db_lead.id), 'queued')
+                # NOTE: Status already set to 'queued' atomically above (before processing)
+                # No need to update again here
 
                 leads.append(dialer_lead)
-                logger.debug(f"Agent {agent_id} queued lead {db_lead.phone_number}")
+                logger.debug(f"Agent {agent_id} added lead {db_lead.phone_number} to batch")
 
             return leads
 
@@ -1080,9 +1118,10 @@ class AutoDialerService:
             )
 
             # Build filters for query
+            # NOTE: 'queued' is EXCLUDED - once a lead is claimed, it should not be grabbed again
             filters = [
-                # Must be callable status (new, retry, or queued)
-                PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued']),
+                # Must be callable status (new or retry only - NOT queued!)
+                PowerDialerLead.dialer_status.in_(['new', 'retry']),
 
                 # Must be ready to call (retry time passed or never called)
                 or_(
@@ -1118,13 +1157,14 @@ class AutoDialerService:
                     )
 
             # Query with priority: NEWEST FIRST
+            # Use FOR UPDATE SKIP LOCKED to prevent race condition
             # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
             db_leads = db.query(PowerDialerLead).filter(
                 and_(*filters)
             ).order_by(
                 # PRIMARY SORT: Newest first (highest priority)
                 PowerDialerLead.created_at.desc()
-            ).limit(100).all()  # Fetch batch to filter by timezone
+            ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
             if not db_leads:
                 return None
@@ -1164,6 +1204,16 @@ class AutoDialerService:
                 logger.info("[TIMEZONE] No leads available within calling hours for any timezone")
                 return None
 
+            # ========== ATOMIC LEAD CLAIMING (CRITICAL) ==========
+            # Immediately claim this lead BEFORE processing to prevent race conditions
+            db.query(PowerDialerLead).filter(
+                PowerDialerLead.id == db_lead.id
+            ).update(
+                {"dialer_status": "queued", "updated_at": datetime.utcnow()},
+                synchronize_session=False
+            )
+            db.flush()  # CRITICAL: Make visible immediately
+
             # Calculate actual age for this lead
             lead_age_hours_actual = (now - db_lead.created_at).total_seconds() / 3600
             max_for_age = self._get_max_attempts_for_age(lead_age_hours_actual)
@@ -1183,9 +1233,7 @@ class AutoDialerService:
             # Convert to DialerLead
             dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
 
-            # Update status to 'queued' in database (ready to call)
-            self._update_lead_status_in_db(str(db_lead.id), 'queued')
-
+            # NOTE: Status already set to 'queued' atomically above
             logger.info(
                 f"Agent {agent_id} retrieved lead {db_lead.phone_number} "
                 f"(age: {lead_age_hours_actual:.1f}h, "
@@ -1510,22 +1558,25 @@ class AutoDialerService:
         logger.info(f"Dialing loop started (up to {CONCURRENT_CALLS_PER_AGENT} concurrent calls per agent, 24 total)")
 
         while self._state.status != DialerStatus.STOPPED:
-            print(f"[DIALER] Loop iteration - Status: {self._state.status.value}")
+            print(f"[DIALER] Loop iteration - Status: {self._state.status.value}, Paused: {self._state.is_paused}, RepAvail: {self._state.rep_available}", flush=True)
             try:
                 logger.info(f"=== DIALING LOOP ITERATION === Status: {self._state.status}, Paused: {self._state.is_paused}, Rep Available: {self._state.rep_available}")
 
                 # Check if paused
                 if self._state.is_paused:
+                    print("[DIALER] Paused - waiting...", flush=True)
                     logger.info("Dialer is paused, waiting...")
                     await asyncio.sleep(1)
                     continue
 
                 # Check if at least one rep is available
                 if not self._state.rep_available:
+                    print("[DIALER] No reps available - waiting...", flush=True)
                     logger.info("No reps available - pausing dialing until rep becomes available")
                     await asyncio.sleep(2)
                     continue
 
+                print("[DIALER] Starting agent loop...", flush=True)
                 logger.info("Starting agent loop to place calls...")
 
                 # Process agents in priority order (1 = highest priority / newest leads)
@@ -1542,7 +1593,9 @@ class AutoDialerService:
                         continue
 
                     # Get leads for this agent to fill available slots
+                    print(f"[DIALER] Agent {agent_id}: Getting {available_slots} leads from DB...", flush=True)
                     leads = self.get_next_leads_from_db(agent_id, count=available_slots)
+                    print(f"[DIALER] Agent {agent_id}: Got {len(leads)} leads", flush=True)
 
                     logger.info(f"Agent {agent_id}: Retrieved {len(leads)} leads for {available_slots} slots")
 
@@ -1584,9 +1637,13 @@ class AutoDialerService:
                     await asyncio.sleep(0.5)
 
             except asyncio.CancelledError:
+                print("[DIALER] Loop cancelled", flush=True)
                 logger.info("Dialing loop cancelled")
                 break
             except Exception as e:
+                print(f"[DIALER] ERROR in loop: {e}", flush=True)
+                import traceback
+                traceback.print_exc()
                 logger.error(f"Error in dialing loop: {e}")
                 await asyncio.sleep(5)
 
@@ -2758,13 +2815,16 @@ class AutoDialerService:
     def _load_facility_assignments_from_db(self):
         """Load all facility rep assignments from database into memory cache."""
         try:
+            print(f"[DIALER] _load_facility_assignments_from_db: Starting load...", flush=True)
             with self._db_session_scope() as db:
                 assignments = db.query(FacilityRepAssignmentDB).filter(
                     FacilityRepAssignmentDB.is_active == True
                 ).all()
+                print(f"[DIALER] _load_facility_assignments_from_db: Found {len(assignments)} assignments in DB", flush=True)
 
                 self._facility_assignments.clear()
                 for assignment in assignments:
+                    print(f"[DIALER]   Loading: facility='{assignment.facility_name}', rep_id={assignment.rep_id}", flush=True)
                     if assignment.facility_name not in self._facility_assignments:
                         self._facility_assignments[assignment.facility_name] = []
                     self._facility_assignments[assignment.facility_name].append(
@@ -2775,7 +2835,9 @@ class AutoDialerService:
                         )
                     )
                 logger.info(f"Loaded {len(assignments)} facility rep assignments from database")
+                print(f"[DIALER] _load_facility_assignments_from_db: Completed. {len(self._facility_assignments)} facilities loaded", flush=True)
         except Exception as e:
+            print(f"[DIALER] _load_facility_assignments_from_db: ERROR - {e}", flush=True)
             logger.error(f"Failed to load facility assignments from database: {e}")
 
     def _load_blocked_numbers_from_db(self):
@@ -2910,10 +2972,13 @@ class AutoDialerService:
 
     def get_facilities_for_rep(self, rep_id: int) -> List[str]:
         """Get all facility names assigned to a specific rep."""
+        print(f"[DIALER] get_facilities_for_rep({rep_id}): _facility_assignments has {len(self._facility_assignments)} facilities", flush=True)
         facilities = []
         for facility_name, assignments in self._facility_assignments.items():
+            print(f"[DIALER]   Checking facility '{facility_name}': {len(assignments)} assignments", flush=True)
             if any(a.rep_id == rep_id and a.is_active for a in assignments):
                 facilities.append(facility_name)
+        print(f"[DIALER] get_facilities_for_rep({rep_id}) returning: {facilities}", flush=True)
         return facilities
 
     def get_facility_stats(self) -> Dict[str, Any]:
@@ -3010,7 +3075,6 @@ class RepDialerSessionManager:
         Find the session that owns a specific call.
 
         Used by webhooks to route call events to the correct rep's session.
-        Falls back to legacy singleton if call not found in any per-rep session.
 
         Args:
             call_sid: Twilio call SID
@@ -3018,17 +3082,11 @@ class RepDialerSessionManager:
         Returns:
             The AutoDialerService that owns the call, or None if not found
         """
-        # Search per-rep sessions first
+        # Search per-rep sessions
         for rep_id, session in self._sessions.items():
             if call_sid in session._active_calls:
                 logger.debug(f"Found call {call_sid} in rep {rep_id}'s session")
                 return session
-
-        # Fall back to legacy singleton
-        global _auto_dialer_service
-        if _auto_dialer_service and call_sid in _auto_dialer_service._active_calls:
-            logger.debug(f"Found call {call_sid} in legacy singleton")
-            return _auto_dialer_service
 
         logger.warning(f"Call {call_sid} not found in any session")
         return None
@@ -3052,21 +3110,13 @@ class RepDialerSessionManager:
                 logger.info(f"Cleaned up dialer session for rep {rep_id}")
 
 
-# Legacy singleton instance (for backwards compatibility)
-_auto_dialer_service: Optional[AutoDialerService] = None
-
-
-def get_auto_dialer_service() -> AutoDialerService:
-    """
-    Get the legacy singleton auto-dialer service.
-
-    DEPRECATED: Use get_rep_dialer_session() for per-rep sessions.
-    This is kept for backwards compatibility with existing code.
-    """
-    global _auto_dialer_service
-    if _auto_dialer_service is None:
-        _auto_dialer_service = AutoDialerService()
-    return _auto_dialer_service
+# =============================================================================
+# LEGACY SINGLETON REMOVED
+# =============================================================================
+# The legacy singleton was removed to enforce per-rep facility filtering.
+# All dialer operations now require authentication and use per-rep sessions.
+# Use get_rep_dialer_session() or get_rep_dialer_session_sync() instead.
+# =============================================================================
 
 
 async def get_rep_dialer_session(rep_id: int, rep_name: Optional[str] = None) -> AutoDialerService:
@@ -3102,19 +3152,14 @@ def get_service_for_call(call_sid: str) -> Optional[AutoDialerService]:
     Find the service instance that owns a specific call.
 
     Used by webhooks to route call events to the correct session.
-    Searches all per-rep sessions first, then falls back to legacy singleton.
+    Returns None if call is not found in any session.
 
     Args:
         call_sid: Twilio call SID
 
     Returns:
-        AutoDialerService that owns the call, or legacy singleton as fallback
+        AutoDialerService that owns the call, or None if not found
     """
     manager = RepDialerSessionManager.get_instance_sync()
     session = manager.find_session_by_call_sid(call_sid)
-
-    if session:
-        return session
-
-    # Fall back to legacy singleton (for backwards compatibility)
-    return get_auto_dialer_service()
+    return session  # Returns None if not found

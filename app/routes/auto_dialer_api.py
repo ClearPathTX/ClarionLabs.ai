@@ -49,7 +49,6 @@ from app.models.auto_dialer_schemas import (
     FacilityLeadSummary,
 )
 from app.services.auto_dialer_service import (
-    get_auto_dialer_service,
     get_rep_dialer_session_sync,
     get_service_for_call,
     RepDialerSessionManager,
@@ -62,172 +61,34 @@ router = APIRouter(prefix="/auto-dialer", tags=["Auto-Dialer"])
 
 
 # =============================================================================
-# Dialer Control
+# LEGACY ROUTES REMOVED - Use /my/* endpoints instead
 # =============================================================================
-
-@router.post("/start", response_model=DialerState)
-async def start_dialer(request: StartDialerRequest):
-    """
-    Start the auto-dialer.
-
-    Optionally provide leads and/or configuration.
-    """
-    service = get_auto_dialer_service()
-
-    # Add leads if provided
-    if request.leads:
-        service.add_leads(request.leads)
-
-    # Update config if provided
-    if request.config:
-        service.update_config(request.config)
-
-    state = await service.start(request.config)
-    return state
-
-
-@router.post("/stop", response_model=DialerState)
-async def stop_dialer():
-    """Stop the auto-dialer completely."""
-    service = get_auto_dialer_service()
-    state = await service.stop()
-    return state
-
-
-@router.post("/pause", response_model=DialerState)
-async def pause_dialer(request: PauseDialerRequest):
-    """Pause or resume the auto-dialer."""
-    service = get_auto_dialer_service()
-
-    if request.paused:
-        state = service.pause()
-    else:
-        state = service.resume()
-
-    return state
+# The following legacy routes have been removed to enforce per-rep sessions:
+# - POST /start -> Use POST /my/start (requires auth)
+# - POST /stop -> Use POST /my/stop (requires auth)
+# - POST /pause -> Use POST /my/pause (requires auth)
+# - POST /rep-available -> Use POST /my/available (requires auth)
+# - GET /status -> Use GET /my/status (requires auth)
+# - GET /debug -> Use GET /my/debug (requires auth)
+# - GET /stats -> Use GET /my/stats (requires auth)
+# =============================================================================
 
 
 class RepAvailableRequest(BaseModel):
     available: bool
 
 
-@router.post("/rep-available", response_model=DialerState)
-async def set_rep_availability(request: RepAvailableRequest):
-    """Set rep availability status (controls whether dialer makes calls)."""
-    service = get_auto_dialer_service()
-    service.set_rep_available(request.available)
-    return service.get_state()
-
-
-@router.get("/status", response_model=DialerState)
-async def get_dialer_status():
-    """Get current dialer status."""
-    service = get_auto_dialer_service()
-    return service.get_state()
-
-
-@router.get("/debug")
-async def get_dialer_debug():
-    """Get debug info about dialing task."""
-    service = get_auto_dialer_service()
-    task_running = service._dialing_task is not None and not service._dialing_task.done()
-    task_cancelled = service._dialing_task.cancelled() if service._dialing_task else False
-    task_exception = None
-    if service._dialing_task and service._dialing_task.done():
-        try:
-            service._dialing_task.exception()
-        except Exception as e:
-            task_exception = str(e)
-
-    return {
-        "status": service._state.status.value,
-        "is_paused": service._state.is_paused,
-        "rep_available": service._state.rep_available,
-        "task_exists": service._dialing_task is not None,
-        "task_running": task_running,
-        "task_cancelled": task_cancelled,
-        "task_exception": task_exception,
-        "active_calls_count": len(service._active_calls),
-        "agent_active_calls": {k: len(v) for k, v in service._agent_active_calls.items()}
-    }
-
-
-@router.get("/stats")
-async def get_dialer_stats():
-    """Get dialer statistics."""
-    service = get_auto_dialer_service()
-    return service.get_stats()
-
-
 # =============================================================================
-# Lead Queue Management
+# LEGACY Lead Queue, Config, Test Call Routes REMOVED
 # =============================================================================
-
-@router.post("/leads", response_model=dict)
-async def add_leads(request: AddLeadsRequest):
-    """Add leads to the dialing queue."""
-    service = get_auto_dialer_service()
-    added = service.add_leads(request.leads)
-    return {"added": added, "total_queued": len(service.get_queue())}
-
-
-@router.get("/leads", response_model=List[DialerLead])
-async def get_queue():
-    """Get all leads in the queue."""
-    service = get_auto_dialer_service()
-    return service.get_queue()
-
-
-@router.delete("/leads", response_model=dict)
-async def clear_queue():
-    """Clear all leads from the queue."""
-    service = get_auto_dialer_service()
-    cleared = service.clear_queue()
-    return {"cleared": cleared}
-
-
+# Use the /my/* authenticated endpoints instead:
+# - POST /leads -> Use POST /my/leads (requires auth)
+# - GET /leads -> Use GET /my/queue (requires auth)
+# - DELETE /leads -> (removed - use admin endpoints)
+# - GET /config -> Use GET /my/config (requires auth)
+# - PUT /config -> Use PUT /my/config (requires auth)
+# - POST /test-call -> Use POST /my/test-call (requires auth)
 # =============================================================================
-# Configuration
-# =============================================================================
-
-@router.get("/config", response_model=DialerConfig)
-async def get_config():
-    """Get current dialer configuration."""
-    service = get_auto_dialer_service()
-    return service.get_config()
-
-
-@router.put("/config", response_model=DialerConfig)
-async def update_config(config: DialerConfig):
-    """Update dialer configuration."""
-    service = get_auto_dialer_service()
-    return service.update_config(config)
-
-
-# =============================================================================
-# Test Calls
-# =============================================================================
-
-@router.post("/test-call", response_model=DialerCall)
-async def make_test_call(request: TestCallRequest):
-    """
-    Make a single test call.
-
-    Use this to test the system before running the full dialer.
-    """
-    service = get_auto_dialer_service()
-
-    call = await service.make_test_call(
-        to_phone=request.to_phone,
-        from_phone=request.from_phone,
-        message=request.message,
-        transfer_to=request.transfer_to,
-    )
-
-    if not call:
-        raise HTTPException(status_code=500, detail="Failed to place test call")
-
-    return call
 
 
 # =============================================================================
@@ -319,8 +180,19 @@ async def webhook_queue_wait(request: Request):
 
     Returns TwiML with hold message and music.
     """
-    service = get_auto_dialer_service()
-    twiml = service.get_queue_wait_twiml()
+    # Get any active session for queue wait TwiML (it's the same across sessions)
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
+
+    if sessions:
+        session = list(sessions.values())[0]
+        twiml = session.get_queue_wait_twiml()
+    else:
+        # Fallback TwiML if no sessions
+        from twilio.twiml.voice_response import VoiceResponse
+        twiml = VoiceResponse()
+        twiml.say("Please hold while we connect you.", voice="Polly.Matthew")
+        twiml.play(url="http://com.twilio.sounds.music.s3.amazonaws.com/MARKOVICHAMP-B9.mp3")
 
     return Response(
         content=str(twiml),
@@ -344,14 +216,20 @@ async def webhook_inbound_call(
     from twilio.twiml.voice_response import VoiceResponse, Dial
 
     import sys
-    service = get_auto_dialer_service()
 
     sys.stderr.write(f"[INBOUND] Call from {From} to {To} (CallSid: {CallSid})\n")
     sys.stderr.flush()
     logger.info(f"Inbound call received: {From} -> {To} (CallSid: {CallSid})")
 
-    # Get the rep phone number from config
-    rep_number = service._config.rep_phone_number or "+18447079193"
+    # Get any active session for the rep phone number
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
+
+    rep_number = "+18447079193"  # Default
+    if sessions:
+        session = list(sessions.values())[0]
+        rep_number = session._config.rep_phone_number or rep_number
+
     sys.stderr.write(f"[INBOUND] Forwarding to rep: {rep_number}\n")
     sys.stderr.flush()
 
@@ -432,9 +310,20 @@ async def dequeue_for_rep(request: Request):
     Endpoint for rep to connect to queued caller.
 
     Rep's phone/browser calls this to pick up the next caller in queue.
+    Note: This is a Twilio webhook, no auth required.
     """
-    service = get_auto_dialer_service()
-    twiml = service.dequeue_call()
+    # Get any active session for dequeue (queue is shared)
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
+
+    if sessions:
+        session = list(sessions.values())[0]
+        twiml = session.dequeue_call()
+    else:
+        # Fallback TwiML if no sessions
+        from twilio.twiml.voice_response import VoiceResponse
+        twiml = VoiceResponse()
+        twiml.say("No active dialer session found.", voice="Polly.Matthew")
 
     return Response(
         content=str(twiml),
@@ -470,16 +359,24 @@ class SheetsImportRequest(BaseModel):
 
 
 @router.post("/import/sheets")
-async def import_from_sheets(request: SheetsImportRequest):
+async def import_from_sheets(
+    request: SheetsImportRequest,
+    current_user: User = Depends(get_current_active_user),
+):
     """
     Import leads from a Google Sheet.
 
     Expects phone numbers in column A and optional names in column B.
+    Requires authentication.
     """
     import httpx
     from app.core.config import settings
 
-    service = get_auto_dialer_service()
+    # Get the current user's dialer session
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
 
     try:
         # Use Google Sheets API to fetch data
@@ -557,164 +454,51 @@ async def import_from_sheets(request: SheetsImportRequest):
 # =============================================================================
 # Call History
 # =============================================================================
-
-@router.get("/calls", response_model=List[DialerCall])
-async def get_recent_calls(limit: int = 50):
-    """Get recent call history."""
-    service = get_auto_dialer_service()
-    return service.get_recent_calls(limit)
+# LEGACY Routes Removed - Use /my/* authenticated endpoints
+# =============================================================================
+# - GET /calls -> Use GET /my/calls
+# - POST /block -> Use POST /my/block
+# - DELETE /block/{phone} -> Use DELETE /my/block/{phone}
+# - GET /blocked -> Use GET /my/blocked
+# - GET /scheduled -> Use GET /my/scheduled (TODO)
+# - PUT /local-presence -> Use PUT /my/config
+# - GET /local-presence -> Use GET /my/config
+# =============================================================================
 
 
 # =============================================================================
-# Audio Serving (ElevenLabs)
+# Audio Serving (Twilio Callback - No Auth)
 # =============================================================================
+# NOTE: This is called by Twilio to play audio during calls.
+# Audio is stored in a shared cache, so any session can serve it.
 
 @router.get("/audio/{message_hash}")
 async def get_audio(message_hash: str):
     """
     Serve cached ElevenLabs audio for Twilio to play.
 
-    The audio is generated when placing the call and cached.
+    This is a Twilio callback - no authentication required.
+    Audio is cached per-message, not per-session.
     """
-    service = get_auto_dialer_service()
-    config = service.get_config()
+    # Use the session manager to find any active session that might have the audio
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
 
-    # Generate/retrieve audio for the current message (uses settings.ELEVENLABS_VOICE_ID)
-    audio_bytes = service.get_cached_audio(config.transfer_message)
+    # Try each session's cache
+    for session in sessions.values():
+        config = session.get_config()
+        audio_bytes = session.get_cached_audio(config.transfer_message)
+        if audio_bytes:
+            return Response(
+                content=audio_bytes,
+                media_type="audio/basic",
+                headers={
+                    "Content-Disposition": "inline",
+                    "Cache-Control": "public, max-age=3600",
+                }
+            )
 
-    if not audio_bytes:
-        raise HTTPException(status_code=404, detail="Audio not found or generation failed")
-
-    return Response(
-        content=audio_bytes,
-        media_type="audio/basic",  # ulaw format
-        headers={
-            "Content-Disposition": "inline",
-            "Cache-Control": "public, max-age=3600",
-        }
-    )
-
-
-# =============================================================================
-# Block/DNC Lead Management
-# =============================================================================
-
-@router.post("/block")
-async def block_lead(request: BlockLeadRequest):
-    """
-    Block a lead - add to DNC list, never call again.
-
-    Use this when:
-    - Rep successfully contacts a person (auto-blocked after 30s+ call)
-    - Rep manually clicks "Block" or "Opt-Out" button
-    """
-    service = get_auto_dialer_service()
-    success = service.block_lead(request.lead_id, request.reason)
-
-    if not success:
-        raise HTTPException(status_code=404, detail="Lead not found")
-
-    return {"success": True, "message": f"Lead blocked (reason: {request.reason})"}
-
-
-@router.delete("/block/{phone_number}")
-async def unblock_lead(phone_number: str):
-    """Remove a phone number from the block/DNC list."""
-    service = get_auto_dialer_service()
-
-    # Format phone number
-    if not phone_number.startswith("+"):
-        digits = ''.join(filter(str.isdigit, phone_number))
-        if len(digits) == 10:
-            phone_number = f"+1{digits}"
-        elif len(digits) == 11 and digits.startswith("1"):
-            phone_number = f"+{digits}"
-
-    success = service.unblock_lead(phone_number)
-
-    if not success:
-        raise HTTPException(status_code=404, detail="Phone number not in block list")
-
-    return {"success": True, "message": f"Phone {phone_number} unblocked"}
-
-
-@router.get("/blocked")
-async def get_blocked_numbers():
-    """Get all blocked/DNC phone numbers."""
-    service = get_auto_dialer_service()
-    blocked = service.get_blocked_numbers()
-    return {
-        "count": len(blocked),
-        "blocked_numbers": [
-            {"phone": phone, "reason": reason}
-            for phone, reason in blocked.items()
-        ]
-    }
-
-
-# =============================================================================
-# Scheduled Retries
-# =============================================================================
-
-@router.get("/scheduled", response_model=List[DialerLead])
-async def get_scheduled_leads():
-    """Get all leads scheduled for retry."""
-    service = get_auto_dialer_service()
-    return service.get_scheduled_leads()
-
-
-# =============================================================================
-# Local Presence Configuration
-# =============================================================================
-
-@router.put("/local-presence")
-async def update_local_presence(config: LocalPresenceConfig):
-    """
-    Update local presence (area code matching) configuration.
-
-    Example:
-    {
-        "area_code_numbers": {
-            "239": "+19541234567",
-            "954": "+19549876543",
-            "305": "+13051234567"
-        },
-        "default_from_number": "+19543028437",
-        "enable_local_presence": true
-    }
-    """
-    service = get_auto_dialer_service()
-    current_config = service.get_config()
-
-    current_config.area_code_numbers = config.area_code_numbers
-    current_config.default_from_number = config.default_from_number
-    current_config.enable_local_presence = config.enable_local_presence
-
-    updated = service.update_config(current_config)
-
-    return {
-        "success": True,
-        "message": f"Local presence configured with {len(config.area_code_numbers)} area code mappings",
-        "config": {
-            "area_code_numbers": updated.area_code_numbers,
-            "default_from_number": updated.default_from_number,
-            "enable_local_presence": updated.enable_local_presence,
-        }
-    }
-
-
-@router.get("/local-presence")
-async def get_local_presence():
-    """Get current local presence configuration."""
-    service = get_auto_dialer_service()
-    config = service.get_config()
-
-    return {
-        "area_code_numbers": config.area_code_numbers,
-        "default_from_number": config.default_from_number,
-        "enable_local_presence": config.enable_local_presence,
-        "from_numbers": config.from_numbers,
-    }
+    raise HTTPException(status_code=404, detail="Audio not found")
 
 
 # =============================================================================
@@ -761,22 +545,35 @@ async def list_reps(db: Session = Depends(get_app_db)):
 # =============================================================================
 
 @router.get("/facilities", response_model=List[Facility])
-async def get_all_facilities():
+async def get_all_facilities(
+    current_user: User = Depends(get_current_active_user),
+):
     """
     Get all facilities with their lead counts and assigned reps.
     Facility names come from power_dialer_leads.facility_name.
     """
-    service = get_auto_dialer_service()
+    # Use the current user's session (facility data is shared across sessions)
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
     return service.get_all_facilities()
 
 
 @router.post("/facilities/assign-rep")
-async def assign_rep_to_facility(request: AssignRepToFacilityRequest):
+async def assign_rep_to_facility(
+    request: AssignRepToFacilityRequest,
+    current_user: User = Depends(get_current_active_user),
+):
     """
     Assign a rep to a facility.
     The rep will be able to handle leads from this facility.
     """
-    service = get_auto_dialer_service()
+    # Use the current user's session (facility assignments are shared)
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
     success = service.assign_rep_to_facility(
         facility_name=request.facility_name,
         rep_id=request.rep_id,
@@ -788,9 +585,16 @@ async def assign_rep_to_facility(request: AssignRepToFacilityRequest):
 
 
 @router.post("/facilities/remove-rep")
-async def remove_rep_from_facility(request: RemoveRepFromFacilityRequest):
+async def remove_rep_from_facility(
+    request: RemoveRepFromFacilityRequest,
+    current_user: User = Depends(get_current_active_user),
+):
     """Remove a rep from a facility."""
-    service = get_auto_dialer_service()
+    # Use the current user's session (facility assignments are shared)
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
     success = service.remove_rep_from_facility(
         facility_name=request.facility_name,
         rep_id=request.rep_id
@@ -801,16 +605,27 @@ async def remove_rep_from_facility(request: RemoveRepFromFacilityRequest):
 
 
 @router.get("/facilities/stats")
-async def get_facility_stats():
+async def get_facility_stats(
+    current_user: User = Depends(get_current_active_user),
+):
     """Get statistics about facilities and their leads."""
-    service = get_auto_dialer_service()
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
     return service.get_facility_stats()
 
 
 @router.get("/reps/{rep_id}/facilities")
-async def get_facilities_for_rep(rep_id: int):
+async def get_facilities_for_rep(
+    rep_id: int,
+    current_user: User = Depends(get_current_active_user),
+):
     """Get all facilities assigned to a specific rep."""
-    service = get_auto_dialer_service()
+    service = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
     return {"facilities": service.get_facilities_for_rep(rep_id)}
 
 
@@ -1292,3 +1107,203 @@ async def get_my_facilities(
             }
             for row in results
         ]
+
+
+# =============================================================================
+# Per-Rep Session Endpoints - Call History, Config, Queue, Test Calls, Block
+# =============================================================================
+
+@router.get("/my/calls", response_model=List[DialerCall])
+async def get_my_recent_calls(
+    current_user: User = Depends(get_current_active_user),
+    limit: int = 50,
+):
+    """Get recent call history for the current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_recent_calls(limit)
+
+
+@router.get("/my/config", response_model=DialerConfig)
+async def get_my_config(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get dialer configuration for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_config()
+
+
+@router.put("/my/config", response_model=DialerConfig)
+async def update_my_config(
+    config: DialerConfig,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Update dialer configuration for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.update_config(config)
+
+
+@router.get("/my/queue", response_model=List[DialerLead])
+async def get_my_queue(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get all leads currently in the rep's dialing queue."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_queue()
+
+
+@router.post("/my/queue", response_model=dict)
+async def add_to_my_queue(
+    request: AddLeadsRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Add leads to the current rep's dialing queue."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    added = session.add_leads(request.leads)
+    return {"added": added, "total_queued": len(session.get_queue())}
+
+
+@router.post("/my/test-call", response_model=DialerCall)
+async def make_my_test_call(
+    request: TestCallRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Make a single test call from current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    call = await session.make_test_call(
+        to_phone=request.to_phone,
+        from_phone=request.from_phone,
+        message=request.message,
+        transfer_to=request.transfer_to,
+    )
+
+    if not call:
+        raise HTTPException(status_code=500, detail="Failed to place test call")
+
+    return call
+
+
+@router.post("/my/block")
+async def block_my_lead(
+    request: BlockLeadRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Block a lead from current rep's session - add to DNC list."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    success = session.block_lead(request.lead_id, request.reason)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {"success": True, "message": f"Lead blocked (reason: {request.reason})"}
+
+
+@router.delete("/my/block/{phone_number}")
+async def unblock_my_lead(
+    phone_number: str,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Remove a phone number from the current rep's block/DNC list."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    # Format phone number
+    if not phone_number.startswith("+"):
+        digits = ''.join(filter(str.isdigit, phone_number))
+        if len(digits) == 10:
+            phone_number = f"+1{digits}"
+        elif len(digits) == 11 and digits.startswith("1"):
+            phone_number = f"+{digits}"
+
+    success = session.unblock_lead(phone_number)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Phone number not in block list")
+
+    return {"success": True, "message": f"Phone {phone_number} unblocked"}
+
+
+@router.get("/my/blocked")
+async def get_my_blocked_numbers(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get all blocked/DNC phone numbers for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    blocked = session.get_blocked_numbers()
+    return {
+        "count": len(blocked),
+        "blocked_numbers": [
+            {"phone": phone, "reason": reason}
+            for phone, reason in blocked.items()
+        ]
+    }
+
+
+@router.get("/my/stats")
+async def get_my_dialer_stats(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get dialer statistics for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_stats()
+
+
+@router.get("/my/debug")
+async def get_my_dialer_debug(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get debug info about current rep's dialing task."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    task_running = session._dialing_task is not None and not session._dialing_task.done()
+    task_cancelled = session._dialing_task.cancelled() if session._dialing_task else False
+    task_exception = None
+    if session._dialing_task and session._dialing_task.done():
+        try:
+            session._dialing_task.exception()
+        except Exception as e:
+            task_exception = str(e)
+
+    return {
+        "rep_id": current_user.id,
+        "status": session._state.status.value,
+        "is_paused": session._state.is_paused,
+        "rep_available": session._state.rep_available,
+        "task_exists": session._dialing_task is not None,
+        "task_running": task_running,
+        "task_cancelled": task_cancelled,
+        "task_exception": task_exception,
+        "active_calls_count": len(session._active_calls),
+        "agent_active_calls": {k: len(v) for k, v in session._agent_active_calls.items()}
+    }
