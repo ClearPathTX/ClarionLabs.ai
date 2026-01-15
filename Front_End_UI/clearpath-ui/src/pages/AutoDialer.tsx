@@ -1540,7 +1540,7 @@ export const AutoDialer = () => {
             >
               <div className="relative">
                 <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-9 w-9 object-contain" />
+                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
               </div>
               <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
             </button>

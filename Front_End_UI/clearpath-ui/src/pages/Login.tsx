@@ -5,6 +5,7 @@ import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
 import { Sparkles } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 
 export const Login = () => {
   const navigate = useNavigate()
@@ -13,6 +14,7 @@ export const Login = () => {
   const [rememberMe, setRememberMe] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
+  const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -72,7 +74,7 @@ export const Login = () => {
             <div className="relative animate-scaleIn">
               <img
                 src="/clearpath-logo.png"
-                alt="ClearPath Logo"
+                alt="ClarionLabs.AI Logo"
                 className="h-40 w-40 mx-auto drop-shadow-[0_0_40px_rgba(6,182,212,0.8)] animate-float"
               />
 
@@ -117,12 +119,12 @@ export const Login = () => {
             <div className="relative inline-block">
               <img
                 src="/clearpath-logo.png"
-                alt="ClarionAI Logo"
+                alt="ClarionLabs.AI Logo"
                 className="h-28 w-auto drop-shadow-[0_0_20px_rgba(0,191,255,0.6)] hover:drop-shadow-[0_0_30px_rgba(0,191,255,0.8)] transition-all duration-300"
               />
             </div>
           </div>
-          <h1 className="text-5xl font-bold mb-2 gradient-text">ClarionAI</h1>
+          <h1 className="text-5xl font-bold mb-2 gradient-text">ClarionLabs.AI</h1>
           <div className="h-px w-24 mx-auto bg-gradient-to-r from-transparent via-cyan-500 to-transparent mb-3 opacity-50"></div>
           <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
             <Sparkles className="w-4 h-4 text-cyan-500" />
@@ -167,9 +169,13 @@ export const Login = () => {
                 <span className="ml-2 text-sm text-gray-400 group-hover:text-gray-300 transition-colors">Remember me</span>
               </label>
 
-              <a href="#" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
+              <button
+                type="button"
+                onClick={() => setShowForgotPassword(true)}
+                className="text-sm text-primary-400 hover:text-primary-300 transition-colors"
+              >
                 Forgot password?
-              </a>
+              </button>
             </div>
 
             <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
@@ -194,7 +200,7 @@ export const Login = () => {
             className="w-full"
             onClick={() => navigate('/client-login')}
           >
-            Switch into Clarion Personal Dashboard
+            Switch to ClarionLabs.AI Client Portal
           </Button>
         </Card>
 
@@ -204,6 +210,12 @@ export const Login = () => {
         </div>
       </div>
     </div>
+
+      {/* Forgot Password Modal */}
+      <ForgotPasswordModal
+        isOpen={showForgotPassword}
+        onClose={() => setShowForgotPassword(false)}
+      />
     </>
   )
 }

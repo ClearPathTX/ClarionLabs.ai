@@ -270,6 +270,60 @@ class AuthApiService {
   }
 
   // =============================================================================
+  // PASSWORD RESET
+  // =============================================================================
+
+  /**
+   * Request password reset email
+   */
+  async forgotPassword(email: string): Promise<{ message: string }> {
+    const response = await fetch(`${this.baseUrl}/forgot-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ email }),
+    })
+
+    return response.json()
+  }
+
+  /**
+   * Validate a password reset token
+   */
+  async validateResetToken(token: string): Promise<{ valid: boolean; email?: string }> {
+    const response = await fetch(`${this.baseUrl}/validate-reset-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ token }),
+    })
+
+    return response.json()
+  }
+
+  /**
+   * Reset password using token
+   */
+  async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+    const response = await fetch(`${this.baseUrl}/reset-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ token, new_password: newPassword }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to reset password' }))
+      throw new Error(error.detail || 'Failed to reset password')
+    }
+
+    return response.json()
+  }
+
+  // =============================================================================
   // REP ACCOUNT MANAGEMENT (Admin Only)
   // =============================================================================
 

@@ -1,8 +1,10 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ToastProvider } from './components/ui/Toast'
+import { ProtectedRoute } from './components/ProtectedRoute'
 import { Login } from './pages/Login'
 import { ClientLogin } from './pages/ClientLogin'
+import { ResetPassword } from './pages/ResetPassword'
 import { Home } from './pages/Home'
 import { Database } from './pages/Database'
 import { Dashboard } from './pages/Dashboard'
@@ -28,7 +30,7 @@ import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { authApi } from './services/authApi'
 
-// Route guard: Blocks reps from admin-only pages
+// Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
 const RepGuard = ({ children }: { children: React.ReactNode }) => {
   if (authApi.isRep()) {
     return <Navigate to="/auto-dialer" replace />
@@ -41,38 +43,52 @@ function App() {
     <ToastProvider>
       <BrowserRouter>
         <Routes>
+        {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
-        <Route path="/home" element={<Home />} />
-        <Route path="/database" element={<RepGuard><Database /></RepGuard>} />
-        <Route path="/dashboard" element={<RepGuard><Dashboard /></RepGuard>} />
-        <Route path="/client-dashboard" element={<RepGuard><ClientDashboard /></RepGuard>} />
-        <Route path="/dashboard/campaign/:campaignId" element={<RepGuard><CampaignDetail /></RepGuard>} />
-        <Route path="/analyst" element={<RepGuard><Analyst /></RepGuard>} />
-        <Route path="/blogpost" element={<RepGuard><BlogpostJournalist /></RepGuard>} />
-        <Route path="/googleads" element={<RepGuard><GoogleAdsGenerator /></RepGuard>} />
-        {/* CRM - accessible to reps */}
-        <Route path="/crm" element={<CRM />} />
-        <Route path="/crm/dashboard" element={<CRMDashboard />} />
-        <Route path="/crm/leads/:leadId" element={<LeadDetail />} />
-        <Route path="/recommendations" element={<RepGuard><Recommendations /></RepGuard>} />
-        <Route path="/outcomes" element={<RepGuard><OutcomesDashboard /></RepGuard>} />
-        <Route path="/settings" element={<RepGuard><Settings /></RepGuard>} />
-        {/* Messages - accessible to reps */}
-        <Route path="/messages" element={<Messages />} />
-        <Route path="/prospector" element={<RepGuard><LeadProspector /></RepGuard>} />
-        {/* Tasks - accessible to reps */}
-        <Route path="/tasks" element={<Tasks />} />
-        <Route path="/website-builder" element={<RepGuard><WebsiteBuilder /></RepGuard>} />
-        <Route path="/website-preview/:websiteId" element={<RepGuard><WebsitePreview /></RepGuard>} />
-        <Route path="/media-generator" element={<RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard>} />
-        <Route path="/meta-dashboard" element={<RepGuard><MetaDashboard /></RepGuard>} />
-        {/* B.E.N. - accessible to reps */}
-        <Route path="/ben" element={<BEN />} />
-        {/* Auto-Dialer - accessible to reps */}
-        <Route path="/auto-dialer" element={<AutoDialer />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+
+        {/* Protected routes - authentication required */}
+        <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
+        <Route path="/database" element={<ProtectedRoute><RepGuard><Database /></RepGuard></ProtectedRoute>} />
+        <Route path="/dashboard" element={<ProtectedRoute><RepGuard><Dashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/client-dashboard" element={<ProtectedRoute><ClientDashboard /></ProtectedRoute>} />
+        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><CampaignDetail /></RepGuard></ProtectedRoute>} />
+        <Route path="/analyst" element={<ProtectedRoute><RepGuard><Analyst /></RepGuard></ProtectedRoute>} />
+        <Route path="/blogpost" element={<ProtectedRoute><RepGuard><BlogpostJournalist /></RepGuard></ProtectedRoute>} />
+        <Route path="/googleads" element={<ProtectedRoute><RepGuard><GoogleAdsGenerator /></RepGuard></ProtectedRoute>} />
+
+        {/* CRM - accessible to reps (but still requires auth) */}
+        <Route path="/crm" element={<ProtectedRoute><CRM /></ProtectedRoute>} />
+        <Route path="/crm/dashboard" element={<ProtectedRoute><CRMDashboard /></ProtectedRoute>} />
+        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><LeadDetail /></ProtectedRoute>} />
+
+        <Route path="/recommendations" element={<ProtectedRoute><RepGuard><Recommendations /></RepGuard></ProtectedRoute>} />
+        <Route path="/outcomes" element={<ProtectedRoute><RepGuard><OutcomesDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/settings" element={<ProtectedRoute><RepGuard><Settings /></RepGuard></ProtectedRoute>} />
+
+        {/* Messages - accessible to reps (but still requires auth) */}
+        <Route path="/messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
+
+        <Route path="/prospector" element={<ProtectedRoute><RepGuard><LeadProspector /></RepGuard></ProtectedRoute>} />
+
+        {/* Tasks - accessible to reps (but still requires auth) */}
+        <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
+
+        <Route path="/website-builder" element={<ProtectedRoute><RepGuard><WebsiteBuilder /></RepGuard></ProtectedRoute>} />
+        <Route path="/website-preview/:websiteId" element={<ProtectedRoute><RepGuard><WebsitePreview /></RepGuard></ProtectedRoute>} />
+        <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
+        <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
+
+        {/* B.E.N. - accessible to reps (but still requires auth) */}
+        <Route path="/ben" element={<ProtectedRoute><BEN /></ProtectedRoute>} />
+
+        {/* Auto-Dialer - accessible to reps (but still requires auth) */}
+        <Route path="/auto-dialer" element={<ProtectedRoute><AutoDialer /></ProtectedRoute>} />
+
+        {/* Fallback - redirect to login */}
+        <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </BrowserRouter>
     </ToastProvider>

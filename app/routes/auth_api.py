@@ -15,8 +15,11 @@ from app.core.security import (
     verify_password,
     create_access_token,
     get_current_user,
-    get_current_active_user
+    get_current_active_user,
+    create_password_reset_token,
+    decode_password_reset_token
 )
+from app.services.email_service import email_service
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -57,6 +60,29 @@ class UserResponse(BaseModel):
 
 class PasswordChange(BaseModel):
     current_password: str
+    new_password: str = Field(..., min_length=8, max_length=100)
+
+
+# Password Reset Models
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ForgotPasswordResponse(BaseModel):
+    message: str
+
+
+class ValidateResetTokenRequest(BaseModel):
+    token: str
+
+
+class ValidateResetTokenResponse(BaseModel):
+    valid: bool
+    email: Optional[str] = None
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str
     new_password: str = Field(..., min_length=8, max_length=100)
 
 
@@ -297,6 +323,135 @@ async def logout(
     """
     logger.info(f"User logged out: {current_user.email}")
     return {"message": "Successfully logged out"}
+
+
+# =============================================================================
+# PASSWORD RESET ENDPOINTS
+# =============================================================================
+
+@router.post("/forgot-password", response_model=ForgotPasswordResponse)
+async def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Request a password reset email.
+    Always returns success to prevent email enumeration attacks.
+    """
+    try:
+        # Look up user by email
+        user = db.query(User).filter(User.email == request.email).first()
+
+        if user and user.is_active:
+            # Create password reset token (1 hour expiry)
+            reset_token = create_password_reset_token(user.id, user.email)
+
+            # Send password reset email
+            email_service.send_password_reset_email(
+                to_email=user.email,
+                user_name=user.full_name or user.email,
+                reset_token=reset_token
+            )
+
+            logger.info(f"Password reset email sent to: {user.email}")
+        else:
+            # Log for monitoring but don't reveal if user exists
+            logger.info(f"Password reset requested for non-existent/inactive email: {request.email}")
+
+        # Always return success to prevent email enumeration
+        return ForgotPasswordResponse(
+            message="If an account with that email exists, a password reset link has been sent."
+        )
+
+    except Exception as e:
+        logger.error(f"Error in forgot password: {e}")
+        # Still return success to prevent enumeration
+        return ForgotPasswordResponse(
+            message="If an account with that email exists, a password reset link has been sent."
+        )
+
+
+@router.post("/validate-reset-token", response_model=ValidateResetTokenResponse)
+async def validate_reset_token(
+    request: ValidateResetTokenRequest,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Validate a password reset token before showing the reset form.
+    """
+    try:
+        payload = decode_password_reset_token(request.token)
+
+        if not payload:
+            return ValidateResetTokenResponse(valid=False)
+
+        user_id = payload.get("sub")
+        email = payload.get("email")
+
+        # Verify user still exists and is active
+        user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+
+        if not user or user.email != email:
+            return ValidateResetTokenResponse(valid=False)
+
+        return ValidateResetTokenResponse(valid=True, email=email)
+
+    except Exception as e:
+        logger.error(f"Error validating reset token: {e}")
+        return ValidateResetTokenResponse(valid=False)
+
+
+@router.post("/reset-password", response_model=ForgotPasswordResponse)
+async def reset_password(
+    request: ResetPasswordRequest,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Reset password using a valid reset token.
+    """
+    try:
+        # Decode and validate token
+        payload = decode_password_reset_token(request.token)
+
+        if not payload:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired reset token"
+            )
+
+        user_id = payload.get("sub")
+        email = payload.get("email")
+
+        # Find and verify user
+        user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
+
+        if not user or user.email != email:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or expired reset token"
+            )
+
+        # Update password
+        user.hashed_password = get_password_hash(request.new_password)
+        user.updated_at = datetime.utcnow()
+        db.commit()
+
+        logger.info(f"Password reset successful for user: {user.email}")
+
+        # Send confirmation email
+        email_service.send_password_changed_email(user.email, user.full_name)
+
+        return ForgotPasswordResponse(message="Password has been reset successfully")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error resetting password: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to reset password"
+        )
 
 
 @router.delete("/me")

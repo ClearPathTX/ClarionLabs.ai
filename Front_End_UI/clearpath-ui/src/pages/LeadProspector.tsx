@@ -1319,7 +1319,7 @@ export const LeadProspector = () => {
               onClick={() => navigate('/home')}
               className="flex items-center gap-3 hover:opacity-80 transition-opacity"
             >
-              <img src="/clearpath-logo.png" alt="ClearPath" className="h-10 w-auto" />
+              <img src="/clearpath-logo.png" alt="ClarionLabs.AI" className="h-10 w-auto" />
             </button>
             <div className="flex items-center gap-3">
               <div className="p-2 bg-gradient-to-br from-emerald-500 to-teal-600 rounded-xl">

@@ -428,11 +428,11 @@ export const Home = () => {
           <div className="flex items-center gap-4">
             <div className="relative group">
               <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-              <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
             </div>
             <div className="flex flex-col">
               <h1 className="text-2xl font-bold text-transparent bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text">
-                ClearPath Analytics
+                ClarionLabs.AI
               </h1>
               <p className="text-xs text-cyan-500/70 font-medium">Marketing Intelligence Platform</p>
             </div>

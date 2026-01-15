@@ -742,7 +742,7 @@ export const Analyst = () => {
               onClick={() => navigate('/home')}
             >
               <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
             </div>
             <div className="flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-cyan-500" />

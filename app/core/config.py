@@ -117,7 +117,10 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = os.getenv("SMTP_USER")
     SMTP_PASSWORD: Optional[str] = os.getenv("SMTP_PASSWORD")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@clearpath.com")
-    FROM_NAME: str = os.getenv("FROM_NAME", "ClearPath Analytics")
+    FROM_NAME: str = os.getenv("FROM_NAME", "ClarionLabs.AI")
+
+    # Frontend URL (for password reset and email links)
+    FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")

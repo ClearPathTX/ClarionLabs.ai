@@ -61,7 +61,7 @@ export const APP_VERSION = '0.1.0';
 /**
  * App Name
  */
-export const APP_NAME = 'ClearPath ML Analytics';
+export const APP_NAME = 'ClarionLabs.AI';
 
 /**
  * Enable debug logging

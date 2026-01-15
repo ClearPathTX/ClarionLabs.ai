@@ -366,6 +366,170 @@ This verification link will expire in 24 hours.
 
         return self.send_email(to_email, subject, body_html, body_text)
 
+    def send_password_reset_email(
+        self,
+        to_email: str,
+        user_name: str,
+        reset_token: str
+    ) -> bool:
+        """
+        Send password reset link email
+
+        Args:
+            to_email: User's email address
+            user_name: User's display name
+            reset_token: JWT token for password reset
+
+        Returns:
+            bool: True if sent successfully
+        """
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'https://www.clarionlabs.ai')
+        reset_url = f"{frontend_url}/reset-password?token={reset_token}"
+
+        subject = "Reset Your ClarionLabs.AI Password"
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .button {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                              color: white; padding: 14px 28px;
+                              text-decoration: none; border-radius: 6px; display: inline-block;
+                              font-weight: bold; }}
+                    .footer {{ margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd;
+                              font-size: 12px; color: #666; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; font-size: 14px; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Password Reset Request</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {user_name},</p>
+                        <p>We received a request to reset your ClarionLabs.AI password. Click the button below to create a new password:</p>
+
+                        <p style="text-align: center; margin: 30px 0;">
+                            <a href="{reset_url}" class="button">Reset Password</a>
+                        </p>
+
+                        <div class="warning">
+                            <strong>This link will expire in 1 hour.</strong><br>
+                            If you didn't request this password reset, you can safely ignore this email.
+                        </div>
+
+                        <p>Or copy and paste this link into your browser:</p>
+                        <p style="word-break: break-all; color: #667eea; font-size: 12px;">{reset_url}</p>
+
+                        <div class="footer">
+                            <p>This is an automated message from ClarionLabs.AI</p>
+                            <p>If you're having trouble, contact support@clarionlabs.ai</p>
+                        </div>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Password Reset Request
+
+Hi {user_name},
+
+We received a request to reset your ClarionLabs.AI password.
+
+Click this link to reset your password:
+{reset_url}
+
+This link will expire in 1 hour.
+
+If you didn't request this password reset, you can safely ignore this email.
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
+    def send_password_changed_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None
+    ) -> bool:
+        """
+        Send confirmation that password was changed
+
+        Args:
+            to_email: User's email address
+            user_name: User's display name (optional)
+
+        Returns:
+            bool: True if sent successfully
+        """
+        subject = "Your ClarionLabs.AI Password Was Changed"
+        display_name = user_name or "there"
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .success {{ background: #d4edda; border-left: 4px solid #28a745;
+                               padding: 12px; margin: 20px 0; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; font-size: 14px; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Password Changed</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+
+                        <div class="success">
+                            Your ClarionLabs.AI password has been successfully changed.
+                        </div>
+
+                        <div class="warning">
+                            <strong>Didn't make this change?</strong><br>
+                            If you didn't reset your password, please contact our support team immediately at support@clarionlabs.ai
+                        </div>
+
+                        <p>You can now log in with your new password.</p>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Password Changed Successfully
+
+Hi {display_name},
+
+Your ClarionLabs.AI password has been successfully changed.
+
+If you didn't make this change, please contact support immediately at support@clarionlabs.ai
+
+You can now log in with your new password.
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
 
 # Singleton instance
 email_service = EmailService()

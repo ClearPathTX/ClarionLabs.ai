@@ -76,6 +76,47 @@ def decode_access_token(token: str) -> dict:
         )
 
 
+# Password reset token utilities
+PASSWORD_RESET_TOKEN_EXPIRE_MINUTES = 60  # 1 hour
+
+
+def create_password_reset_token(user_id: int, email: str) -> str:
+    """Create a JWT token specifically for password reset"""
+    expires_delta = timedelta(minutes=PASSWORD_RESET_TOKEN_EXPIRE_MINUTES)
+    expire = datetime.utcnow() + expires_delta
+
+    to_encode = {
+        "sub": user_id,
+        "email": email,
+        "purpose": "password_reset",
+        "exp": expire,
+        "iat": datetime.utcnow()
+    }
+
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def decode_password_reset_token(token: str) -> Optional[dict]:
+    """
+    Decode and validate a password reset token.
+    Returns None if invalid or expired.
+    """
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM], options={"verify_sub": False})
+
+        # Verify this is a password reset token
+        if payload.get("purpose") != "password_reset":
+            return None
+
+        # Verify required fields exist
+        if not payload.get("sub") or not payload.get("email"):
+            return None
+
+        return payload
+    except JWTError:
+        return None
+
+
 # Authentication dependencies
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Security(security),
