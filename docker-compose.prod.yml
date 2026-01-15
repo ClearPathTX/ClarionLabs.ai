@@ -115,6 +115,15 @@ services:
       - DEFAULT_FACILITY_NAME=${DEFAULT_FACILITY_NAME}
       - DEFAULT_FACILITY_TAXONOMY=${DEFAULT_FACILITY_TAXONOMY}
       - DEFAULT_FACILITY_EIN=${DEFAULT_FACILITY_EIN}
+      # Email/SMTP Settings
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - FROM_EMAIL=${FROM_EMAIL:-noreply@clarionlabs.ai}
+      - FROM_NAME=${FROM_NAME:-ClarionLabs.AI}
+      # Frontend URL (for password reset links)
+      - FRONTEND_URL=${FRONTEND_URL:-https://www.clarionlabs.ai}
       # App Settings
       - ENVIRONMENT=production
       - APP_VERSION=${APP_VERSION:-0.1.0}
