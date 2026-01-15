@@ -876,11 +876,12 @@ class AutoDialerService:
                 return False
 
             # Atomic UPDATE with WHERE clause - only succeeds if lead is still claimable
+            # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
             result = db.execute(
                 update(PowerDialerLead)
                 .where(
                     PowerDialerLead.id == lead_id_int,
-                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued'])
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled'])
                 )
                 .values(
                     dialer_status='calling',
@@ -1308,12 +1309,22 @@ class AutoDialerService:
             cutoff_time = now - timedelta(minutes=5)
 
             # Find leads stuck in 'calling' status for more than 5 minutes
-            stuck_leads = db.query(PowerDialerLead).filter(
+            stuck_calling = db.query(PowerDialerLead).filter(
                 and_(
                     PowerDialerLead.dialer_status == 'calling',
                     PowerDialerLead.updated_at < cutoff_time
                 )
             ).all()
+
+            # Also find 'scheduled' leads whose retry time has passed (in case async task was lost on restart)
+            stuck_scheduled = db.query(PowerDialerLead).filter(
+                and_(
+                    PowerDialerLead.dialer_status == 'scheduled',
+                    PowerDialerLead.next_retry_at <= now
+                )
+            ).all()
+
+            stuck_leads = stuck_calling + stuck_scheduled
 
             if not stuck_leads:
                 logger.info("[STARTUP] No stuck leads found")
@@ -1322,12 +1333,13 @@ class AutoDialerService:
             # Reset each stuck lead
             reset_count = 0
             for lead in stuck_leads:
+                old_status = lead.dialer_status
                 lead.dialer_status = 'new'
                 lead.updated_at = now
                 reset_count += 1
                 logger.info(
                     f"[STARTUP] Reset stuck lead {lead.phone_number} "
-                    f"(was 'calling' since {lead.updated_at}, attempts: {lead.attempts})"
+                    f"(was '{old_status}' since {lead.updated_at}, attempts: {lead.attempts})"
                 )
 
             db.commit()
@@ -1897,16 +1909,17 @@ class AutoDialerService:
                     lead.status = LeadStatus.SCHEDULED
                     lead.last_outcome = CallOutcome.NO_ANSWER
 
-                    # CRITICAL: Update database status back to 'new' so lead can be picked up later
-                    # Without this, leads get stuck in 'calling' status forever!
+                    # CRITICAL: Update database status to 'scheduled' so main loop ignores it
+                    # The delayed retry task will handle calling this lead later
+                    # Using 'scheduled' instead of 'new' prevents race condition where main loop picks it up
                     next_retry_time = datetime.utcnow() + timedelta(minutes=delay_minutes)
                     self._update_lead_in_db(
                         lead.id,
-                        dialer_status='new',
+                        dialer_status='scheduled',
                         outcome='no_answer',
                         next_retry_at=next_retry_time
                     )
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Reset DB status to 'new', next_retry_at={next_retry_time}\n")
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Set DB status to 'scheduled', next_retry_at={next_retry_time}\n")
                     sys.stderr.flush()
 
                     # Create async task to place call after delay (works for test calls too)
@@ -2581,10 +2594,11 @@ class AutoDialerService:
             lead.next_retry_at = retry_at
             lead.status = LeadStatus.SCHEDULED
 
-            # Update database: set retry schedule
+            # Update database: set to 'scheduled' so main loop ignores until retry time
+            # A background task will move scheduled leads back to 'new' when ready
             self._update_lead_in_db(
                 lead.id,
-                dialer_status='new',
+                dialer_status='scheduled',
                 next_retry_at=retry_at
             )
 
