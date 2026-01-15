@@ -1149,8 +1149,21 @@ async def start_my_dialer(
     if request.config:
         session.update_config(request.config)
 
-    state = await session.start(request.config)
-    return state
+    try:
+        state = await session.start(request.config)
+        return state
+    except ValueError as e:
+        # Handle "no facilities assigned" error
+        if "no facilities assigned" in str(e).lower():
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "NO_FACILITIES_ASSIGNED",
+                    "message": str(e),
+                    "suggestion": "Please contact your administrator to assign facilities to your account."
+                }
+            )
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/my/stop", response_model=DialerState)

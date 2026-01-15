@@ -973,9 +973,12 @@ class AutoDialerService:
                     )
                     logger.debug(f"Rep {self._rep_id} filtering leads from facilities: {assigned_facilities}")
                 else:
-                    # Rep has no facilities assigned - they can't dial anything
-                    logger.warning(f"Rep {self._rep_id} has no facilities assigned - no leads available")
-                    return []
+                    # Rep has no facilities assigned - raise explicit error
+                    logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
+                    raise ValueError(
+                        f"Rep {self._rep_id} has no facilities assigned. "
+                        "Please contact your administrator to assign facilities before dialing."
+                    )
 
                 # Also filter by lead assignment (assigned to this rep OR unassigned)
                 base_filters.append(
@@ -1107,8 +1110,12 @@ class AutoDialerService:
                     )
                     logger.debug(f"Rep {self._rep_id} filtering leads from facilities: {assigned_facilities}")
                 else:
-                    logger.warning(f"Rep {self._rep_id} has no facilities assigned - no leads available")
-                    return None
+                    # Rep has no facilities assigned - raise explicit error
+                    logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
+                    raise ValueError(
+                        f"Rep {self._rep_id} has no facilities assigned. "
+                        "Please contact your administrator to assign facilities before dialing."
+                    )
 
             # Query with priority: NEWEST FIRST
             # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
@@ -1324,7 +1331,16 @@ class AutoDialerService:
                 )
             ).all()
 
-            stuck_leads = stuck_calling + stuck_scheduled
+            # Find leads stuck in 'queued' status for more than 5 minutes
+            # (queued but never claimed/called due to crash between queue and call)
+            stuck_queued = db.query(PowerDialerLead).filter(
+                and_(
+                    PowerDialerLead.dialer_status == 'queued',
+                    PowerDialerLead.updated_at < cutoff_time
+                )
+            ).all()
+
+            stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
 
             if not stuck_leads:
                 logger.info("[STARTUP] No stuck leads found")
@@ -1362,6 +1378,18 @@ class AutoDialerService:
         if self._state.status == DialerStatus.RUNNING:
             logger.warning("Dialer already running")
             return self._state
+
+        # Check if rep has facilities assigned BEFORE starting
+        if self._rep_id:
+            assigned_facilities = self.get_facilities_for_rep(self._rep_id)
+            if not assigned_facilities:
+                error_msg = (
+                    f"Cannot start dialer: Rep {self._rep_id} has no facilities assigned. "
+                    "Please contact your administrator to assign facilities."
+                )
+                logger.error(error_msg)
+                raise ValueError(error_msg)
+            logger.info(f"Rep {self._rep_id} starting dialer with facilities: {assigned_facilities}")
 
         # Clean up any stuck leads from previous session BEFORE starting
         stuck_count = self._cleanup_stuck_leads()
@@ -1989,11 +2017,15 @@ class AutoDialerService:
                     self._active_calls[twilio_retry.sid] = retry_call_record
                     self._lead_lookup[lead.id] = lead
 
-                    # Update DB status to 'calling' (keep it locked from main loop)
-                    self._update_lead_status_in_db(lead.id, 'calling')
-
-                    # Increment attempts
+                    # Increment attempts (in-memory)
                     lead.attempts += 1
+
+                    # Update DB: set status to 'calling' and persist attempt count
+                    self._update_lead_in_db(
+                        lead.id,
+                        dialer_status='calling',
+                        increment_attempts=True
+                    )
 
                     # Schedule timeout for this retry call
                     timeout_task = asyncio.create_task(

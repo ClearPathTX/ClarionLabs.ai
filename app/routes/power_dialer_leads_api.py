@@ -18,7 +18,7 @@ from sqlalchemy import func
 
 from app.db.session import get_marketing_db
 from app.core.security import verify_zapier_webhook, get_current_active_user
-from app.models.sqlalchemy_models import PowerDialerLead, User
+from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB
 from app.models.power_dialer_schemas import (
     ZapierLeadPayload,
     BulkZapierPayload,
@@ -34,6 +34,24 @@ from app.services.lead_column_mapper import map_zapier_payload_to_lead
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
+
+
+# =============================================================================
+# Access Control Helpers
+# =============================================================================
+
+def is_admin_user(user: User) -> bool:
+    """Check if user has admin privileges (unrestricted lead access)."""
+    return user.is_superuser or user.role in ['clearpath_employee', 'rep_admin']
+
+
+def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
+    """Get facility names assigned to a rep."""
+    assignments = db.query(FacilityRepAssignmentDB.facility_name).filter(
+        FacilityRepAssignmentDB.rep_id == rep_id,
+        FacilityRepAssignmentDB.is_active == True
+    ).all()
+    return [a.facility_name for a in assignments]
 
 
 # =============================================================================
@@ -285,6 +303,15 @@ async def list_leads(
     if not include_duplicates:
         query = query.filter(PowerDialerLead.is_duplicate == False)
 
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            logger.warning(f"Rep {current_user.id} ({current_user.email}) has no facility assignments")
+            return []
+        query = query.filter(PowerDialerLead.facility_name.in_(assigned_facilities))
+        logger.debug(f"Rep {current_user.id} filtered to facilities: {assigned_facilities}")
+
     if status:
         query = query.filter(PowerDialerLead.dialer_status == status)
     if facility:
@@ -303,12 +330,22 @@ async def get_lead_stats(
     current_user: User = Depends(get_current_active_user)
 ):
     """Get statistics about power dialer leads."""
+    # Create base filter list
+    base_filter = [PowerDialerLead.is_duplicate == False]
+
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            return LeadStatsResponse(by_status={}, by_facility={}, today=0, total=0)
+        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+
     # Total counts by status
     status_counts = db.query(
         PowerDialerLead.dialer_status,
         func.count(PowerDialerLead.id)
     ).filter(
-        PowerDialerLead.is_duplicate == False
+        *base_filter
     ).group_by(PowerDialerLead.dialer_status).all()
 
     # Counts by facility
@@ -316,12 +353,12 @@ async def get_lead_stats(
         PowerDialerLead.facility_name,
         func.count(PowerDialerLead.id)
     ).filter(
-        PowerDialerLead.is_duplicate == False
+        *base_filter
     ).group_by(PowerDialerLead.facility_name).all()
 
     # Today's leads
     today_count = db.query(func.count(PowerDialerLead.id)).filter(
-        PowerDialerLead.is_duplicate == False,
+        *base_filter,
         func.date(PowerDialerLead.created_at) == func.current_date()
     ).scalar() or 0
 
@@ -343,6 +380,15 @@ async def get_lead(
     lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if lead.facility_name not in assigned_facilities:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads from this facility"
+            )
 
     return PowerDialerLeadResponse.model_validate(lead)
 
@@ -372,13 +418,23 @@ async def list_facilities(
     current_user: User = Depends(get_current_active_user)
 ):
     """Get list of all facilities/sheet names with lead counts."""
+    # Create base filter list
+    base_filter = [PowerDialerLead.is_duplicate == False]
+
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            return []
+        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+
     results = db.query(
         PowerDialerLead.facility_name,
         PowerDialerLead.sheet_name,
         func.count(PowerDialerLead.id).label('lead_count'),
         func.count(PowerDialerLead.id).filter(PowerDialerLead.dialer_status == 'new').label('new_count')
     ).filter(
-        PowerDialerLead.is_duplicate == False
+        *base_filter
     ).group_by(
         PowerDialerLead.facility_name,
         PowerDialerLead.sheet_name
