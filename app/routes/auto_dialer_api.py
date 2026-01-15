@@ -113,6 +113,14 @@ async def webhook_call_answered(
     service = get_service_for_call(CallSid)
 
     logger.info(f"[AMD] Webhook: Call answered - {CallSid}, AnsweredBy: {AnsweredBy}")
+
+    # Handle case where call is not found (already ended or session closed)
+    if service is None:
+        logger.warning(f"[AMD] Call {CallSid} not found in any session - returning hangup")
+        response = VoiceResponse()
+        response.hangup()
+        return Response(content=str(response), media_type="application/xml")
+
     logger.info(f"[AMD] Active calls in memory: {list(service._active_calls.keys())}")
 
     # Check AMD result - only transfer if human answered
@@ -163,6 +171,11 @@ async def webhook_call_status(
     duration = int(CallDuration) if CallDuration else None
 
     logger.info(f"Webhook: Status update - {CallSid} -> {CallStatus}")
+
+    # Handle case where call is not found (already ended or session closed)
+    if service is None:
+        logger.warning(f"Webhook: Call {CallSid} not found in any session - ignoring status {CallStatus}")
+        return Response(content="", media_type="application/xml")
 
     service.handle_call_status(
         call_sid=CallSid,

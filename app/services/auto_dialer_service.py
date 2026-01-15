@@ -2334,6 +2334,12 @@ class AutoDialerService:
         call_record.status = CallOutcome.ANSWERED
         self._state.transferred_today += 1
 
+        # CRITICAL: Now that we've confirmed human answered, mark rep as unavailable
+        # This prevents the dialer from placing new calls while rep is on this call
+        self._state.rep_available = False
+        sys.stderr.write(f"[ANSWERED] Human confirmed - REP NOW UNAVAILABLE\n")
+        sys.stderr.flush()
+
         # Broadcast call_transferred event for real-time UI update
         # This notifies the rep immediately when a lead answers
         try:
@@ -2409,22 +2415,22 @@ class AutoDialerService:
                 return
 
         if status == "in-progress":
-            # Call was answered! Mark as answered but DON'T remove from active_calls yet
-            # The call is still active during the transfer phase
+            # With AMD enabled, "in-progress" means Twilio started analyzing (NOT that a human answered)
+            # The actual human detection happens in the "answered" webhook with AnsweredBy parameter
+            # So we just mark the call as potentially answered, but DON'T set rep unavailable yet
             call.status = CallOutcome.ANSWERED
             call.transferred_at = datetime.utcnow()
-            self._state.transferred_today += 1
 
-            # Update database: call connected
+            # Update database: call connected (tentatively - AMD still analyzing)
             if lead:
                 self._update_lead_status_in_db(lead.id, 'connected')
 
-            # CRITICAL: Set rep as unavailable while on call
-            # This prevents the dialer from placing new calls while rep is talking
-            self._state.rep_available = False
-            sys.stderr.write(f"[STATUS] Call {call_sid} in-progress (answered) - REP NOW UNAVAILABLE\n")
+            # NOTE: DO NOT set rep_available = False here!
+            # With AMD, we need to wait for the "answered" webhook to confirm it's a human
+            # The answered webhook handler will set rep_available = False
+            sys.stderr.write(f"[STATUS] Call {call_sid} in-progress (AMD analyzing) - waiting for answered webhook\n")
             sys.stderr.flush()
-            logger.info(f"Call {call_sid} answered - rep marked UNAVAILABLE during call")
+            logger.info(f"Call {call_sid} in-progress - AMD analyzing, waiting for answered webhook")
 
         elif status == "completed":
             call.status = CallOutcome.COMPLETED
@@ -3097,6 +3103,7 @@ class RepDialerSessionManager:
         Find the session that owns a specific call.
 
         Used by webhooks to route call events to the correct rep's session.
+        Also checks call_history in case the call was moved there by a race condition.
 
         Args:
             call_sid: Twilio call SID
@@ -3104,13 +3111,20 @@ class RepDialerSessionManager:
         Returns:
             The AutoDialerService that owns the call, or None if not found
         """
-        # Search per-rep sessions
+        # Search per-rep sessions - active calls first
         for rep_id, session in self._sessions.items():
             if call_sid in session._active_calls:
-                logger.debug(f"Found call {call_sid} in rep {rep_id}'s session")
+                logger.debug(f"Found call {call_sid} in rep {rep_id}'s active_calls")
                 return session
 
-        logger.warning(f"Call {call_sid} not found in any session")
+        # Also check call_history (call might have been moved there by race condition)
+        for rep_id, session in self._sessions.items():
+            for hist_call in session._call_history[-50:]:  # Check recent history
+                if hist_call.call_sid == call_sid:
+                    logger.debug(f"Found call {call_sid} in rep {rep_id}'s call_history")
+                    return session
+
+        logger.warning(f"Call {call_sid} not found in any session (active or history)")
         return None
 
     def get_all_sessions_status(self) -> List[dict]:
