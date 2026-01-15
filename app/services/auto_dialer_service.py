@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any, Callable
 from collections import deque
 from contextlib import contextmanager
+import sys
 import uuid
 import pytz
 
@@ -2418,13 +2419,12 @@ class AutoDialerService:
             if lead:
                 self._update_lead_status_in_db(lead.id, 'connected')
 
-            # NOTE: Auto-pause disabled for multi-rep mode
-            # Multiple reps can handle multiple concurrent calls
-            # NOTE: Don't remove from _active_calls yet - wait for "completed" status
-            import sys
-            sys.stderr.write(f"[STATUS] Call {call_sid} in-progress (answered) - keeping in active_calls for transfer\n")
+            # CRITICAL: Set rep as unavailable while on call
+            # This prevents the dialer from placing new calls while rep is talking
+            self._state.rep_available = False
+            sys.stderr.write(f"[STATUS] Call {call_sid} in-progress (answered) - REP NOW UNAVAILABLE\n")
             sys.stderr.flush()
-            logger.info(f"Call {call_sid} answered - transferred to rep {call.transfer_to_name or 'unknown'}")
+            logger.info(f"Call {call_sid} answered - rep marked UNAVAILABLE during call")
 
         elif status == "completed":
             call.status = CallOutcome.COMPLETED
@@ -2453,6 +2453,11 @@ class AutoDialerService:
             self._remove_call_from_agent_tracking(call_sid)
             self._state.completed_today += 1
 
+            # Rep is now available for next call
+            self._state.rep_available = True
+            sys.stderr.write(f"[STATUS] Call {call_sid} completed - REP NOW AVAILABLE\n")
+            sys.stderr.flush()
+
         elif status in ["no-answer", "canceled"]:
             # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
             call.status = CallOutcome.NO_ANSWER
@@ -2471,6 +2476,11 @@ class AutoDialerService:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
 
+            # Rep is available for next call (call wasn't answered)
+            self._state.rep_available = True
+            sys.stderr.write(f"[STATUS] Call {call_sid} no-answer - REP NOW AVAILABLE\n")
+            sys.stderr.flush()
+
             logger.info(f"Call {call_sid} {'canceled (9s timeout)' if status == 'canceled' else 'no-answer'} - scheduled for retry")
 
         elif status == "busy":
@@ -2488,6 +2498,12 @@ class AutoDialerService:
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
+
+            # Rep is available for next call (call wasn't answered)
+            self._state.rep_available = True
+            sys.stderr.write(f"[STATUS] Call {call_sid} busy - REP NOW AVAILABLE\n")
+            sys.stderr.flush()
+
             logger.info(f"Call {call_sid} busy - scheduled for retry")
 
         elif status == "failed":
@@ -2503,6 +2519,12 @@ class AutoDialerService:
             if call_sid in self._active_calls:
                 del self._active_calls[call_sid]
             self._remove_call_from_agent_tracking(call_sid)
+
+            # Rep is available for next call (call failed)
+            self._state.rep_available = True
+            sys.stderr.write(f"[STATUS] Call {call_sid} failed - REP NOW AVAILABLE\n")
+            sys.stderr.flush()
+
             logger.info(f"Call {call_sid} failed - not retrying")
 
     def get_queue_wait_twiml(self) -> VoiceResponse:

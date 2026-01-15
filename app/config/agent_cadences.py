@@ -16,9 +16,9 @@ from typing import Dict, List
 # ============================================================================
 
 # Number of simultaneous calls each agent can make
-# Set to 3 for parallel calling (3 concurrent calls per agent)
-# With 8 agents, this means up to 24 total concurrent calls
-CONCURRENT_CALLS_PER_AGENT = 3
+# Set to 1 for sequential calling (one call at a time per agent)
+# This ensures the rep finishes one call before the next is placed
+CONCURRENT_CALLS_PER_AGENT = 1
 
 # ============================================================================
 # Agent Definitions (by Lead Age)
