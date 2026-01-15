@@ -883,7 +883,7 @@ See [docs/deployment/DEPLOYMENT_SCRIPTS.md](docs/deployment/DEPLOYMENT_SCRIPTS.m
 **Main Scripts:**
 - **`deploy-to-aws-complete.sh`** - Full AWS deployment (backend, frontend, Docker)
   - Usage: `./scripts/deployment/deploy-to-aws-complete.sh <aws-host>`
-  - Example: `./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114`
+  - Example: `./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240`
 
 - **`verify_deployment.sh`** - Post-deployment health checks
   - Usage: `./scripts/deployment/verify_deployment.sh`

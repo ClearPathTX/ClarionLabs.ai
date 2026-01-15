@@ -30,7 +30,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 | Parameter | Default | Example | Description |
 |-----------|---------|---------|-------------|
-| `aws-host` | **Required** | `3.15.24.114` or `clarionlabs.ai` | AWS server IP or domain |
+| `aws-host` | **Required** | `18.224.18.240` or `clarionlabs.ai` | AWS server IP or domain |
 | `aws-user` | `ubuntu` | `ec2-user` | SSH user on EC2 instance |
 | `ssh-key` | `~/.ssh/clearpath-prod-key.pem` | `~/.ssh/custom-key.pem` | Path to SSH private key |
 | `remote-dir` | `/opt/clearpath-ml-analytics` | `/home/ubuntu/app` | Application directory on server |
@@ -39,17 +39,17 @@ There are 3 main deployment scripts for managing your production deployment:
 
 **Simple (using defaults):**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 ```
 
 **With custom SSH key:**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114 ubuntu ~/.ssh/my-key.pem
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240 ubuntu ~/.ssh/my-key.pem
 ```
 
 **Full custom configuration:**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114 ubuntu ~/.ssh/key.pem /opt/myapp
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240 ubuntu ~/.ssh/key.pem /opt/myapp
 ```
 
 **With domain name:**
@@ -69,7 +69,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 ```
 🚀 Complete Deployment to AWS Production Server
-Server: 3.15.24.114
+Server: 18.224.18.240
 User: ubuntu
 Remote Dir: /opt/clearpath-ml-analytics
 SSH Key: /Users/bencastro/.ssh/clearpath-prod-key.pem
@@ -108,13 +108,13 @@ chmod 400 ~/.ssh/clearpath-prod-key.pem
 
 **Cannot connect to server:**
 ```bash
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 ```
 
 **Docker build fails:**
 ```bash
 # SSH to server and check Docker
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 cd /opt/clearpath-ml-analytics
 docker-compose logs backend
 ```
@@ -231,7 +231,7 @@ Same as `deploy-to-aws-complete.sh`:
 
 | Parameter | Default | Example |
 |-----------|---------|---------|
-| `aws-host` | **Required** | `3.15.24.114` |
+| `aws-host` | **Required** | `18.224.18.240` |
 | `aws-user` | `ubuntu` | `ec2-user` |
 | `ssh-key` | `~/.ssh/clearpath-prod-key.pem` | Custom path |
 | `remote-dir` | `/opt/clearpath-ml-analytics` | Custom path |
@@ -240,10 +240,10 @@ Same as `deploy-to-aws-complete.sh`:
 
 ```bash
 # Simple usage
-./scripts/deployment/deploy-nginx.sh 3.15.24.114
+./scripts/deployment/deploy-nginx.sh 18.224.18.240
 
 # With custom SSH key
-./scripts/deployment/deploy-nginx.sh 3.15.24.114 ubuntu ~/.ssh/my-key.pem
+./scripts/deployment/deploy-nginx.sh 18.224.18.240 ubuntu ~/.ssh/my-key.pem
 ```
 
 ### What It Does
@@ -266,7 +266,7 @@ Same as `deploy-to-aws-complete.sh`:
 
 ```
 🚀 Deploying nginx configuration to production...
-Server: 3.15.24.114
+Server: 18.224.18.240
 Nginx config: /Users/bencastro/Documents/ClearPath/clearpath-ml-analytics/nginx/nginx.conf
 
 📁 Copying nginx config...
@@ -290,13 +290,13 @@ HTTP/1.1 200 OK
 
 ```bash
 # 1. Full application deployment
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 
 # 2. Verify everything works
 ./scripts/deployment/verify_deployment.sh
 
 # 3. Monitor logs
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 cd /opt/clearpath-ml-analytics
 docker-compose logs -f
 ```
@@ -305,7 +305,7 @@ docker-compose logs -f
 
 ```bash
 # Just update Nginx config
-./scripts/deployment/deploy-nginx.sh 3.15.24.114
+./scripts/deployment/deploy-nginx.sh 18.224.18.240
 
 # Verify Nginx restarted successfully
 ./scripts/deployment/verify_deployment.sh
@@ -351,7 +351,7 @@ Permission denied (publickey)
 **Solution:**
 ```bash
 # Test SSH connection directly
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 
 # If fails, check:
 # 1. EC2 security group allows SSH (port 22)
@@ -369,7 +369,7 @@ failed to solve with frontend dockerfile.v0
 **Solution:**
 ```bash
 # SSH to server and check Docker
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 
 # Check disk space
 df -h
@@ -381,7 +381,7 @@ docker ps
 sudo systemctl restart docker
 
 # Try deploy again
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 ```
 
 ### Issue: "Frontend build fails locally"
@@ -447,16 +447,16 @@ The scripts use these environment variables:
 ./scripts/deployment/deploy-to-aws-complete.sh
 
 # Full deployment
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 
 # Check deployment health
 ./scripts/deployment/verify_deployment.sh
 
 # Update Nginx only
-./scripts/deployment/deploy-nginx.sh 3.15.24.114
+./scripts/deployment/deploy-nginx.sh 18.224.18.240
 
 # SSH to server
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 
 # View logs on server
 docker-compose logs -f

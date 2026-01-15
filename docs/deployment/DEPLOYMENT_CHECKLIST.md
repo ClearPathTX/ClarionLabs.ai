@@ -111,6 +111,67 @@ Before starting deployment, ensure you have:
 
 ---
 
+## 🚨 TWILIO WEBHOOK URL WARNING 🚨
+
+**The local `.env` file uses ngrok URLs for local development. The deployment script copies this file to production, which will BREAK the Power Dialer!**
+
+### Before Deploying:
+
+The local `.env` has:
+```
+TWILIO_WEBHOOK_BASE_URL=https://millard-interpectoral-carlena.ngrok-free.dev
+WEBSOCKET_HOST=wss://millard-interpectoral-carlena.ngrok-free.dev
+```
+
+**Production MUST use:**
+```
+TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
+WEBSOCKET_HOST=wss://www.clarionlabs.ai
+```
+
+### Fix Options:
+
+**Option A: Before deploying** - Comment out ngrok URLs in local `.env`:
+```bash
+# In your local .env file, comment out:
+# TWILIO_WEBHOOK_BASE_URL=https://millard-interpectoral-carlena.ngrok-free.dev
+# WEBSOCKET_HOST=wss://millard-interpectoral-carlena.ngrok-free.dev
+
+# And uncomment production URLs:
+TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
+WEBSOCKET_HOST=wss://www.clarionlabs.ai
+```
+
+**Option B: After deploying** - SSH to server and fix:
+```bash
+ssh -i ~/Documents/ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
+
+# Edit the production .env
+nano /opt/clearpath-ml-analytics/.env
+
+# Change these lines:
+TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
+WEBSOCKET_HOST=wss://www.clarionlabs.ai
+
+# Restart the backend to pick up changes
+cd /opt/clearpath-ml-analytics
+docker compose -f docker-compose.prod.yml restart backend
+```
+
+### Verify Webhook URLs:
+```bash
+# Check what the container is using
+docker exec clearpath-backend env | grep -E 'TWILIO_WEBHOOK|WEBSOCKET'
+
+# Should show:
+# TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
+# WEBSOCKET_HOST=wss://www.clarionlabs.ai
+```
+
+**⚠️ If webhooks point to ngrok, calls will connect but the user will hear "Application Error" and calls won't show in the UI!**
+
+---
+
 ### Quick Overview
 This checklist covers deployment of major new features including:
 - Enhanced AI Analyst with automatic recommendation parsing

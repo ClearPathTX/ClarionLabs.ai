@@ -8,15 +8,15 @@
 ## 🌐 Production URLs
 
 ### Main Application
-- **Frontend:** http://3.15.24.114/
-- **Login Page:** http://3.15.24.114/login
-- **Dashboard:** http://3.15.24.114/home
+- **Frontend:** http://18.224.18.240/
+- **Login Page:** http://18.224.18.240/login
+- **Dashboard:** http://18.224.18.240/home
 
 ### API Endpoints
-- **API Health:** http://3.15.24.114/api/health
-- **API Docs:** http://3.15.24.114/docs
-- **Database Health:** http://3.15.24.114/database/health
-- **LLM Health:** http://3.15.24.114/llm/health
+- **API Health:** http://18.224.18.240/api/health
+- **API Docs:** http://18.224.18.240/docs
+- **Database Health:** http://18.224.18.240/database/health
+- **LLM Health:** http://18.224.18.240/llm/health
 
 ---
 
@@ -27,7 +27,7 @@
 | **Region** | us-east-2 (Ohio) |
 | **Instance ID** | i-06a9e44306bdcfe66 |
 | **Instance Type** | t3.medium (2 vCPUs, 4 GB RAM) |
-| **Public IP** | 3.15.24.114 |
+| **Public IP** | 18.224.18.240 |
 | **Hostname** | ec2-3-15-24-114.us-east-2.compute.amazonaws.com |
 | **Launch Date** | November 7, 2024 |
 | **VPC** | vpc-0f8a106444adaf243 |
@@ -85,7 +85,7 @@ You have 3 options:
 #### **Option A: Let's Encrypt (Free)**
 ```bash
 # SSH into server
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 
 # Install Certbot
 sudo snap install --classic certbot
@@ -114,7 +114,7 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
    ```
    Type: A
    Name: @ (or subdomain like 'app')
-   Value: 3.15.24.114
+   Value: 18.224.18.240
    TTL: 3600
    ```
 3. **Wait for DNS propagation** (5-30 minutes)
@@ -141,39 +141,39 @@ sudo certbot --nginx -d yourdomain.com -d www.yourdomain.com
 
 ### SSH Access
 ```bash
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
 ```
 
 ### View Logs
 ```bash
 # Backend logs
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240 \
   'cd /opt/clearpath-ml-analytics && docker-compose logs -f backend'
 
 # Frontend logs
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240 \
   'cd /opt/clearpath-ml-analytics && docker-compose logs -f frontend'
 
 # All logs
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240 \
   'cd /opt/clearpath-ml-analytics && docker-compose logs -f'
 ```
 
 ### Restart Services
 ```bash
 # Restart all containers
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240 \
   'cd /opt/clearpath-ml-analytics && docker-compose restart'
 
 # Restart specific service
-ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
+ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@18.224.18.240 \
   'cd /opt/clearpath-ml-analytics && docker-compose restart backend'
 ```
 
 ### Redeploy
 ```bash
 # From local machine
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 ```
 
 ---
@@ -199,10 +199,10 @@ ssh -i ~/.ssh/clearpath-prod-key.pem ubuntu@3.15.24.114 \
 
 ### Check Service Status
 ```bash
-curl http://3.15.24.114/health
-curl http://3.15.24.114/api/health
-curl http://3.15.24.114/database/health
-curl http://3.15.24.114/llm/health
+curl http://18.224.18.240/health
+curl http://18.224.18.240/api/health
+curl http://18.224.18.240/database/health
+curl http://18.224.18.240/llm/health
 ```
 
 ### If Services Are Down

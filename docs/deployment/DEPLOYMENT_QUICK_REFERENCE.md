@@ -4,6 +4,20 @@
 
 ---
 
+## 🚨 CRITICAL: Twilio Webhook URLs
+
+**Before deploying:** Check that production webhook URLs are set (not ngrok):
+
+```bash
+# Verify AFTER deployment - SSH to server:
+docker exec clearpath-backend env | grep TWILIO_WEBHOOK
+
+# MUST show: https://www.clarionlabs.ai (NOT ngrok!)
+# If wrong, see DEPLOYMENT_CHECKLIST.md for fix instructions
+```
+
+---
+
 ## 🚀 Three Deployment Commands
 
 ### Option 1: FASTEST - 30 Minutes

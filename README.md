@@ -459,7 +459,7 @@ git push origin feature/your-feature-name
 git checkout main
 git pull origin main
 # Now deploy to AWS
-./scripts/deployment/deploy-to-aws-complete.sh 3.15.24.114
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
 ```
 
 ### Before Every Deployment

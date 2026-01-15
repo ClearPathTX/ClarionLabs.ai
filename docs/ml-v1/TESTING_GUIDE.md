@@ -185,7 +185,7 @@ Once local testing passes, deploy to cloud:
 ./deploy-to-aws-complete.sh
 
 # 2. SSH to cloud
-ssh ubuntu@3.15.24.114
+ssh ubuntu@18.224.18.240
 
 # 3. Run migration
 cd clearpath-ml-analytics
@@ -195,8 +195,8 @@ docker exec clearpath-backend alembic upgrade head
 docker-compose restart backend celery
 
 # 5. Test on cloud
-# http://3.15.24.114/recommendations
-# http://3.15.24.114/outcomes
+# http://18.224.18.240/recommendations
+# http://18.224.18.240/outcomes
 ```
 
 ---

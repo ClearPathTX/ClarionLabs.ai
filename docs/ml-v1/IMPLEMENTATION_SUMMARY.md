@@ -239,7 +239,7 @@ curl http://localhost:8000/recommendations/feedback
 ./deploy-to-aws-complete.sh
 
 # 2. Run migration on cloud
-ssh ubuntu@3.15.24.114
+ssh ubuntu@18.224.18.240
 cd clearpath-ml-analytics
 docker exec clearpath-backend python3 -m alembic upgrade head
 
