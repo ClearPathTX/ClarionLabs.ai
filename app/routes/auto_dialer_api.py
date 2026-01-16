@@ -1707,6 +1707,9 @@ async def assign_reps_to_facility(
 
     This creates FacilityRep entries linking reps to the facility.
     If a rep is already assigned, they are skipped (counted in already_assigned_count).
+
+    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
+    used by power_dialer_leads_api.py for lead filtering.
     """
     facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
     if not facility:
@@ -1714,6 +1717,7 @@ async def assign_reps_to_facility(
 
     assigned_count = 0
     already_assigned_count = 0
+    assigned_rep_info = []  # Track (rep_id, rep_name) for legacy table sync
 
     for rep_id in request.rep_ids:
         # Check if user exists and has appropriate role
@@ -1739,6 +1743,7 @@ async def assign_reps_to_facility(
                 existing.assigned_at = datetime.utcnow()
                 existing.assigned_by = current_user.id
                 assigned_count += 1
+                assigned_rep_info.append((rep_id, user.full_name or user.email))
             else:
                 already_assigned_count += 1
         else:
@@ -1751,8 +1756,42 @@ async def assign_reps_to_facility(
             )
             db.add(assignment)
             assigned_count += 1
+            assigned_rep_info.append((rep_id, user.full_name or user.email))
 
     db.commit()
+
+    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # This table is used by power_dialer_leads_api.py for lead filtering
+    if assigned_rep_info:
+        try:
+            with MarketingSessionLocal() as mkt_db:
+                for rep_id, rep_name in assigned_rep_info:
+                    # Check if record exists
+                    existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
+                        FacilityRepAssignmentDB.facility_name == facility.name,
+                        FacilityRepAssignmentDB.rep_id == rep_id
+                    ).first()
+
+                    if existing_legacy:
+                        # Reactivate if was deactivated
+                        existing_legacy.is_active = True
+                        existing_legacy.rep_name = rep_name
+                        existing_legacy.updated_at = datetime.utcnow()
+                    else:
+                        # Create new assignment
+                        legacy_assignment = FacilityRepAssignmentDB(
+                            facility_name=facility.name,
+                            rep_id=rep_id,
+                            rep_name=rep_name,
+                            is_active=True
+                        )
+                        mkt_db.add(legacy_assignment)
+
+                mkt_db.commit()
+                logger.info(f"Synced {len(assigned_rep_info)} rep assignments to legacy FacilityRepAssignmentDB")
+        except Exception as e:
+            logger.error(f"Failed to sync to legacy FacilityRepAssignmentDB: {e}")
+            # Don't fail the request - the primary FacilityRep table was updated successfully
 
     logger.info(
         f"Assigned {assigned_count} reps to facility '{facility.name}' "
@@ -1815,6 +1854,9 @@ async def remove_rep_from_facility(
     Requires rep_admin role.
 
     This soft-deletes the assignment by setting is_active=False.
+
+    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
+    used by power_dialer_leads_api.py for lead filtering.
     """
     facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
     if not facility:
@@ -1842,6 +1884,24 @@ async def remove_rep_from_facility(
     # Soft delete - set is_active to False
     assignment.is_active = False
     db.commit()
+
+    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # This table is used by power_dialer_leads_api.py for lead filtering
+    try:
+        with MarketingSessionLocal() as mkt_db:
+            existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
+                FacilityRepAssignmentDB.facility_name == facility.name,
+                FacilityRepAssignmentDB.rep_id == rep_id
+            ).first()
+
+            if existing_legacy:
+                existing_legacy.is_active = False
+                existing_legacy.updated_at = datetime.utcnow()
+                mkt_db.commit()
+                logger.info(f"Deactivated rep {rep_id} in legacy FacilityRepAssignmentDB for facility '{facility.name}'")
+    except Exception as e:
+        logger.error(f"Failed to sync removal to legacy FacilityRepAssignmentDB: {e}")
+        # Don't fail the request - the primary FacilityRep table was updated successfully
 
     logger.info(
         f"Removed rep {rep_id} from facility '{facility.name}' "

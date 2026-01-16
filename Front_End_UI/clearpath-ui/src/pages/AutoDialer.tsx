@@ -412,12 +412,9 @@ export const AutoDialer = () => {
   const [showAddLeadsModal, setShowAddLeadsModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [showTestModal, setShowTestModal] = useState(false)
-  const [showFacilitiesModal, setShowFacilitiesModal] = useState(false)
 
-  // Facility Management State (facilities come from leads)
-  const [facilities, setFacilities] = useState<Facility[]>([])
+  // Facility Management State
   const [facilitiesLoading, setFacilitiesLoading] = useState(false)
-  const [editingFacility, setEditingFacility] = useState<string | null>(null)
 
   // Reps from database
   const [reps, setReps] = useState<Rep[]>([])
@@ -937,26 +934,6 @@ export const AutoDialer = () => {
     }
   }
 
-
-  // =========================================================================
-  // Facility Management (facilities come from leads, not a separate table)
-  // =========================================================================
-
-  const fetchFacilities = async () => {
-    setFacilitiesLoading(true)
-    try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities`, { headers: getAuthHeaders() })
-      if (res.ok) {
-        const data = await res.json()
-        setFacilities(data)
-      }
-    } catch (err) {
-      console.error('Error fetching facilities:', err)
-    } finally {
-      setFacilitiesLoading(false)
-    }
-  }
-
   // Fetch reps from database
   const fetchReps = async () => {
     try {
@@ -1333,7 +1310,7 @@ export const AutoDialer = () => {
       await fetchAdminDashboard()
       connectAdminWebSocket()
     } else if (tab === 'facilities') {
-      await fetchFacilities()
+      await fetchFacilitiesData()
       await fetchReps()
     }
   }
@@ -1449,57 +1426,6 @@ export const AutoDialer = () => {
     fetchAgeGroupStats()
     const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
     return () => clearInterval(interval)
-  }, [])
-
-  // Assign a rep to a facility
-  const handleAssignRepToFacility = async (facilityName: string, repId: number) => {
-    const rep = reps.find(r => r.id === repId)
-    if (!rep) return
-
-    try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/assign-rep`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          facility_name: facilityName,
-          rep_id: repId,
-          rep_name: rep.full_name || rep.email
-        }),
-      })
-      if (res.ok) {
-        toast.success(`Assigned ${rep.full_name || rep.email} to ${facilityName}`)
-        fetchFacilities()
-      }
-    } catch (err) {
-      console.error('Error assigning rep to facility:', err)
-      toast.error('Failed to assign rep')
-    }
-  }
-
-  // Remove a rep from a facility
-  const handleRemoveRepFromFacility = async (facilityName: string, repId: number) => {
-    try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/remove-rep`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          facility_name: facilityName,
-          rep_id: repId
-        }),
-      })
-      if (res.ok) {
-        toast.success('Rep removed from facility')
-        fetchFacilities()
-      }
-    } catch (err) {
-      console.error('Error removing rep from facility:', err)
-      toast.error('Failed to remove rep')
-    }
-  }
-
-  // Load facilities on mount
-  useEffect(() => {
-    fetchFacilities()
   }, [])
 
   // =========================================================================
@@ -2100,23 +2026,6 @@ export const AutoDialer = () => {
                 <span className="text-sm font-medium">Admin</span>
               </button>
             )}
-            <button
-              onClick={() => {
-                fetchFacilities()
-                fetchReps()  // Load reps from database
-                setShowFacilitiesModal(true)
-              }}
-              className="flex items-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 rounded-lg transition-colors"
-              title="Manage Facilities"
-            >
-              <Building2 className="w-4 h-4" />
-              <span className="text-sm font-medium">Facilities</span>
-              {facilities.length > 0 && (
-                <span className="px-1.5 py-0.5 text-xs bg-purple-500/30 rounded-full">
-                  {facilities.length}
-                </span>
-              )}
-            </button>
             <button
               onClick={() => setShowTestModal(true)}
               className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
@@ -4625,199 +4534,6 @@ export const AutoDialer = () => {
                   {testLoading ? 'Calling...' : 'Call Now'}
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Facilities Modal - shows facilities from leads with rep assignment */}
-      {showFacilitiesModal && (
-        <div className="fixed inset-0 bg-black flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-900 rounded-2xl border border-navy-600 w-full max-w-2xl max-h-[90vh] overflow-hidden">
-            <div className="flex items-center justify-between p-6 border-b border-navy-600">
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <Building2 className="w-5 h-5 text-purple-400" />
-                Manage Facilities
-              </h3>
-              <button
-                onClick={() => setShowFacilitiesModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            <div className="p-6 overflow-y-auto max-h-[70vh]">
-              <p className="text-gray-400 text-sm mb-4">
-                Facilities are automatically detected from your leads. Assign reps to each facility to route calls.
-              </p>
-
-              {/* Facility List */}
-              <div className="mb-6">
-                <h4 className="text-white font-medium mb-3">
-                  Facilities ({facilities.length})
-                </h4>
-
-                {facilitiesLoading ? (
-                  <div className="text-center py-8 text-gray-400">
-                    <Loader2 className="w-6 h-6 mx-auto mb-2 animate-spin" />
-                    Loading facilities...
-                  </div>
-                ) : facilities.length === 0 ? (
-                  <div className="text-center py-8">
-                    <Building2 className="w-12 h-12 mx-auto mb-3 text-gray-600" />
-                    <p className="text-gray-500">No facilities found</p>
-                    <p className="text-gray-600 text-sm">Import leads to see facilities</p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {facilities.map((facility) => (
-                      <div
-                        key={facility.name}
-                        className="p-4 rounded-xl bg-navy-700 border border-navy-600 hover:bg-navy-600 transition-colors"
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-purple-600 flex items-center justify-center">
-                              <Building2 className="w-5 h-5 text-white" />
-                            </div>
-                            <div className="flex-1">
-                              <div className="flex items-center gap-3 flex-wrap">
-                                <span className="text-white font-medium">{facility.name}</span>
-                                {/* Transfer Number */}
-                                {facility.transfer_number && (
-                                  <span className="px-2 py-0.5 text-xs text-gray-400 bg-navy-800 rounded border border-navy-600">
-                                    Transfer: {facility.transfer_number}
-                                  </span>
-                                )}
-                                {/* Rep Badges */}
-                                {facility.assigned_reps && facility.assigned_reps.length > 0 && (
-                                  facility.assigned_reps.map((assignment) => (
-                                    <span
-                                      key={assignment.rep_id}
-                                      className={`px-3 py-1 text-white text-sm font-bold rounded-full shadow-lg bg-gradient-to-r from-cyan-500 to-blue-500 shadow-cyan-500/30 ${!assignment.is_active ? 'opacity-50' : ''}`}
-                                    >
-                                      {assignment.rep_name}
-                                    </span>
-                                  ))
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-4">
-                            <div className="text-right">
-                              <div className="text-lg font-bold text-white">{facility.lead_count}</div>
-                              <div className="text-xs text-gray-500">leads</div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Rep Management */}
-                        {editingFacility === facility.name ? (
-                          <div className="mt-3 pt-3 border-t border-navy-600 space-y-3">
-                            {/* Current assigned reps */}
-                            {facility.assigned_reps && facility.assigned_reps.length > 0 && (
-                              <div className="space-y-2">
-                                <div className="text-xs text-gray-400 font-medium">Assigned Reps:</div>
-                                {facility.assigned_reps.map((assignment) => (
-                                  <div key={assignment.rep_id} className="flex items-center gap-2 bg-navy-800 p-2 rounded-lg border border-navy-600">
-                                    <span className="text-white text-sm flex-1">{assignment.rep_name}</span>
-                                    <button
-                                      onClick={() => handleRemoveRepFromFacility(facility.name, assignment.rep_id)}
-                                      className="p-1 text-red-400 hover:bg-red-600 hover:text-white rounded transition-colors"
-                                      title="Remove rep"
-                                    >
-                                      <X className="w-3 h-3" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {/* Add new rep */}
-                            <div className="space-y-2">
-                              <div className="flex gap-2 items-center">
-                                <select
-                                  className="flex-1 px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:border-cyan-500 cursor-pointer"
-                                  id={`rep-select-${facility.name}`}
-                                >
-                                  <option value="">-- Select Rep --</option>
-                                  {reps
-                                    .filter(rep => !facility.assigned_reps?.some(a => a.rep_id === rep.id))
-                                    .map((rep) => (
-                                      <option key={rep.id} value={rep.id}>
-                                        {rep.full_name || rep.email} {rep.role === 'rep_admin' ? '(Admin)' : ''}
-                                      </option>
-                                    ))}
-                                </select>
-                                <button
-                                  onClick={() => {
-                                    const repSelect = document.getElementById(`rep-select-${facility.name}`) as HTMLSelectElement
-                                    if (!repSelect.value) {
-                                      toast.warning('Please select a rep from the dropdown')
-                                      return
-                                    }
-                                    handleAssignRepToFacility(facility.name, parseInt(repSelect.value))
-                                    repSelect.value = ''
-                                  }}
-                                  className="px-4 py-1.5 bg-green-500 hover:bg-green-600 text-white text-sm font-medium rounded-lg transition-colors"
-                                >
-                                  + Add
-                                </button>
-                              </div>
-                              <div className="flex justify-end">
-                                <button
-                                  onClick={() => setEditingFacility(null)}
-                                  className="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-600 text-white text-sm font-medium rounded-lg transition-colors"
-                                >
-                                  Done
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mt-3 pt-3 border-t border-navy-600">
-                            <div className="flex items-center justify-between">
-                              <div className="flex flex-col gap-1 text-sm">
-                                <span className="text-gray-400">
-                                  Transfers to: <span className="text-green-400 font-medium">
-                                    {formatPhoneDisplay(facility.transfer_number || '+18447079193')}
-                                  </span>
-                                  {!facility.transfer_number && (
-                                    <span className="text-gray-500 text-xs ml-1">(default)</span>
-                                  )}
-                                </span>
-                                {facility.assigned_reps && facility.assigned_reps.length > 0 ? (
-                                  <span className="text-gray-500 text-xs">
-                                    {facility.assigned_reps.length} rep{facility.assigned_reps.length > 1 ? 's' : ''} assigned
-                                  </span>
-                                ) : (
-                                  <span className="text-gray-500 text-xs italic">No reps assigned</span>
-                                )}
-                              </div>
-                              <button
-                                onClick={() => setEditingFacility(facility.name)}
-                                className="px-4 py-2 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 text-white text-sm font-bold rounded-lg shadow-lg shadow-cyan-500/30 transition-all"
-                              >
-                                Manage Reps
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex gap-3 p-6 border-t border-navy-600">
-              <button
-                onClick={() => setShowFacilitiesModal(false)}
-                className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-500 to-purple-600 hover:from-purple-600 hover:to-purple-700 text-white font-medium rounded-xl transition-all"
-              >
-                Done
-              </button>
             </div>
           </div>
         </div>

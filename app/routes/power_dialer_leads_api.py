@@ -16,9 +16,11 @@ from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from app.db.session import get_marketing_db
+import uuid
+
+from app.db.session import get_marketing_db, AppSessionLocal
 from app.core.security import verify_zapier_webhook, get_current_active_user
-from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB
+from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
     ZapierLeadPayload,
     BulkZapierPayload,
@@ -41,8 +43,13 @@ router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
 # =============================================================================
 
 def is_admin_user(user: User) -> bool:
-    """Check if user has admin privileges (unrestricted lead access)."""
-    return user.is_superuser or user.role in ['clearpath_employee', 'rep_admin']
+    """Check if user has admin privileges (unrestricted lead access).
+
+    Note: rep_admin role does NOT get unrestricted access - they still see
+    only their assigned facilities. Only clearpath_employee and superusers
+    can see all leads across all facilities.
+    """
+    return user.is_superuser or user.role == 'clearpath_employee'
 
 
 def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
@@ -52,6 +59,54 @@ def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
         FacilityRepAssignmentDB.is_active == True
     ).all()
     return [a.facility_name for a in assignments]
+
+
+def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
+    """
+    Ensure a facility exists in the facilities table (app_db).
+
+    Called when new leads come in via Zapier webhook. If the facility doesn't
+    exist, it's automatically created. This keeps the facilities table in sync
+    with the leads coming from Meta Ads / Google Sheets.
+
+    Args:
+        facility_name: The facility name from the lead
+        transfer_number: Optional transfer phone number from the lead
+    """
+    if not facility_name:
+        return
+
+    try:
+        with AppSessionLocal() as app_db:
+            # Check if facility exists
+            existing = app_db.query(Facility).filter(
+                Facility.name == facility_name
+            ).first()
+
+            if existing:
+                # Update transfer number if we have one and the existing doesn't
+                if transfer_number and not existing.transfer_number:
+                    existing.transfer_number = transfer_number
+                    existing.updated_at = datetime.utcnow()
+                    app_db.commit()
+                    logger.info(f"Updated transfer number for facility '{facility_name}'")
+                return
+
+            # Create new facility
+            new_facility = Facility(
+                id=str(uuid.uuid4()),
+                name=facility_name,
+                transfer_number=transfer_number,
+                is_active=True,
+                created_at=datetime.utcnow()
+            )
+            app_db.add(new_facility)
+            app_db.commit()
+            logger.info(f"Auto-created facility '{facility_name}' from incoming lead")
+
+    except Exception as e:
+        # Don't fail the lead ingestion if facility creation fails
+        logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
 
 
 # =============================================================================
@@ -162,6 +217,9 @@ async def ingest_lead_webhook(
         db.commit()
         db.refresh(new_lead)
 
+        # Ensure facility exists in the facilities table (for the Facilities tab)
+        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
+
         if existing_by_phone:
             logger.info(f"Created duplicate lead {new_lead.id} (same phone as {existing_by_phone.id}) for {facility}")
             return WebhookResponse(
@@ -201,6 +259,7 @@ async def ingest_leads_bulk(
     created = 0
     duplicates = 0
     errors = []
+    facilities_to_sync = {}  # Track unique facilities: {name: transfer_number}
 
     for idx, lead_payload in enumerate(payload.leads):
         try:
@@ -264,6 +323,10 @@ async def ingest_leads_bulk(
             db.add(new_lead)
             created += 1
 
+            # Track facility for syncing after commit
+            if facility and facility not in facilities_to_sync:
+                facilities_to_sync[facility] = mapped_data.get('facility_transfer_number')
+
         except Exception as e:
             errors.append(f"Row {idx}: {str(e)}")
 
@@ -272,6 +335,10 @@ async def ingest_leads_bulk(
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+    # Ensure all facilities exist in the facilities table
+    for facility_name, transfer_number in facilities_to_sync.items():
+        ensure_facility_exists(facility_name, transfer_number)
 
     return BulkWebhookResponse(
         success=len(errors) == 0,
