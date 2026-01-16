@@ -20,8 +20,16 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
+import uuid
 from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
-from app.models.sqlalchemy_models import User, PowerDialerLead, RepDialerSessionDB, FacilityRepAssignmentDB
+from app.models.sqlalchemy_models import (
+    User,
+    PowerDialerLead,
+    RepDialerSessionDB,
+    FacilityRepAssignmentDB,
+    Facility as FacilityDB,
+    FacilityRep as FacilityRepDB,
+)
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
@@ -47,6 +55,14 @@ from app.models.auto_dialer_schemas import (
     UnassignLeadsRequest,
     UnassignLeadsResponse,
     FacilityLeadSummary,
+    # Facility management schemas
+    FacilityRepInfo,
+    FacilityCreateRequest,
+    FacilityUpdateRequest,
+    FacilityResponse,
+    FacilityAssignRepsRequest,
+    FacilityAssignRepsResponse,
+    FacilityRemoveRepResponse,
 )
 from app.services.auto_dialer_service import (
     get_rep_dialer_session_sync,
@@ -1399,7 +1415,7 @@ async def get_age_group_stats(
     from datetime import datetime, timedelta
     from sqlalchemy import func, and_
 
-    # Get rep's assigned facilities
+    # Get rep's assigned facilities from FacilityRepAssignmentDB
     assignments = db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
         FacilityRepAssignmentDB.is_active == True
@@ -1407,12 +1423,19 @@ async def get_age_group_stats(
     facility_names = [a.facility_name for a in assignments]
 
     if not facility_names:
-        return {"stats": {group: 0 for group in AGE_GROUP_CONFIGS.keys()}, "total": 0}
+        stats = {group: 0 for group in AGE_GROUP_CONFIGS.keys()}
+        stats["all"] = 0
+        return {"stats": stats, "total": 0}
 
     now = datetime.utcnow()
     stats = {}
     total = 0
 
+    # Use created_time if available, otherwise treat as current time (0 hours old = new)
+    # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
+    effective_created = func.coalesce(PowerDialerLead.created_time, now)
+
+    # Query leads by facility assignment (consistent with frontend age calculation)
     for group_id, config in AGE_GROUP_CONFIGS.items():
         min_age = timedelta(hours=config["age_min_hours"])
         max_age = timedelta(hours=config["age_max_hours"]) if config["age_max_hours"] != float('inf') else timedelta(days=365*10)
@@ -1423,17 +1446,25 @@ async def get_age_group_stats(
         count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
             and_(
                 PowerDialerLead.facility_name.in_(facility_names),
-                PowerDialerLead.dialer_status.in_(['new', 'retry']),
                 PowerDialerLead.keep_in_dialer == True,
-                PowerDialerLead.created_at >= min_created,
-                PowerDialerLead.created_at < max_created
+                effective_created >= min_created,
+                effective_created < max_created
             )
         ).scalar() or 0
 
         stats[group_id] = count
         total += count
 
-    return {"stats": stats, "total": total}
+    # Calculate "all" count directly (total leads in assigned facilities)
+    all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        and_(
+            PowerDialerLead.facility_name.in_(facility_names),
+            PowerDialerLead.keep_in_dialer == True
+        )
+    ).scalar() or 0
+    stats["all"] = all_count
+
+    return {"stats": stats, "total": all_count}
 
 
 @router.post("/my/lead-decision")
@@ -1487,3 +1518,339 @@ async def get_pending_decision(
             "lead_id": service.get_pending_decision_lead_id()
         }
     return {"pending": False}
+
+
+# =============================================================================
+# FACILITY MANAGEMENT ENDPOINTS (Admin CRUD)
+# =============================================================================
+
+def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
+    """Helper to get lead stats for a facility from marketing database."""
+    try:
+        with MarketingSessionLocal() as mkt_db:
+            total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name
+            ).scalar() or 0
+
+            pending = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
+            ).scalar() or 0
+
+            return {"total_leads": total, "pending_leads": pending}
+    except Exception as e:
+        logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
+        return {"total_leads": 0, "pending_leads": 0}
+
+
+def _build_facility_response(
+    facility: FacilityDB,
+    db: Session,
+    include_stats: bool = True
+) -> FacilityResponse:
+    """Helper to build a FacilityResponse from a facility model."""
+    # Get assigned reps with user info
+    assigned_reps = []
+    for assignment in facility.rep_assignments:
+        if assignment.is_active:
+            # Try to get user info from app database
+            user = db.query(User).filter(User.id == assignment.rep_id).first()
+            assigned_reps.append(FacilityRepInfo(
+                rep_id=assignment.rep_id,
+                rep_name=user.full_name if user else None,
+                rep_email=user.email if user else None,
+                assigned_at=assignment.assigned_at,
+                assigned_by=assignment.assigned_by,
+                is_active=assignment.is_active
+            ))
+
+    # Get lead stats if requested
+    stats = {"total_leads": 0, "pending_leads": 0}
+    if include_stats:
+        stats = _get_facility_lead_stats(db, facility.name)
+
+    return FacilityResponse(
+        id=facility.id,
+        name=facility.name,
+        transfer_number=facility.transfer_number,
+        npi=facility.npi,
+        is_active=facility.is_active,
+        created_at=facility.created_at,
+        updated_at=facility.updated_at,
+        created_by=facility.created_by,
+        total_leads=stats["total_leads"],
+        pending_leads=stats["pending_leads"],
+        assigned_reps_count=len(assigned_reps),
+        assigned_reps=assigned_reps
+    )
+
+
+@router.get("/facilities/all", response_model=List[FacilityResponse])
+async def list_all_facilities(
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+    include_inactive: bool = False,
+):
+    """
+    List all facilities with their stats and assigned reps.
+
+    Requires rep_admin role.
+
+    Args:
+        include_inactive: If True, include inactive facilities
+    """
+    query = db.query(FacilityDB)
+    if not include_inactive:
+        query = query.filter(FacilityDB.is_active == True)
+
+    facilities = query.order_by(FacilityDB.name).all()
+
+    return [_build_facility_response(f, db, include_stats=True) for f in facilities]
+
+
+@router.post("/facilities/create", response_model=FacilityResponse)
+async def create_facility(
+    request: FacilityCreateRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Create a new facility.
+
+    Requires rep_admin role.
+    """
+    # Check if facility with same name already exists
+    existing = db.query(FacilityDB).filter(FacilityDB.name == request.name).first()
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Facility with name '{request.name}' already exists"
+        )
+
+    # Create new facility
+    facility = FacilityDB(
+        id=str(uuid.uuid4()),
+        name=request.name,
+        transfer_number=request.transfer_number,
+        npi=request.npi,
+        is_active=request.is_active,
+        created_by=current_user.id,
+    )
+
+    db.add(facility)
+    db.commit()
+    db.refresh(facility)
+
+    logger.info(f"Facility '{facility.name}' created by user {current_user.id}")
+
+    return _build_facility_response(facility, db, include_stats=False)
+
+
+@router.put("/facilities/{facility_id}", response_model=FacilityResponse)
+async def update_facility(
+    facility_id: str,
+    request: FacilityUpdateRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Update a facility.
+
+    Requires rep_admin role.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    # Check for name conflict if renaming
+    if request.name and request.name != facility.name:
+        existing = db.query(FacilityDB).filter(
+            FacilityDB.name == request.name,
+            FacilityDB.id != facility_id
+        ).first()
+        if existing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Facility with name '{request.name}' already exists"
+            )
+        facility.name = request.name
+
+    # Update other fields if provided
+    if request.transfer_number is not None:
+        facility.transfer_number = request.transfer_number
+
+    if request.npi is not None:
+        facility.npi = request.npi
+
+    if request.is_active is not None:
+        facility.is_active = request.is_active
+
+    db.commit()
+    db.refresh(facility)
+
+    logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
+
+    return _build_facility_response(facility, db, include_stats=True)
+
+
+@router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
+async def assign_reps_to_facility(
+    facility_id: str,
+    request: FacilityAssignRepsRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Assign reps to a facility.
+
+    Requires rep_admin role.
+
+    This creates FacilityRep entries linking reps to the facility.
+    If a rep is already assigned, they are skipped (counted in already_assigned_count).
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    assigned_count = 0
+    already_assigned_count = 0
+
+    for rep_id in request.rep_ids:
+        # Check if user exists and has appropriate role
+        user = db.query(User).filter(User.id == rep_id).first()
+        if not user:
+            logger.warning(f"User {rep_id} not found when assigning to facility {facility_id}")
+            continue
+
+        if user.role not in ['rep', 'rep_admin']:
+            logger.warning(f"User {rep_id} has role '{user.role}', not rep or rep_admin")
+            continue
+
+        # Check if already assigned
+        existing = db.query(FacilityRepDB).filter(
+            FacilityRepDB.facility_id == facility_id,
+            FacilityRepDB.rep_id == rep_id
+        ).first()
+
+        if existing:
+            # Reactivate if was deactivated
+            if not existing.is_active:
+                existing.is_active = True
+                existing.assigned_at = datetime.utcnow()
+                existing.assigned_by = current_user.id
+                assigned_count += 1
+            else:
+                already_assigned_count += 1
+        else:
+            # Create new assignment
+            assignment = FacilityRepDB(
+                facility_id=facility_id,
+                rep_id=rep_id,
+                assigned_by=current_user.id,
+                is_active=True
+            )
+            db.add(assignment)
+            assigned_count += 1
+
+    db.commit()
+
+    logger.info(
+        f"Assigned {assigned_count} reps to facility '{facility.name}' "
+        f"({already_assigned_count} already assigned) by user {current_user.id}"
+    )
+
+    return FacilityAssignRepsResponse(
+        facility_id=facility_id,
+        facility_name=facility.name,
+        assigned_count=assigned_count,
+        already_assigned_count=already_assigned_count,
+        rep_ids=request.rep_ids
+    )
+
+
+@router.get("/facilities/{facility_id}/reps", response_model=List[FacilityRepInfo])
+async def get_facility_reps(
+    facility_id: str,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+    include_inactive: bool = False,
+):
+    """
+    Get all reps assigned to a facility.
+
+    Requires rep_admin role.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    reps = []
+    for assignment in facility.rep_assignments:
+        if not include_inactive and not assignment.is_active:
+            continue
+
+        user = db.query(User).filter(User.id == assignment.rep_id).first()
+        reps.append(FacilityRepInfo(
+            rep_id=assignment.rep_id,
+            rep_name=user.full_name if user else None,
+            rep_email=user.email if user else None,
+            assigned_at=assignment.assigned_at,
+            assigned_by=assignment.assigned_by,
+            is_active=assignment.is_active
+        ))
+
+    return reps
+
+
+@router.delete("/facilities/{facility_id}/reps/{rep_id}", response_model=FacilityRemoveRepResponse)
+async def remove_rep_from_facility(
+    facility_id: str,
+    rep_id: int,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Remove a rep from a facility.
+
+    Requires rep_admin role.
+
+    This soft-deletes the assignment by setting is_active=False.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    assignment = db.query(FacilityRepDB).filter(
+        FacilityRepDB.facility_id == facility_id,
+        FacilityRepDB.rep_id == rep_id
+    ).first()
+
+    if not assignment:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Rep {rep_id} is not assigned to this facility"
+        )
+
+    if not assignment.is_active:
+        return FacilityRemoveRepResponse(
+            facility_id=facility_id,
+            rep_id=rep_id,
+            success=True,
+            message="Rep was already removed from this facility"
+        )
+
+    # Soft delete - set is_active to False
+    assignment.is_active = False
+    db.commit()
+
+    logger.info(
+        f"Removed rep {rep_id} from facility '{facility.name}' "
+        f"(ID: {facility_id}) by user {current_user.id}"
+    )
+
+    return FacilityRemoveRepResponse(
+        facility_id=facility_id,
+        rep_id=rep_id,
+        success=True,
+        message=f"Rep successfully removed from facility '{facility.name}'"
+    )

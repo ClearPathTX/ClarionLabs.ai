@@ -39,9 +39,18 @@ import {
   FileText,
   Copy,
   Check,
+  Edit,
+  Trash2,
+  UserPlus,
+  Mail,
+  Shield,
+  ToggleRight,
+  ToggleLeft,
+  Hash,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
+import type { RepAccount } from '../services/authApi'
 import { useToast } from '../components/ui/Toast'
 
 // Call Timer Component - shows elapsed time since call started
@@ -229,11 +238,30 @@ interface Facility {
   assigned_reps: FacilityRepAssignment[]
 }
 
+// Extended Facility interface for Facilities tab
+interface FacilityDetail {
+  id: string
+  name: string
+  npi: string | null
+  transfer_number: string | null
+  is_active: boolean
+  lead_count: number
+  rep_count: number
+  calls_today: number
+  assigned_reps: FacilityRepAssignment[]
+  created_at?: string
+  updated_at?: string
+}
+
 interface Rep {
   id: number
   email: string
   full_name: string | null
   role: string
+}
+
+interface RepWithStatus extends Rep {
+  status: 'available' | 'busy' | 'offline' | 'on_call'
 }
 
 // Admin Dashboard Types
@@ -260,6 +288,9 @@ interface FacilityLeadSummary {
 
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
+// Admin Tab Types
+type AutoDialerTabType = 'dialer' | 'admin' | 'facilities'
+
 export const AutoDialer = () => {
   const navigate = useNavigate()
   const toast = useToast()
@@ -282,6 +313,45 @@ export const AutoDialer = () => {
   const [ageGroupStats, setAgeGroupStats] = useState<Record<string, number>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
+
+  // Age group configuration with colors and icons
+  const ageGroupConfig = {
+    all: {
+      id: 'all', label: 'All Leads', timeRange: 'All time ranges',
+      icon: Users,
+      colors: { bg: 'bg-purple-500/10', bgSelected: 'bg-gradient-to-br from-purple-500/30 via-violet-500/25 to-purple-600/30',
+        border: 'border-purple-500/30', borderSelected: 'border-purple-400',
+        text: 'text-purple-400', iconBg: 'bg-purple-500/20', countBg: 'bg-purple-500/30', ring: 'ring-purple-400/50' }
+    },
+    new: {
+      id: 'new', label: 'New', timeRange: '0-24 hours',
+      icon: Zap,
+      colors: { bg: 'bg-emerald-500/10', bgSelected: 'bg-gradient-to-br from-emerald-500/30 via-green-500/25 to-emerald-600/30',
+        border: 'border-emerald-500/30', borderSelected: 'border-emerald-400',
+        text: 'text-emerald-400', iconBg: 'bg-emerald-500/20', countBg: 'bg-emerald-500/30', ring: 'ring-emerald-400/50' }
+    },
+    recent: {
+      id: 'recent', label: 'Recent', timeRange: '1-3 days',
+      icon: Clock,
+      colors: { bg: 'bg-blue-500/10', bgSelected: 'bg-gradient-to-br from-blue-500/30 via-cyan-500/25 to-blue-600/30',
+        border: 'border-blue-500/30', borderSelected: 'border-blue-400',
+        text: 'text-blue-400', iconBg: 'bg-blue-500/20', countBg: 'bg-blue-500/30', ring: 'ring-blue-400/50' }
+    },
+    older: {
+      id: 'older', label: 'Older', timeRange: '3-7 days',
+      icon: RefreshCw,
+      colors: { bg: 'bg-amber-500/10', bgSelected: 'bg-gradient-to-br from-amber-500/30 via-yellow-500/25 to-amber-600/30',
+        border: 'border-amber-500/30', borderSelected: 'border-amber-400',
+        text: 'text-amber-400', iconBg: 'bg-amber-500/20', countBg: 'bg-amber-500/30', ring: 'ring-amber-400/50' }
+    },
+    stale: {
+      id: 'stale', label: 'Stale', timeRange: '7+ days',
+      icon: Database,
+      colors: { bg: 'bg-gray-500/10', bgSelected: 'bg-gradient-to-br from-gray-500/30 via-slate-500/25 to-gray-600/30',
+        border: 'border-gray-500/30', borderSelected: 'border-gray-400',
+        text: 'text-gray-400', iconBg: 'bg-gray-500/20', countBg: 'bg-gray-500/30', ring: 'ring-gray-400/50' }
+    }
+  }
 
   // Debounce search term to avoid excessive filtering on every keystroke
   useEffect(() => {
@@ -364,6 +434,31 @@ export const AutoDialer = () => {
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null)
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
+
+  // Admin Tab State (rep_admin only)
+  const [activeTab, setActiveTab] = useState<AutoDialerTabType>('dialer')
+  const [repsList, setRepsList] = useState<RepAccount[]>([])
+  const [repsListLoading, setRepsListLoading] = useState(false)
+  const [showCreateRepModal, setShowCreateRepModal] = useState(false)
+  const [showEditRepModal, setShowEditRepModal] = useState(false)
+  const [editingRep, setEditingRep] = useState<RepAccount | null>(null)
+  const [newRepForm, setNewRepForm] = useState({ email: '', password: '', fullName: '' })
+  const [editRepForm, setEditRepForm] = useState({ fullName: '', password: '', isActive: true })
+  const [repFormLoading, setRepFormLoading] = useState(false)
+  const [adminActivityLogs, setAdminActivityLogs] = useState<Array<{ id: string; time: Date; action: string; user: string; details: string }>>([])
+  const [adminStats, setAdminStats] = useState({ totalCallsToday: 0, totalLeads: 0, conversionRate: 0, activeReps: 0 })
+
+  // Facilities Tab State
+  const [facilitiesData, setFacilitiesData] = useState<FacilityDetail[]>([])
+  const [selectedFacility, setSelectedFacility] = useState<FacilityDetail | null>(null)
+  const [showEditFacilityModal, setShowEditFacilityModal] = useState(false)
+  const [showRepAssignmentModal, setShowRepAssignmentModal] = useState(false)
+  const [facilitySearchTerm, setFacilitySearchTerm] = useState('')
+  const [facilityFilter, setFacilityFilter] = useState<'all' | 'active' | 'inactive'>('all')
+  const [facilityFormData, setFacilityFormData] = useState({ name: '', npi: '', transfer_number: '', is_active: true })
+  const [facilityFormLoading, setFacilityFormLoading] = useState(false)
+  const [selectedRepsForAssignment, setSelectedRepsForAssignment] = useState<Set<number>>(new Set())
+  const [repsWithStatus, setRepsWithStatus] = useState<RepWithStatus[]>([])
 
   // Real-time transferred call notification state
   const [transferredCallNotification, setTransferredCallNotification] = useState<{
@@ -884,7 +979,7 @@ export const AutoDialer = () => {
   const fetchAgeGroupStats = async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+        headers: getAuthHeaders()
       })
       const data = await response.json()
       setAgeGroupStats(data.stats || {})
@@ -897,10 +992,7 @@ export const AutoDialer = () => {
     try {
       await fetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          'Content-Type': 'application/json'
-        },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ age_group: ageGroup })
       })
       setSelectedAgeGroup(ageGroup)
@@ -914,10 +1006,7 @@ export const AutoDialer = () => {
     try {
       await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`,
-          'Content-Type': 'application/json'
-        },
+        headers: getAuthHeaders(),
         body: JSON.stringify({ lead_id: pendingDecisionLead.id, decision })
       })
       setShowDecisionModal(false)
@@ -1076,6 +1165,177 @@ export const AutoDialer = () => {
       adminWsRef.current = null
     }
     setShowAdminDashboard(false)
+  }
+
+  // =========================================================================
+  // Admin Tab Functions (Rep Management)
+  // =========================================================================
+
+  // Fetch reps list for admin tab
+  const fetchRepsList = async () => {
+    setRepsListLoading(true)
+    try {
+      const reps = await authApi.listReps()
+      setRepsList(reps)
+
+      // Calculate admin stats
+      const activeReps = reps.filter(r => r.is_active).length
+
+      // Calculate stats from admin data if available
+      const totalCallsToday = adminData?.reps.reduce((sum, r) => sum + r.completed_today, 0) || 0
+      const totalTransfers = adminData?.reps.reduce((sum, r) => sum + r.transferred_today, 0) || 0
+      const conversionRate = totalCallsToday > 0 ? Math.round((totalTransfers / totalCallsToday) * 100) : 0
+
+      setAdminStats({
+        totalCallsToday,
+        totalLeads: queue.length,
+        conversionRate,
+        activeReps
+      })
+    } catch (err) {
+      console.error('Error fetching reps list:', err)
+      toast.error('Failed to load reps')
+    } finally {
+      setRepsListLoading(false)
+    }
+  }
+
+  // Create new rep
+  const handleCreateRep = async () => {
+    if (!newRepForm.email || !newRepForm.password || !newRepForm.fullName) {
+      toast.warning('Please fill in all fields')
+      return
+    }
+
+    setRepFormLoading(true)
+    try {
+      await authApi.createRep(newRepForm.email, newRepForm.password, newRepForm.fullName)
+      toast.success('Rep created successfully')
+      setShowCreateRepModal(false)
+      setNewRepForm({ email: '', password: '', fullName: '' })
+      fetchRepsList()
+
+      // Add to activity log
+      setAdminActivityLogs(prev => [{
+        id: `${Date.now()}`,
+        time: new Date(),
+        action: 'Created Rep',
+        user: 'Admin',
+        details: `Created new rep: ${newRepForm.fullName} (${newRepForm.email})`
+      }, ...prev].slice(0, 50))
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to create rep')
+    } finally {
+      setRepFormLoading(false)
+    }
+  }
+
+  // Update rep
+  const handleUpdateRep = async () => {
+    if (!editingRep) return
+
+    setRepFormLoading(true)
+    try {
+      const updates: { full_name?: string; is_active?: boolean; password?: string } = {}
+      if (editRepForm.fullName && editRepForm.fullName !== editingRep.full_name) {
+        updates.full_name = editRepForm.fullName
+      }
+      if (editRepForm.isActive !== editingRep.is_active) {
+        updates.is_active = editRepForm.isActive
+      }
+      if (editRepForm.password) {
+        updates.password = editRepForm.password
+      }
+
+      await authApi.updateRep(editingRep.id, updates)
+      toast.success('Rep updated successfully')
+      setShowEditRepModal(false)
+      setEditingRep(null)
+      setEditRepForm({ fullName: '', password: '', isActive: true })
+      fetchRepsList()
+
+      // Add to activity log
+      setAdminActivityLogs(prev => [{
+        id: `${Date.now()}`,
+        time: new Date(),
+        action: 'Updated Rep',
+        user: 'Admin',
+        details: `Updated rep: ${editingRep.full_name || editingRep.email}`
+      }, ...prev].slice(0, 50))
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update rep')
+    } finally {
+      setRepFormLoading(false)
+    }
+  }
+
+  // Delete rep
+  const handleDeleteRep = async (rep: RepAccount) => {
+    if (!confirm(`Are you sure you want to delete ${rep.full_name || rep.email}? This action cannot be undone.`)) {
+      return
+    }
+
+    try {
+      await authApi.deleteRep(rep.id)
+      toast.success('Rep deleted successfully')
+      fetchRepsList()
+
+      // Add to activity log
+      setAdminActivityLogs(prev => [{
+        id: `${Date.now()}`,
+        time: new Date(),
+        action: 'Deleted Rep',
+        user: 'Admin',
+        details: `Deleted rep: ${rep.full_name || rep.email}`
+      }, ...prev].slice(0, 50))
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete rep')
+    }
+  }
+
+  // Toggle rep active status
+  const handleToggleRepActive = async (rep: RepAccount) => {
+    try {
+      await authApi.updateRep(rep.id, { is_active: !rep.is_active })
+      toast.success(`Rep ${rep.is_active ? 'deactivated' : 'activated'}`)
+      fetchRepsList()
+
+      // Add to activity log
+      setAdminActivityLogs(prev => [{
+        id: `${Date.now()}`,
+        time: new Date(),
+        action: rep.is_active ? 'Deactivated Rep' : 'Activated Rep',
+        user: 'Admin',
+        details: `${rep.is_active ? 'Deactivated' : 'Activated'} rep: ${rep.full_name || rep.email}`
+      }, ...prev].slice(0, 50))
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update rep status')
+    }
+  }
+
+  // Open edit rep modal
+  const openEditRepModal = (rep: RepAccount) => {
+    setEditingRep(rep)
+    setEditRepForm({
+      fullName: rep.full_name || '',
+      password: '',
+      isActive: rep.is_active
+    })
+    setShowEditRepModal(true)
+  }
+
+  // Handle tab change
+  const handleTabChange = async (tab: AutoDialerTabType) => {
+    setActiveTab(tab)
+
+    if (tab === 'admin') {
+      await fetchRepsList()
+      await fetchAdminDashboard()
+      connectAdminWebSocket()
+    } else if (tab === 'facilities') {
+      await fetchFacilities()
+      await fetchReps()
+    }
   }
 
   // Connect to rep WebSocket for real-time call notifications
@@ -1241,6 +1501,195 @@ export const AutoDialer = () => {
   useEffect(() => {
     fetchFacilities()
   }, [])
+
+  // =========================================================================
+  // Facilities Tab Functions
+  // =========================================================================
+
+  // Fetch extended facility data for Facilities tab
+  const fetchFacilitiesData = async () => {
+    setFacilitiesLoading(true)
+    try {
+      // For now, use existing facilities and convert to FacilityDetail format
+      // This will be replaced with actual API call: GET /auto-dialer/facilities/all
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities`, { headers: getAuthHeaders() })
+      if (res.ok) {
+        const data = await res.json()
+        // Convert to FacilityDetail format with mock additional fields
+        const facilitiesWithDetails: FacilityDetail[] = data.map((f: Facility, idx: number) => ({
+          id: `facility-${idx}`,
+          name: f.name,
+          npi: null,
+          transfer_number: f.transfer_number,
+          is_active: true,
+          lead_count: f.lead_count,
+          rep_count: f.assigned_reps?.length || 0,
+          calls_today: 0, // Will come from API
+          assigned_reps: f.assigned_reps || [],
+        }))
+        setFacilitiesData(facilitiesWithDetails)
+      }
+    } catch (err) {
+      console.error('Error fetching facilities data:', err)
+      toast.error('Failed to load facilities')
+    } finally {
+      setFacilitiesLoading(false)
+    }
+  }
+
+  // Load facilities data when switching to facilities tab
+  useEffect(() => {
+    if (activeTab === 'facilities') {
+      fetchFacilitiesData()
+    }
+  }, [activeTab])
+
+  // Handle save facility (create or update)
+  const handleSaveFacility = async () => {
+    if (!facilityFormData.name.trim()) {
+      toast.error('Facility name is required')
+      return
+    }
+
+    setFacilityFormLoading(true)
+    try {
+      const endpoint = selectedFacility
+        ? `${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}`
+        : `${API_BASE_URL}/auto-dialer/facilities/create`
+
+      const method = selectedFacility ? 'PUT' : 'POST'
+
+      const response = await fetch(endpoint, {
+        method,
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          name: facilityFormData.name.trim(),
+          npi: facilityFormData.npi || null,
+          transfer_number: facilityFormData.transfer_number || null,
+          is_active: facilityFormData.is_active,
+        }),
+      })
+
+      if (!response.ok) {
+        const error = await response.json()
+        throw new Error(error.detail || 'Failed to save facility')
+      }
+
+      toast.success(selectedFacility ? 'Facility updated' : 'Facility created')
+      setShowEditFacilityModal(false)
+      setSelectedFacility(null)
+      setFacilityFormData({ name: '', npi: '', transfer_number: '', is_active: true })
+      fetchFacilitiesData()
+    } catch (err: any) {
+      console.error('Error saving facility:', err)
+      toast.error(err.message || 'Failed to save facility')
+    } finally {
+      setFacilityFormLoading(false)
+    }
+  }
+
+  // Computed: filtered facilities based on search and filter
+  const filteredFacilities = facilitiesData.filter(facility => {
+    const matchesSearch = facilitySearchTerm === '' ||
+      facility.name.toLowerCase().includes(facilitySearchTerm.toLowerCase()) ||
+      facility.npi?.includes(facilitySearchTerm)
+    const matchesFilter = facilityFilter === 'all' ||
+      (facilityFilter === 'active' && facility.is_active) ||
+      (facilityFilter === 'inactive' && !facility.is_active)
+    return matchesSearch && matchesFilter
+  })
+
+  // Get facility card styling based on status
+  const getFacilityCardStyle = (facility: FacilityDetail) => {
+    if (!facility.is_active) {
+      return 'bg-gray-500/10 border-gray-500/30 hover:bg-gray-500/20'
+    }
+    if (facility.rep_count === 0) {
+      return 'bg-amber-500/10 border-amber-500/30 hover:bg-amber-500/20'
+    }
+    return 'bg-green-500/10 border-green-500/30 hover:bg-green-500/20'
+  }
+
+  // Get rep status indicator color
+  const getRepStatusColor = (status: string) => {
+    switch (status) {
+      case 'available': return 'bg-green-500'
+      case 'busy': return 'bg-yellow-500'
+      case 'on_call': return 'bg-red-500'
+      default: return 'bg-gray-500'
+    }
+  }
+
+  // Open create facility modal
+  const handleOpenCreateFacility = () => {
+    setSelectedFacility(null)
+    setFacilityFormData({ name: '', npi: '', transfer_number: '', is_active: true })
+    setShowEditFacilityModal(true)
+  }
+
+  // Open edit facility modal
+  const handleOpenEditFacility = (facility: FacilityDetail) => {
+    setSelectedFacility(facility)
+    setFacilityFormData({
+      name: facility.name,
+      npi: facility.npi || '',
+      transfer_number: facility.transfer_number || '',
+      is_active: facility.is_active,
+    })
+    setShowEditFacilityModal(true)
+  }
+
+  // Toggle facility active status
+  const handleToggleFacilityStatus = async (facility: FacilityDetail) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${facility.id}`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ is_active: !facility.is_active }),
+      })
+      if (!response.ok) throw new Error('Failed to update facility')
+      toast.success(`Facility ${facility.is_active ? 'deactivated' : 'activated'}`)
+      fetchFacilitiesData()
+    } catch (err) {
+      console.error('Error toggling facility status:', err)
+      toast.error('Failed to update facility status')
+    }
+  }
+
+  // Open rep assignment modal
+  const handleOpenRepAssignment = (facility: FacilityDetail) => {
+    setSelectedFacility(facility)
+    // Pre-select currently assigned reps
+    const assignedRepIds = new Set(facility.assigned_reps.map(r => r.rep_id))
+    setSelectedRepsForAssignment(assignedRepIds)
+    // Load reps with status
+    const repsStatus: RepWithStatus[] = reps.map(rep => ({
+      ...rep,
+      status: adminData?.reps.find(r => r.rep_id === rep.id)?.dialer_status === 'running' ? 'available' : 'offline'
+    }))
+    setRepsWithStatus(repsStatus)
+    setShowRepAssignmentModal(true)
+  }
+
+  // Save rep assignments
+  const handleSaveRepAssignments = async () => {
+    if (!selectedFacility) return
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}/assign-reps`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ rep_ids: Array.from(selectedRepsForAssignment) }),
+      })
+      if (!response.ok) throw new Error('Failed to assign reps')
+      toast.success('Reps assigned successfully')
+      setShowRepAssignmentModal(false)
+      fetchFacilitiesData()
+    } catch (err) {
+      console.error('Error assigning reps:', err)
+      toast.error('Failed to assign reps')
+    }
+  }
 
   // =========================================================================
   // Settings
@@ -1424,6 +1873,14 @@ export const AutoDialer = () => {
     }
   }
 
+  // Helper to determine which age group a lead belongs to
+  const getAgeGroupForLead = (ageHours: number): string => {
+    if (ageHours < 24) return 'new'
+    if (ageHours < 72) return 'recent'
+    if (ageHours < 168) return 'older'
+    return 'stale'
+  }
+
   const getAgentIdForLead = (lead: DialerLead): number => {
     const age = getLeadAge(lead).hours
 
@@ -1573,7 +2030,11 @@ export const AutoDialer = () => {
     // Status filter
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter
 
-    return matchesSearch && matchesStatus
+    // Age group filter - filter displayed leads by selected age group
+    const matchesAgeGroup = selectedAgeGroup === 'all' ||
+      getAgeGroupForLead(getLeadAge(lead).hours) === selectedAgeGroup
+
+    return matchesSearch && matchesStatus && matchesAgeGroup
   })
 
   // =========================================================================
@@ -1681,7 +2142,70 @@ export const AutoDialer = () => {
         </div>
       </header>
 
+      {/* Tab Navigation - Only visible to rep_admin */}
+      {currentUserRole === 'rep_admin' && (
+        <div className="bg-navy-900/60 border-b border-navy-700/50 sticky top-[73px] z-30 backdrop-blur-xl">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="flex gap-1">
+              <button
+                onClick={() => handleTabChange('dialer')}
+                className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                  activeTab === 'dialer'
+                    ? 'text-cyan-400'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Phone className="w-4 h-4" />
+                  Dialer
+                </div>
+                {activeTab === 'dialer' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-cyan-500 to-blue-500" />
+                )}
+              </button>
+              <button
+                onClick={() => handleTabChange('admin')}
+                className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                  activeTab === 'admin'
+                    ? 'text-amber-400'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4" />
+                  Admin
+                </div>
+                {activeTab === 'admin' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-amber-500 to-orange-500" />
+                )}
+              </button>
+              <button
+                onClick={() => handleTabChange('facilities')}
+                className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                  activeTab === 'facilities'
+                    ? 'text-purple-400'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4" />
+                  Facilities
+                </div>
+                {activeTab === 'facilities' && (
+                  <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-purple-500 to-pink-500" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* =========================================================================
+            DIALER TAB CONTENT
+        ========================================================================= */}
+        {(activeTab === 'dialer' || currentUserRole !== 'rep_admin') && (
+          <>
         {/* Real-time Call Transfer Notification - Shows instantly via WebSocket */}
         {transferredCallNotification && (
           <div className="mb-6 animate-pulse">
@@ -2344,33 +2868,50 @@ export const AutoDialer = () => {
             </div>
           </div>
 
-          <div className="flex gap-2 flex-wrap">
-            {[
-              { id: 'all', label: 'All', color: 'gray' },
-              { id: 'new', label: 'New (0-24h)', color: 'green' },
-              { id: 'recent', label: 'Recent (1-3d)', color: 'blue' },
-              { id: 'older', label: 'Older (3-7d)', color: 'yellow' },
-              { id: 'stale', label: 'Stale (7d+)', color: 'gray' }
-            ].map(group => (
-              <button
-                key={group.id}
-                onClick={() => setAgeGroup(group.id)}
-                className={`px-4 py-2 rounded-lg font-medium transition-colors ${
-                  selectedAgeGroup === group.id
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 border border-navy-600'
-                }`}
-              >
-                {group.label}
-                <span className={`ml-2 px-2 py-0.5 rounded text-sm ${
-                  selectedAgeGroup === group.id
-                    ? 'bg-white/20'
-                    : 'bg-navy-600/50'
-                }`}>
-                  {ageGroupStats[group.id] || 0}
-                </span>
-              </button>
-            ))}
+          {/* Age Group Selector Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+            {Object.values(ageGroupConfig).map((group) => {
+              const isSelected = selectedAgeGroup === group.id
+              const Icon = group.icon
+              const count = ageGroupStats[group.id] || 0
+
+              return (
+                <button
+                  key={group.id}
+                  onClick={() => setAgeGroup(group.id)}
+                  className={`
+                    relative flex flex-col items-center justify-center
+                    min-h-[100px] p-4 rounded-xl transition-all duration-200
+                    ${isSelected
+                      ? `${group.colors.bgSelected} ${group.colors.borderSelected} border-2 ring-2 ${group.colors.ring} shadow-lg`
+                      : `${group.colors.bg} ${group.colors.border} border hover:bg-opacity-20 hover:scale-[1.02]`
+                    }
+                    active:scale-[0.98]
+                    focus:outline-none focus:ring-2 ${group.colors.ring}
+                  `}
+                >
+                  {/* Icon */}
+                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center mb-2
+                    ${isSelected ? group.colors.iconBg : 'bg-navy-700/50'}`}>
+                    <Icon className={`w-5 h-5 ${isSelected ? group.colors.text : 'text-gray-400'}`} />
+                  </div>
+
+                  {/* Label */}
+                  <span className={`text-sm font-semibold mb-1 ${isSelected ? 'text-white' : 'text-gray-300'}`}>
+                    {group.label}
+                  </span>
+
+                  {/* Time Range */}
+                  <span className="text-[10px] text-gray-500 mb-2">{group.timeRange}</span>
+
+                  {/* Count Badge */}
+                  <div className={`px-3 py-1 rounded-full text-lg font-bold
+                    ${isSelected ? `${group.colors.countBg} ${group.colors.text}` : 'bg-navy-600/50 text-gray-400'}`}>
+                    {count.toLocaleString()}
+                  </div>
+                </button>
+              )
+            })}
           </div>
 
           {/* Queue Logic Info */}
@@ -2782,7 +3323,941 @@ export const AutoDialer = () => {
             )}
           </div>
         </div>
+          </>
+        )}
+
+        {/* =========================================================================
+            ADMIN TAB CONTENT
+        ========================================================================= */}
+        {activeTab === 'admin' && currentUserRole === 'rep_admin' && (
+          <div className="space-y-6">
+            {/* System Statistics */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-navy-800/50 rounded-xl border border-cyan-500/30 p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center">
+                    <Phone className="w-5 h-5 text-cyan-400" />
+                  </div>
+                  <div className="text-sm text-gray-400">Total Calls Today</div>
+                </div>
+                <div className="text-3xl font-bold text-cyan-400">{adminStats.totalCallsToday}</div>
+              </div>
+
+              <div className="bg-navy-800/50 rounded-xl border border-purple-500/30 p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
+                    <Users className="w-5 h-5 text-purple-400" />
+                  </div>
+                  <div className="text-sm text-gray-400">Total Leads</div>
+                </div>
+                <div className="text-3xl font-bold text-purple-400">{adminStats.totalLeads}</div>
+              </div>
+
+              <div className="bg-navy-800/50 rounded-xl border border-green-500/30 p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
+                    <TrendingUp className="w-5 h-5 text-green-400" />
+                  </div>
+                  <div className="text-sm text-gray-400">Conversion Rate</div>
+                </div>
+                <div className="text-3xl font-bold text-green-400">{adminStats.conversionRate}%</div>
+              </div>
+
+              <div className="bg-navy-800/50 rounded-xl border border-amber-500/30 p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                    <Activity className="w-5 h-5 text-amber-400" />
+                  </div>
+                  <div className="text-sm text-gray-400">Active Reps</div>
+                </div>
+                <div className="text-3xl font-bold text-amber-400">{adminStats.activeReps}</div>
+              </div>
+            </div>
+
+            {/* Rep Status Monitoring */}
+            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Activity className="w-5 h-5 text-cyan-400" />
+                  Rep Status Monitoring
+                  <span className="text-sm text-gray-400 font-normal ml-2">
+                    ({adminData?.total_active_calls || 0} active calls)
+                  </span>
+                </h2>
+                <button
+                  onClick={fetchAdminDashboard}
+                  className="flex items-center gap-2 px-3 py-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors text-sm"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Refresh
+                </button>
+              </div>
+
+              {adminLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-8 h-8 text-cyan-500 animate-spin" />
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {adminData?.reps.map((rep) => (
+                    <div
+                      key={rep.rep_id}
+                      className={`p-4 rounded-xl border transition-all ${
+                        rep.dialer_status === 'running'
+                          ? 'bg-green-500/10 border-green-500/30'
+                          : rep.dialer_status === 'paused'
+                          ? 'bg-yellow-500/10 border-yellow-500/30'
+                          : 'bg-navy-700/50 border-navy-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="font-medium text-white">{rep.rep_name}</span>
+                        <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                          rep.dialer_status === 'running'
+                            ? 'bg-green-500/20 text-green-400'
+                            : rep.dialer_status === 'paused'
+                            ? 'bg-yellow-500/20 text-yellow-400'
+                            : 'bg-gray-500/20 text-gray-400'
+                        }`}>
+                          {rep.dialer_status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-sm">
+                        <div className="flex items-center gap-2">
+                          <div className={`w-2 h-2 rounded-full ${rep.is_available ? 'bg-green-400' : 'bg-gray-400'}`} />
+                          <span className="text-gray-400">{rep.is_available ? 'Available' : 'Unavailable'}</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-cyan-400 font-medium">{rep.active_calls}</span>
+                          <span className="text-gray-500 ml-1">active</span>
+                        </div>
+                        <div>
+                          <span className="text-green-400 font-medium">{rep.transferred_today}</span>
+                          <span className="text-gray-500 ml-1">transfers</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-orange-400 font-medium">{rep.no_answers_today}</span>
+                          <span className="text-gray-500 ml-1">no answer</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {(!adminData?.reps || adminData.reps.length === 0) && (
+                    <div className="col-span-full text-center py-8 text-gray-400">
+                      No reps found
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Rep Management Section */}
+            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Users className="w-5 h-5 text-amber-400" />
+                  Rep Management
+                </h2>
+                <button
+                  onClick={() => setShowCreateRepModal(true)}
+                  className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-medium rounded-lg transition-all"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Add Rep
+                </button>
+              </div>
+
+              {repsListLoading ? (
+                <div className="flex items-center justify-center py-12">
+                  <Loader2 className="w-8 h-8 text-amber-500 animate-spin" />
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="bg-navy-700/50">
+                      <tr className="border-b border-navy-600">
+                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
+                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Email</th>
+                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Role</th>
+                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
+                        <th className="text-left px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
+                        <th className="text-right px-4 py-3 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navy-700/50">
+                      {repsList.map((rep) => (
+                        <tr key={rep.id} className="hover:bg-navy-700/30 transition-colors">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white font-bold text-sm">
+                                {(rep.full_name || rep.email).charAt(0).toUpperCase()}
+                              </div>
+                              <span className="text-white font-medium">{rep.full_name || '-'}</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2 text-gray-300">
+                              <Mail className="w-4 h-4 text-gray-500" />
+                              {rep.email}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                              rep.role === 'rep_admin'
+                                ? 'bg-amber-500/20 text-amber-400'
+                                : 'bg-blue-500/20 text-blue-400'
+                            }`}>
+                              {rep.role === 'rep_admin' ? 'Admin' : 'Rep'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`px-2 py-1 text-xs font-medium rounded-full ${
+                              rep.is_active
+                                ? 'bg-green-500/20 text-green-400'
+                                : 'bg-red-500/20 text-red-400'
+                            }`}>
+                              {rep.is_active ? 'Active' : 'Inactive'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-gray-400 text-sm">
+                            {new Date(rep.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                onClick={() => openEditRepModal(rep)}
+                                className="p-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-400 rounded-lg transition-colors"
+                                title="Edit"
+                              >
+                                <Edit className="w-4 h-4" />
+                              </button>
+                              <button
+                                onClick={() => handleToggleRepActive(rep)}
+                                className={`p-2 rounded-lg transition-colors ${
+                                  rep.is_active
+                                    ? 'bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-400'
+                                    : 'bg-green-500/20 hover:bg-green-500/30 text-green-400'
+                                }`}
+                                title={rep.is_active ? 'Deactivate' : 'Activate'}
+                              >
+                                {rep.is_active ? <Ban className="w-4 h-4" /> : <CheckCircle className="w-4 h-4" />}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteRep(rep)}
+                                className="p-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg transition-colors"
+                                title="Delete"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                      {repsList.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-12 text-center text-gray-400">
+                            No reps found. Click "Add Rep" to create one.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Activity Logs (Simplified) */}
+            <div className="bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-purple-400" />
+                  Activity Logs
+                </h2>
+              </div>
+              <div className="max-h-[300px] overflow-y-auto space-y-2">
+                {adminActivityLogs.length === 0 ? (
+                  <div className="text-center py-8 text-gray-400">
+                    No recent activity
+                  </div>
+                ) : (
+                  adminActivityLogs.map((log) => (
+                    <div key={log.id} className="flex items-center gap-4 p-3 bg-navy-700/30 rounded-lg">
+                      <div className="text-xs text-gray-500 whitespace-nowrap">
+                        {log.time.toLocaleTimeString()}
+                      </div>
+                      <div className={`px-2 py-1 text-xs font-medium rounded ${
+                        log.action.includes('Created') ? 'bg-green-500/20 text-green-400' :
+                        log.action.includes('Updated') ? 'bg-blue-500/20 text-blue-400' :
+                        log.action.includes('Deleted') ? 'bg-red-500/20 text-red-400' :
+                        log.action.includes('Activated') ? 'bg-green-500/20 text-green-400' :
+                        log.action.includes('Deactivated') ? 'bg-yellow-500/20 text-yellow-400' :
+                        'bg-gray-500/20 text-gray-400'
+                      }`}>
+                        {log.action}
+                      </div>
+                      <div className="text-sm text-gray-300 flex-1">{log.details}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================================
+            FACILITIES TAB CONTENT
+        ========================================================================= */}
+        {activeTab === 'facilities' && currentUserRole === 'rep_admin' && (
+          <div className="space-y-6">
+            {/* Header Section */}
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/30">
+                  <Building2 className="w-6 h-6 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-bold text-white">Facilities</h2>
+                  <p className="text-sm text-gray-400">{filteredFacilities.length} facilities found</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Search Input */}
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Search facilities..."
+                    value={facilitySearchTerm}
+                    onChange={(e) => setFacilitySearchTerm(e.target.value)}
+                    className="w-64 pl-10 pr-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                  />
+                </div>
+
+                {/* Filter Dropdown */}
+                <select
+                  value={facilityFilter}
+                  onChange={(e) => setFacilityFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                  className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors"
+                >
+                  <option value="all">All Status</option>
+                  <option value="active">Active Only</option>
+                  <option value="inactive">Inactive Only</option>
+                </select>
+
+                {/* Refresh Button */}
+                <button
+                  onClick={fetchFacilitiesData}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-navy-700/50 hover:bg-navy-700 border border-navy-600 text-gray-300 hover:text-white rounded-xl transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Refresh
+                </button>
+
+                {/* Add Facility Button */}
+                <button
+                  onClick={handleOpenCreateFacility}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl shadow-lg shadow-green-500/30 transition-all"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Facility
+                </button>
+              </div>
+            </div>
+
+            {/* Facilities Grid */}
+            {facilitiesLoading ? (
+              <div className="flex items-center justify-center py-20">
+                <div className="text-center">
+                  <Loader2 className="w-8 h-8 text-purple-400 animate-spin mx-auto mb-3" />
+                  <p className="text-gray-400">Loading facilities...</p>
+                </div>
+              </div>
+            ) : filteredFacilities.length === 0 ? (
+              <div className="text-center py-20">
+                <Building2 className="w-16 h-16 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-xl font-semibold text-white mb-2">No facilities found</h3>
+                <p className="text-gray-400 mb-6">
+                  {facilitySearchTerm || facilityFilter !== 'all'
+                    ? 'Try adjusting your search or filter'
+                    : 'Create your first facility to get started'}
+                </p>
+                {!facilitySearchTerm && facilityFilter === 'all' && (
+                  <button
+                    onClick={handleOpenCreateFacility}
+                    className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white font-medium rounded-xl shadow-lg shadow-purple-500/30 transition-all"
+                  >
+                    <Plus className="w-5 h-5" />
+                    Create Facility
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredFacilities.map((facility) => (
+                  <div
+                    key={facility.id}
+                    className={`rounded-2xl border p-5 transition-all hover:shadow-lg ${getFacilityCardStyle(facility)}`}
+                  >
+                    {/* Card Header */}
+                    <div className="flex items-start justify-between mb-4">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
+                          facility.is_active ? 'bg-purple-500/20' : 'bg-gray-500/20'
+                        }`}>
+                          <Building2 className={`w-5 h-5 ${
+                            facility.is_active ? 'text-purple-400' : 'text-gray-400'
+                          }`} />
+                        </div>
+                        <div>
+                          <h3 className="font-semibold text-white">{facility.name}</h3>
+                          {facility.npi && (
+                            <div className="flex items-center gap-1 text-xs text-gray-400">
+                              <Hash className="w-3 h-3" />
+                              NPI: {facility.npi}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Status Toggle */}
+                      <button
+                        onClick={() => handleToggleFacilityStatus(facility)}
+                        className={`p-1.5 rounded-lg transition-colors ${
+                          facility.is_active
+                            ? 'text-green-400 hover:bg-green-500/20'
+                            : 'text-gray-400 hover:bg-gray-500/20'
+                        }`}
+                        title={facility.is_active ? 'Deactivate facility' : 'Activate facility'}
+                      >
+                        {facility.is_active ? (
+                          <ToggleRight className="w-6 h-6" />
+                        ) : (
+                          <ToggleLeft className="w-6 h-6" />
+                        )}
+                      </button>
+                    </div>
+
+                    {/* Stats Row */}
+                    <div className="grid grid-cols-3 gap-3 mb-4">
+                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
+                        <div className="text-lg font-bold text-white">{facility.lead_count}</div>
+                        <div className="text-xs text-gray-500">Leads</div>
+                      </div>
+                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
+                        <div className="text-lg font-bold text-white">{facility.rep_count}</div>
+                        <div className="text-xs text-gray-500">Reps</div>
+                      </div>
+                      <div className="bg-navy-900/40 rounded-lg p-2.5 text-center">
+                        <div className="text-lg font-bold text-white">{facility.calls_today}</div>
+                        <div className="text-xs text-gray-500">Calls</div>
+                      </div>
+                    </div>
+
+                    {/* Transfer Number */}
+                    {facility.transfer_number && (
+                      <div className="flex items-center gap-2 mb-4 text-sm">
+                        <Phone className="w-4 h-4 text-gray-500" />
+                        <span className="text-gray-400">Transfer:</span>
+                        <span className="text-cyan-400 font-mono">{formatPhoneDisplay(facility.transfer_number)}</span>
+                      </div>
+                    )}
+
+                    {/* Assigned Reps Preview */}
+                    {facility.assigned_reps.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mb-4">
+                        {facility.assigned_reps.slice(0, 3).map((rep) => (
+                          <span
+                            key={rep.rep_id}
+                            className="px-2 py-1 text-xs font-medium rounded-full bg-cyan-500/20 text-cyan-400"
+                          >
+                            {rep.rep_name}
+                          </span>
+                        ))}
+                        {facility.assigned_reps.length > 3 && (
+                          <span className="px-2 py-1 text-xs font-medium rounded-full bg-navy-600 text-gray-400">
+                            +{facility.assigned_reps.length - 3} more
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Action Buttons */}
+                    <div className="flex gap-2 pt-3 border-t border-navy-600/50">
+                      <button
+                        onClick={() => handleOpenEditFacility(facility)}
+                        className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 hover:text-white rounded-lg transition-colors text-sm"
+                      >
+                        <Edit className="w-4 h-4" />
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleOpenRepAssignment(facility)}
+                        className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 hover:text-purple-300 rounded-lg transition-colors text-sm"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        Assign Reps
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Legend */}
+            <div className="flex flex-wrap items-center gap-6 text-sm text-gray-400 pt-4 border-t border-navy-700/50">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-green-500/50 border border-green-500/30" />
+                <span>Active with reps</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-amber-500/50 border border-amber-500/30" />
+                <span>No reps assigned</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-gray-500/50 border border-gray-500/30" />
+                <span>Inactive</span>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
+
+      {/* Rep Assignment Modal */}
+      {showRepAssignmentModal && selectedFacility && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-navy-800 rounded-2xl border border-purple-500/30 w-full max-w-lg max-h-[80vh] overflow-hidden shadow-2xl shadow-purple-500/20">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-700 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
+                  <UserPlus className="w-5 h-5 text-purple-400" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold text-white">Assign Reps</h3>
+                  <p className="text-sm text-gray-400">{selectedFacility.name}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowRepAssignmentModal(false)}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6 overflow-y-auto max-h-[50vh]">
+              {/* Currently Assigned */}
+              {selectedRepsForAssignment.size > 0 && (
+                <div className="mb-6">
+                  <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wide mb-3">Currently Assigned</h4>
+                  <div className="space-y-2">
+                    {Array.from(selectedRepsForAssignment).map((repId) => {
+                      const rep = repsWithStatus.find(r => r.id === repId) || reps.find(r => r.id === repId)
+                      if (!rep) return null
+                      const repWithSt = rep as RepWithStatus
+                      return (
+                        <div
+                          key={repId}
+                          className="flex items-center justify-between p-3 bg-purple-500/10 border border-purple-500/30 rounded-xl"
+                        >
+                          <div className="flex items-center gap-3">
+                            <div className={`w-2.5 h-2.5 rounded-full ${getRepStatusColor(repWithSt.status || 'offline')}`} />
+                            <span className="text-white font-medium">{rep.full_name || rep.email}</span>
+                            {repWithSt.status && (
+                              <span className="text-xs text-gray-400 capitalize">({repWithSt.status.replace('_', ' ')})</span>
+                            )}
+                          </div>
+                          <button
+                            onClick={() => {
+                              const newSet = new Set(selectedRepsForAssignment)
+                              newSet.delete(repId)
+                              setSelectedRepsForAssignment(newSet)
+                            }}
+                            className="p-1.5 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Available Reps */}
+              <div>
+                <h4 className="text-sm font-medium text-gray-400 uppercase tracking-wide mb-3">Available Reps</h4>
+                <div className="space-y-2">
+                  {repsWithStatus.filter(r => !selectedRepsForAssignment.has(r.id)).length === 0 ? (
+                    <p className="text-gray-500 text-sm py-4 text-center">All reps are assigned to this facility</p>
+                  ) : (
+                    repsWithStatus.filter(r => !selectedRepsForAssignment.has(r.id)).map((rep) => (
+                      <label
+                        key={rep.id}
+                        className="flex items-center gap-3 p-3 bg-navy-700/30 hover:bg-navy-700/50 rounded-xl cursor-pointer transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedRepsForAssignment.has(rep.id)}
+                          onChange={(e) => {
+                            const newSet = new Set(selectedRepsForAssignment)
+                            if (e.target.checked) {
+                              newSet.add(rep.id)
+                            } else {
+                              newSet.delete(rep.id)
+                            }
+                            setSelectedRepsForAssignment(newSet)
+                          }}
+                          className="w-4 h-4 rounded border-navy-600 bg-navy-700 text-purple-500 focus:ring-purple-500 cursor-pointer"
+                        />
+                        <div className={`w-2.5 h-2.5 rounded-full ${getRepStatusColor(rep.status)}`} />
+                        <span className="text-white flex-1">{rep.full_name || rep.email}</span>
+                        <span className="text-xs text-gray-400 capitalize">{rep.status.replace('_', ' ')}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Status Legend */}
+              <div className="flex items-center gap-4 mt-6 pt-4 border-t border-navy-700 text-xs text-gray-500">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-full bg-green-400" />
+                  <span>Available</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-full bg-yellow-400" />
+                  <span>Busy</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-full bg-red-400" />
+                  <span>On Call</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-full bg-gray-400" />
+                  <span>Offline</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex gap-3 p-6 border-t border-navy-700 bg-navy-900/30">
+              <button
+                onClick={() => setShowRepAssignmentModal(false)}
+                className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 hover:text-white hover:border-navy-500 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveRepAssignments}
+                disabled={facilityFormLoading}
+                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
+              >
+                {facilityFormLoading ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <>
+                    <Check className="w-5 h-5" />
+                    Save Assignments
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create/Edit Facility Modal */}
+      {showEditFacilityModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-navy-800 rounded-2xl border border-purple-500/30 w-full max-w-md shadow-2xl shadow-purple-500/20">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-6 border-b border-navy-700 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
+                  <Building2 className="w-5 h-5 text-purple-400" />
+                </div>
+                <h3 className="text-lg font-semibold text-white">
+                  {selectedFacility ? 'Edit Facility' : 'Add Facility'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowEditFacilityModal(false)}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Modal Content */}
+            <div className="p-6 space-y-5">
+              {/* Facility Name */}
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">
+                  Facility Name <span className="text-red-400">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={facilityFormData.name}
+                  onChange={(e) => setFacilityFormData({ ...facilityFormData, name: e.target.value })}
+                  placeholder="Enter facility name"
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                />
+              </div>
+
+              {/* NPI */}
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">
+                  NPI (10 digits)
+                </label>
+                <div className="relative">
+                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <input
+                    type="text"
+                    value={facilityFormData.npi}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '').slice(0, 10)
+                      setFacilityFormData({ ...facilityFormData, npi: val })
+                    }}
+                    placeholder="1234567890"
+                    maxLength={10}
+                    className="w-full pl-10 pr-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors font-mono"
+                  />
+                </div>
+                {facilityFormData.npi && facilityFormData.npi.length !== 10 && (
+                  <p className="text-amber-400 text-xs mt-1.5">NPI must be exactly 10 digits</p>
+                )}
+              </div>
+
+              {/* Transfer Number */}
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">
+                  Transfer Number
+                </label>
+                <div className="relative">
+                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <input
+                    type="tel"
+                    value={facilityFormData.transfer_number}
+                    onChange={(e) => setFacilityFormData({ ...facilityFormData, transfer_number: e.target.value })}
+                    placeholder="+1 (555) 123-4567"
+                    className="w-full pl-10 pr-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
+                  />
+                </div>
+              </div>
+
+              {/* Active Toggle */}
+              <div className="flex items-center justify-between p-4 bg-navy-700/50 rounded-xl">
+                <div>
+                  <span className="text-white font-medium">Active Status</span>
+                  <p className="text-sm text-gray-400 mt-0.5">
+                    {facilityFormData.is_active ? 'Facility is active and visible' : 'Facility is hidden from dialer'}
+                  </p>
+                </div>
+                <button
+                  onClick={() => setFacilityFormData({ ...facilityFormData, is_active: !facilityFormData.is_active })}
+                  className={`p-1 rounded-lg transition-colors ${
+                    facilityFormData.is_active
+                      ? 'text-green-400 hover:bg-green-500/20'
+                      : 'text-gray-400 hover:bg-gray-500/20'
+                  }`}
+                >
+                  {facilityFormData.is_active ? (
+                    <ToggleRight className="w-8 h-8" />
+                  ) : (
+                    <ToggleLeft className="w-8 h-8" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex gap-3 p-6 border-t border-navy-700 bg-navy-900/30">
+              <button
+                onClick={() => setShowEditFacilityModal(false)}
+                className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 hover:text-white hover:border-navy-500 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveFacility}
+                disabled={facilityFormLoading || !facilityFormData.name.trim()}
+                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
+              >
+                {facilityFormLoading ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <>
+                    <Check className="w-5 h-5" />
+                    {selectedFacility ? 'Save Changes' : 'Create Facility'}
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Rep Modal */}
+      {showCreateRepModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-navy-800 rounded-2xl shadow-2xl w-full max-w-md border border-cyan-500/30">
+            <div className="p-6 border-b border-navy-700">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-amber-400" />
+                  Create New Rep
+                </h2>
+                <button
+                  onClick={() => setShowCreateRepModal(false)}
+                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5 text-gray-400" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">Full Name</label>
+                <input
+                  type="text"
+                  value={newRepForm.fullName}
+                  onChange={(e) => setNewRepForm({ ...newRepForm, fullName: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="John Doe"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">Email</label>
+                <input
+                  type="email"
+                  value={newRepForm.email}
+                  onChange={(e) => setNewRepForm({ ...newRepForm, email: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="john@example.com"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">Password</label>
+                <input
+                  type="password"
+                  value={newRepForm.password}
+                  onChange={(e) => setNewRepForm({ ...newRepForm, password: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="********"
+                />
+              </div>
+            </div>
+
+            <div className="p-6 border-t border-navy-700 flex gap-3">
+              <button
+                onClick={() => setShowCreateRepModal(false)}
+                className="flex-1 px-4 py-3 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleCreateRep}
+                disabled={repFormLoading}
+                className="flex-1 px-4 py-3 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-600 hover:to-orange-700 text-white font-medium rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {repFormLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                Create Rep
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Rep Modal */}
+      {showEditRepModal && editingRep && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-navy-800 rounded-2xl shadow-2xl w-full max-w-md border border-cyan-500/30">
+            <div className="p-6 border-b border-navy-700">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <Edit className="w-5 h-5 text-blue-400" />
+                  Edit Rep
+                </h2>
+                <button
+                  onClick={() => {
+                    setShowEditRepModal(false)
+                    setEditingRep(null)
+                  }}
+                  className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5 text-gray-400" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">Email (read-only)</label>
+                <input
+                  type="email"
+                  value={editingRep.email}
+                  disabled
+                  className="w-full px-4 py-3 bg-navy-900 border border-navy-600 rounded-xl text-gray-500 cursor-not-allowed"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">Full Name</label>
+                <input
+                  type="text"
+                  value={editRepForm.fullName}
+                  onChange={(e) => setEditRepForm({ ...editRepForm, fullName: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="John Doe"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-400 mb-2">New Password (leave blank to keep current)</label>
+                <input
+                  type="password"
+                  value={editRepForm.password}
+                  onChange={(e) => setEditRepForm({ ...editRepForm, password: e.target.value })}
+                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500"
+                  placeholder="********"
+                />
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  id="rep-active"
+                  checked={editRepForm.isActive}
+                  onChange={(e) => setEditRepForm({ ...editRepForm, isActive: e.target.checked })}
+                  className="w-5 h-5 rounded border-navy-600 bg-navy-700 text-cyan-500 focus:ring-cyan-500"
+                />
+                <label htmlFor="rep-active" className="text-gray-300">Active</label>
+              </div>
+            </div>
+
+            <div className="p-6 border-t border-navy-700 flex gap-3">
+              <button
+                onClick={() => {
+                  setShowEditRepModal(false)
+                  setEditingRep(null)
+                }}
+                className="flex-1 px-4 py-3 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleUpdateRep}
+                disabled={repFormLoading}
+                className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-500 to-cyan-600 hover:from-blue-600 hover:to-cyan-700 text-white font-medium rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {repFormLoading && <Loader2 className="w-4 h-4 animate-spin" />}
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Leads Modal */}
       {showAddLeadsModal && (

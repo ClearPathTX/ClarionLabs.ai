@@ -403,3 +403,75 @@ class FacilityLeadSummary(BaseModel):
     unassigned_leads: int
     assigned_leads: int
     assignments: Dict[str, int] = Field(default_factory=dict)  # {rep_name: count}
+
+
+# =============================================================================
+# FACILITY MANAGEMENT SCHEMAS (Admin CRUD for Facilities)
+# =============================================================================
+
+class FacilityRepInfo(BaseModel):
+    """Rep assignment info for a facility."""
+    rep_id: int
+    rep_name: Optional[str] = None
+    rep_email: Optional[str] = None
+    assigned_at: Optional[datetime] = None
+    assigned_by: Optional[int] = None
+    is_active: bool = True
+
+
+class FacilityCreateRequest(BaseModel):
+    """Request to create a new facility."""
+    name: str = Field(..., min_length=1, max_length=255, description="Facility name (must be unique)")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
+    is_active: bool = Field(True, description="Whether facility is active for dialing")
+
+
+class FacilityUpdateRequest(BaseModel):
+    """Request to update a facility."""
+    name: Optional[str] = Field(None, min_length=1, max_length=255, description="New facility name")
+    transfer_number: Optional[str] = Field(None, max_length=20, description="Phone number to transfer calls to")
+    npi: Optional[str] = Field(None, max_length=10, description="10-digit National Provider Identifier")
+    is_active: Optional[bool] = Field(None, description="Whether facility is active for dialing")
+
+
+class FacilityResponse(BaseModel):
+    """Full facility response with stats."""
+    id: str
+    name: str
+    transfer_number: Optional[str] = None
+    npi: Optional[str] = None
+    is_active: bool = True
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    created_by: Optional[int] = None
+    # Stats
+    total_leads: int = 0
+    pending_leads: int = 0
+    assigned_reps_count: int = 0
+    assigned_reps: List[FacilityRepInfo] = Field(default_factory=list)
+
+    class Config:
+        from_attributes = True
+
+
+class FacilityAssignRepsRequest(BaseModel):
+    """Request to assign reps to a facility."""
+    rep_ids: List[int] = Field(..., min_length=1, description="List of rep user IDs to assign")
+
+
+class FacilityAssignRepsResponse(BaseModel):
+    """Response from assigning reps to a facility."""
+    facility_id: str
+    facility_name: str
+    assigned_count: int
+    already_assigned_count: int = 0
+    rep_ids: List[int]
+
+
+class FacilityRemoveRepResponse(BaseModel):
+    """Response from removing a rep from a facility."""
+    facility_id: str
+    rep_id: int
+    success: bool
+    message: str

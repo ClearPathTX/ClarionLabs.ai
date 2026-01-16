@@ -1606,7 +1606,63 @@ class PowerDialerLead(Base):
 
 
 # =============================================================================
-# FACILITY REP ASSIGNMENTS (LINKS REPS TO FACILITIES FROM LEADS)
+# FACILITIES MANAGEMENT (POWER DIALER)
+# =============================================================================
+
+class Facility(Base):
+    """
+    Facility entity for managing treatment centers in the power dialer.
+
+    Facilities are independent entities with their own transfer numbers and NPI.
+    Reps are assigned to facilities via the FacilityRep junction table.
+    """
+    __tablename__ = "facilities"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    name = Column(String(255), nullable=False, unique=True, index=True)
+    transfer_number = Column(String(20), nullable=True)
+    npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by = Column(Integer, nullable=True)  # User ID who created (no FK - cross-db)
+
+    # Relationship to rep assignments
+    rep_assignments = relationship("FacilityRep", back_populates="facility", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_facilities_active_name', 'is_active', 'name'),
+    )
+
+
+class FacilityRep(Base):
+    """
+    Junction table linking facilities to reps.
+
+    Tracks which reps are assigned to which facilities for lead routing
+    and call transfers in the power dialer.
+    """
+    __tablename__ = "facility_reps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=False, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    assigned_by = Column(Integer, nullable=True)  # User ID who assigned (no FK - cross-db)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Relationship back to facility
+    facility = relationship("Facility", back_populates="rep_assignments")
+
+    __table_args__ = (
+        UniqueConstraint('facility_id', 'rep_id', name='uq_facility_rep'),
+        Index('ix_facility_reps_active', 'facility_id', 'is_active'),
+        Index('ix_facility_reps_rep_active', 'rep_id', 'is_active'),
+    )
+
+
+# =============================================================================
+# FACILITY REP ASSIGNMENTS (LEGACY - LINKS REPS TO FACILITIES FROM LEADS)
 # =============================================================================
 
 class FacilityRepAssignmentDB(Base):
