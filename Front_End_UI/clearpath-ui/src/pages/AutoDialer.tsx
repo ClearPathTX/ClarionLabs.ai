@@ -277,6 +277,12 @@ export const AutoDialer = () => {
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
 
+  // Age group selection state (Phase 5)
+  const [selectedAgeGroup, setSelectedAgeGroup] = useState<string>('all')
+  const [ageGroupStats, setAgeGroupStats] = useState<Record<string, number>>({})
+  const [showDecisionModal, setShowDecisionModal] = useState(false)
+  const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
+
   // Debounce search term to avoid excessive filtering on every keystroke
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -872,6 +878,56 @@ export const AutoDialer = () => {
   }
 
   // =========================================================================
+  // Age Group Selection Functions (Phase 5)
+  // =========================================================================
+
+  const fetchAgeGroupStats = async () => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      })
+      const data = await response.json()
+      setAgeGroupStats(data.stats || {})
+    } catch (error) {
+      console.error('Failed to fetch age group stats:', error)
+    }
+  }
+
+  const setAgeGroup = async (ageGroup: string) => {
+    try {
+      await fetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ age_group: ageGroup })
+      })
+      setSelectedAgeGroup(ageGroup)
+    } catch (error) {
+      console.error('Failed to set age group:', error)
+    }
+  }
+
+  const submitLeadDecision = async (decision: 'claim' | 'keep_in_dialer') => {
+    if (!pendingDecisionLead) return
+    try {
+      await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('token')}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ lead_id: pendingDecisionLead.id, decision })
+      })
+      setShowDecisionModal(false)
+      setPendingDecisionLead(null)
+    } catch (error) {
+      console.error('Failed to submit decision:', error)
+    }
+  }
+
+  // =========================================================================
   // Admin Dashboard Functions (rep_admin only)
   // =========================================================================
 
@@ -1074,6 +1130,12 @@ export const AutoDialer = () => {
           // Send pong
           ws.send(JSON.stringify({ type: 'ping' }))
         }
+
+        // Handle call connected decision required (Phase 5)
+        if (data.event === 'call_connected_decision_required') {
+          setPendingDecisionLead(data.lead)
+          setShowDecisionModal(true)
+        }
       }
 
       ws.onclose = () => {
@@ -1120,6 +1182,13 @@ export const AutoDialer = () => {
   // Fetch current user on mount to determine role
   useEffect(() => {
     fetchCurrentUser()
+  }, [])
+
+  // Fetch age group stats on mount and periodically (Phase 5)
+  useEffect(() => {
+    fetchAgeGroupStats()
+    const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
+    return () => clearInterval(interval)
   }, [])
 
   // Assign a rep to a facility
@@ -2249,129 +2318,66 @@ export const AutoDialer = () => {
           </div>
         </div>
 
-        {/* Agent Status Dashboard */}
+        {/* Age Group Selector (Phase 5) */}
         <div className="mb-6 bg-navy-800/50 rounded-2xl border border-navy-600/50 p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-              <Activity className="w-5 h-5 text-cyan-400" />
-              Age-Based Priority Agents
+              <Clock className="w-5 h-5 text-cyan-400" />
+              Select Age Group
             </h2>
-            <div className="text-xs text-gray-400">
-              3 concurrent calls per agent • 24 total capacity
+            <div className="flex items-center gap-4">
+              <div className="text-xs text-gray-400">
+                Active Calls: {dialerState?.active_calls || 0}
+              </div>
+              <button
+                onClick={handleRepAvailabilityToggle}
+                className={`px-3 py-1 rounded-lg font-semibold text-xs transition-all flex items-center gap-1.5 ${
+                  dialerState?.rep_available
+                    ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/50'
+                    : 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/50'
+                }`}
+                title="Toggle rep availability (controls whether dialer makes calls)"
+              >
+                <Users className="w-3 h-3" />
+                {dialerState?.rep_available ? 'Available' : 'Unavailable'}
+              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Agent 1: Day 1 - Fresh Leads */}
-            <div className="bg-green-500/10 rounded-xl border-2 border-green-500/30 p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-green-500/20 flex items-center justify-center">
-                    <span className="text-green-400 font-bold text-sm">A1</span>
-                  </div>
-                  <div>
-                    <div className="text-white font-semibold text-sm">Day 1</div>
-                    <div className="text-green-400 text-xs">0-24h old</div>
-                  </div>
-                </div>
-                <Zap className="w-5 h-5 text-green-400" />
-              </div>
-              <div className="space-y-1 text-xs text-gray-400">
-                <div>Max: 7 attempts</div>
-                <div>Priority: HIGHEST</div>
-                <div className="text-green-400 font-medium">IMMEDIATE callbacks</div>
-              </div>
-            </div>
-
-            {/* Agent 2-7: Days 2-7 - Warm Leads */}
-            <div className="bg-blue-500/10 rounded-xl border-2 border-blue-500/30 p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center">
-                    <span className="text-blue-400 font-bold text-sm">A2-7</span>
-                  </div>
-                  <div>
-                    <div className="text-white font-semibold text-sm">Days 2-7</div>
-                    <div className="text-blue-400 text-xs">24-168h old</div>
-                  </div>
-                </div>
-                <TrendingUp className="w-5 h-5 text-blue-400" />
-              </div>
-              <div className="space-y-1 text-xs text-gray-400">
-                <div>Max: 3 attempts/day</div>
-                <div>Priority: HIGH</div>
-                <div className="text-blue-400 font-medium">3-4hr follow-ups</div>
-              </div>
-            </div>
-
-            {/* Agent 8: Day 8+ - Stale Leads */}
-            <div className="bg-yellow-500/10 rounded-xl border-2 border-yellow-500/30 p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-yellow-500/20 flex items-center justify-center">
-                    <span className="text-yellow-400 font-bold text-sm">A8</span>
-                  </div>
-                  <div>
-                    <div className="text-white font-semibold text-sm">Day 8+</div>
-                    <div className="text-yellow-400 text-xs">168h+ old</div>
-                  </div>
-                </div>
-                <Clock className="w-5 h-5 text-yellow-400" />
-              </div>
-              <div className="space-y-1 text-xs text-gray-400">
-                <div>Max: 2 attempts</div>
-                <div>Priority: LOW</div>
-                <div className="text-yellow-400 font-medium">Random 3-12hr</div>
-              </div>
-            </div>
-
-            {/* System Status */}
-            <div className="bg-purple-500/10 rounded-xl border-2 border-purple-500/30 p-4">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center">
-                    <Activity className="w-4 h-4 text-purple-400" />
-                  </div>
-                  <div>
-                    <div className="text-white font-semibold text-sm">System</div>
-                    <div className="text-purple-400 text-xs">Status</div>
-                  </div>
-                </div>
-              </div>
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-400">Active Calls:</span>
-                  <span className="text-white font-semibold">{dialerState?.active_calls || 0}/24</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-gray-400">Rep Status:</span>
-                  <button
-                    onClick={handleRepAvailabilityToggle}
-                    className={`px-3 py-1 rounded-lg font-semibold text-xs transition-all flex items-center gap-1.5 ${
-                      dialerState?.rep_available
-                        ? 'bg-green-500/20 text-green-400 hover:bg-green-500/30 border border-green-500/50'
-                        : 'bg-red-500/20 text-red-400 hover:bg-red-500/30 border border-red-500/50'
-                    }`}
-                    title="Toggle rep availability (controls whether dialer makes calls)"
-                  >
-                    <Users className="w-3 h-3" />
-                    {dialerState?.rep_available ? 'Available' : 'Unavailable'}
-                  </button>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-400">Queue Logic:</span>
-                  <span className="text-purple-400 font-semibold">NEWEST FIRST</span>
-                </div>
-              </div>
-            </div>
+          <div className="flex gap-2 flex-wrap">
+            {[
+              { id: 'all', label: 'All', color: 'gray' },
+              { id: 'new', label: 'New (0-24h)', color: 'green' },
+              { id: 'recent', label: 'Recent (1-3d)', color: 'blue' },
+              { id: 'older', label: 'Older (3-7d)', color: 'yellow' },
+              { id: 'stale', label: 'Stale (7d+)', color: 'gray' }
+            ].map(group => (
+              <button
+                key={group.id}
+                onClick={() => setAgeGroup(group.id)}
+                className={`px-4 py-2 rounded-lg font-medium transition-colors ${
+                  selectedAgeGroup === group.id
+                    ? 'bg-purple-600 text-white'
+                    : 'bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 border border-navy-600'
+                }`}
+              >
+                {group.label}
+                <span className={`ml-2 px-2 py-0.5 rounded text-sm ${
+                  selectedAgeGroup === group.id
+                    ? 'bg-white/20'
+                    : 'bg-navy-600/50'
+                }`}>
+                  {ageGroupStats[group.id] || 0}
+                </span>
+              </button>
+            ))}
           </div>
 
-          {/* Priority Queue Explanation */}
+          {/* Queue Logic Info */}
           <div className="mt-4 p-3 bg-navy-700/50 rounded-lg border border-navy-600/50">
             <div className="text-xs text-gray-400 leading-relaxed">
-              <span className="text-cyan-400 font-semibold">Priority Queue:</span> Newest leads are ALWAYS called first.
-              Each agent handles leads in its age bracket with appropriate retry cadences.
-              When new leads arrive, they jump to #1 priority (Agent 1).
+              <span className="text-cyan-400 font-semibold">Age Group Filter:</span> Select an age group to focus on specific lead segments.
+              Newer leads have higher priority and more aggressive callback schedules.
             </div>
           </div>
         </div>
@@ -3546,6 +3552,47 @@ export const AutoDialer = () => {
                 className="w-full px-4 py-3 bg-cyan-500 hover:bg-cyan-600 text-white font-medium rounded-xl transition-all"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Connected Call Decision Modal (Phase 5) */}
+      {showDecisionModal && pendingDecisionLead && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-navy-800 rounded-2xl shadow-xl p-6 max-w-md w-full mx-4 border border-navy-600">
+            <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
+              <PhoneIncoming className="w-6 h-6 text-green-400" />
+              Call Connected!
+            </h2>
+            <div className="mb-4 space-y-2 bg-navy-900/50 rounded-xl p-4">
+              <p className="text-gray-300">
+                <span className="text-gray-500">Name:</span>{' '}
+                <span className="text-white font-medium">{pendingDecisionLead.first_name} {pendingDecisionLead.last_name}</span>
+              </p>
+              <p className="text-gray-300">
+                <span className="text-gray-500">Phone:</span>{' '}
+                <span className="text-white font-medium">{pendingDecisionLead.phone_number}</span>
+              </p>
+              <p className="text-gray-300">
+                <span className="text-gray-500">Facility:</span>{' '}
+                <span className="text-white font-medium">{pendingDecisionLead.facility_name}</span>
+              </p>
+            </div>
+            <p className="text-gray-400 mb-6">What would you like to do with this lead?</p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => submitLeadDecision('claim')}
+                className="flex-1 bg-purple-600 hover:bg-purple-700 text-white py-3 px-4 rounded-xl font-medium transition-colors"
+              >
+                Claim Lead
+              </button>
+              <button
+                onClick={() => submitLeadDecision('keep_in_dialer')}
+                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-3 px-4 rounded-xl font-medium transition-colors"
+              >
+                Keep in Dialer
               </button>
             </div>
           </div>

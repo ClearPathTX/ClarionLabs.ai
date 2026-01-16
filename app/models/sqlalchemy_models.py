@@ -1582,6 +1582,13 @@ class PowerDialerLead(Base):
     # Rep assignment (for per-rep dialer sessions)
     assigned_rep_id = Column(Integer, nullable=True, index=True)  # User ID (no FK - cross-db)
 
+    # Lead claiming (after connected call)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    claimed_by_rep_id = Column(Integer, nullable=True, index=True)
+    claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
+    keep_in_dialer = Column(Boolean, default=True, index=True)
+    last_connected_rep_id = Column(Integer, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -1594,6 +1601,7 @@ class PowerDialerLead(Base):
         Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
         Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
         Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
+        Index('ix_power_dialer_lead_keep_age', 'keep_in_dialer', 'created_at', 'dialer_status'),
     )
 
 
@@ -1667,6 +1675,9 @@ class RepDialerSessionDB(Base):
     # Rep config (cached from user for quick access)
     transfer_phone = Column(String(50), nullable=True)
     rep_name = Column(String(255), nullable=True)
+
+    # Age group selection for dialing
+    selected_age_group = Column(String(20), default='all')  # 'new', 'recent', 'older', 'stale', 'all'
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

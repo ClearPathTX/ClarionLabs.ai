@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
-from app.db.session import get_app_db, MarketingSessionLocal
-from app.models.sqlalchemy_models import User, PowerDialerLead, RepDialerSessionDB
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.models.sqlalchemy_models import User, PowerDialerLead, RepDialerSessionDB, FacilityRepAssignmentDB
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
@@ -78,6 +78,15 @@ class RepAvailableRequest(BaseModel):
     available: bool
 
 
+class AgeGroupSelectionRequest(BaseModel):
+    age_group: str  # 'new', 'recent', 'older', 'stale', 'all'
+
+
+class LeadDecisionRequest(BaseModel):
+    lead_id: str
+    decision: str  # 'claim' or 'keep_in_dialer'
+
+
 # =============================================================================
 # LEGACY Lead Queue, Config, Test Call Routes REMOVED
 # =============================================================================
@@ -89,6 +98,23 @@ class RepAvailableRequest(BaseModel):
 # - PUT /config -> Use PUT /my/config (requires auth)
 # - POST /test-call -> Use POST /my/test-call (requires auth)
 # =============================================================================
+
+
+# =============================================================================
+# Helper Functions
+# =============================================================================
+
+def get_dialer_service(rep_id: int) -> Optional[AutoDialerService]:
+    """
+    Get an existing dialer service for a rep without creating a new one.
+
+    Used for checking service state (e.g., pending decisions) when we don't
+    want to create a new session if one doesn't exist.
+    """
+    manager = RepDialerSessionManager.get_instance_sync()
+    if rep_id in manager._sessions:
+        return manager._sessions[rep_id]
+    return None
 
 
 # =============================================================================
@@ -1320,3 +1346,144 @@ async def get_my_dialer_debug(
         "active_calls_count": len(session._active_calls),
         "agent_active_calls": {k: len(v) for k, v in session._agent_active_calls.items()}
     }
+
+
+# =============================================================================
+# Per-Rep Age Group Selection & Lead Decision Endpoints
+# =============================================================================
+
+@router.post("/my/age-group")
+async def set_age_group_selection(
+    request: AgeGroupSelectionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Set the rep's selected age group for dialing."""
+    from app.config.agent_cadences import VALID_AGE_GROUPS
+
+    if request.age_group not in VALID_AGE_GROUPS:
+        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+
+    service = get_dialer_service(current_user.id)
+    if service:
+        service.set_age_group_selection(request.age_group)
+
+    # Also persist to database
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    if session:
+        session.selected_age_group = request.age_group
+        db.commit()
+
+    return {"status": "ok", "age_group": request.age_group}
+
+
+@router.get("/my/age-group")
+async def get_age_group_selection(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get the rep's current age group selection."""
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    age_group = session.selected_age_group if session else "all"
+    return {"age_group": age_group}
+
+
+@router.get("/my/age-group-stats")
+async def get_age_group_stats(
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_app_db)
+):
+    """Get lead counts per age group for the rep's assigned facilities."""
+    from app.config.agent_cadences import AGE_GROUP_CONFIGS
+    from datetime import datetime, timedelta
+    from sqlalchemy import func, and_
+
+    # Get rep's assigned facilities
+    assignments = db.query(FacilityRepAssignmentDB).filter(
+        FacilityRepAssignmentDB.rep_id == current_user.id,
+        FacilityRepAssignmentDB.is_active == True
+    ).all()
+    facility_names = [a.facility_name for a in assignments]
+
+    if not facility_names:
+        return {"stats": {group: 0 for group in AGE_GROUP_CONFIGS.keys()}, "total": 0}
+
+    now = datetime.utcnow()
+    stats = {}
+    total = 0
+
+    for group_id, config in AGE_GROUP_CONFIGS.items():
+        min_age = timedelta(hours=config["age_min_hours"])
+        max_age = timedelta(hours=config["age_max_hours"]) if config["age_max_hours"] != float('inf') else timedelta(days=365*10)
+
+        min_created = now - max_age
+        max_created = now - min_age
+
+        count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            and_(
+                PowerDialerLead.facility_name.in_(facility_names),
+                PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                PowerDialerLead.keep_in_dialer == True,
+                PowerDialerLead.created_at >= min_created,
+                PowerDialerLead.created_at < max_created
+            )
+        ).scalar() or 0
+
+        stats[group_id] = count
+        total += count
+
+    return {"stats": stats, "total": total}
+
+
+@router.post("/my/lead-decision")
+async def submit_lead_decision(
+    request: LeadDecisionRequest,
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """Submit decision to claim or keep lead in dialer after connected call."""
+    from datetime import datetime
+
+    if request.decision not in ['claim', 'keep_in_dialer']:
+        raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
+
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == int(request.lead_id)).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    service = get_dialer_service(current_user.id)
+
+    if request.decision == 'claim':
+        lead.claimed_at = datetime.utcnow()
+        lead.claimed_by_rep_id = current_user.id
+        lead.claim_reason = 'connected'
+        lead.keep_in_dialer = False
+        lead.dialer_status = 'claimed'
+        if service:
+            service.clear_pending_decision()
+    else:  # keep_in_dialer
+        lead.keep_in_dialer = True
+        lead.last_connected_rep_id = current_user.id
+        lead.dialer_status = 'retry'
+        lead.dial_attempts = (lead.dial_attempts or 0) + 1
+        if service:
+            service.clear_pending_decision()
+
+    marketing_db.commit()
+
+    return {"status": "ok", "decision": request.decision, "lead_id": request.lead_id}
+
+
+@router.get("/my/pending-decision")
+async def get_pending_decision(
+    current_user: User = Depends(get_current_user)
+):
+    """Check if there's a pending lead decision needed."""
+    service = get_dialer_service(current_user.id)
+    if service and service.is_awaiting_decision():
+        return {
+            "pending": True,
+            "lead_id": service.get_pending_decision_lead_id()
+        }
+    return {"pending": False}

@@ -326,6 +326,11 @@ class AutoDialerService:
         self._round_robin_lock = asyncio.Lock()
         self._call_history_lock = asyncio.Lock()
 
+        # Power Dialer restructuring: Age group selection and decision state
+        self._selected_age_group: str = "all"
+        self._pending_decision_lead_id: Optional[str] = None
+        self._awaiting_decision: bool = False
+
         # Load facility rep assignments from database on initialization
         try:
             self._load_facility_assignments_from_db()
@@ -429,6 +434,41 @@ class AutoDialerService:
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "paused_at": self._state.paused_at.isoformat() if self._state.paused_at else None,
         }
+
+    # =========================================================================
+    # Age Group Selection and Decision State Management
+    # =========================================================================
+
+    def set_age_group_selection(self, age_group: str) -> None:
+        """Set the selected age group for dialing."""
+        from app.config.agent_cadences import VALID_AGE_GROUPS
+        if age_group in VALID_AGE_GROUPS:
+            self._selected_age_group = age_group
+            logger.info(f"Rep {self._rep_id} selected age group: {age_group}")
+
+    def get_age_group_selection(self) -> str:
+        """Get the currently selected age group."""
+        return self._selected_age_group
+
+    def is_awaiting_decision(self) -> bool:
+        """Check if waiting for claim/keep decision."""
+        return self._awaiting_decision
+
+    def get_pending_decision_lead_id(self) -> Optional[str]:
+        """Get the lead ID pending decision."""
+        return self._pending_decision_lead_id
+
+    def set_awaiting_decision(self, lead_id: str) -> None:
+        """Set that we're awaiting a decision for a lead."""
+        self._pending_decision_lead_id = lead_id
+        self._awaiting_decision = True
+        logger.info(f"Rep {self._rep_id} awaiting decision for lead {lead_id}")
+
+    def clear_pending_decision(self) -> None:
+        """Clear the pending decision state and resume dialing."""
+        self._pending_decision_lead_id = None
+        self._awaiting_decision = False
+        logger.info(f"Rep {self._rep_id} decision cleared, dialer can resume")
 
     def _get_twilio_client(self) -> Client:
         """Get or create Twilio client."""
@@ -917,7 +957,7 @@ class AutoDialerService:
         Returns:
             List of DialerLead objects ready to be called by this agent
         """
-        from app.config.agent_cadences import AGENT_CONFIGS
+        from app.config.agent_cadences import AGENT_CONFIGS, AGE_GROUP_CONFIGS
 
         leads = []
         agent_config = AGENT_CONFIGS.get(agent_id)
@@ -964,12 +1004,35 @@ class AutoDialerService:
                 or_(
                     PowerDialerLead.attempts < max_attempts,
                     PowerDialerLead.attempts.is_(None)
-                )
+                ),
+
+                # Filter for leads still in dialer (not removed by rep)
+                PowerDialerLead.keep_in_dialer == True
             ]
 
             # Age filter - upper bound (only if not infinite, for Agent 8)
             if age_max != float('inf'):
                 base_filters.append(lead_age_hours < age_max)
+
+            # Filter by selected age group if not 'all'
+            if self._selected_age_group != 'all':
+                age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
+                if age_group_config:
+                    # Calculate time boundaries for the selected age group
+                    group_age_min_hours = age_group_config["age_min_hours"]
+                    group_age_max_hours = age_group_config["age_max_hours"]
+
+                    # min_created = now - max_age (oldest allowed)
+                    # max_created = now - min_age (newest allowed)
+                    if group_age_max_hours != float('inf'):
+                        min_created = now - timedelta(hours=group_age_max_hours)
+                    else:
+                        min_created = datetime.min
+                    max_created = now - timedelta(hours=group_age_min_hours)
+
+                    base_filters.append(PowerDialerLead.created_at >= min_created)
+                    base_filters.append(PowerDialerLead.created_at < max_created)
+                    logger.info(f"[AGENT {agent_id}] Filtering by age group '{self._selected_age_group}': created between {min_created} and {max_created}")
 
             # Per-rep filtering: Only get leads from rep's assigned facilities
             print(f"[DIALER] get_next_leads_from_db: rep_id={self._rep_id}", flush=True)
@@ -1575,6 +1638,13 @@ class AutoDialerService:
                     print("[DIALER] No reps available - waiting...", flush=True)
                     logger.info("No reps available - pausing dialing until rep becomes available")
                     await asyncio.sleep(2)
+                    continue
+
+                # Check if awaiting claim/keep decision from rep
+                if self._awaiting_decision:
+                    print(f"[DIALER] Awaiting decision for lead {self._pending_decision_lead_id} - waiting...", flush=True)
+                    logger.info(f"Awaiting claim/keep decision for lead {self._pending_decision_lead_id} - pausing dialing")
+                    await asyncio.sleep(1)
                     continue
 
                 print("[DIALER] Starting agent loop...", flush=True)
@@ -2338,6 +2408,11 @@ class AutoDialerService:
         # This prevents the dialer from placing new calls while rep is on this call
         self._state.rep_available = False
         sys.stderr.write(f"[ANSWERED] Human confirmed - REP NOW UNAVAILABLE\n")
+        sys.stderr.flush()
+
+        # Set awaiting decision state - dialer will pause until rep makes claim/keep decision
+        self.set_awaiting_decision(call_record.lead_id)
+        sys.stderr.write(f"[ANSWERED] Awaiting decision for lead {call_record.lead_id}\n")
         sys.stderr.flush()
 
         # Broadcast call_transferred event for real-time UI update
