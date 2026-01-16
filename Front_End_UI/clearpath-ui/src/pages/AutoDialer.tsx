@@ -231,13 +231,6 @@ interface FacilityRepAssignment {
   is_active: boolean
 }
 
-interface Facility {
-  name: string
-  lead_count: number
-  transfer_number: string | null
-  assigned_reps: FacilityRepAssignment[]
-}
-
 // Extended Facility interface for Facilities tab
 interface FacilityDetail {
   id: string
@@ -1436,28 +1429,34 @@ export const AutoDialer = () => {
   const fetchFacilitiesData = async () => {
     setFacilitiesLoading(true)
     try {
-      // For now, use existing facilities and convert to FacilityDetail format
-      // This will be replaced with actual API call: GET /auto-dialer/facilities/all
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities`, { headers: getAuthHeaders() })
+      // Use the admin facilities endpoint which returns facilities with real UUIDs
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
-        // Convert to FacilityDetail format with mock additional fields
-        const facilitiesWithDetails: FacilityDetail[] = data.map((f: Facility, idx: number) => ({
-          id: `facility-${idx}`,
+        // Map FacilityResponse to FacilityDetail format
+        const facilitiesWithDetails: FacilityDetail[] = data.map((f: any) => ({
+          id: f.id,  // Use real UUID from database
           name: f.name,
-          npi: null,
-          transfer_number: f.transfer_number,
-          is_active: true,
-          lead_count: f.lead_count,
-          rep_count: f.assigned_reps?.length || 0,
-          calls_today: 0, // Will come from API
-          assigned_reps: f.assigned_reps || [],
+          npi: f.npi || null,
+          transfer_number: f.transfer_number || null,
+          is_active: f.is_active,
+          lead_count: f.total_leads || 0,
+          rep_count: f.assigned_reps_count || f.assigned_reps?.length || 0,
+          calls_today: 0, // TODO: Add to backend response
+          assigned_reps: (f.assigned_reps || []).map((rep: any) => ({
+            rep_id: rep.rep_id,
+            rep_name: rep.rep_name || rep.rep_email || `Rep ${rep.rep_id}`,
+            is_active: rep.is_active !== false,
+          })),
         }))
         setFacilitiesData(facilitiesWithDetails)
+      } else {
+        const errorData = await res.json().catch(() => ({}))
+        throw new Error(errorData.detail || 'Failed to load facilities')
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error fetching facilities data:', err)
-      toast.error('Failed to load facilities')
+      toast.error(err.message || 'Failed to load facilities')
     } finally {
       setFacilitiesLoading(false)
     }
