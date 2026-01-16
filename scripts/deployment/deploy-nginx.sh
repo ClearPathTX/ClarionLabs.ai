@@ -14,7 +14,7 @@ if [ -z "$AWS_HOST" ]; then
     echo "Usage: $0 <aws-host> [aws-user] [ssh-key] [remote-dir]"
     echo ""
     echo "Examples:"
-    echo "  $0 3.15.24.114"
+    echo "  $0 18.224.18.240"
     echo "  $0 clarionlabs.ai ubuntu ~/.ssh/clearpath-prod-key.pem /opt/clearpath-ml-analytics"
     echo ""
     exit 1
