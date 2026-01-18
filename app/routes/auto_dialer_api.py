@@ -1408,7 +1408,6 @@ async def get_age_group_selection(
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
-    db: Session = Depends(get_app_db)
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
@@ -1416,7 +1415,8 @@ async def get_age_group_stats(
     from sqlalchemy import func, and_
 
     # Get rep's assigned facilities from FacilityRepAssignmentDB
-    assignments = db.query(FacilityRepAssignmentDB).filter(
+    # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
+    assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
         FacilityRepAssignmentDB.is_active == True
     ).all()

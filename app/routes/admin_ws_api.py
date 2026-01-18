@@ -437,40 +437,48 @@ async def broadcast_call_transferred_to_rep(
     lead_state: Optional[str] = None,
     form_responses: Optional[Dict[str, Any]] = None,
     transfer_to_number: Optional[str] = None,
+    lead_id: str = None,
+    campaign_name: Optional[str] = None,
+    ad_name: Optional[str] = None,
+    form_name: Optional[str] = None,
+    attempts: int = 0,
+    last_outcome: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    agent_name: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event to a specific rep.
 
     Called when a lead answers and is being transferred.
+    Includes comprehensive lead data for the claim modal.
     """
-    manager = RepWebSocketManager.get_instance()
-    await manager.send_to_rep(rep_id, {
+    message_payload = {
         'type': 'call_transferred',
         'timestamp': datetime.utcnow().isoformat(),
         'rep_id': rep_id,
         'call_sid': call_sid,
+        'lead_id': lead_id,
         'lead_name': lead_name,
         'lead_phone': lead_phone,
         'facility_name': facility_name,
         'lead_state': lead_state,
         'form_responses': form_responses,
         'transfer_to_number': transfer_to_number,
-    })
+        'campaign_name': campaign_name,
+        'ad_name': ad_name,
+        'form_name': form_name,
+        'attempts': attempts,
+        'last_outcome': last_outcome,
+        'agent_id': agent_id,
+        'agent_name': agent_name,
+    }
+
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, message_payload)
 
     # Also broadcast to admin dashboard
     admin_manager = AdminWebSocketManager.get_instance()
-    await admin_manager.broadcast({
-        'type': 'call_transferred',
-        'timestamp': datetime.utcnow().isoformat(),
-        'rep_id': rep_id,
-        'call_sid': call_sid,
-        'lead_name': lead_name,
-        'lead_phone': lead_phone,
-        'facility_name': facility_name,
-        'lead_state': lead_state,
-        'form_responses': form_responses,
-        'transfer_to_number': transfer_to_number,
-    })
+    await admin_manager.broadcast(message_payload)
 
 
 # Helper function for broadcasting from auto_dialer_service

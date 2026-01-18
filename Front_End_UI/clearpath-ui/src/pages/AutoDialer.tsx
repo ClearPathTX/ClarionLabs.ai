@@ -47,6 +47,8 @@ import {
   ToggleRight,
   ToggleLeft,
   Hash,
+  UserCheck,
+  MapPin,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
@@ -223,6 +225,25 @@ interface DialerConfig {
   from_numbers: string[]
   dial_all_accounts: boolean
   selected_account_ids: string[]
+}
+
+interface ClaimModalData {
+  lead_id: string
+  call_sid: string
+  lead_name: string | null
+  lead_phone: string
+  lead_state: string | null
+  facility_name: string | null
+  campaign_name: string | null
+  ad_name: string | null
+  form_name: string | null
+  form_responses: Record<string, any> | null
+  attempts: number
+  last_outcome: string | null
+  agent_id: number | null
+  agent_name: string | null
+  transfer_to_number: string | null
+  timestamp: string
 }
 
 interface FacilityRepAssignment {
@@ -460,6 +481,11 @@ export const AutoDialer = () => {
     call_sid: string
     timestamp: string
   } | null>(null)
+
+  // Comprehensive Claim Modal state
+  const [claimModalData, setClaimModalData] = useState<ClaimModalData | null>(null)
+  const [isCallActive, setIsCallActive] = useState(false)
+  const [decisionSubmitted, setDecisionSubmitted] = useState(false)
 
   // Add Leads Modal State
   const [leadSourceTab, setLeadSourceTab] = useState<LeadSourceTab>('manual')
@@ -749,9 +775,25 @@ export const AutoDialer = () => {
         headers: getAuthHeaders(),
         body: JSON.stringify({ config: settingsForm }),
       })
-      if (res.ok) fetchStatus()
+      if (res.ok) {
+        fetchStatus()
+      } else {
+        // Handle error response
+        const errorData = await res.json().catch(() => null)
+        if (errorData?.detail?.error === 'NO_FACILITIES_ASSIGNED') {
+          toast.error(
+            errorData.detail.suggestion || 'No facilities assigned. Please contact your administrator to assign facilities to your account.'
+          )
+        } else {
+          const message = typeof errorData?.detail === 'string'
+            ? errorData.detail
+            : errorData?.detail?.message || 'Failed to start dialer'
+          toast.error(message)
+        }
+      }
     } catch (err) {
       console.error('Error starting dialer:', err)
+      toast.error('Failed to start dialer. Please try again.')
     }
   }
 
@@ -983,6 +1025,38 @@ export const AutoDialer = () => {
       setPendingDecisionLead(null)
     } catch (error) {
       console.error('Failed to submit decision:', error)
+    }
+  }
+
+  // Handle claim decision from comprehensive Claim Modal
+  const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
+    if (!claimModalData) return
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          lead_id: claimModalData.lead_id,
+          decision: decision
+        })
+      })
+
+      if (res.ok) {
+        setDecisionSubmitted(true)
+        toast.success(decision === 'claim' ? 'Lead claimed - removed from dialer' : 'Lead kept in dialer for future calls')
+
+        // If call already ended, close modal after brief delay
+        if (!isCallActive) {
+          setTimeout(() => {
+            setClaimModalData(null)
+            setDecisionSubmitted(false)
+          }, 1500)
+        }
+      }
+    } catch (err) {
+      console.error('Failed to submit decision:', err)
+      toast.error('Failed to submit decision')
     }
   }
 
@@ -1332,16 +1406,27 @@ export const AutoDialer = () => {
 
         if (data.type === 'call_transferred') {
           console.log('Call transferred notification:', data)
-          // Show notification with lead info
-          setTransferredCallNotification({
+          // Show comprehensive claim modal with all lead data
+          setClaimModalData({
+            lead_id: data.lead_id,
+            call_sid: data.call_sid,
             lead_name: data.lead_name,
             lead_phone: data.lead_phone,
-            facility_name: data.facility_name,
             lead_state: data.lead_state,
+            facility_name: data.facility_name,
+            campaign_name: data.campaign_name,
+            ad_name: data.ad_name,
+            form_name: data.form_name,
             form_responses: data.form_responses,
-            call_sid: data.call_sid,
-            timestamp: data.timestamp,
+            attempts: data.attempts || 0,
+            last_outcome: data.last_outcome,
+            agent_id: data.agent_id,
+            agent_name: data.agent_name,
+            transfer_to_number: data.transfer_to_number,
+            timestamp: new Date().toISOString(),
           })
+          setIsCallActive(true)
+          setDecisionSubmitted(false)
           // Play sound for connected call
           playSound('connect')
           // Add to activity feed
@@ -1350,10 +1435,6 @@ export const AutoDialer = () => {
             'connected',
             data.lead_phone
           )
-          // Auto-clear notification after 30 seconds (call should be visible in active calls by then)
-          setTimeout(() => {
-            setTransferredCallNotification(null)
-          }, 30000)
         }
 
         if (data.type === 'heartbeat') {
@@ -1420,6 +1501,28 @@ export const AutoDialer = () => {
     const interval = setInterval(fetchAgeGroupStats, 30000) // Refresh every 30 seconds
     return () => clearInterval(interval)
   }, [])
+
+  // Auto-close Claim Modal when both decision submitted AND call ended
+  useEffect(() => {
+    if (decisionSubmitted && !isCallActive && claimModalData) {
+      const timer = setTimeout(() => {
+        setClaimModalData(null)
+        setDecisionSubmitted(false)
+      }, 1500)
+      return () => clearTimeout(timer)
+    }
+  }, [decisionSubmitted, isCallActive, claimModalData])
+
+  // Track call end - check if claimModalData's call has ended
+  useEffect(() => {
+    if (claimModalData) {
+      const callStillActive = activeCalls.some(c => c.call_sid === claimModalData.call_sid)
+      if (!callStillActive && isCallActive) {
+        // Call has ended
+        setIsCallActive(false)
+      }
+    }
+  }, [activeCalls, claimModalData, isCallActive])
 
   // =========================================================================
   // Facilities Tab Functions
@@ -2115,7 +2218,8 @@ export const AutoDialer = () => {
         {(activeTab === 'dialer' || currentUserRole !== 'rep_admin') && (
           <>
         {/* Real-time Call Transfer Notification - Shows instantly via WebSocket */}
-        {transferredCallNotification && (
+        {/* Hidden when claimModalData is shown as the new Claim Modal replaces this */}
+        {transferredCallNotification && !claimModalData && (
           <div className="mb-6 animate-pulse">
             <div className="p-6 rounded-2xl bg-gradient-to-r from-green-600/50 via-emerald-500/50 to-teal-500/50 border-4 border-green-400 shadow-2xl shadow-green-500/50 relative overflow-hidden">
               {/* Animated background */}
@@ -4784,6 +4888,200 @@ export const AutoDialer = () => {
               >
                 Keep in Dialer
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Comprehensive Claim Modal - Shows ALL lead data when call connects */}
+      {claimModalData && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-[60]">
+          <div className="bg-navy-800 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 border border-navy-600 overflow-hidden animate-fade-in">
+            {/* Header with green gradient */}
+            <div className="bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 p-6">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-4">
+                  <div className="w-14 h-14 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
+                    <PhoneIncoming className="w-7 h-7 text-white" />
+                  </div>
+                  <div>
+                    <div className="text-white/80 text-xs font-medium uppercase tracking-wider flex items-center gap-2">
+                      <span className="inline-block w-2.5 h-2.5 bg-white rounded-full animate-ping" />
+                      {isCallActive ? 'CALL IN PROGRESS' : 'CALL ENDED'}
+                    </div>
+                    <div className="text-white text-2xl font-bold">
+                      {claimModalData.lead_name || 'Unknown Caller'}
+                    </div>
+                    <div className="flex items-center gap-3 mt-1">
+                      <CopyablePhone
+                        phone={claimModalData.lead_phone}
+                        className="text-lg text-white/90 font-mono"
+                      />
+                      {claimModalData.lead_state && (
+                        <span className="px-2.5 py-0.5 bg-white/20 text-white rounded-lg text-sm font-medium flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5" />
+                          {claimModalData.lead_state}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-white/70 text-xs uppercase tracking-wide">Duration</div>
+                  <div className="text-white text-2xl font-mono font-bold">
+                    <CallTimer startTime={claimModalData.timestamp} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Content - Scrollable */}
+            <div className="p-6 max-h-[50vh] overflow-y-auto">
+              {/* Facility & Campaign Grid */}
+              <div className="grid grid-cols-2 gap-4 mb-5">
+                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
+                    <Building2 className="w-3.5 h-3.5" />
+                    Facility
+                  </div>
+                  <div className="text-white font-medium text-lg">
+                    {claimModalData.facility_name || 'Unknown'}
+                  </div>
+                </div>
+                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    Campaign
+                  </div>
+                  <div className="text-white font-medium text-lg">
+                    {claimModalData.campaign_name || 'Unknown'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Ad & Form Name Grid - Only if available */}
+              {(claimModalData.ad_name || claimModalData.form_name) && (
+                <div className="grid grid-cols-2 gap-4 mb-5">
+                  {claimModalData.ad_name && (
+                    <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                      <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
+                        <Zap className="w-3.5 h-3.5" />
+                        Ad Name
+                      </div>
+                      <div className="text-white font-medium">
+                        {claimModalData.ad_name}
+                      </div>
+                    </div>
+                  )}
+                  {claimModalData.form_name && (
+                    <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                      <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-1.5">
+                        <FileText className="w-3.5 h-3.5" />
+                        Form Name
+                      </div>
+                      <div className="text-white font-medium">
+                        {claimModalData.form_name}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Call History Section */}
+              <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600 mb-5">
+                <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-3">
+                  <Clock className="w-3.5 h-3.5" />
+                  Call History
+                </div>
+                <div className="grid grid-cols-3 gap-4">
+                  <div>
+                    <div className="text-gray-500 text-xs">Attempts</div>
+                    <div className="text-cyan-400 font-bold text-xl">{claimModalData.attempts}</div>
+                  </div>
+                  <div>
+                    <div className="text-gray-500 text-xs">Last Outcome</div>
+                    <div className="text-white font-medium">
+                      {claimModalData.last_outcome || 'First Call'}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-gray-500 text-xs">Agent</div>
+                    <div className="text-white font-medium">
+                      {claimModalData.agent_name || 'Unassigned'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Responses Section - All Key-Value Pairs */}
+              {claimModalData.form_responses && Object.keys(claimModalData.form_responses).length > 0 && (
+                <div className="bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                  <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide mb-3">
+                    <FileText className="w-3.5 h-3.5" />
+                    Form Responses
+                  </div>
+                  <div className="space-y-2 max-h-40 overflow-y-auto">
+                    {Object.entries(claimModalData.form_responses).map(([key, value]) => (
+                      <div key={key} className="flex justify-between items-start py-2 border-b border-navy-700 last:border-0">
+                        <span className="text-gray-400 text-sm capitalize">
+                          {key.replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-white text-sm font-medium text-right max-w-[60%] break-words">
+                          {String(value) || '-'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer with Action Buttons */}
+            <div className="p-6 bg-navy-900/40 border-t border-navy-600">
+              {/* Status Indicator */}
+              <div className="flex items-center justify-center gap-2 mb-4">
+                {isCallActive ? (
+                  <>
+                    <span className="inline-block w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse" />
+                    <span className="text-green-400 text-sm font-medium">Call Active</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-block w-2.5 h-2.5 bg-gray-500 rounded-full" />
+                    <span className="text-gray-400 text-sm font-medium">Call Ended</span>
+                  </>
+                )}
+                {decisionSubmitted && (
+                  <span className="ml-3 px-2.5 py-0.5 bg-green-500/20 text-green-400 rounded-lg text-sm font-medium flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" />
+                    Decision Submitted
+                  </span>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              {!decisionSubmitted ? (
+                <div className="flex gap-4">
+                  <button
+                    onClick={() => handleClaimDecision('claim')}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-purple-500/30 hover:shadow-purple-500/50 flex items-center justify-center gap-2"
+                  >
+                    <UserCheck className="w-5 h-5" />
+                    Claim Lead
+                  </button>
+                  <button
+                    onClick={() => handleClaimDecision('keep_in_dialer')}
+                    className="flex-1 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white py-4 px-6 rounded-xl font-bold text-lg transition-all shadow-lg shadow-blue-500/30 hover:shadow-blue-500/50 flex items-center justify-center gap-2"
+                  >
+                    <RefreshCw className="w-5 h-5" />
+                    Keep in Dialer
+                  </button>
+                </div>
+              ) : (
+                <div className="text-center text-gray-400 text-sm">
+                  {isCallActive ? 'Modal will close when call ends...' : 'Closing...'}
+                </div>
+              )}
             </div>
           </div>
         </div>

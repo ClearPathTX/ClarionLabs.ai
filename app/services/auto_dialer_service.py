@@ -73,6 +73,14 @@ async def broadcast_call_transferred(
     lead_state: Optional[str] = None,
     form_responses: Optional[Dict[str, Any]] = None,
     transfer_to_number: Optional[str] = None,
+    lead_id: str = None,
+    campaign_name: Optional[str] = None,
+    ad_name: Optional[str] = None,
+    form_name: Optional[str] = None,
+    attempts: int = 0,
+    last_outcome: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    agent_name: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event when a lead answers and is being transferred.
@@ -92,6 +100,14 @@ async def broadcast_call_transferred(
             lead_state=lead_state,
             form_responses=form_responses,
             transfer_to_number=transfer_to_number,
+            lead_id=lead_id,
+            campaign_name=campaign_name,
+            ad_name=ad_name,
+            form_name=form_name,
+            attempts=attempts,
+            last_outcome=last_outcome,
+            agent_id=agent_id,
+            agent_name=agent_name,
         )
         logger.info(f"Broadcasted call_transferred for {lead_phone} to rep {rep_id}")
     except Exception as e:
@@ -1491,6 +1507,13 @@ class AutoDialerService:
             logger.warning("Dialer already running")
             return self._state
 
+        # Reload facility assignments from database to get latest changes
+        # This ensures that facilities assigned after the service was created are visible
+        try:
+            self._load_facility_assignments_from_db()
+        except Exception as e:
+            logger.warning(f"Could not reload facility assignments: {e}")
+
         # Check if rep has facilities assigned BEFORE starting
         if self._rep_id:
             assigned_facilities = self.get_facilities_for_rep(self._rep_id)
@@ -2419,6 +2442,14 @@ class AutoDialerService:
         # This notifies the rep immediately when a lead answers
         try:
             import asyncio
+
+            # Get attempts and last_outcome from lead if available
+            lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+            lead_last_outcome = None
+            if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+                # Convert enum to string if needed
+                lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
+
             asyncio.create_task(broadcast_call_transferred(
                 rep_id=self._rep_id,
                 call_sid=call_sid,
@@ -2428,6 +2459,14 @@ class AutoDialerService:
                 lead_state=call_record.lead_state,
                 form_responses=call_record.form_responses,
                 transfer_to_number=rep_number,
+                lead_id=call_record.lead_id,
+                campaign_name=call_record.campaign_name,
+                ad_name=call_record.ad_name,
+                form_name=call_record.form_name,
+                attempts=lead_attempts,
+                last_outcome=lead_last_outcome,
+                agent_id=call_record.agent_id,
+                agent_name=call_record.agent_name,
             ))
         except Exception as e:
             logger.warning(f"Failed to broadcast call_transferred: {e}")
