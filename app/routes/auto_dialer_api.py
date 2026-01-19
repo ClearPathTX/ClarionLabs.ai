@@ -134,6 +134,28 @@ def get_dialer_service(rep_id: int) -> Optional[AutoDialerService]:
     return None
 
 
+async def _clear_active_calls_for_lead(service: AutoDialerService, lead_id: str):
+    """
+    Clear any active calls associated with a lead from the service's _active_calls dict.
+
+    This is called after a rep makes a claim/keep decision to ensure the dialer
+    doesn't get stuck waiting for a call that has already ended.
+    """
+    try:
+        async with service._active_calls_lock:
+            # Find and remove any calls for this lead
+            calls_to_remove = []
+            for call_sid, call_record in service._active_calls.items():
+                if str(call_record.lead_id) == str(lead_id):
+                    calls_to_remove.append(call_sid)
+
+            for call_sid in calls_to_remove:
+                del service._active_calls[call_sid]
+                logger.info(f"Cleared active call {call_sid} for lead {lead_id} after decision")
+    except Exception as e:
+        logger.warning(f"Error clearing active calls for lead {lead_id}: {e}")
+
+
 # =============================================================================
 # Twilio Webhooks
 # =============================================================================
@@ -1539,6 +1561,12 @@ async def submit_lead_decision(
         lead.blocked_reason = 'claimed'
         if service:
             service.clear_pending_decision()
+            # CRITICAL: Also set rep available and clear active calls
+            # This ensures the dialer can proceed after claiming
+            service._state.rep_available = True
+            # Clear any lingering active calls for this lead
+            import asyncio
+            asyncio.create_task(_clear_active_calls_for_lead(service, request.lead_id))
     else:  # keep_in_dialer
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id
@@ -1546,6 +1574,10 @@ async def submit_lead_decision(
         lead.dial_attempts = (lead.dial_attempts or 0) + 1
         if service:
             service.clear_pending_decision()
+            # CRITICAL: Also set rep available and clear active calls
+            service._state.rep_available = True
+            import asyncio
+            asyncio.create_task(_clear_active_calls_for_lead(service, request.lead_id))
 
     marketing_db.commit()
 

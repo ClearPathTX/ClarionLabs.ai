@@ -990,10 +990,18 @@ class AutoDialerService:
 
             # Build base filters
             base_filters = [
-                # Must be callable status
-                PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                # Must be callable status:
+                # - 'new' or 'retry' are immediately callable
+                # - 'scheduled' leads are callable when their next_retry_at time has passed
+                or_(
+                    PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                    and_(
+                        PowerDialerLead.dialer_status == 'scheduled',
+                        PowerDialerLead.next_retry_at <= now
+                    )
+                ),
 
-                # Must be ready to call
+                # Must be ready to call (for new/retry leads)
                 or_(
                     PowerDialerLead.attempts == 0,  # Reset leads are always ready
                     PowerDialerLead.next_retry_at.is_(None),
@@ -1495,8 +1503,10 @@ class AutoDialerService:
         self._state.started_at = datetime.utcnow()
         self._state.paused_at = None
 
-        # Start the dialing loop
+        # Start the dialing loop - add to _background_tasks to keep it alive
         self._dialing_task = asyncio.create_task(self._dialing_loop())
+        self._background_tasks.add(self._dialing_task)
+        self._dialing_task.add_done_callback(self._background_tasks.discard)
 
         # Sync to database and broadcast status (per-rep sessions)
         self._sync_session_to_db()
@@ -1995,134 +2005,21 @@ class AutoDialerService:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state\n")
                 sys.stderr.flush()
 
-                # IMMEDIATE RETRY: Only for first 2 attempts (call 1 and call 2)
-                # After that, use scheduled retry to prevent runaway calling
-                if lead.attempts >= 2:
-                    # Get the retry delay from cadence
-                    lead_age_hours = 0
-                    if hasattr(lead, 'created_at') and lead.created_at:
-                        lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
-                    retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
-                    # Use max(0, ...) to prevent negative indexing if attempts is 0
-                    attempt_index = max(0, min(lead.attempts - 1, len(retry_cadence) - 1))
-                    delay_minutes = retry_cadence[attempt_index]
-
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes\n")
-                    sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes")
-
-                    # Store transfer info for the delayed retry
-                    lead._retry_transfer_to = transfer_to_number
-                    lead._retry_transfer_name = transfer_to_name
-                    lead.status = LeadStatus.SCHEDULED
-                    lead.last_outcome = CallOutcome.NO_ANSWER
-
-                    # CRITICAL: Update database status to 'scheduled' so main loop ignores it
-                    # The delayed retry task will handle calling this lead later
-                    # Using 'scheduled' instead of 'new' prevents race condition where main loop picks it up
-                    next_retry_time = datetime.utcnow() + timedelta(minutes=delay_minutes)
-                    self._update_lead_in_db(
-                        lead.id,
-                        dialer_status='scheduled',
-                        outcome='no_answer',
-                        next_retry_at=next_retry_time
-                    )
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Set DB status to 'scheduled', next_retry_at={next_retry_time}\n")
-                    sys.stderr.flush()
-
-                    # Create async task to place call after delay (works for test calls too)
-                    # IMPORTANT: Store reference to prevent garbage collection
-                    task = asyncio.create_task(self._delayed_retry_call(lead, delay_minutes))
-                    self._background_tasks.add(task)
-                    task.add_done_callback(self._background_tasks.discard)
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Created delayed retry task: {task}\n")
-                    sys.stderr.flush()
-                    return
-
-                # IMMEDIATE RETRY: Reuse the SAME lead object to preserve tracking
-                sys.stderr.write(f"[TIMEOUT-HANDLER] 🔁 IMMEDIATE RETRY (attempt #{lead.attempts + 1}) - Calling {phone_number} again NOW\n")
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Using SAME lead ID: {lead.id}, transfer_to: {transfer_to_number}\n")
-                sys.stderr.flush()
-                logger.info(f"[TIMEOUT] 🔁 IMMEDIATE RETRY for {phone_number} (lead: {lead.id})")
-
-                # Update the lead object for retry - DON'T create a new one
+                # SIMPLIFIED: Just reset lead to 'new' and let main loop handle retry
+                # This avoids complex immediate retry logic and race conditions
                 lead.status = LeadStatus.PENDING
-                # Note: attempts was already incremented in _place_call, so this is attempt #2
+                lead.last_outcome = CallOutcome.NO_ANSWER
 
-                # IMMEDIATE RETRY: Place call directly without atomic claim
-                # We already "own" this lead, so bypass _place_call() to avoid race with main loop
-                # Keep DB status as 'calling' to prevent main loop from picking it up
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Placing DIRECT retry call (bypassing atomic claim)...\n")
+                # Update database: set status back to 'new' so main loop will pick it up
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='new',
+                    outcome='no_answer',
+                    increment_attempts=True
+                )
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Reset lead {lead.id} to 'new' status for main loop retry\n")
                 sys.stderr.flush()
-
-                try:
-                    # Get from number (local presence or default)
-                    from_number = self._select_from_number(lead) if lead else self._config.default_from_number
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Using from_number: {from_number}\n")
-                    sys.stderr.flush()
-
-                    # Create call record for retry (use DialerCall, same as _place_call)
-                    retry_call_record = DialerCall(
-                        id=str(uuid.uuid4()),
-                        lead_id=lead.id,
-                        call_sid="",  # Will be set after Twilio call
-                        from_number=from_number,
-                        to_number=phone_number,
-                        status=CallOutcome.INITIATED,
-                        transfer_to_number=transfer_to_number,
-                        transfer_to_name=transfer_to_name,
-                        account_name=lead.account_name if hasattr(lead, 'account_name') else transfer_to_name,
-                        lead_name=lead.name if hasattr(lead, 'name') else None,
-                    )
-
-                    # Create Twilio call directly
-                    twilio_retry = self._twilio_client.calls.create(
-                        to=phone_number,
-                        from_=from_number,
-                        url=f"{self._config.webhook_base_url}/auto-dialer/webhook/answered",
-                        method='POST',
-                        timeout=20,
-                        status_callback=f"{self._config.webhook_base_url}/auto-dialer/webhook/status",
-                        status_callback_event=['initiated', 'ringing', 'answered', 'completed'],
-                        status_callback_method='POST',
-                        machine_detection='Enable',
-                        machine_detection_timeout=5
-                    )
-
-                    # Update call record with Twilio SID
-                    retry_call_record.call_sid = twilio_retry.sid
-                    retry_call = retry_call_record
-
-                    # Add to active calls
-                    self._active_calls[twilio_retry.sid] = retry_call_record
-                    self._lead_lookup[lead.id] = lead
-
-                    # Increment attempts (in-memory)
-                    lead.attempts += 1
-
-                    # Update DB: set status to 'calling' and persist attempt count
-                    self._update_lead_in_db(
-                        lead.id,
-                        dialer_status='calling',
-                        increment_attempts=True
-                    )
-
-                    # Schedule timeout for this retry call
-                    timeout_task = asyncio.create_task(
-                        self._cancel_call_if_not_answered(twilio_retry.sid, 15, lead)
-                    )
-                    self._background_tasks.add(timeout_task)
-                    timeout_task.add_done_callback(self._background_tasks.discard)
-
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ Direct retry call created: {twilio_retry.sid}\n")
-                    sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] ✅ Retry call placed: {twilio_retry.sid} for lead {lead.id}")
-
-                except Exception as retry_err:
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ Direct retry call FAILED: {retry_err}\n")
-                    sys.stderr.flush()
-                    logger.error(f"[TIMEOUT] Direct retry call failed: {retry_err}")
-                    retry_call = None
+                logger.info(f"[TIMEOUT] Lead {lead.id} reset to 'new' - main loop will retry")
 
             else:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - no cancellation\n")
@@ -2525,9 +2422,7 @@ class AutoDialerService:
                 lead.last_outcome = CallOutcome.NO_ANSWER
                 lead.status = 'new'  # ← FIX: Update in-memory object
                 self._schedule_retry(lead)
-
-                # Update database: back to new for retry
-                self._update_lead_status_in_db(lead.id, 'new')
+                # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
             # FIX: Use lock to prevent race conditions
@@ -2555,9 +2450,7 @@ class AutoDialerService:
                 lead.last_outcome = CallOutcome.BUSY
                 lead.status = 'new'  # ← FIX: Update in-memory object
                 self._schedule_retry(lead)
-
-                # Update database: back to new for retry
-                self._update_lead_status_in_db(lead.id, 'new')
+                # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
             # FIX: Use lock to prevent race conditions
@@ -2756,7 +2649,7 @@ class AutoDialerService:
         # SPECIAL: Day 1, Attempt 2 is IMMEDIATE
         if lead_age_hours < 24 and lead.attempts == 1:
             delay_minutes = 0
-            retry_at = datetime.utcnow()  # NOW
+            retry_at = datetime.utcnow() - timedelta(seconds=1)  # 1 second in past to ensure query catches it
             lead.next_retry_at = retry_at
             lead.status = LeadStatus.PENDING
 
@@ -2794,6 +2687,12 @@ class AutoDialerService:
 
         # Legacy: Add to in-memory scheduled list (for backward compatibility)
         self._scheduled_leads.append(lead)
+
+        # Diagnostic logging to track lead state
+        logger.info(
+            f"Lead {lead.id} scheduled: dialer_status={'scheduled' if lead.status == LeadStatus.SCHEDULED else 'new'}, "
+            f"next_retry_at={retry_at.strftime('%Y-%m-%d %H:%M:%S')}, attempts={lead.attempts}"
+        )
 
     def get_scheduled_leads(self) -> List[DialerLead]:
         """Get all leads scheduled for retry."""
