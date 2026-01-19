@@ -2026,8 +2026,8 @@ class AutoDialerService:
                         call_record = self._active_calls[call_sid]
                         call_record.status = 'no_answer'
                         call_record.ended_at = datetime.utcnow()
-                        if call_record.started_at:
-                            call_record.duration_seconds = int((call_record.ended_at - call_record.started_at).total_seconds())
+                        if call_record.created_at:
+                            call_record.duration_seconds = int((call_record.ended_at - call_record.created_at).total_seconds())
                         self._append_to_call_history(call_record)
                         del self._active_calls[call_sid]
                         logger.info(f"Removed call {call_sid} from _active_calls (timeout) and added to history")
