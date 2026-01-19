@@ -2768,7 +2768,7 @@ class AutoDialerService:
             )
 
             logger.info(
-                f"Agent {agent_id}: Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
+                f"[{age_group.upper()}] Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
                 f"scheduled for IMMEDIATE retry #{lead.attempts + 1}"
             )
         else:
@@ -2787,7 +2787,7 @@ class AutoDialerService:
             )
 
             logger.info(
-                f"Agent {agent_id}: Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
+                f"[{age_group.upper()}] Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
                 f"scheduled for retry #{lead.attempts + 1}/{max_attempts} "
                 f"in {delay_minutes} minutes (at {retry_at.strftime('%H:%M:%S')})"
             )
