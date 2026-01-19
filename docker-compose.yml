@@ -92,6 +92,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models
+      - ./app:/app/app  # ISS-005: Live code updates during development
     depends_on:
       redis:
         condition: service_healthy

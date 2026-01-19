@@ -217,7 +217,13 @@ class InsightsGenerator:
 
             # If no campaigns detected, try to extract from conversation history
             # This enables follow-up questions like "what about those 5 keywords?"
-            if not campaign_ids and conversation_history:
+            # BUT: Don't inherit if user explicitly wants "all campaigns" or "all" data
+            user_wants_all = any(phrase in user_message.lower() for phrase in [
+                'all campaigns', 'all campaign', 'every campaign', 'all accounts',
+                'all facilities', 'entire account', 'whole account', 'everything'
+            ])
+
+            if not campaign_ids and conversation_history and not user_wants_all:
                 logger.info("No campaigns detected, checking conversation history for context")
                 for i, msg in enumerate(reversed(conversation_history)):
                     logger.info(f"  Checking history[{i}]: role={msg.get('role')}, content preview: {msg.get('content', '')[:80]}...")
@@ -234,6 +240,8 @@ class InsightsGenerator:
                                 matched_campaigns = prev_matched
                                 logger.info(f"Inherited campaign context from history: {campaign_ids}")
                                 break
+            elif user_wants_all:
+                logger.info("User explicitly wants ALL campaigns - not inheriting from conversation history")
 
             # Get date range
             date_info = parsed['date_range']

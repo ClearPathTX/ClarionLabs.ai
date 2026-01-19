@@ -614,9 +614,42 @@ class QueryParser:
         }
 
         # Extract state abbreviations (e.g., "FL", "CA", "TX")
+        # ISS-002 FIX: Context-aware filtering for ambiguous state abbreviations
+        # These state abbreviations are also common English words and need special handling
+        ambiguous_states = {'ME', 'OR', 'IN', 'HI', 'OK', 'ID', 'PA', 'MA', 'LA', 'AL', 'DE', 'OH'}
+
+        # State-related context patterns that indicate user is actually referring to a state
+        state_context_patterns = [
+            r'\bfrom\s+', r'\bin\s+', r'\bstate\s+', r'\bcalls?\s+(?:from\s+)?',
+            r'\bleads?\s+(?:from\s+)?', r'\blocated\s+in\s+', r'\bby\s+state\b'
+        ]
+
         state_abbr_match = re.findall(self.ENTITY_PATTERNS['state_abbr'], query.upper())
         if state_abbr_match:
-            entities['states'].extend(state_abbr_match)
+            for state in state_abbr_match:
+                if state in ambiguous_states:
+                    # For ambiguous states, check if:
+                    # 1. It was explicitly uppercase in the original query
+                    # 2. Or preceded by state-related context
+                    state_pattern = r'\b' + state + r'\b'
+                    original_match = re.search(state_pattern, query)  # Case-sensitive search
+
+                    if original_match:
+                        # Check if it's uppercase in original query
+                        if original_match.group() == state:
+                            entities['states'].append(state)
+                        else:
+                            # Check for state-related context before this word
+                            before_state = query[:original_match.start()].lower()
+                            has_context = any(re.search(pattern + r'$', before_state, re.IGNORECASE)
+                                            for pattern in state_context_patterns)
+                            if has_context:
+                                entities['states'].append(state)
+                            # Otherwise, skip this ambiguous state (e.g., "show me" -> don't extract ME)
+                else:
+                    # Non-ambiguous states are always extracted
+                    if state not in entities['states']:
+                        entities['states'].append(state)
 
         # Extract full state names (e.g., "Florida", "California")
         state_name_match = re.findall(self.ENTITY_PATTERNS['state_name'], query, re.IGNORECASE)

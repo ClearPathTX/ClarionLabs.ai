@@ -761,19 +761,68 @@ class EnhancedDataFetcher:
                     query, dimensions, aggregation, top_n_limit or limit, start_date, end_date
                 )
 
-            # No grouping - fetch individual calls
+            # ISS-009 FIX: Get TRUE totals BEFORE applying limit
+            # This ensures accurate reporting even when sample is limited
+            total_calls_query = self.db.query(
+                func.count(CallLevelData.call_id).label('total_calls'),
+                func.sum(CallLevelData.call_duration_seconds).label('total_duration'),
+                func.avg(CallLevelData.call_duration_seconds).label('avg_duration')
+            ).filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date
+            )
+
+            if campaign_ids:
+                total_calls_query = total_calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+
+            # Apply same filters to count query
+            if filters:
+                if filters.get('states'):
+                    total_calls_query = total_calls_query.filter(CallLevelData.state.in_(filters['states']))
+                if filters.get('zip_codes'):
+                    total_calls_query = total_calls_query.filter(CallLevelData.zip_code.in_(filters['zip_codes']))
+                if filters.get('keywords'):
+                    total_calls_query = total_calls_query.filter(CallLevelData.keyword.in_(filters['keywords']))
+                if filters.get('outcomes'):
+                    total_calls_query = total_calls_query.filter(CallLevelData.call_outcome.in_(filters['outcomes']))
+                if filters.get('duration_min') is not None:
+                    total_calls_query = total_calls_query.filter(CallLevelData.call_duration_seconds >= filters['duration_min'])
+                if filters.get('duration_max') is not None:
+                    total_calls_query = total_calls_query.filter(CallLevelData.call_duration_seconds <= filters['duration_max'])
+
+            totals_result = total_calls_query.one()
+            total_calls = totals_result.total_calls or 0
+            total_duration = int(totals_result.total_duration or 0)
+            avg_duration = float(totals_result.avg_duration or 0)
+
+            logger.info(f"Call data TRUE totals: {total_calls} calls, {total_duration}s total duration, {avg_duration:.2f}s avg")
+
+            # No grouping - fetch individual calls (limited sample for detailed analysis)
             calls = query.limit(top_n_limit or limit).all()
 
-            # Calculate call metrics
-            total_calls = len(calls)
-            total_duration = sum(c.call_duration_seconds or 0 for c in calls)
-            avg_duration = total_duration / total_calls if total_calls > 0 else 0
+            logger.info(f"Fetched {len(calls)} call records (sample from {total_calls} total)")
 
-            # Group by outcome
-            outcomes = {}
-            for call in calls:
-                outcome = call.call_outcome or 'Unknown'
-                outcomes[outcome] = outcomes.get(outcome, 0) + 1
+            # ISS-009 FIX: Get accurate outcome counts using GROUP BY query
+            outcome_query = self.db.query(
+                CallLevelData.call_outcome,
+                func.count(CallLevelData.call_id).label('count')
+            ).filter(
+                CallLevelData.call_datetime >= start_date,
+                CallLevelData.call_datetime <= end_date
+            )
+
+            if campaign_ids:
+                outcome_query = outcome_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
+
+            # Apply same filters as main query
+            if filters:
+                if filters.get('states'):
+                    outcome_query = outcome_query.filter(CallLevelData.state.in_(filters['states']))
+                if filters.get('outcomes'):
+                    outcome_query = outcome_query.filter(CallLevelData.call_outcome.in_(filters['outcomes']))
+
+            outcome_results = outcome_query.group_by(CallLevelData.call_outcome).all()
+            outcomes = {(row.call_outcome or 'Unknown'): row.count for row in outcome_results}
 
             # Demographics
             gender_dist = {}
