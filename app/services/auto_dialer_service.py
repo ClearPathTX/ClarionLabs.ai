@@ -1073,6 +1073,11 @@ class AutoDialerService:
                     (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
                     else_=1
                 ),
+                # Prioritize immediate retries (next_retry_at in the past) over new leads
+                case(
+                    (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
+                    else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
+                ).asc(),
                 # Then newest first
                 PowerDialerLead.created_at.desc()
             ).with_for_update(skip_locked=True).limit(fetch_count).all()
