@@ -136,7 +136,7 @@ class TwilioOpenAIService:
                 from_=from_formatted,
                 url=twiml_url,
                 status_callback=status_callback,
-                status_callback_event=['initiated', 'ringing', 'answered', 'completed'],
+                status_callback_event=['initiated', 'ringing', 'answered', 'completed', 'no-answer', 'busy', 'failed'],
                 status_callback_method='POST',
                 record=True,  # Enable recording for HIPAA storage
                 recording_status_callback=f"{webhook_url}/outbound-calling/webhooks/twilio/recording",

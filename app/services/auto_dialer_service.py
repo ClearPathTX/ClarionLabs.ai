@@ -336,6 +336,11 @@ class AutoDialerService:
         # Each rep has one dialer that places one call at a time
         self._current_call_sid: Optional[str] = None  # Track the single active call
 
+        # Track calls handled by timeout handler to prevent double processing
+        # When a call is canceled by timeout, the Twilio webhook will still fire
+        # This set prevents handle_call_status from processing it again
+        self._timeout_handled_calls: set = set()  # {call_sid}
+
         # Asyncio locks for thread-safe access to shared state
         self._active_calls_lock = asyncio.Lock()
         self._lead_lookup_lock = asyncio.Lock()
@@ -764,6 +769,8 @@ class AutoDialerService:
             agent_name=agent_name,
             lead_age_hours=round(lead_age_hours, 1),
             retry_step=retry_step,
+            # CRITICAL: Include created_at for retry cadence calculations
+            created_at=db_lead.created_at or datetime.utcnow(),
         )
 
     def _update_lead_status_in_db(self, lead_id: str, dialer_status: str) -> bool:
@@ -1071,36 +1078,23 @@ class AutoDialerService:
             ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
             if db_leads:
-                logger.info(f"[DIALER] Found {len(db_leads)} leads")
+                logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
             else:
                 logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
 
-            # Mark fetched leads as 'queued' to prevent duplicate processing
-            if db_leads:
-                claimed_ids = [lead.id for lead in db_leads]
-                db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id.in_(claimed_ids)
-                ).update(
-                    {"dialer_status": "queued", "updated_at": datetime.utcnow()},
-                    synchronize_session=False
-                )
-                db.flush()
-                logger.info(f"[DIALER] Claimed {len(claimed_ids)} leads")
+            # DON'T mark all fetched leads as 'queued' upfront - only mark the ones we return
+            # This fixes a critical bug where extra leads got stuck in 'queued' status forever
 
-            # Convert and validate each lead
+            # Convert and validate each lead - collect IDs of leads we'll actually use
+            leads_to_claim = []
             for db_lead in db_leads:
                 if len(leads) >= count:
                     break
 
-                # Skip blocked numbers
+                # Skip blocked numbers (but don't persist the block - just skip)
+                # This prevents one blocked lead from cascading to block all leads with same phone
                 if db_lead.phone_number in self._blocked_numbers:
-                    logger.info(f"Skipping blocked number: {db_lead.phone_number}")
-                    self._update_lead_in_db(
-                        str(db_lead.id),
-                        dialer_status='do_not_call',
-                        blocked=True,
-                        blocked_reason='manual'
-                    )
+                    logger.debug(f"Skipping blocked number: {db_lead.phone_number} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
                     continue
 
                 # Check calling hours compliance
@@ -1111,9 +1105,21 @@ class AutoDialerService:
                     )
                     continue
 
-                # Convert to DialerLead
+                # This lead is valid - add to list and convert
+                leads_to_claim.append(db_lead.id)
                 dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
                 leads.append(dialer_lead)
+
+            # NOW mark only the leads we're actually returning as 'queued'
+            if leads_to_claim:
+                db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id.in_(leads_to_claim)
+                ).update(
+                    {"dialer_status": "queued", "updated_at": datetime.utcnow()},
+                    synchronize_session=False
+                )
+                db.flush()
+                logger.info(f"[DIALER] Claimed {len(leads_to_claim)} leads: {leads_to_claim}")
 
             return leads
 
@@ -1219,16 +1225,10 @@ class AutoDialerService:
             # Find first lead that passes all checks (blocked, timezone, attempts)
             db_lead = None
             for candidate in db_leads:
-                # Check if phone number is blocked
+                # Check if phone number is blocked (but don't persist - just skip)
+                # This prevents one blocked lead from cascading to block all leads with same phone
                 if candidate.phone_number in self._blocked_numbers:
-                    logger.info(f"Skipping blocked number from DB: {candidate.phone_number}")
-                    # Mark as do_not_call
-                    self._update_lead_in_db(
-                        str(candidate.id),
-                        dialer_status='do_not_call',
-                        blocked=True,
-                        blocked_reason='manual'
-                    )
+                    logger.debug(f"Skipping blocked number from DB: {candidate.phone_number} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
                     continue
 
                 # ========== CALLING HOURS COMPLIANCE CHECK ==========
@@ -1438,10 +1438,17 @@ class AutoDialerService:
             stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
 
             if not stuck_leads:
+                import sys
+                sys.stderr.write("[CLEANUP] No stuck leads found\n")
+                sys.stderr.flush()
                 logger.info("[STARTUP] No stuck leads found")
                 return 0
 
             # Reset each stuck lead
+            import sys
+            sys.stderr.write(f"[CLEANUP] Found {len(stuck_leads)} stuck leads - resetting to 'new'\n")
+            sys.stderr.flush()
+
             reset_count = 0
             for lead in stuck_leads:
                 old_status = lead.dialer_status
@@ -1454,6 +1461,8 @@ class AutoDialerService:
                 )
 
             db.commit()
+            sys.stderr.write(f"[CLEANUP] Successfully reset {reset_count} stuck leads to 'new' status\n")
+            sys.stderr.flush()
             logger.info(f"[STARTUP] Reset {reset_count} stuck leads to 'new' status")
             return reset_count
 
@@ -1470,6 +1479,12 @@ class AutoDialerService:
         if config:
             self._config = config
 
+        # ALWAYS clean up stuck leads first, even if dialer is already running
+        # This ensures stuck leads get recovered regardless of session state
+        stuck_count = self._cleanup_stuck_leads()
+        if stuck_count > 0:
+            logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
+
         if self._state.status == DialerStatus.RUNNING:
             logger.warning("Dialer already running")
             return self._state
@@ -1480,6 +1495,15 @@ class AutoDialerService:
             self._load_facility_assignments_from_db()
         except Exception as e:
             logger.warning(f"Could not reload facility assignments: {e}")
+
+        # Clear and reload blocked numbers from database to get fresh state
+        # This prevents stale in-memory blocked numbers from previous sessions
+        try:
+            self._blocked_numbers.clear()
+            self._load_blocked_numbers_from_db()
+            logger.info(f"[STARTUP] Reloaded {len(self._blocked_numbers)} blocked numbers")
+        except Exception as e:
+            logger.warning(f"Could not reload blocked numbers: {e}")
 
         # Check if rep has facilities assigned BEFORE starting
         if self._rep_id:
@@ -1492,11 +1516,6 @@ class AutoDialerService:
                 logger.error(error_msg)
                 raise ValueError(error_msg)
             logger.info(f"Rep {self._rep_id} starting dialer with facilities: {assigned_facilities}")
-
-        # Clean up any stuck leads from previous session BEFORE starting
-        stuck_count = self._cleanup_stuck_leads()
-        if stuck_count > 0:
-            logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
 
         self._state.status = DialerStatus.RUNNING
         self._state.is_paused = False
@@ -1845,7 +1864,7 @@ class AutoDialerService:
                 "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
-                "status_callback_event": ["initiated", "ringing", "answered", "completed"],
+                "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
                 # AMD (Answering Machine Detection) - only transfer to rep if HUMAN answers
                 # AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown
@@ -1993,43 +2012,106 @@ class AutoDialerService:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Call canceled via Twilio API\n")
                 sys.stderr.flush()
 
+                # Mark this call as handled by timeout to prevent double processing
+                # when the Twilio "canceled" webhook arrives
+                self._timeout_handled_calls.add(call_sid)
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Added {call_sid} to timeout_handled_calls\n")
+                sys.stderr.flush()
+
                 # Clean up state manually (don't call handle_call_status - it schedules delayed retry)
                 # FIX: Use lock to prevent race conditions
                 async with self._active_calls_lock:
                     if call_sid in self._active_calls:
+                        # Update call status and move to history so UI reflects the change
+                        call_record = self._active_calls[call_sid]
+                        call_record.status = 'no_answer'
+                        call_record.ended_at = datetime.utcnow()
+                        if call_record.started_at:
+                            call_record.duration_seconds = int((call_record.ended_at - call_record.started_at).total_seconds())
+                        self._append_to_call_history(call_record)
                         del self._active_calls[call_sid]
-                        logger.info(f"Removed call {call_sid} from _active_calls (timeout)")
+                        logger.info(f"Removed call {call_sid} from _active_calls (timeout) and added to history")
                 self._clear_current_call_tracking(call_sid)
+
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state and moved to history\n")
+                sys.stderr.flush()
+
+                # Update lead state for retry scheduling
+                lead.last_outcome = CallOutcome.NO_ANSWER
                 self._state.no_answers_today += 1
 
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state\n")
+                # Use _schedule_retry to apply proper retry cadence
+                # This ensures delays are applied correctly based on attempt count:
+                # - Attempt 1 → Immediate retry (attempt 2)
+                # - Attempt 2 → 15 min delay (attempt 3)
+                # - Attempt 3 → 30 min delay (attempt 4)
+                # etc.
+                self._schedule_retry(lead)
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Scheduled retry via _schedule_retry for lead {lead.id}\n")
                 sys.stderr.flush()
+                logger.info(f"[TIMEOUT] Lead {lead.id} scheduled for retry via _schedule_retry")
 
-                # SIMPLIFIED: Just reset lead to 'new' and let main loop handle retry
-                # This avoids complex immediate retry logic and race conditions
-                lead.status = LeadStatus.PENDING
-                lead.last_outcome = CallOutcome.NO_ANSWER
-
-                # Update database: set status back to 'new' so main loop will pick it up
-                self._update_lead_in_db(
-                    lead.id,
-                    dialer_status='new',
-                    outcome='no_answer',
-                    increment_attempts=True
-                )
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Reset lead {lead.id} to 'new' status for main loop retry\n")
+                # Make rep available for next call
+                self._state.rep_available = True
+                self.clear_pending_decision()
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Rep now available for next call\n")
                 sys.stderr.flush()
-                logger.info(f"[TIMEOUT] Lead {lead.id} reset to 'new' - main loop will retry")
 
             else:
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - no cancellation\n")
+                # Call is no longer ringing - it either connected, failed, or was handled elsewhere
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - call not ringing\n")
                 sys.stderr.flush()
                 logger.info(f"[TIMEOUT] Call {call_sid} status is {twilio_call.status} - no cancellation needed")
+
+                # If call failed/busy/no-answer and hasn't been handled by webhook yet, clean up
+                # This prevents leads from getting stuck in 'calling' status
+                if twilio_call.status in ['failed', 'busy', 'no-answer', 'canceled']:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Call ended with {twilio_call.status} - cleaning up lead\n")
+                    sys.stderr.flush()
+
+                    # Clean up active call state
+                    async with self._active_calls_lock:
+                        if call_sid in self._active_calls:
+                            call_record = self._active_calls[call_sid]
+                            call_record.status = twilio_call.status
+                            call_record.ended_at = datetime.utcnow()
+                            self._append_to_call_history(call_record)
+                            del self._active_calls[call_sid]
+                            logger.info(f"Removed call {call_sid} from _active_calls ({twilio_call.status})")
+                    self._clear_current_call_tracking(call_sid)
+
+                    # Schedule retry for the lead (unless it's already been handled)
+                    lead.last_outcome = CallOutcome.NO_ANSWER if twilio_call.status != 'busy' else CallOutcome.BUSY
+                    self._schedule_retry(lead)
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Scheduled retry for lead {lead.id} after {twilio_call.status}\n")
+                    sys.stderr.flush()
+
+                    # Make rep available
+                    self._state.rep_available = True
+                    self.clear_pending_decision()
 
         except Exception as e:
             sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ EXCEPTION: {e}\n")
             sys.stderr.flush()
             logger.error(f"[TIMEOUT] ERROR in timeout handler for {call_sid}: {e}", exc_info=True)
+
+            # Even if there's an exception, try to clean up the lead state to prevent stuck leads
+            try:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Attempting emergency cleanup for lead {lead.id}\n")
+                sys.stderr.flush()
+                # Reset lead to 'new' status so it can be retried
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='new',
+                    next_retry_at=datetime.utcnow() - timedelta(seconds=1)
+                )
+                self._state.rep_available = True
+                self.clear_pending_decision()
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Emergency cleanup successful\n")
+                sys.stderr.flush()
+            except Exception as cleanup_err:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Emergency cleanup failed: {cleanup_err}\n")
+                sys.stderr.flush()
 
     async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
         """
@@ -2310,6 +2392,17 @@ class AutoDialerService:
         sys.stderr.flush()
         logger.info(f"Call status update: {call_sid} -> {status}")
 
+        # Check if this call was already handled by the timeout handler
+        # This prevents double processing when Twilio sends "canceled" webhook
+        # after we already canceled it via the timeout handler
+        if call_sid in self._timeout_handled_calls:
+            sys.stderr.write(f"[STATUS] Call {call_sid} already handled by timeout - skipping\n")
+            sys.stderr.flush()
+            logger.info(f"Call {call_sid} already handled by timeout handler - skipping webhook")
+            # Remove from set to prevent memory leak (call won't be processed again)
+            self._timeout_handled_calls.discard(call_sid)
+            return
+
         # Try to get call from memory first
         call = self._active_calls.get(call_sid)
         lead = None
@@ -2336,10 +2429,13 @@ class AutoDialerService:
                 if db_lead:
                     logger.info(f"Found lead in database: {db_lead.id} ({phone_number})")
                     # Create a temporary lead object for processing
+                    # IMPORTANT: Include attempts from DB to ensure correct retry cadence
                     lead = DialerLead(
                         id=str(db_lead.id),
                         phone_number=db_lead.phone_number,
                         name=db_lead.full_name,
+                        attempts=db_lead.attempts or 0,  # FIX: Include attempts from DB
+                        created_at=db_lead.created_at or datetime.utcnow(),  # FIX: Include created_at for age calculation
                     )
                     # Create temporary call record
                     call = DialerCall(

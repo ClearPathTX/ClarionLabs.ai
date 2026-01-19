@@ -580,6 +580,10 @@ export const AutoDialer = () => {
   // Data Fetching
   // =========================================================================
 
+  // Separate ref for leads fetching to allow independent polling
+  const isFetchingLeadsRef = useRef(false)
+
+  // Fast poll: status + calls (every 2 seconds)
   const fetchStatus = useCallback(async () => {
     // Prevent overlapping requests (causes ERR_INSUFFICIENT_RESOURCES)
     if (isFetchingRef.current) return
@@ -587,9 +591,9 @@ export const AutoDialer = () => {
 
     try {
       const authHeaders = getAuthHeaders()
-      const [stateRes, queueRes, callsRes, configRes] = await Promise.all([
+      // Only fetch status, calls, and config - NOT leads (leads are slow)
+      const [stateRes, callsRes, configRes] = await Promise.all([
         fetch(`${API_BASE_URL}/auto-dialer/my/status`, { headers: authHeaders }),
-        fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000`, { headers: authHeaders }), // Fetch from database instead of in-memory queue
         fetch(`${API_BASE_URL}/auto-dialer/my/calls?limit=30`, { headers: authHeaders }),
         fetch(`${API_BASE_URL}/auto-dialer/my/config`, { headers: authHeaders }),
       ])
@@ -598,47 +602,7 @@ export const AutoDialer = () => {
         const state = await stateRes.json()
         setDialerState(state)
       }
-      if (queueRes.ok) {
-        const dbLeads = await queueRes.json()
-
-        // Convert database leads to dialer format
-        const leads = dbLeads.map((lead: any) => ({
-          id: lead.id.toString(),
-          phone_number: lead.phone_number,
-          name: lead.full_name || undefined,
-          state: lead.state || undefined,
-          source: 'database',
-          account_name: lead.facility_name || lead.sheet_name,
-          status: lead.dialer_status === 'do_not_call' ? 'blocked' : lead.dialer_status,
-          attempts: lead.attempts || 0,
-          max_attempts: lead.max_attempts || 7,
-          last_outcome: lead.last_outcome || undefined,
-          next_retry_at: lead.next_retry_at || undefined,
-          blocked_at: lead.blocked_at || undefined,
-          blocked_reason: lead.blocked_reason || undefined,
-          last_call_at: lead.last_call_at || undefined,
-          // Additional database fields for display
-          full_name: lead.full_name || undefined,
-          facility_name: lead.facility_name || undefined,
-          sheet_name: lead.sheet_name || undefined,
-          platform: lead.platform || undefined,
-          created_time: lead.created_time || undefined,
-          campaign_name: lead.campaign_name || undefined,
-          adset_name: lead.adset_name || undefined,
-          ad_name: lead.ad_name || undefined,
-          form_name: lead.form_name || undefined,
-          form_responses: lead.form_responses || undefined,
-          custom_data: {
-            created_at: lead.created_at,
-            campaign: lead.campaign_name,
-            ad_name: lead.ad_name,
-            form_name: lead.form_name,
-            ...(lead.form_responses || {})
-          }
-        }))
-
-        setQueue(leads)
-      }
+      // Leads are fetched separately via fetchLeads() on a slower interval
       if (callsRes.ok) {
         const calls = await callsRes.json()
         setRecentCalls(calls)
@@ -731,7 +695,7 @@ export const AutoDialer = () => {
       setLoading(false)
       isFetchingRef.current = false
     }
-  }, [currentCall?.id, queue, addActivity, playSound, recentCalls, error])
+  }, [currentCall?.id, addActivity, playSound, recentCalls, error])
 
   useEffect(() => {
     fetchStatus()
@@ -740,6 +704,70 @@ export const AutoDialer = () => {
     const interval = setInterval(fetchStatus, 2000)
     return () => clearInterval(interval)
   }, [fetchStatus])
+
+  // Slow poll: leads from database (every 15 seconds - leads don't change often)
+  const fetchLeads = useCallback(async () => {
+    if (isFetchingLeadsRef.current) return
+    isFetchingLeadsRef.current = true
+
+    try {
+      const authHeaders = getAuthHeaders()
+      const queueRes = await fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000`, { headers: authHeaders })
+
+      if (queueRes.ok) {
+        const dbLeads = await queueRes.json()
+
+        // Convert database leads to dialer format
+        const leads = dbLeads.map((lead: any) => ({
+          id: lead.id.toString(),
+          phone_number: lead.phone_number,
+          name: lead.full_name || undefined,
+          state: lead.state || undefined,
+          source: 'database',
+          account_name: lead.facility_name || lead.sheet_name,
+          status: lead.dialer_status === 'do_not_call' ? 'blocked' : lead.dialer_status,
+          attempts: lead.attempts || 0,
+          max_attempts: lead.max_attempts || 7,
+          last_outcome: lead.last_outcome || undefined,
+          next_retry_at: lead.next_retry_at || undefined,
+          blocked_at: lead.blocked_at || undefined,
+          blocked_reason: lead.blocked_reason || undefined,
+          last_call_at: lead.last_call_at || undefined,
+          // Additional database fields for display
+          full_name: lead.full_name || undefined,
+          facility_name: lead.facility_name || undefined,
+          sheet_name: lead.sheet_name || undefined,
+          platform: lead.platform || undefined,
+          created_time: lead.created_time || undefined,
+          campaign_name: lead.campaign_name || undefined,
+          adset_name: lead.adset_name || undefined,
+          ad_name: lead.ad_name || undefined,
+          form_name: lead.form_name || undefined,
+          form_responses: lead.form_responses || undefined,
+          custom_data: {
+            created_at: lead.created_at,
+            campaign: lead.campaign_name,
+            ad_name: lead.ad_name,
+            form_name: lead.form_name,
+            ...(lead.form_responses || {})
+          }
+        }))
+
+        setQueue(leads)
+      }
+    } catch (err) {
+      console.error('Error fetching leads:', err)
+    } finally {
+      isFetchingLeadsRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchLeads()
+    // Poll leads every 15 seconds - they don't change as often as call status
+    const interval = setInterval(fetchLeads, 15000)
+    return () => clearInterval(interval)
+  }, [fetchLeads])
 
   // Sync soundEnabled state with ref
   useEffect(() => {
