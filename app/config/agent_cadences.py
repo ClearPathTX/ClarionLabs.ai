@@ -1,27 +1,21 @@
 """
 Age-Based Priority Dialing Configuration
 
-Simplified to 4 age groups (was 8 day-based agents):
-- New: 0-24 hours
-- Recent: 1-3 days (24-72 hours)
-- Older: 3-7 days (72-168 hours)
-- Stale: 7+ days (168+ hours)
+Single-agent model with 4 age groups:
+- New: 0-24 hours - Fresh leads, aggressive calling
+- Recent: 1-3 days (24-72 hours) - Moderate follow-up
+- Older: 3-7 days (72-168 hours) - Moderate follow-up
+- Stale: 7+ days (168+ hours) - Minimal calling
 
-Reps select which age group to work. STRICT mode = only dials from selected group.
+Each rep has their own dialer session that places one call at a time.
+Rep selects which age group to work (or 'all' for any age).
 """
 
 from typing import Dict, List, Optional
 
 
 # ============================================================================
-# Concurrent Calling Configuration
-# ============================================================================
-
-CONCURRENT_CALLS_PER_AGENT = 1  # One call at a time per rep
-
-
-# ============================================================================
-# Age Group Definitions (replaces 8 day-based agents)
+# Age Group Definitions
 # ============================================================================
 
 AGE_GROUP_CONFIGS = {
@@ -71,23 +65,6 @@ VALID_AGE_GROUPS = ['all', 'new', 'recent', 'older', 'stale']
 
 
 # ============================================================================
-# Legacy AGENT_CONFIGS (for backward compatibility during transition)
-# Maps old agent IDs to new age groups
-# ============================================================================
-
-AGENT_CONFIGS = {
-    1: AGE_GROUP_CONFIGS["new"],      # Day 1 -> New
-    2: AGE_GROUP_CONFIGS["recent"],   # Day 2 -> Recent
-    3: AGE_GROUP_CONFIGS["recent"],   # Day 3 -> Recent
-    4: AGE_GROUP_CONFIGS["older"],    # Day 4 -> Older
-    5: AGE_GROUP_CONFIGS["older"],    # Day 5 -> Older
-    6: AGE_GROUP_CONFIGS["older"],    # Day 6 -> Older
-    7: AGE_GROUP_CONFIGS["older"],    # Day 7 -> Older
-    8: AGE_GROUP_CONFIGS["stale"],    # 7+ days -> Stale
-}
-
-
-# ============================================================================
 # Helper Functions
 # ============================================================================
 
@@ -126,55 +103,17 @@ def get_retry_cadence_for_age_group(age_group: str) -> List[int]:
     return cadence
 
 
-# Legacy functions for backward compatibility
-def get_agent_id_for_age(age_hours: float) -> int:
-    """Legacy: Get agent ID based on lead age in hours."""
-    if age_hours < 24:
-        return 1
-    elif age_hours < 48:
-        return 2
-    elif age_hours < 72:
-        return 3
-    elif age_hours < 96:
-        return 4
-    elif age_hours < 120:
-        return 5
-    elif age_hours < 144:
-        return 6
-    elif age_hours < 168:
-        return 7
-    else:
-        return 8
-
-
-def get_max_attempts_for_age(age_hours: float) -> int:
-    """Legacy: Get max attempts allowed for a lead of given age."""
-    age_group = get_age_group_for_lead(age_hours)
-    return get_max_attempts_for_age_group(age_group)
-
-
-def get_retry_cadence_for_age(age_hours: float) -> List[int]:
-    """Legacy: Get retry cadence (in minutes) for a lead of given age."""
-    age_group = get_age_group_for_lead(age_hours)
-    return get_retry_cadence_for_age_group(age_group)
-
-
-def get_agent_description(agent_id: int) -> str:
-    """Legacy: Get human-readable description of agent."""
-    return AGENT_CONFIGS.get(agent_id, {}).get("description", "Unknown agent")
-
-
 # ============================================================================
 # Summary for Logging
 # ============================================================================
 
-def print_agent_summary():
+def print_dialer_summary():
     """Print a summary of all age group configurations."""
     print("\n" + "="*80)
-    print("AGE-BASED PRIORITY DIALING CONFIGURATION")
+    print("SINGLE-AGENT DIALER CONFIGURATION")
     print("="*80)
     print("\nAge Groups (rep selects which group to work):")
-    print(f"CONCURRENT CALLING: {CONCURRENT_CALLS_PER_AGENT} call at a time per rep\n")
+    print("Model: One call at a time per rep\n")
 
     for group_id, config in AGE_GROUP_CONFIGS.items():
         print(f"\n{config['display_name']}: {config['description']}")
@@ -187,4 +126,4 @@ def print_agent_summary():
 
 
 if __name__ == "__main__":
-    print_agent_summary()
+    print_dialer_summary()

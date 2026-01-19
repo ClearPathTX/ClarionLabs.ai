@@ -1404,7 +1404,7 @@ async def get_my_dialer_debug(
         "task_cancelled": task_cancelled,
         "task_exception": task_exception,
         "active_calls_count": len(session._active_calls),
-        "agent_active_calls": {k: len(v) for k, v in session._agent_active_calls.items()}
+        "current_call_sid": session._current_call_sid
     }
 
 

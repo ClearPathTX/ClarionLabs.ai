@@ -1524,6 +1524,23 @@ export const AutoDialer = () => {
     }
   }, [activeCalls, claimModalData, isCallActive])
 
+  // Auto-pause dialer when claim modal opens
+  useEffect(() => {
+    if (claimModalData && dialerState?.status === 'running' && !dialerState?.is_paused) {
+      // Automatically pause the dialer when modal appears
+      fetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ paused: true })
+      }).then(() => {
+        fetchStatus()
+        addActivity('Dialer paused - claim modal active', 'paused')
+      }).catch(err => {
+        console.error('Error auto-pausing dialer:', err)
+      })
+    }
+  }, [claimModalData])
+
   // =========================================================================
   // Facilities Tab Functions
   // =========================================================================
@@ -1909,60 +1926,58 @@ export const AutoDialer = () => {
     return 'stale'
   }
 
-  const getAgentIdForLead = (lead: DialerLead): number => {
-    const age = getLeadAge(lead).hours
+  // Get age group badge for lead display
+  const getAgeGroupBadge = (lead: DialerLead) => {
+    const ageGroup = getAgeGroupForLead(getLeadAge(lead).hours)
 
-    // Match agent_cadences.py logic
-    if (age < 24) return 1        // Day 1 (0-24h)
-    if (age < 48) return 2        // Day 2 (24-48h)
-    if (age < 72) return 3        // Day 3 (48-72h)
-    if (age < 96) return 4        // Day 4 (72-96h)
-    if (age < 120) return 5       // Day 5 (96-120h)
-    if (age < 144) return 6       // Day 6 (120-144h)
-    if (age < 168) return 7       // Day 7 (144-168h)
-    return 8                      // Stale (168+h)
-  }
+    const colors: Record<string, string> = {
+      'new': 'bg-green-500/20 text-green-400 border-green-500/50',
+      'recent': 'bg-blue-500/20 text-blue-400 border-blue-500/50',
+      'older': 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50',
+      'stale': 'bg-gray-500/20 text-gray-400 border-gray-500/50',
+    }
 
-  const getAgentBadge = (agentId: number) => {
-    const colors: Record<number, string> = {
-      1: 'bg-red-500/20 text-red-400 border-red-500/50',      // Day 1 - Hot
-      2: 'bg-orange-500/20 text-orange-400 border-orange-500/50', // Day 2
-      3: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/50', // Day 3
-      4: 'bg-lime-500/20 text-lime-400 border-lime-500/50',   // Day 4
-      5: 'bg-green-500/20 text-green-400 border-green-500/50', // Day 5
-      6: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/50',   // Day 6
-      7: 'bg-blue-500/20 text-blue-400 border-blue-500/50',   // Day 7
-      8: 'bg-gray-500/20 text-gray-400 border-gray-500/50',   // Stale
+    const labels: Record<string, string> = {
+      'new': 'NEW',
+      'recent': 'REC',
+      'older': 'OLD',
+      'stale': 'STL',
     }
 
     return (
-      <span className={`px-2 py-0.5 text-xs font-bold rounded border ${colors[agentId] || colors[8]}`}>
-        A{agentId}
+      <span className={`px-2 py-0.5 text-xs font-bold rounded border ${colors[ageGroup] || colors['stale']}`}>
+        {labels[ageGroup] || 'STL'}
       </span>
     )
   }
 
   const getLeadStatusBadge = (lead: DialerLead) => {
-    // Priority: Check if blocked first
-    if (lead.status === 'blocked' || lead.status === 'contacted') {
-      const isContacted = lead.status === 'contacted' || lead.blocked_reason === 'contacted'
+    // Priority: Check if claimed first
+    if (lead.status === 'claimed' || lead.blocked_reason === 'claimed') {
       return (
-        <span className={`px-2 py-1 text-xs font-medium rounded flex items-center gap-1 ${
-          isContacted
-            ? 'bg-green-500/20 text-green-400'
-            : 'bg-red-500/20 text-red-400'
-        }`}>
-          {isContacted ? (
-            <>
-              <CheckCircle className="w-3 h-3" />
-              Contacted
-            </>
-          ) : (
-            <>
-              <Ban className="w-3 h-3" />
-              {lead.blocked_reason === 'opt-out' ? 'Opt-Out' : 'Blocked'}
-            </>
-          )}
+        <span className="px-2 py-1 text-xs font-medium rounded flex items-center gap-1 bg-purple-500/20 text-purple-400">
+          <UserCheck className="w-3 h-3" />
+          Claimed
+        </span>
+      )
+    }
+
+    // Check if contacted
+    if (lead.status === 'contacted' || lead.blocked_reason === 'contacted') {
+      return (
+        <span className="px-2 py-1 text-xs font-medium rounded flex items-center gap-1 bg-green-500/20 text-green-400">
+          <CheckCircle className="w-3 h-3" />
+          Contacted
+        </span>
+      )
+    }
+
+    // Check if blocked (other reasons)
+    if (lead.status === 'blocked') {
+      return (
+        <span className="px-2 py-1 text-xs font-medium rounded flex items-center gap-1 bg-red-500/20 text-red-400">
+          <Ban className="w-3 h-3" />
+          {lead.blocked_reason === 'opt-out' ? 'Opt-Out' : 'Blocked'}
         </span>
       )
     }
@@ -3151,7 +3166,7 @@ export const AutoDialer = () => {
                           <span className="text-white font-mono text-sm font-semibold">{getLeadAge(lead).display}</span>
                         </td>
                         <td className="px-3 py-3">
-                          {getAgentBadge(getAgentIdForLead(lead))}
+                          {getAgeGroupBadge(lead)}
                         </td>
                         <td className="px-3 py-3">
                           {getLeadStatusBadge(lead)}
@@ -3237,7 +3252,7 @@ export const AutoDialer = () => {
                             >
                               <Eye className="w-3.5 h-3.5" />
                             </button>
-                            {lead.status !== 'blocked' && lead.status !== 'contacted' ? (
+                            {lead.status !== 'blocked' && lead.status !== 'contacted' && lead.status !== 'claimed' ? (
                               <>
                                 <button
                                   onClick={() => handleBlockLead(lead.id, 'manual')}
@@ -4713,10 +4728,11 @@ export const AutoDialer = () => {
                         formResponsesLead.status === 'queued' ? 'bg-yellow-500/20 text-yellow-400' :
                         formResponsesLead.status === 'calling' ? 'bg-purple-500/20 text-purple-400' :
                         formResponsesLead.status === 'contacted' ? 'bg-green-500/20 text-green-400' :
+                        formResponsesLead.status === 'claimed' ? 'bg-purple-500/20 text-purple-400' :
                         formResponsesLead.status === 'blocked' ? 'bg-red-500/20 text-red-400' :
                         'bg-gray-500/20 text-gray-400'
                       }`}>
-                        {formResponsesLead.status}
+                        {formResponsesLead.status === 'claimed' ? 'Claimed' : formResponsesLead.status}
                       </span>
                     </p>
                   </div>
@@ -4934,6 +4950,18 @@ export const AutoDialer = () => {
                 </div>
               </div>
             </div>
+
+            {/* Dialer Paused Indicator */}
+            {dialerState?.is_paused && (
+              <div className="bg-yellow-500/20 border-t border-b border-yellow-500/30 px-6 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-yellow-400 text-xl">⏸️</span>
+                  <p className="text-yellow-400 text-sm font-medium">
+                    Dialer is paused - click Resume when ready for next call
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Content - Scrollable */}
             <div className="p-6 max-h-[50vh] overflow-y-auto">

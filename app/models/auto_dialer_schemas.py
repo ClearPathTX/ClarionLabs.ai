@@ -292,6 +292,11 @@ class BlockLeadRequest(BaseModel):
     reason: str = "manual"  # "contacted", "manual", "opt-out"
 
 
+class ResetLeadRequest(BaseModel):
+    """Request to reset a lead's attempts and retry schedule."""
+    lead_id: int
+
+
 class LocalPresenceConfig(BaseModel):
     """Configuration for local presence caller ID mapping."""
     area_code_numbers: Dict[str, str]  # {"239": "+19541234567", ...}
