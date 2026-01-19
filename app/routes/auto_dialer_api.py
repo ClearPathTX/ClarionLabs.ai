@@ -46,6 +46,7 @@ from app.models.auto_dialer_schemas import (
     DialerStatsResponse,
     TestCallRequest,
     BlockLeadRequest,
+    ResetLeadRequest,
     LocalPresenceConfig,
     # Admin schemas
     RepSessionStatus,
@@ -165,13 +166,23 @@ async def webhook_call_answered(
 
     logger.info(f"[AMD] Active calls in memory: {list(service._active_calls.keys())}")
 
-    # Check AMD result - only transfer if human answered
-    if AnsweredBy and AnsweredBy != "human":
+    # Check AMD result - only hang up on DEFINITIVE machine detections
+    # Possible AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown, None
+    # Only hang up on definitive machine/fax detections
+    # Treat "unknown" and None as potential humans (proceed with call)
+    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+
+    if machine_detected:
         # Machine/voicemail detected - hang up immediately, don't transfer
         logger.info(f"[AMD] Machine detected ({AnsweredBy}) for {CallSid} - hanging up, will retry later")
 
+        # CRITICAL: Clear any decision flags BEFORE marking as no-answer
+        # This prevents the dialer from getting stuck if decision was set earlier
+        service.clear_pending_decision()
+        service._state.rep_available = True
+
         # Update the call record to mark as no-answer (for retry logic)
-        service.handle_call_status(
+        await service.handle_call_status(
             call_sid=CallSid,
             status="no-answer",  # Treat machine as no-answer for retry
             duration=0,
@@ -185,8 +196,8 @@ async def webhook_call_answered(
             media_type="application/xml"
         )
 
-    # Human answered (or AMD not available) - play message and transfer
-    logger.info(f"[AMD] Human detected for {CallSid} - proceeding with transfer")
+    # Human answered (or AMD uncertain/not available) - play message and transfer
+    logger.info(f"[AMD] Human/Unknown detected ({AnsweredBy}) for {CallSid} - proceeding with transfer")
     twiml = service.handle_call_answered(CallSid)
 
     return Response(
@@ -219,7 +230,7 @@ async def webhook_call_status(
         logger.warning(f"Webhook: Call {CallSid} not found in any session - ignoring status {CallStatus}")
         return Response(content="", media_type="application/xml")
 
-    service.handle_call_status(
+    await service.handle_call_status(
         call_sid=CallSid,
         status=CallStatus,
         duration=duration,
@@ -1301,6 +1312,39 @@ async def unblock_my_lead(
     return {"success": True, "message": f"Phone {phone_number} unblocked"}
 
 
+@router.post("/my/reset-lead")
+async def reset_my_lead(
+    request: ResetLeadRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Reset a lead's attempts to 0 and clear retry scheduling.
+
+    This allows a lead to be called again immediately, bypassing any
+    scheduled retry time. Useful for:
+    - Testing specific leads
+    - Giving leads a fresh start after manual review
+    - Retrying leads that had temporary issues
+
+    The reset will:
+    - Set attempts = 0
+    - Set dialer_status = 'new'
+    - Clear next_retry_at
+    - Clear last_outcome
+    """
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    success = session.reset_lead(request.lead_id)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
+
+
 @router.get("/my/blocked")
 async def get_my_blocked_numbers(
     current_user: User = Depends(get_current_active_user),
@@ -1491,6 +1535,8 @@ async def submit_lead_decision(
         lead.claim_reason = 'connected'
         lead.keep_in_dialer = False
         lead.dialer_status = 'claimed'
+        lead.blocked_at = datetime.utcnow()
+        lead.blocked_reason = 'claimed'
         if service:
             service.clear_pending_decision()
     else:  # keep_in_dialer
