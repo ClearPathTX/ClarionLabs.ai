@@ -52,6 +52,7 @@ class CallOutcome(str, Enum):
     FAILED = "failed"
     TRANSFERRED = "transferred"  # Successfully transferred to rep
     COMPLETED = "completed"  # Call ended after transfer
+    SCREENING = "screening"  # iPhone spam screening detected
 
 
 class LeadStatus(str, Enum):
@@ -136,6 +137,7 @@ class DialerCall(BaseModel):
     agent_name: Optional[str] = None  # Human-readable agent name
     attempt_number: Optional[int] = None  # Which attempt this was (1-7 for Agent 1, etc.)
     retry_step: Optional[str] = None  # What step in cadence (e.g., "Attempt 2: IMMEDIATE")
+    was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
 
 
 class DialerConfig(BaseModel):
