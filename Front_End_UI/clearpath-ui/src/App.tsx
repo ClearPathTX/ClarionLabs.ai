@@ -28,7 +28,18 @@ import { MediaGenerator } from './pages/MediaGenerator'
 import { MetaDashboard } from './pages/MetaDashboard'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
+import { ActivityDashboard } from './pages/ActivityDashboard'
 import { authApi } from './services/authApi'
+
+// SaaS Platform imports
+import { SaaSRegister } from './pages/saas/SaaSRegister'
+import { SaaSDashboard } from './pages/saas/SaaSDashboard'
+import { SaaSConnections } from './pages/saas/SaaSConnections'
+import { SaaSProfile } from './pages/saas/SaaSProfile'
+import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
+import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
+import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
+import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
 const RepGuard = ({ children }: { children: React.ReactNode }) => {
@@ -86,6 +97,24 @@ function App() {
 
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
         <Route path="/auto-dialer" element={<ProtectedRoute><AutoDialer /></ProtectedRoute>} />
+
+        {/* Activity Dashboard - admin only */}
+        <Route path="/activity" element={<ProtectedRoute><RepGuard><ActivityDashboard /></RepGuard></ProtectedRoute>} />
+
+        {/* SaaS Platform routes */}
+        <Route path="/saas/register" element={<SaaSRegister />} />
+        {/* Redirect /saas/login to unified login - all users login the same way */}
+        <Route path="/saas/login" element={<Navigate to="/login" replace />} />
+        <Route path="/saas/dashboard" element={<SaaSProtectedRoute><SaaSDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/connections" element={<SaaSProtectedRoute><SaaSConnections /></SaaSProtectedRoute>} />
+        <Route path="/saas/profile" element={<SaaSProtectedRoute><SaaSProfile /></SaaSProtectedRoute>} />
+        <Route path="/saas/billing/success" element={<SaaSProtectedRoute><SaaSCheckoutSuccess /></SaaSProtectedRoute>} />
+        <Route path="/saas/meta-accounts" element={<SaaSProtectedRoute><MetaAccountPicker /></SaaSProtectedRoute>} />
+
+        {/* SaaS App routes - same components but with SaaS auth */}
+        <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
+        <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />

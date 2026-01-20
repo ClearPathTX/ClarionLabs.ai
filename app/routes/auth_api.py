@@ -3,13 +3,19 @@ Authentication API routes for user registration, login, and token management
 """
 from datetime import datetime, timedelta
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_app_db
 from app.models.sqlalchemy_models import User, FacilityService
+from app.models.saas_models import SaaSUser
+from app.core.saas_security import (
+    verify_password as verify_saas_password,
+    create_saas_access_token,
+    ACCESS_TOKEN_EXPIRE_MINUTES as SAAS_TOKEN_EXPIRE_MINUTES
+)
 from app.core.security import (
     get_password_hash,
     verify_password,
@@ -20,6 +26,7 @@ from app.core.security import (
     decode_password_reset_token
 )
 from app.services.email_service import email_service
+from app.services.security_service import SecurityService, clear_failed_logins
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -41,6 +48,7 @@ class Token(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: dict
+    user_type: str = "internal"  # "internal" or "saas"
 
 
 class UserResponse(BaseModel):
@@ -158,6 +166,7 @@ async def register(
 
 @router.post("/login", response_model=Token)
 async def login(
+    request: Request,
     credentials: UserLogin,
     db: Session = Depends(get_app_db)
 ):
@@ -167,64 +176,142 @@ async def login(
     - **email**: User's email address
     - **password**: User's password
     """
+    # Get client IP for security logging
+    ip_address = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if not ip_address:
+        ip_address = request.headers.get("x-real-ip", "")
+    if not ip_address and request.client:
+        ip_address = request.client.host
+    user_agent = request.headers.get("user-agent", "")
+
     try:
         logger.info(f"Login attempt for email: {credentials.email}")
 
-        # Find user by email
+        # First, try to find user in internal users table
         user = db.query(User).filter(User.email == credentials.email).first()
 
-        if not user:
-            logger.warning(f"User not found: {credentials.email}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect email or password",
-                headers={"WWW-Authenticate": "Bearer"},
+        if user:
+            # INTERNAL USER LOGIN
+            logger.info(f"Internal user found: {user.email} (ID: {user.id})")
+
+            # Verify password
+            if not verify_password(credentials.password, user.hashed_password):
+                logger.warning(f"Password verification failed for user: {credentials.email}")
+                SecurityService.log_failed_login_event(
+                    db, ip_address, credentials.email, user_agent, user.id
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Incorrect email or password",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+            # Check if user is active
+            if not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Inactive user account"
+                )
+
+            # Clear failed login attempts on successful login
+            clear_failed_logins(ip_address)
+
+            # Update last login
+            user.last_login = datetime.utcnow()
+            db.commit()
+
+            logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+
+            # Create internal access token
+            access_token_expires = timedelta(days=7)
+            access_token = create_access_token(
+                data={"sub": user.id, "email": user.email},
+                expires_delta=access_token_expires
             )
 
-        logger.info(f"User found: {user.email} (ID: {user.id}), is_active: {user.is_active}")
-
-        # Verify password
-        if not verify_password(credentials.password, user.hashed_password):
-            logger.warning(f"Password verification failed for user: {credentials.email}")
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect email or password",
-                headers={"WWW-Authenticate": "Bearer"},
+            return Token(
+                access_token=access_token,
+                token_type="bearer",
+                expires_in=int(access_token_expires.total_seconds()),
+                user={
+                    "id": user.id,
+                    "email": user.email,
+                    "full_name": user.full_name,
+                    "is_active": user.is_active,
+                    "role": getattr(user, 'role', 'admin'),
+                    "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
+                    "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
+                },
+                user_type="internal"
             )
 
-        # Check if user is active
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Inactive user account"
+        # Not found in internal users, check SaaS users
+        saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
+
+        if saas_user:
+            # SAAS USER LOGIN
+            logger.info(f"SaaS user found: {saas_user.email} (ID: {saas_user.id})")
+
+            # Verify password
+            if not verify_saas_password(credentials.password, saas_user.hashed_password):
+                logger.warning(f"Password verification failed for SaaS user: {credentials.email}")
+                SecurityService.log_failed_login_event(
+                    db, ip_address, credentials.email, user_agent
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Incorrect email or password",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+            # Check if user is active
+            if not saas_user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Inactive user account"
+                )
+
+            # Clear failed login attempts
+            clear_failed_logins(ip_address)
+
+            # Update last login
+            saas_user.last_login = datetime.utcnow()
+            db.commit()
+
+            logger.info(f"SaaS user logged in: {saas_user.email} (ID: {saas_user.id})")
+
+            # Create SaaS access token (with type: saas_access)
+            access_token = create_saas_access_token(
+                user_id=str(saas_user.id),
+                email=saas_user.email
             )
 
-        # Update last login
-        user.last_login = datetime.utcnow()
-        db.commit()
+            return Token(
+                access_token=access_token,
+                token_type="bearer",
+                expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
+                user={
+                    "id": str(saas_user.id),
+                    "email": saas_user.email,
+                    "full_name": f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip(),
+                    "is_active": saas_user.is_active,
+                    "role": "saas_user",
+                    "company_name": saas_user.company_name,
+                    "subscription_tier": saas_user.subscription_tier,
+                    "subscription_status": saas_user.subscription_status
+                },
+                user_type="saas"
+            )
 
-        logger.info(f"User logged in: {user.email} (ID: {user.id})")
-
-        # Create access token
-        access_token_expires = timedelta(days=7)
-        access_token = create_access_token(
-            data={"sub": user.id, "email": user.email},
-            expires_delta=access_token_expires
+        # User not found in either table
+        logger.warning(f"User not found in any table: {credentials.email}")
+        SecurityService.log_failed_login_event(
+            db, ip_address, credentials.email, user_agent
         )
-
-        return Token(
-            access_token=access_token,
-            token_type="bearer",
-            expires_in=int(access_token_expires.total_seconds()),
-            user={
-                "id": user.id,
-                "email": user.email,
-                "full_name": user.full_name,
-                "is_active": user.is_active,
-                "role": getattr(user, 'role', 'admin'),
-                "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
-                "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
-            }
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect email or password",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     except HTTPException:

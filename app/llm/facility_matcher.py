@@ -13,6 +13,35 @@ from loguru import logger
 from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
 
 
+# Meta Ad Account mappings (from .env META_AD_ACCOUNT_ID comments)
+META_ACCOUNT_MAPPINGS = {
+    "forward recovery": {"account_id": "1364220978822205", "name": "Forward Recovery (CP)"},
+    "forward recovery cp": {"account_id": "1364220978822205", "name": "Forward Recovery (CP)"},
+    "forwardrecovery": {"account_id": "1364220978822205", "name": "Forward Recovery (CP)"},
+    "spark to recovery": {"account_id": "1284034163491080", "name": "Spark to Recovery"},
+    "spark": {"account_id": "1284034163491080", "name": "Spark to Recovery"},
+    "flagler health": {"account_id": "2015927855912915", "name": "Flagler Health"},
+    "better health consulting": {"account_id": "1250649376619953", "name": "Better Health Consulting"},
+    "better health": {"account_id": "1250649376619953", "name": "Better Health Consulting"},
+    "maple moon": {"account_id": "884809327029900", "name": "Maple Moon"},
+    "maple moon recovery": {"account_id": "884809327029900", "name": "Maple Moon"},
+    "flagler": {"account_id": "1843906386490440", "name": "Flagler"},
+    "flagler health and wellness": {"account_id": "620119587830992", "name": "Flagler Health and Wellness"},
+    "stone river": {"account_id": "1353055653031891", "name": "Stone River"},
+    "crossroads": {"account_id": "1541014343887377", "name": "Crossroads"},
+    "cliffside": {"account_id": "837172225683276", "name": "Cliffside Ad"},
+    "cliffside ad": {"account_id": "837172225683276", "name": "Cliffside Ad"},
+    "new beginnings": {"account_id": "1331164431785692", "name": "New Beginnings"},
+    "forward recovery main": {"account_id": "2910650329120616", "name": "Forward Recovery"},
+    "quest behavioral health": {"account_id": "595271280243691", "name": "Quest Behavioral Health"},
+    "quest": {"account_id": "595271280243691", "name": "Quest Behavioral Health"},
+    "la wellness haven": {"account_id": "823482156921775", "name": "LA Wellness Haven"},
+    "wellness haven": {"account_id": "823482156921775", "name": "LA Wellness Haven"},
+    "golden road recovery": {"account_id": "1467483301334573", "name": "Golden Road Recovery"},
+    "golden road": {"account_id": "1467483301334573", "name": "Golden Road Recovery"},
+}
+
+
 class FacilityMatcher:
     """
     Matches facility names from queries to actual campaign names in database.
@@ -338,3 +367,78 @@ class FacilityMatcher:
         """
         campaigns = self._get_all_campaigns()
         return [c['campaign_name'] for c in campaigns]
+
+    def match_meta_accounts(self, facility_names: List[str]) -> List[Dict]:
+        """
+        Match facility names to Meta ad account IDs.
+
+        Args:
+            facility_names: List of facility names from query
+
+        Returns:
+            List of matched Meta accounts with confidence scores
+        """
+        if not facility_names:
+            return []
+
+        matched_accounts = []
+
+        for name in facility_names:
+            name_lower = name.lower().strip()
+
+            # Direct match in META_ACCOUNT_MAPPINGS
+            if name_lower in META_ACCOUNT_MAPPINGS:
+                matched_accounts.append({
+                    **META_ACCOUNT_MAPPINGS[name_lower],
+                    "matched_name": name,
+                    "confidence": 1.0,
+                    "match_type": "exact"
+                })
+                logger.info(f"Exact Meta match for '{name}': {META_ACCOUNT_MAPPINGS[name_lower]['name']}")
+                continue
+
+            # Fuzzy match against all known Meta account names
+            best_match = None
+            best_score = 0.0
+
+            for key, value in META_ACCOUNT_MAPPINGS.items():
+                score = self._calculate_similarity(name_lower, key)
+                if score > best_score:
+                    best_score = score
+                    best_match = {
+                        **value,
+                        "matched_name": name,
+                        "confidence": round(score, 2),
+                        "match_type": self._determine_match_type(score)
+                    }
+
+            # Only add if confidence is above threshold
+            if best_match and best_score >= 0.6:
+                matched_accounts.append(best_match)
+                logger.info(
+                    f"Fuzzy Meta match for '{name}': {best_match['name']} "
+                    f"(confidence: {best_score:.2f})"
+                )
+            else:
+                logger.warning(f"No Meta account match found for '{name}'")
+
+        return matched_accounts
+
+    def get_all_meta_accounts(self) -> List[Dict]:
+        """
+        Get list of all known Meta ad accounts.
+
+        Returns:
+            List of Meta account dictionaries
+        """
+        # Deduplicate by account_id
+        seen_ids = set()
+        accounts = []
+        for name, data in META_ACCOUNT_MAPPINGS.items():
+            if data["account_id"] not in seen_ids:
+                seen_ids.add(data["account_id"])
+                accounts.append({
+                    "account_id": data["account_id"],
+                    "name": data["name"]
+                })
+        return accounts

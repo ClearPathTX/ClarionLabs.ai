@@ -1,0 +1,669 @@
+/**
+ * SaaS Platform API Service
+ *
+ * Handles authentication and OAuth for the multi-tenant marketing platform.
+ * Uses separate token storage from main app auth.
+ */
+import { API_URL } from '../config'
+
+const SAAS_BASE_URL = `${API_URL}/saas`
+
+// =============================================================================
+// Types
+// =============================================================================
+
+export interface SaaSUser {
+  user_id: string
+  email: string
+  company_name: string
+  first_name?: string
+  last_name?: string
+  subscription_tier: 'free' | 'basic' | 'pro' | 'enterprise'
+  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due'
+  trial_ends_at?: string
+  created_at: string
+}
+
+export interface SaaSTokenResponse {
+  access_token: string
+  token_type: string
+  user_id: string
+  expires_in: number
+  refresh_token?: string
+}
+
+export interface ServiceConnection {
+  connected: boolean
+  healthy: boolean
+  connected_at?: string
+  last_refresh?: string
+  error_message?: string
+}
+
+export interface ConnectionStatus {
+  google_ads: ServiceConnection
+  meta_ads: ServiceConnection
+  ctm: ServiceConnection
+  salesforce: ServiceConnection
+}
+
+export interface SaaSRegisterRequest {
+  email: string
+  password: string
+  company_name: string
+  first_name: string
+  last_name: string
+}
+
+export interface CTMConnectionRequest {
+  api_key: string
+  api_secret: string
+}
+
+export interface MetaTokenConnectionRequest {
+  access_token: string
+  account_id: string
+}
+
+// Meta Ads Account types
+export interface MetaAdAccount {
+  id: string
+  name: string
+  business_name?: string
+  currency?: string
+  status: 'active' | 'inactive'
+  is_selected: boolean
+}
+
+export interface MetaAccountsResponse {
+  accounts: MetaAdAccount[]
+  selected_account_id: string | null
+}
+
+// SaaS Meta Dashboard types
+export interface SaaSMetaConnectionStatus {
+  connected: boolean
+  account_selected: boolean
+  account_id?: string
+  account_name?: string
+  token_expires_at?: string
+  is_healthy: boolean
+}
+
+export interface SaaSMetaKPIs {
+  spend: number
+  impressions: number
+  clicks: number
+  leads: number
+  cpl: number
+  ctr: number
+  reach: number
+  frequency: number
+}
+
+export interface SaaSMetaCampaign {
+  campaign_id: string
+  campaign_name: string
+  status: string
+  objective?: string
+  spend: number
+  impressions: number
+  clicks: number
+  leads: number
+  cpl: number
+  ctr: number
+}
+
+export interface SaaSMetaDailyData {
+  date: string
+  spend: number
+  impressions: number
+  clicks: number
+  reach: number
+  leads: number
+  cpl: number
+  ctr: number
+}
+
+// Billing types
+export interface CheckoutSessionResponse {
+  session_id: string
+  checkout_url: string
+}
+
+export interface PortalSessionResponse {
+  portal_url: string
+}
+
+export interface SubscriptionStatus {
+  subscription_tier: string
+  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'incomplete'
+  current_period_end?: string
+  cancel_at_period_end: boolean
+  stripe_customer_id?: string
+  stripe_subscription_id?: string
+}
+
+export interface BillingEvent {
+  id: string
+  event_type: string
+  amount_cents?: number
+  currency?: string
+  status?: string
+  created_at: string
+}
+
+// =============================================================================
+// SaaS API Service
+// =============================================================================
+
+class SaaSApiService {
+  private tokenKey = 'saas_token'
+  private refreshTokenKey = 'saas_refresh_token'
+  private userKey = 'saas_user'
+
+  // ===========================================================================
+  // Authentication
+  // ===========================================================================
+
+  /**
+   * Register a new SaaS user account
+   */
+  async register(data: SaaSRegisterRequest): Promise<SaaSTokenResponse> {
+    const response = await fetch(`${SAAS_BASE_URL}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Registration failed' }))
+      throw new Error(error.detail || 'Registration failed')
+    }
+
+    const result: SaaSTokenResponse = await response.json()
+    this.setToken(result.access_token)
+    if (result.refresh_token) {
+      this.setRefreshToken(result.refresh_token)
+    }
+
+    return result
+  }
+
+  /**
+   * Login with email and password
+   */
+  async login(email: string, password: string): Promise<SaaSTokenResponse> {
+    const response = await fetch(`${SAAS_BASE_URL}/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Login failed' }))
+      throw new Error(error.detail || 'Invalid email or password')
+    }
+
+    const result: SaaSTokenResponse = await response.json()
+    this.setToken(result.access_token)
+    if (result.refresh_token) {
+      this.setRefreshToken(result.refresh_token)
+    }
+
+    return result
+  }
+
+  /**
+   * Get current user profile
+   */
+  async getProfile(): Promise<SaaSUser> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile`)
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch profile')
+    }
+
+    const user = await response.json()
+    this.setUser(user)
+    return user
+  }
+
+  /**
+   * Refresh the access token
+   */
+  async refreshToken(): Promise<SaaSTokenResponse | null> {
+    const refreshToken = this.getRefreshToken()
+    if (!refreshToken) {
+      return null
+    }
+
+    try {
+      const response = await fetch(`${SAAS_BASE_URL}/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      })
+
+      if (!response.ok) {
+        // Refresh token invalid, logout
+        this.logout()
+        return null
+      }
+
+      const result: SaaSTokenResponse = await response.json()
+      this.setToken(result.access_token)
+      if (result.refresh_token) {
+        this.setRefreshToken(result.refresh_token)
+      }
+
+      return result
+    } catch {
+      this.logout()
+      return null
+    }
+  }
+
+  /**
+   * Logout and revoke tokens
+   */
+  async logout(): Promise<void> {
+    try {
+      await this.authenticatedFetch(`${SAAS_BASE_URL}/logout`, {
+        method: 'POST'
+      })
+    } catch {
+      // Ignore errors - clear local storage anyway
+    }
+
+    // Clear SaaS tokens
+    localStorage.removeItem(this.tokenKey)
+    localStorage.removeItem(this.refreshTokenKey)
+    localStorage.removeItem(this.userKey)
+
+    // Clear bridged auth data
+    localStorage.removeItem('auth_token')
+    localStorage.removeItem('auth_user')
+    localStorage.removeItem('is_saas_user')
+  }
+
+  // ===========================================================================
+  // OAuth
+  // ===========================================================================
+
+  /**
+   * Get OAuth authorization URL for a service
+   */
+  async getOAuthUrl(
+    service: 'google-ads' | 'meta-ads' | 'salesforce',
+    redirectAfter?: string
+  ): Promise<string> {
+    const params = redirectAfter ? `?redirect_after=${encodeURIComponent(redirectAfter)}` : ''
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/oauth/${service}/authorize${params}`
+    )
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to get OAuth URL' }))
+      throw new Error(error.detail || 'OAuth not configured')
+    }
+
+    const data = await response.json()
+    return data.auth_url
+  }
+
+  // ===========================================================================
+  // Connection Management
+  // ===========================================================================
+
+  /**
+   * Get status of all service connections
+   */
+  async getConnectionStatus(): Promise<ConnectionStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/connections/status`)
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch connection status')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Test a service connection
+   */
+  async testConnection(service: string): Promise<{ service: string; healthy: boolean }> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/connections/${service}/test`,
+      { method: 'POST' }
+    )
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Connection test failed' }))
+      throw new Error(error.detail || 'Connection test failed')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Disconnect a service
+   */
+  async disconnectService(service: string): Promise<void> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/connections/${service}`,
+      { method: 'DELETE' }
+    )
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to disconnect' }))
+      throw new Error(error.detail || 'Failed to disconnect service')
+    }
+  }
+
+  /**
+   * Connect CTM using API credentials
+   */
+  async connectCTM(credentials: CTMConnectionRequest): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/connections/ctm`, {
+      method: 'POST',
+      body: JSON.stringify(credentials)
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to connect CTM' }))
+      throw new Error(error.detail || 'Failed to connect CTM')
+    }
+  }
+
+  /**
+   * Connect Meta Ads using a System User token (never expires)
+   */
+  async connectMetaWithToken(credentials: MetaTokenConnectionRequest): Promise<{
+    message: string
+    account_id: string
+    account_name: string
+    expires: string
+  }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/connections/meta-ads/token`, {
+      method: 'POST',
+      body: JSON.stringify(credentials)
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to connect Meta Ads' }))
+      throw new Error(error.detail || 'Failed to connect Meta Ads')
+    }
+
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Meta Ads Account Management
+  // ===========================================================================
+
+  /**
+   * Get all available Meta ad accounts for the connected user
+   */
+  async getMetaAdAccounts(): Promise<MetaAccountsResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/accounts`)
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch Meta ad accounts' }))
+      throw new Error(error.detail || 'Failed to fetch ad accounts')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Select which Meta ad account to use
+   */
+  async selectMetaAdAccount(accountId: string): Promise<{ account_id: string; account_name: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-account`, {
+      method: 'POST',
+      body: JSON.stringify({ account_id: accountId })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to select ad account' }))
+      throw new Error(error.detail || 'Failed to select ad account')
+    }
+
+    return response.json()
+  }
+
+  // ===========================================================================
+  // SaaS Meta Dashboard (Live Data)
+  // ===========================================================================
+
+  /**
+   * Get Meta Ads connection status for current user
+   */
+  async getMetaConnectionStatus(): Promise<SaaSMetaConnectionStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/status`)
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch Meta connection status')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get Meta Ads KPIs for selected account
+   */
+  async getMetaKPIs(days: number = 30): Promise<SaaSMetaKPIs> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/kpis?days=${days}`)
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch KPIs' }))
+      throw new Error(error.detail || 'Failed to fetch Meta KPIs')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get Meta Ads campaigns for selected account
+   */
+  async getMetaCampaigns(days: number = 30, statusFilter?: string): Promise<SaaSMetaCampaign[]> {
+    const params = new URLSearchParams({ days: days.toString() })
+    if (statusFilter) {
+      params.append('status_filter', statusFilter)
+    }
+
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/campaigns?${params}`)
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch campaigns' }))
+      throw new Error(error.detail || 'Failed to fetch campaigns')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get daily performance breakdown
+   */
+  async getMetaDailyBreakdown(days: number = 30): Promise<{ data: SaaSMetaDailyData[] }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/meta/daily-breakdown?days=${days}`)
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to fetch daily data' }))
+      throw new Error(error.detail || 'Failed to fetch daily data')
+    }
+
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Billing
+  // ===========================================================================
+
+  /**
+   * Create Stripe customer for current user
+   */
+  async createStripeCustomer(): Promise<{ stripe_customer_id: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/create-customer`, {
+      method: 'POST'
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create billing account' }))
+      throw new Error(error.detail || 'Failed to create billing account')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create a checkout session and get redirect URL
+   */
+  async createCheckoutSession(successUrl?: string, cancelUrl?: string): Promise<CheckoutSessionResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/create-checkout-session`, {
+      method: 'POST',
+      body: JSON.stringify({
+        success_url: successUrl,
+        cancel_url: cancelUrl
+      })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create checkout session' }))
+      throw new Error(error.detail || 'Failed to start checkout')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get current subscription status
+   */
+  async getSubscriptionStatus(): Promise<SubscriptionStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/subscription`)
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch subscription status')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create customer portal session for subscription management
+   */
+  async createPortalSession(returnUrl: string): Promise<PortalSessionResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/customer-portal`, {
+      method: 'POST',
+      body: JSON.stringify({ return_url: returnUrl })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to access billing portal' }))
+      throw new Error(error.detail || 'Failed to access billing portal')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get billing history
+   */
+  async getBillingHistory(limit: number = 20): Promise<BillingEvent[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/history?limit=${limit}`)
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch billing history')
+    }
+
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Token Management
+  // ===========================================================================
+
+  getToken(): string | null {
+    return localStorage.getItem(this.tokenKey)
+  }
+
+  setToken(token: string): void {
+    localStorage.setItem(this.tokenKey, token)
+  }
+
+  getRefreshToken(): string | null {
+    return localStorage.getItem(this.refreshTokenKey)
+  }
+
+  setRefreshToken(token: string): void {
+    localStorage.setItem(this.refreshTokenKey, token)
+  }
+
+  getUser(): SaaSUser | null {
+    const userStr = localStorage.getItem(this.userKey)
+    if (!userStr) return null
+    try {
+      return JSON.parse(userStr)
+    } catch {
+      return null
+    }
+  }
+
+  setUser(user: SaaSUser): void {
+    localStorage.setItem(this.userKey, JSON.stringify(user))
+  }
+
+  isAuthenticated(): boolean {
+    return !!this.getToken()
+  }
+
+  // ===========================================================================
+  // Helpers
+  // ===========================================================================
+
+  /**
+   * Make an authenticated fetch request
+   */
+  private async authenticatedFetch(url: string, options: RequestInit = {}): Promise<Response> {
+    const token = this.getToken()
+    if (!token) {
+      throw new Error('Not authenticated')
+    }
+
+    const response = await fetch(url, {
+      ...options,
+      headers: {
+        ...options.headers,
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      }
+    })
+
+    // Handle token expiry
+    if (response.status === 401) {
+      // Try to refresh token
+      const refreshed = await this.refreshToken()
+      if (refreshed) {
+        // Retry the request with new token
+        return fetch(url, {
+          ...options,
+          headers: {
+            ...options.headers,
+            'Authorization': `Bearer ${refreshed.access_token}`,
+            'Content-Type': 'application/json'
+          }
+        })
+      }
+
+      // Refresh failed, redirect to login
+      window.location.href = '/saas/login'
+      throw new Error('Session expired')
+    }
+
+    return response
+  }
+}
+
+// Export singleton instance
+export const saasApi = new SaaSApiService()

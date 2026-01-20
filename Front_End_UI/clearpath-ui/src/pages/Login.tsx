@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
@@ -17,6 +17,18 @@ export const Login = () => {
   const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
 
+  // Clear ALL auth data on mount to ensure fresh login
+  useEffect(() => {
+    // Clear internal auth
+    localStorage.removeItem('auth_token')
+    localStorage.removeItem('auth_user')
+    // Clear SaaS auth
+    localStorage.removeItem('saas_token')
+    localStorage.removeItem('saas_refresh_token')
+    localStorage.removeItem('saas_user')
+    localStorage.removeItem('is_saas_user')
+  }, [])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrors({})
@@ -34,17 +46,19 @@ export const Login = () => {
 
     try {
       // Call the actual authentication API
-      await authApi.login(email, password)
+      const response = await authApi.login(email, password)
 
       // Show splash screen animation
       setShowSplash(true)
 
-      // After animation completes, navigate to home
+      // Navigate based on user type
+      const destination = response.user_type === 'saas' ? '/saas/dashboard' : '/home'
+
+      // After animation completes, navigate to appropriate dashboard
       setTimeout(() => {
-        navigate('/home')
+        navigate(destination)
       }, 2500) // 2.5 seconds for animation
     } catch (error) {
-      // Show error message
       const errorMessage = error instanceof Error ? error.message : 'Login failed'
       setErrors({ password: errorMessage })
       setIsLoading(false)
@@ -193,14 +207,14 @@ export const Login = () => {
             </div>
           </div>
 
-          {/* Client Sign In Button */}
+          {/* Client Sign Up Button */}
           <Button
             type="button"
             variant="secondary"
             className="w-full"
-            onClick={() => navigate('/client-login')}
+            onClick={() => navigate('/saas/register')}
           >
-            Switch to ClarionLabs.AI Client Portal
+            Sign Up for ClarionLabs
           </Button>
         </Card>
 
