@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Phone,
@@ -49,6 +49,8 @@ import {
   Hash,
   UserCheck,
   MapPin,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
@@ -86,6 +88,63 @@ const CallTimer = ({ startTime }: { startTime: string }) => {
       {minutes}:{seconds.toString().padStart(2, '0')}
     </span>
   )
+}
+
+// Countdown Timer Component - shows time until next call
+const CountdownTimer = ({
+  targetTime,
+  className = ''
+}: {
+  targetTime: string | null
+  className?: string
+}) => {
+  const [timeLeft, setTimeLeft] = useState<string>('--')
+  const [colorClass, setColorClass] = useState<string>('text-gray-400')
+
+  useEffect(() => {
+    if (!targetTime) {
+      setTimeLeft('Ready Now')
+      setColorClass('text-emerald-400 animate-pulse font-medium')
+      return
+    }
+
+    const updateCountdown = () => {
+      const now = new Date().getTime()
+      const target = new Date(targetTime).getTime()
+      const diff = target - now
+
+      if (diff <= 0) {
+        setTimeLeft('Overdue')
+        setColorClass('text-red-400')
+        return
+      }
+
+      const seconds = Math.floor((diff / 1000) % 60)
+      const minutes = Math.floor((diff / (1000 * 60)) % 60)
+      const hours = Math.floor((diff / (1000 * 60 * 60)) % 24)
+      const days = Math.floor(diff / (1000 * 60 * 60 * 24))
+
+      if (days > 0) {
+        setTimeLeft(`${days}d ${hours}h`)
+        setColorClass('text-gray-400')
+      } else if (hours > 0) {
+        setTimeLeft(`${hours}h ${minutes}m`)
+        setColorClass('text-amber-400')
+      } else if (minutes > 0) {
+        setTimeLeft(`${minutes}m ${seconds}s`)
+        setColorClass('text-yellow-400')
+      } else {
+        setTimeLeft(`${seconds}s`)
+        setColorClass('text-emerald-400 font-medium')
+      }
+    }
+
+    updateCountdown()
+    const interval = setInterval(updateCountdown, 1000)
+    return () => clearInterval(interval)
+  }, [targetTime])
+
+  return <span className={`${colorClass} ${className}`}>{timeLeft}</span>
 }
 
 // Copyable Phone Component - displays phone with click-to-copy button
@@ -327,6 +386,17 @@ export const AutoDialer = () => {
   const [ageGroupStats, setAgeGroupStats] = useState<Record<string, number>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
+
+  // Scheduled calls panel state
+  const [queuePanelExpanded, setQueuePanelExpanded] = useState<boolean>(() => {
+    const saved = localStorage.getItem('dialerQueuePanelExpanded')
+    return saved !== null ? JSON.parse(saved) : true // Default: expanded
+  })
+
+  // Save panel state to localStorage
+  useEffect(() => {
+    localStorage.setItem('dialerQueuePanelExpanded', JSON.stringify(queuePanelExpanded))
+  }, [queuePanelExpanded])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -2108,6 +2178,42 @@ export const AutoDialer = () => {
     return matchesSearch && matchesStatus && matchesAgeGroup
   })
 
+  // Calculate scheduled calls queue for the selected age group
+  const scheduledCalls = useMemo(() => {
+    // Start with filtered leads from selected age group
+    const queueLeads = filteredLeads
+
+    // Sort by scheduling priority
+    const sorted = [...queueLeads].sort((a, b) => {
+      // Priority 1: NULL next_retry_at (ready now) comes first
+      if (!a.next_retry_at && b.next_retry_at) return -1
+      if (a.next_retry_at && !b.next_retry_at) return 1
+      if (!a.next_retry_at && !b.next_retry_at) {
+        // Both ready now - sort by attempts (fewer first)
+        return (a.attempts || 0) - (b.attempts || 0)
+      }
+
+      // Priority 2: Sort by next_retry_at (soonest first)
+      const aTime = new Date(a.next_retry_at!).getTime()
+      const bTime = new Date(b.next_retry_at!).getTime()
+      if (aTime !== bTime) return aTime - bTime
+
+      // Priority 3: Tie-breaker - fewer attempts first
+      return (a.attempts || 0) - (b.attempts || 0)
+    })
+
+    // Limit to next 20 calls
+    return sorted.slice(0, 20)
+  }, [filteredLeads])
+
+  // Count ready now
+  const readyNowCount = scheduledCalls.filter(lead => !lead.next_retry_at).length
+
+  // Get next call time for collapsed header
+  const nextCallTime = scheduledCalls.length > 0
+    ? (scheduledCalls[0].next_retry_at || null)
+    : null
+
   // =========================================================================
   // Render
   // =========================================================================
@@ -2975,6 +3081,159 @@ export const AutoDialer = () => {
               <span className="text-cyan-400 font-semibold">Age Group Filter:</span> Select an age group to focus on specific lead segments.
               Newer leads have higher priority and more aggressive callback schedules.
             </div>
+          </div>
+
+          {/* Scheduled Calls Queue Panel */}
+          <div className="mt-6">
+            {/* Panel Header - Always Visible */}
+            <div
+              className={`
+                bg-gradient-to-r from-purple-900/20 to-indigo-900/20
+                border border-purple-500/30 rounded-lg
+                cursor-pointer hover:border-purple-400/50 transition-all
+                ${queuePanelExpanded ? 'rounded-b-none' : ''}
+              `}
+              onClick={() => setQueuePanelExpanded(!queuePanelExpanded)}
+            >
+              <div className="px-4 py-3 flex items-center justify-between">
+                {/* Left: Title and Count */}
+                <div className="flex items-center gap-3">
+                  {queuePanelExpanded ? (
+                    <ChevronDown className="w-5 h-5 text-purple-400" />
+                  ) : (
+                    <ChevronRight className="w-5 h-5 text-purple-400" />
+                  )}
+                  <Clock className="w-5 h-5 text-purple-400" />
+                  <div>
+                    <h3 className="text-sm font-medium text-gray-200">
+                      Upcoming Calls
+                      {scheduledCalls.length > 0 && (
+                        <span className="ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-xs">
+                          {scheduledCalls.length}
+                        </span>
+                      )}
+                    </h3>
+                    {!queuePanelExpanded && nextCallTime && (
+                      <p className="text-xs text-gray-400 mt-0.5">
+                        Next call in <CountdownTimer targetTime={nextCallTime} className="text-xs" />
+                      </p>
+                    )}
+                    {!queuePanelExpanded && readyNowCount > 0 && (
+                      <p className="text-xs text-emerald-400 mt-0.5 animate-pulse">
+                        {readyNowCount} {readyNowCount === 1 ? 'call' : 'calls'} ready now
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right: Expand/Collapse Text */}
+                <span className="text-xs text-gray-400">
+                  {queuePanelExpanded ? 'Collapse' : 'Expand'}
+                </span>
+              </div>
+            </div>
+
+            {/* Panel Body - Collapsible */}
+            {queuePanelExpanded && (
+              <div className="border border-t-0 border-purple-500/30 rounded-b-lg bg-navy-800/50 overflow-hidden">
+                {scheduledCalls.length === 0 ? (
+                  // Empty State
+                  <div className="px-4 py-8 text-center">
+                    <Clock className="w-12 h-12 text-gray-600 mx-auto mb-3" />
+                    <p className="text-sm text-gray-400">No calls scheduled in this age group</p>
+                  </div>
+                ) : (
+                  // Queue Table
+                  <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-navy-700/50 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 text-left text-gray-400 font-medium">#</th>
+                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Next Call In</th>
+                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Name</th>
+                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Phone</th>
+                          <th className="px-3 py-2 text-left text-gray-400 font-medium">Attempts</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-navy-700/50">
+                        {scheduledCalls.map((lead, index) => {
+                          const isReadyNow = !lead.next_retry_at
+                          const isTopReady = isReadyNow && index < 3
+                          const queuePosition = index + 1
+
+                          // Queue position styling
+                          let positionBg = 'bg-gray-700/30 text-gray-400'
+                          if (queuePosition === 1) positionBg = 'bg-emerald-500/20 text-emerald-400 font-bold'
+                          else if (queuePosition <= 5) positionBg = 'bg-cyan-500/20 text-cyan-400 font-medium'
+
+                          return (
+                            <tr
+                              key={lead.id}
+                              className={`
+                                hover:bg-purple-500/10 cursor-pointer transition-colors
+                                ${isTopReady ? 'bg-emerald-500/5' : ''}
+                              `}
+                              onClick={() => {
+                                setFormResponsesLead(lead)
+                                setShowFormResponsesModal(true)
+                              }}
+                            >
+                              {/* Queue Position */}
+                              <td className="px-3 py-2">
+                                <span className={`px-2 py-1 rounded text-xs ${positionBg}`}>
+                                  #{queuePosition}
+                                </span>
+                              </td>
+
+                              {/* Next Call In */}
+                              <td className="px-3 py-2">
+                                <CountdownTimer targetTime={lead.next_retry_at || null} />
+                              </td>
+
+                              {/* Name */}
+                              <td className="px-3 py-2">
+                                <div className="max-w-[200px] truncate">
+                                  <div className="text-gray-200 font-medium">{lead.name || 'Unknown'}</div>
+                                  {lead.account_name && (
+                                    <div className="text-gray-500 text-xs">{lead.account_name}</div>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Phone */}
+                              <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                                <CopyablePhone
+                                  phone={lead.phone_number}
+                                  className="text-xs"
+                                  showIcon={false}
+                                />
+                              </td>
+
+                              {/* Attempts */}
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
+                                    <div
+                                      className="bg-gradient-to-r from-cyan-500 to-blue-500 h-1.5 rounded-full transition-all"
+                                      style={{
+                                        width: `${((lead.attempts || 0) / (lead.max_attempts || 6)) * 100}%`
+                                      }}
+                                    />
+                                  </div>
+                                  <span className="text-gray-400 text-xs">
+                                    {lead.attempts || 0}/{lead.max_attempts || 6}
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -3925,10 +4184,27 @@ export const AutoDialer = () => {
                             )}
                           </div>
                           <button
-                            onClick={() => {
-                              const newSet = new Set(selectedRepsForAssignment)
-                              newSet.delete(repId)
-                              setSelectedRepsForAssignment(newSet)
+                            onClick={async () => {
+                              try {
+                                // Call DELETE endpoint to actually remove the rep from the facility
+                                const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}/reps/${repId}`, {
+                                  method: 'DELETE',
+                                  headers: getAuthHeaders(),
+                                })
+                                if (res.ok) {
+                                  // Update local state after successful deletion
+                                  const newSet = new Set(selectedRepsForAssignment)
+                                  newSet.delete(repId)
+                                  setSelectedRepsForAssignment(newSet)
+                                  toast.success('Rep removed from facility')
+                                } else {
+                                  const error = await res.json().catch(() => ({ detail: 'Failed to remove rep' }))
+                                  toast.error(error.detail || 'Failed to remove rep')
+                                }
+                              } catch (err) {
+                                console.error('Error removing rep:', err)
+                                toast.error('Failed to remove rep from facility')
+                              }
                             }}
                             className="p-1.5 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors"
                           >

@@ -35,6 +35,7 @@ from app.models.auto_dialer_schemas import (
     DialerLead,
     DialerState,
     DialerCall,
+    CallOutcome,
     Facility,
     FacilityRepAssignment,
     AssignRepToFacilityRequest,
@@ -72,6 +73,7 @@ from app.services.auto_dialer_service import (
     AutoDialerService,
 )
 from app.core.security import get_current_user, get_current_active_user
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auto-dialer", tags=["Auto-Dialer"])
@@ -160,182 +162,25 @@ async def _clear_active_calls_for_lead(service: AutoDialerService, lead_id: str)
 # Twilio Webhooks
 # =============================================================================
 
-@router.post("/webhook/intro")
-async def webhook_call_intro(
-    request: Request,
-    CallSid: str = Form(...),
-):
-    """
-    NEW ENDPOINT: Plays voice intro message FIRST (for iPhone screening).
-
-    Flow:
-    1. Call answered → This webhook fires BEFORE AMD
-    2. Play intro message: "This is [Facility]. We're calling about your recent Facebook submission."
-    3. iPhone screening hears this and may let call through to user
-    4. Use <Gather> to listen for human response (speech or keypress)
-    5. Redirect to AMD webhook for human/machine detection
-
-    This helps bypass iPhone spam screening by identifying caller upfront.
-    """
-    from twilio.twiml.voice_response import VoiceResponse, Gather
-
-    # Find the service that owns this call
-    service = get_service_for_call(CallSid)
-
-    if service is None:
-        logger.warning(f"[INTRO] Call {CallSid} not found in any session - returning hangup")
-        response = VoiceResponse()
-        response.hangup()
-        return Response(content=str(response), media_type="application/xml")
-
-    logger.info(f"[INTRO] Webhook: Call answered - {CallSid}, playing intro message")
-
-    # Get lead info for dynamic message
-    call_record = service._active_calls.get(CallSid)
-    facility_name = "our office"  # Default
-
-    if call_record:
-        lead = service._lead_lookup.get(call_record.lead_id)
-        if lead and hasattr(lead, 'account_name') and lead.account_name:
-            facility_name = lead.account_name
-        elif hasattr(call_record, 'account_name') and call_record.account_name:
-            facility_name = call_record.account_name
-    else:
-        # Race condition: check call_history
-        for hist_call in reversed(service._call_history[-20:]):
-            if hist_call.call_sid == CallSid:
-                call_record = hist_call
-                lead = service._lead_lookup.get(call_record.lead_id)
-                if lead and hasattr(lead, 'account_name') and lead.account_name:
-                    facility_name = lead.account_name
-                elif hasattr(call_record, 'account_name') and call_record.account_name:
-                    facility_name = call_record.account_name
-                break
-
-    # Build dynamic intro message
-    intro_message = service._voice_intro_message.format(facility_name=facility_name)
-
-    # Create TwiML response
-    response = VoiceResponse()
-
-    # LAYER 1: Play intro message for iPhone screening (5-8 seconds)
-    # This plays BEFORE AMD, so screening hears who's calling
-    response.say(
-        intro_message,
-        voice="Polly.Joanna",
-        language="en-US"
-    )
-
-    # Brief pause
-    response.pause(length=1)
-
-    # Use <Gather> to detect human response (speech or keypress)
-    # This helps differentiate humans from machines
-    # If human responds, we skip AMD and go straight to transfer
-    gather = Gather(
-        input="speech dtmf",
-        timeout=2,
-        speech_timeout="auto",
-        action=f"{settings.TWILIO_WEBHOOK_BASE_URL or 'http://localhost:8000'}/auto-dialer/webhook/gather-response",
-        method="POST"
-    )
-    gather.say(
-        "If you're interested, press 1 or say yes.",
-        voice="Polly.Joanna",
-        language="en-US"
-    )
-    response.append(gather)
-
-    # If no response (timeout), redirect to AMD for machine detection
-    webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
-    response.redirect(
-        f"{webhook_base}/auto-dialer/webhook/answered?intro_played=true",
-        method="POST"
-    )
-
-    logger.info(f"[INTRO] Played intro for {CallSid}: '{intro_message}'")
-
-    return Response(
-        content=str(response),
-        media_type="application/xml"
-    )
-
-
-@router.post("/webhook/gather-response")
-async def webhook_gather_response(
-    request: Request,
-    CallSid: str = Form(...),
-    SpeechResult: str = Form(None),
-    Digits: str = Form(None),
-):
-    """
-    Handle human response from intro Gather.
-
-    If human responded to intro (pressed 1 or said yes), transfer immediately.
-    Otherwise, fall through to AMD.
-    """
-    from twilio.twiml.voice_response import VoiceResponse
-
-    service = get_service_for_call(CallSid)
-
-    if service is None:
-        logger.warning(f"[GATHER] Call {CallSid} not found - returning hangup")
-        response = VoiceResponse()
-        response.hangup()
-        return Response(content=str(response), media_type="application/xml")
-
-    logger.info(f"[GATHER] Response received - CallSid: {CallSid}, Speech: {SpeechResult}, Digits: {Digits}")
-
-    # Check if human responded positively
-    human_responded = False
-    if Digits == "1":
-        human_responded = True
-        logger.info(f"[GATHER] Human pressed 1 - treating as human answer")
-    elif SpeechResult:
-        # Check for affirmative responses
-        affirmative_words = ["yes", "yeah", "yep", "sure", "okay", "ok", "interested"]
-        if any(word in SpeechResult.lower() for word in affirmative_words):
-            human_responded = True
-            logger.info(f"[GATHER] Human said '{SpeechResult}' - treating as human answer")
-
-    if human_responded:
-        # Human confirmed interest - skip AMD and go straight to transfer
-        twiml = service.handle_call_answered(CallSid, play_intro=False)  # Skip intro, already played
-        return Response(content=str(twiml), media_type="application/xml")
-    else:
-        # No clear response - redirect to AMD for detection
-        webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
-        response = VoiceResponse()
-        response.redirect(
-            f"{webhook_base}/auto-dialer/webhook/answered?intro_played=true",
-            method="POST"
-        )
-        return Response(content=str(response), media_type="application/xml")
-
-
 @router.post("/webhook/answered")
 async def webhook_call_answered(
     request: Request,
     CallSid: str = Form(...),
     AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, etc.
-    intro_played: str = Form(None),  # NEW: Flag from intro redirect
 ):
     """
     Twilio webhook: Called when outbound call is answered.
 
-    Two flows:
-    1. WITH INTRO: intro webhook → gather → this endpoint (intro_played=true)
-    2. WITHOUT INTRO (legacy): AMD → this endpoint (AnsweredBy present)
-
     With AMD enabled, checks AnsweredBy to determine if human or machine.
-    Only transfers to rep if a HUMAN answered the call.
+    - If human: INSTANT transfer to rep (no message, no delay)
+    - If machine: Hang up and schedule retry
     """
     from twilio.twiml.voice_response import VoiceResponse
 
     # Find the service that owns this call (per-rep or legacy singleton)
     service = get_service_for_call(CallSid)
 
-    logger.info(f"[AMD] Webhook: Call answered - {CallSid}, AnsweredBy: {AnsweredBy}, intro_played: {intro_played}")
+    logger.info(f"[AMD] Webhook: Call answered - {CallSid}, AnsweredBy: {AnsweredBy}")
 
     # Handle case where call is not found (already ended or session closed)
     if service is None:
@@ -345,14 +190,6 @@ async def webhook_call_answered(
         return Response(content=str(response), media_type="application/xml")
 
     logger.info(f"[AMD] Active calls in memory: {list(service._active_calls.keys())}")
-
-    # If intro was played and redirected here, AnsweredBy will be None
-    # In this case, we need to manually trigger AMD or assume human
-    if intro_played == "true" and AnsweredBy is None:
-        # Intro was played, no AMD result yet
-        # Assume human answered (since intro played and call still active)
-        logger.info(f"[AMD] Intro played, no AMD - assuming human for {CallSid}")
-        AnsweredBy = "human"
 
     # Check AMD result - only hang up on DEFINITIVE machine detections
     # Possible AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown, None
@@ -384,8 +221,8 @@ async def webhook_call_answered(
             media_type="application/xml"
         )
 
-    # Human answered (or AMD uncertain/not available) - play message and transfer
-    logger.info(f"[AMD] Human/Unknown detected ({AnsweredBy}) for {CallSid} - proceeding with transfer")
+    # Human answered (or AMD uncertain) - INSTANT transfer to rep
+    logger.info(f"[AMD] Human/Unknown detected ({AnsweredBy}) for {CallSid} - INSTANT TRANSFER")
     twiml = service.handle_call_answered(CallSid)
 
     return Response(
@@ -552,6 +389,99 @@ async def webhook_inbound_status(
         content=str(response),
         media_type="application/xml"
     )
+
+
+# =============================================================================
+# Dial Status Webhook (for detecting if rep actually answered)
+# =============================================================================
+
+@router.post("/webhook/dial-status")
+async def webhook_dial_status(
+    request: Request,
+    CallSid: str = Form(...),
+    DialCallStatus: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the Dial (transfer to rep) completes.
+
+    This webhook tells us whether the rep actually answered the transfer call.
+    This is critical for iPhone screening detection - if the lead's phone
+    screening answered but the rep never got connected, we need to retry.
+
+    DialCallStatus values:
+    - 'completed': Rep answered and conversation happened
+    - 'no-answer': Rep didn't pick up (30s timeout)
+    - 'busy': Rep line busy
+    - 'canceled': Lead hung up before rep answered (iPhone screening!)
+    - 'failed': Technical failure
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    import sys
+
+    sys.stderr.write(f"[DIAL-STATUS] CallSid={CallSid}, DialCallStatus={DialCallStatus}, "
+                     f"DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Dial status callback: CallSid={CallSid}, DialCallStatus={DialCallStatus}, Duration={DialCallDuration}")
+
+    # Find the service that owns this call
+    service = get_service_for_call(CallSid)
+
+    if service is None:
+        logger.warning(f"[DIAL-STATUS] No service found for call {CallSid}")
+        return Response(content="", status_code=200)
+
+    # Get the call record
+    call_record = service._active_calls.get(CallSid)
+    if not call_record:
+        # Check call history
+        for hist_call in reversed(service._call_history[-20:]):
+            if hist_call.call_sid == CallSid:
+                call_record = hist_call
+                break
+
+    if not call_record:
+        logger.warning(f"[DIAL-STATUS] Call {CallSid} not found in active calls or history")
+        return Response(content="", status_code=200)
+
+    # Parse duration
+    duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+    if DialCallStatus == "completed" and duration > 0:
+        # Rep actually answered and spoke to lead!
+        call_record.rep_connected = True
+        call_record.rep_connected_at = datetime.utcnow()
+        logger.info(f"[DIAL-STATUS] Rep CONNECTED for call {CallSid} - duration={duration}s")
+        sys.stderr.write(f"[DIAL-STATUS] ✅ Rep connected for {CallSid}, duration={duration}s\n")
+        sys.stderr.flush()
+
+    elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
+        # Rep never answered - this is iPhone screening or rep unavailable
+        call_record.rep_connected = False
+        logger.warning(f"[DIAL-STATUS] Rep NOT connected for call {CallSid} - status={DialCallStatus}")
+        sys.stderr.write(f"[DIAL-STATUS] ❌ Rep NOT connected for {CallSid}, status={DialCallStatus}\n")
+        sys.stderr.flush()
+
+        # CRITICAL: Clear awaiting_decision since rep never connected
+        # This allows the dialer to proceed without waiting forever
+        service.clear_pending_decision()
+        service._state.rep_available = True
+
+        # Schedule retry for this lead immediately
+        lead = service._lead_lookup.get(call_record.lead_id)
+        if lead:
+            lead.last_outcome = CallOutcome.SCREENING
+            lead.status = 'new'  # Reset status so it can be picked up again
+            service._schedule_retry(lead)
+            logger.info(f"[DIAL-STATUS] Scheduled retry for lead {lead.id} (phone: {lead.phone_number}) - rep never connected")
+            sys.stderr.write(f"[DIAL-STATUS] 📅 Scheduled retry for lead {lead.id}\n")
+            sys.stderr.flush()
+        else:
+            logger.warning(f"[DIAL-STATUS] Lead not found for call {CallSid} (lead_id: {call_record.lead_id})")
+
+    # Return empty response (Twilio doesn't expect TwiML here)
+    return Response(content="", status_code=200)
 
 
 # =============================================================================
@@ -1731,20 +1661,18 @@ async def submit_lead_decision(
             # This ensures the dialer can proceed after claiming
             service._state.rep_available = True
             # Clear any lingering active calls for this lead
-            import asyncio
-            asyncio.create_task(_clear_active_calls_for_lead(service, request.lead_id))
+            await _clear_active_calls_for_lead(service, request.lead_id)
     else:  # keep_in_dialer
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id
         lead.dialer_status = 'scheduled'  # ← Changed from 'retry' to 'scheduled'
-        lead.dial_attempts = (lead.dial_attempts or 0) + 1
+        lead.attempts = (lead.attempts or 0) + 1
 
         if service:
             service.clear_pending_decision()
             # CRITICAL: Also set rep available and clear active calls
             service._state.rep_available = True
-            import asyncio
-            asyncio.create_task(_clear_active_calls_for_lead(service, request.lead_id))
+            await _clear_active_calls_for_lead(service, request.lead_id)
 
             # NEW: Schedule retry for this lead
             # Convert DB model to DialerLead for retry scheduling
@@ -1755,7 +1683,7 @@ async def submit_lead_decision(
                 name=lead.full_name or '',
                 status=lead.dialer_status,
                 created_at=lead.created_at or datetime.utcnow(),
-                attempts=lead.dial_attempts or 0,
+                attempts=lead.attempts or 0,
                 last_outcome=lead.last_outcome or 'no_answer',
                 account_id=str(lead.account_id) if lead.account_id else None,
                 account_name=lead.facility_name,

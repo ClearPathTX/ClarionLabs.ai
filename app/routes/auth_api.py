@@ -849,8 +849,8 @@ class UpdateRepAccount(BaseModel):
 def require_admin(current_user: User = Depends(get_current_active_user)) -> User:
     """Dependency to ensure user is an admin"""
     role = getattr(current_user, 'role', 'admin')
-    # Allow admin role or users without a role set (legacy admin users)
-    if role not in ['admin', None, '']:
+    # Allow admin, rep_admin roles, or users without a role set (legacy admin users)
+    if role not in ['admin', 'rep_admin', None, '']:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required"

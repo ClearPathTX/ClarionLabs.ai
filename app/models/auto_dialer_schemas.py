@@ -138,6 +138,8 @@ class DialerCall(BaseModel):
     attempt_number: Optional[int] = None  # Which attempt this was (1-7 for Agent 1, etc.)
     retry_step: Optional[str] = None  # What step in cadence (e.g., "Attempt 2: IMMEDIATE")
     was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
+    rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
+    rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
 
 
 class DialerConfig(BaseModel):

@@ -361,14 +361,6 @@ class AutoDialerService:
         self._last_called_lead_id: Optional[int] = None
         self._last_call_time: Optional[datetime] = None
 
-        # Voice intro configuration (plays BEFORE AMD to help bypass iPhone screening)
-        self._voice_intro_enabled = True
-        self._voice_intro_message = (
-            "This is {facility_name}. "
-            "We're calling about your recent Facebook submission. "
-            "Please stay on the line."
-        )
-
         # Load facility rep assignments from database on initialization
         try:
             self._load_facility_assignments_from_db()
@@ -717,10 +709,16 @@ class AutoDialerService:
 
         status = status_mapping.get(db_lead.dialer_status or 'new', LeadStatus.PENDING)
 
-        # Calculate age group info (single-agent model)
+        # Calculate age group info (single-agent model) with proper timezone handling
+        from datetime import timezone as tz
         lead_age_hours = 0
+        now_utc = datetime.now(tz.utc)
         if db_lead.created_at:
-            lead_age_hours = (datetime.utcnow() - db_lead.created_at).total_seconds() / 3600
+            lead_created = db_lead.created_at
+            # Ensure created_at is timezone-aware for accurate comparison
+            if lead_created.tzinfo is None:
+                lead_created = lead_created.replace(tzinfo=tz.utc)
+            lead_age_hours = (now_utc - lead_created).total_seconds() / 3600
 
         age_group = self._get_age_group_for_lead(lead_age_hours)
         agent_id = 1  # Single agent model - always agent 1
@@ -1011,6 +1009,9 @@ class AutoDialerService:
             ]
 
             # Filter by selected age group if not 'all'
+            # Use created_time (Meta Ads submission time) for age calculation,
+            # falling back to created_at (DB insert time) if created_time is null.
+            # This matches the stats endpoint logic for consistency.
             if self._selected_age_group != 'all' and age_group_config:
                 group_age_min_hours = age_group_config["age_min_hours"]
                 group_age_max_hours = age_group_config["age_max_hours"]
@@ -1022,9 +1023,11 @@ class AutoDialerService:
                     min_created = datetime.min
                 max_created = now - timedelta(hours=group_age_min_hours)
 
-                base_filters.append(PowerDialerLead.created_at >= min_created)
-                base_filters.append(PowerDialerLead.created_at < max_created)
-                logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}'")
+                # Use created_time (from Meta Ads) with fallback to created_at
+                effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+                base_filters.append(effective_created >= min_created)
+                base_filters.append(effective_created < max_created)
+                logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}' using created_time")
 
             # Per-rep filtering: Only get leads from rep's assigned facilities
             if self._rep_id:
@@ -1860,25 +1863,13 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Pre-generate and cache ElevenLabs audio
-            audio_bytes = self._generate_elevenlabs_audio(self._config.transfer_message)
-            if audio_bytes:
-                logger.info("Audio pre-generated and cached for transfer message")
-
-            # Build answer URL based on voice intro setting
-            if self._voice_intro_enabled:
-                # Play intro BEFORE AMD detection (for iPhone screening)
-                answer_url = f"{webhook_base}/auto-dialer/webhook/intro"
-            else:
-                # Legacy: Go straight to AMD
-                answer_url = f"{webhook_base}/auto-dialer/webhook/answered"
-
-            # Place the call with URL webhook (NOT inline TwiML)
-            # Our app cancels at 15 seconds, Twilio timeout is fallback at 20 seconds
+            # Place the call with AMD enabled for instant human/machine detection
+            # When human detected: INSTANT transfer to rep (no message, no delay)
+            # When machine detected: Hang up and schedule retry
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
-                "url": answer_url,  # Use intro URL if enabled
+                "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
                 "timeout": 20,
@@ -1886,14 +1877,10 @@ class AutoDialerService:
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # AMD is NOT enabled on initial call when intro is enabled
-                # The intro webhook will redirect to AMD detection after playing message
+                # AMD (Answering Machine Detection) - detects human vs voicemail during ring
+                "machine_detection": "Enable",
+                "machine_detection_timeout": 5,
             }
-
-            # If intro is disabled, keep AMD on initial call
-            if not self._voice_intro_enabled:
-                call_params["machine_detection"] = "Enable"
-                call_params["machine_detection_timeout"] = 5
 
             import sys
             sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured:\n")
@@ -2270,14 +2257,13 @@ class AutoDialerService:
     # Webhook Handlers (called by API routes)
     # =========================================================================
 
-    def handle_call_answered(self, call_sid: str, play_intro: bool = False) -> VoiceResponse:
+    def handle_call_answered(self, call_sid: str) -> VoiceResponse:
         """
-        Handle when a call is answered (human detected).
-        Returns TwiML to transfer to rep.
+        Handle when a call is answered (human detected by AMD).
+        Returns TwiML to INSTANTLY transfer to rep - no message, no delay.
 
         Args:
             call_sid: Twilio call SID
-            play_intro: Not used (intro plays in intro webhook). Kept for compatibility.
         """
         import sys
         sys.stderr.write(f"[ANSWERED] handle_call_answered called for {call_sid}\n")
@@ -2316,42 +2302,25 @@ class AutoDialerService:
         lead = self._lead_lookup.get(call_record.lead_id)
         from_number = self._select_from_number(lead) if lead else self._config.default_from_number
 
-        # Build dynamic transfer message based on facility name
-        # Check lead first, then fall back to call_record.account_name
+        # Get facility name for logging
         facility_name = None
         if lead and hasattr(lead, 'account_name') and lead.account_name:
             facility_name = lead.account_name
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        if facility_name:
-            # Dynamic message with facility name
-            transfer_message = f"This is {facility_name}. Please hold while I transfer you to a live representative."
-        else:
-            # Fallback to config message if no facility name
-            transfer_message = self._config.transfer_message
-
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name}, Message: {transfer_message}\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - INSTANT TRANSFER (no message)\n")
         sys.stderr.flush()
 
-        # Use Polly TTS for reliability
-        response.say(
-            transfer_message,
-            voice="Polly.Joanna",
-            language="en-US"
-        )
-
-        # Add a 1-second pause to ensure the message completes before transfer
-        response.pause(length=1)
-        sys.stderr.write(f"[ANSWERED] Added 1s pause before transfer\n")
-        sys.stderr.flush()
-
-        # Dial the rep
+        # Dial the rep IMMEDIATELY - no message, no pause for fastest transfer
         # answerOnBridge=true means the moment the rep picks up, they're connected (no delay)
+        # action callback tells us when the dial completes (so we know if rep actually answered)
+        webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
         dial = Dial(
             caller_id=from_number,
             answer_on_bridge=True,
-            timeout=30
+            timeout=30,
+            action=f"{webhook_base}/auto-dialer/webhook/dial-status"
         )
         dial.number(rep_number)
         response.append(dial)
@@ -2525,13 +2494,27 @@ class AutoDialerService:
                     )
                 # Moved to history, rep will make decision (claim vs keep_in_dialer)
             elif call.was_transferred and duration and duration < 50:
-                # Call was transferred but too short - let rep decide via claim screen
-                # Don't mark as contacted yet, wait for rep decision
-                logger.info(
-                    f"Call {call_sid} transferred but short ({duration}s) - "
-                    f"waiting for rep decision (claim vs keep_in_dialer)"
-                )
-                # Lead will be rescheduled if rep clicks "Keep in Dialer"
+                # Call was transferred but too short
+                # Check if rep actually answered (rep_connected flag)
+                rep_connected = getattr(call, 'rep_connected', False)
+                if rep_connected:
+                    # Rep answered but call was short - wait for rep to make decision
+                    logger.info(
+                        f"Call {call_sid} transferred, rep connected, short ({duration}s) - "
+                        f"waiting for rep decision (claim vs keep_in_dialer)"
+                    )
+                    # Lead will be rescheduled if rep clicks "Keep in Dialer"
+                else:
+                    # Rep never answered - this is iPhone screening!
+                    # Schedule for retry immediately (don't wait for rep decision that won't come)
+                    logger.warning(
+                        f"Call {call_sid} transferred but rep NEVER connected ({duration}s) - "
+                        f"iPhone screening detected, scheduling retry"
+                    )
+                    if lead:
+                        lead.last_outcome = CallOutcome.SCREENING
+                        lead.status = 'new'
+                        self._schedule_retry(lead)
             elif not call.was_transferred:
                 # Call was answered but never transferred (iPhone screening, early hangup)
                 # Schedule for retry
@@ -2776,13 +2759,21 @@ class AutoDialerService:
         """
         Schedule retry based on lead's CURRENT age using age-appropriate cadence.
 
-        Agent 1 (Day 1, 0-24h):   IMMEDIATE, 15min, 30min, 1hr, 4hr, 1day
+        Agent 1 (Day 1, 0-24h):   2min, 15min, 30min, 1hr, 4hr, 1day
         Agents 2-7 (Days 2-7):    3hr, 4hr
         Agent 8 (Day 8+, stale):  Random 3-12hr
         """
-        # Calculate current lead age
+        from datetime import timezone as tz
+
+        # Calculate current lead age with proper timezone handling
+        now_utc = datetime.now(tz.utc)
         if hasattr(lead, 'created_at') and lead.created_at:
-            lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
+            lead_created = lead.created_at
+            # Ensure created_at is timezone-aware for accurate comparison
+            if lead_created.tzinfo is None:
+                # Assume naive datetime is UTC (database stores UTC)
+                lead_created = lead_created.replace(tzinfo=tz.utc)
+            lead_age_hours = (now_utc - lead_created).total_seconds() / 3600
         else:
             # Fallback: assume fresh if no created_at
             lead_age_hours = 0
@@ -2791,6 +2782,13 @@ class AutoDialerService:
         max_attempts = self._get_max_attempts_for_age(lead_age_hours)
         retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
         age_group = self._get_age_group_for_lead(lead_age_hours)
+
+        # Debug logging to diagnose retry cadence issues
+        logger.info(
+            f"[RETRY-CADENCE-DEBUG] Lead {lead.id}: created_at={lead.created_at}, "
+            f"now_utc={now_utc.isoformat()}, age_hours={lead_age_hours:.2f}, "
+            f"age_group={age_group}, cadence={retry_cadence}, attempts={lead.attempts}"
+        )
 
         # Check if exhausted for current age group
         if lead.attempts >= max_attempts:
