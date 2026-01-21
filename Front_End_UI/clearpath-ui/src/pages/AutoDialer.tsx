@@ -1832,6 +1832,8 @@ export const AutoDialer = () => {
     if (newRepIds.length === 0) {
       setShowRepAssignmentModal(false)
       fetchFacilitiesData()
+      // Refresh lead stats in case current user's assignments changed
+      fetchAgeGroupStats()
       return
     }
 
@@ -1843,9 +1845,11 @@ export const AutoDialer = () => {
         body: JSON.stringify({ rep_ids: newRepIds }),
       })
       if (!response.ok) throw new Error('Failed to assign reps')
-      toast.success('Reps assigned successfully')
+      toast.success('Reps assigned successfully. They should restart their dialer to see new facilities.')
       setShowRepAssignmentModal(false)
       fetchFacilitiesData()
+      // Refresh lead stats in case current user was assigned
+      fetchAgeGroupStats()
     } catch (err) {
       console.error('Error assigning reps:', err)
       toast.error('Failed to assign reps')
@@ -4214,7 +4218,7 @@ export const AutoDialer = () => {
                                   const newSet = new Set(selectedRepsForAssignment)
                                   newSet.delete(repId)
                                   setSelectedRepsForAssignment(newSet)
-                                  toast.success('Rep removed from facility')
+                                  toast.success('Rep removed from facility. They should restart their dialer to update.')
                                   // Sync selectedFacility to prevent stale data when saving
                                   if (selectedFacility) {
                                     setSelectedFacility({
@@ -4223,6 +4227,10 @@ export const AutoDialer = () => {
                                       rep_count: selectedFacility.rep_count - 1
                                     })
                                   }
+                                  // Refresh the facilities list to update the grid immediately
+                                  fetchFacilitiesData()
+                                  // Refresh lead stats in case current user was unassigned
+                                  fetchAgeGroupStats()
                                 } else {
                                   const error = await res.json().catch(() => ({ detail: 'Failed to remove rep' }))
                                   toast.error(error.detail || 'Failed to remove rep')
