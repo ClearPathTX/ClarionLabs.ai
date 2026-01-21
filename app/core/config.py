@@ -130,6 +130,38 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175")
 
     # ==========================================================================
+    # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Create app at: https://developers.facebook.com/apps
+    # Required permissions: ads_read, ads_management, business_management
+    # ==========================================================================
+    META_APP_ID: Optional[str] = os.getenv("META_APP_ID")
+    META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
+    META_OAUTH_REDIRECT_URI: str = os.getenv(
+        "META_OAUTH_REDIRECT_URI",
+        "https://www.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+    )
+    # Scopes for Meta Ads API access
+    META_OAUTH_SCOPES: str = os.getenv(
+        "META_OAUTH_SCOPES",
+        "ads_read,ads_management,business_management"
+    )
+
+    # ==========================================================================
+    # SALESFORCE OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Create Connected App at: Setup → App Manager → New Connected App
+    # Required scopes: api, refresh_token, offline_access
+    # Set "Refresh Token Policy" to "Refresh token is valid until revoked"
+    # ==========================================================================
+    SALESFORCE_CLIENT_ID: Optional[str] = os.getenv("SALESFORCE_CLIENT_ID")
+    SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
+    SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
+        "SALESFORCE_OAUTH_REDIRECT_URI",
+        "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+    )
+
+    # ==========================================================================
     # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
     # ==========================================================================
     # HIPAA Note: Twilio offers HIPAA-eligible products when configured with BAA.

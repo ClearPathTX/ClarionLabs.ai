@@ -1,5 +1,6 @@
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, Union, List
 from fastapi import HTTPException, Security, Depends
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
@@ -9,6 +10,34 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_app_db
 from app.models.sqlalchemy_models import User
+
+
+# =============================================================================
+# Unified User Type for both Internal and SaaS users
+# =============================================================================
+
+@dataclass
+class UnifiedUser:
+    """
+    Unified user representation that works for both internal and SaaS users.
+    Use this in routes that need to handle both user types.
+    """
+    id: str  # String to support both int IDs and UUIDs
+    email: str
+    full_name: Optional[str]
+    is_active: bool
+    user_type: str  # "internal" or "saas"
+    role: Optional[str] = None
+
+    # Internal user fields
+    allowed_campaign_ids: Optional[List[int]] = None
+    allowed_customer_ids: Optional[List[str]] = None
+
+    # SaaS user fields
+    company_name: Optional[str] = None
+    subscription_tier: Optional[str] = None
+    subscription_status: Optional[str] = None
+    saas_user_id: Optional[str] = None  # Original SaaS user UUID for DB lookups
 
 # Password hashing - using bcrypt directly to avoid passlib version issues
 # pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -317,3 +346,139 @@ async def verify_zapier_webhook(
         status_code=403,
         detail="Invalid webhook credentials. Provide X-Webhook-Secret or X-API-Key header."
     )
+
+
+# =============================================================================
+# Unified Authentication (supports both Internal and SaaS users)
+# =============================================================================
+
+async def get_unified_current_user(
+    credentials: HTTPAuthorizationCredentials = Security(security),
+    db: Session = Depends(get_app_db)
+) -> UnifiedUser:
+    """
+    Get the current authenticated user from JWT token.
+    Works with both internal user tokens and SaaS user tokens.
+
+    Returns a UnifiedUser object that provides a common interface
+    for routes that need to handle both user types.
+
+    The user_type field indicates which type of user:
+    - "internal": ClearPath employee (full access to all data)
+    - "saas": SaaS platform user (access only to their connected data)
+    """
+    from loguru import logger
+    from app.models.saas_models import SaaSUser
+
+    if not credentials:
+        logger.warning("Unified auth failed: No credentials provided")
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    token = credentials.credentials
+    logger.debug(f"Unified auth attempt with token: {token[:20]}...")
+
+    try:
+        # Decode token (works for both types since they use same secret/algorithm)
+        payload = jwt.decode(
+            token, SECRET_KEY, algorithms=[ALGORITHM],
+            options={"verify_sub": False}
+        )
+        logger.debug(f"Token decoded successfully: type={payload.get('type')}")
+    except JWTError as e:
+        logger.warning(f"Token decode failed: {e}")
+        raise HTTPException(
+            status_code=401,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Check if this is a SaaS token
+    if payload.get("type") == "saas_access":
+        # SaaS USER
+        user_id = payload.get("sub")
+        if not user_id:
+            logger.warning("No user_id in SaaS token payload")
+            raise HTTPException(
+                status_code=401,
+                detail="Could not validate credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        # Fetch SaaS user from database
+        saas_user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
+        if not saas_user:
+            logger.warning(f"SaaS user not found: {user_id}")
+            raise HTTPException(
+                status_code=401,
+                detail="User not found",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if not saas_user.is_active:
+            logger.warning(f"Inactive SaaS user attempted access: {user_id}")
+            raise HTTPException(status_code=400, detail="Inactive user")
+
+        # Update last login
+        saas_user.last_login = datetime.utcnow()
+        db.commit()
+
+        full_name = f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip() or None
+
+        logger.debug(f"SaaS auth successful: {saas_user.email} (ID: {user_id})")
+        return UnifiedUser(
+            id=str(saas_user.id),
+            email=saas_user.email,
+            full_name=full_name,
+            is_active=saas_user.is_active,
+            user_type="saas",
+            role="saas_user",
+            company_name=saas_user.company_name,
+            subscription_tier=saas_user.subscription_tier,
+            subscription_status=saas_user.subscription_status,
+            saas_user_id=str(saas_user.id)
+        )
+
+    else:
+        # INTERNAL USER
+        user_id = payload.get("sub")
+        if user_id is None:
+            logger.warning(f"No user_id in token payload: {payload}")
+            raise HTTPException(
+                status_code=401,
+                detail="Could not validate credentials",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        # Fetch internal user from database
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is None:
+            logger.warning(f"Internal user not found: {user_id}")
+            raise HTTPException(
+                status_code=401,
+                detail="User not found",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        if not user.is_active:
+            logger.warning(f"Inactive internal user attempted access: {user_id}")
+            raise HTTPException(status_code=400, detail="Inactive user")
+
+        # Update last login
+        user.last_login = datetime.utcnow()
+        db.commit()
+
+        logger.debug(f"Internal auth successful: {user.email} (ID: {user_id})")
+        return UnifiedUser(
+            id=str(user.id),
+            email=user.email,
+            full_name=user.full_name,
+            is_active=user.is_active,
+            user_type="internal",
+            role=getattr(user, 'role', 'admin'),
+            allowed_campaign_ids=getattr(user, 'allowed_campaign_ids', None),
+            allowed_customer_ids=getattr(user, 'allowed_customer_ids', None)
+        )
