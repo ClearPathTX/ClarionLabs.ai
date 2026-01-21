@@ -1666,7 +1666,7 @@ async def submit_lead_decision(
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id
         lead.dialer_status = 'scheduled'  # ← Changed from 'retry' to 'scheduled'
-        lead.attempts = (lead.attempts or 0) + 1
+        # Note: Don't increment attempts here - the attempt was already counted when the call was placed
 
         if service:
             service.clear_pending_decision()
@@ -1676,17 +1676,15 @@ async def submit_lead_decision(
 
             # NEW: Schedule retry for this lead
             # Convert DB model to DialerLead for retry scheduling
-            from app.services.auto_dialer_service import DialerLead
+            from app.models.auto_dialer_schemas import DialerLead
             dialer_lead = DialerLead(
                 id=str(lead.id),
                 phone_number=lead.phone_number,
                 name=lead.full_name or '',
-                status=lead.dialer_status,
-                created_at=lead.created_at or datetime.utcnow(),
                 attempts=lead.attempts or 0,
                 last_outcome=lead.last_outcome or 'no_answer',
-                account_id=str(lead.account_id) if lead.account_id else None,
                 account_name=lead.facility_name,
+                facility_transfer_number=lead.facility_transfer_number,
             )
             service._schedule_retry(dialer_lead)
             logger.info(

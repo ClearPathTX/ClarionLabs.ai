@@ -1128,9 +1128,22 @@ export const AutoDialer = () => {
 
   // Handle claim decision from comprehensive Claim Modal
   const handleClaimDecision = async (decision: 'claim' | 'keep_in_dialer') => {
-    if (!claimModalData) return
+    console.log('handleClaimDecision called with:', decision, 'claimModalData:', claimModalData)
+
+    if (!claimModalData) {
+      console.error('handleClaimDecision: No claimModalData available')
+      toast.error('No lead data available')
+      return
+    }
+
+    if (!claimModalData.lead_id) {
+      console.error('handleClaimDecision: No lead_id in claimModalData')
+      toast.error('Lead ID is missing')
+      return
+    }
 
     try {
+      console.log('Submitting decision:', { lead_id: claimModalData.lead_id, decision })
       const res = await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
         method: 'POST',
         headers: getAuthHeaders(),
@@ -1139,6 +1152,8 @@ export const AutoDialer = () => {
           decision: decision
         })
       })
+
+      console.log('Decision response status:', res.status)
 
       if (res.ok) {
         setDecisionSubmitted(true)
@@ -1151,10 +1166,14 @@ export const AutoDialer = () => {
             setDecisionSubmitted(false)
           }, 1500)
         }
+      } else {
+        const errorText = await res.text()
+        console.error('Decision submission failed:', res.status, errorText)
+        toast.error(`Failed to submit decision: ${res.status}`)
       }
     } catch (err) {
       console.error('Failed to submit decision:', err)
-      toast.error('Failed to submit decision')
+      toast.error('Failed to submit decision - network error')
     }
   }
 
