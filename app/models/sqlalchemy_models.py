@@ -1582,6 +1582,13 @@ class PowerDialerLead(Base):
     # Rep assignment (for per-rep dialer sessions)
     assigned_rep_id = Column(Integer, nullable=True, index=True)  # User ID (no FK - cross-db)
 
+    # Lead claiming (after connected call)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    claimed_by_rep_id = Column(Integer, nullable=True, index=True)
+    claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
+    keep_in_dialer = Column(Boolean, default=True, index=True)
+    last_connected_rep_id = Column(Integer, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -1594,11 +1601,68 @@ class PowerDialerLead(Base):
         Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
         Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
         Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
+        Index('ix_power_dialer_lead_keep_age', 'keep_in_dialer', 'created_at', 'dialer_status'),
     )
 
 
 # =============================================================================
-# FACILITY REP ASSIGNMENTS (LINKS REPS TO FACILITIES FROM LEADS)
+# FACILITIES MANAGEMENT (POWER DIALER)
+# =============================================================================
+
+class Facility(Base):
+    """
+    Facility entity for managing treatment centers in the power dialer.
+
+    Facilities are independent entities with their own transfer numbers and NPI.
+    Reps are assigned to facilities via the FacilityRep junction table.
+    """
+    __tablename__ = "facilities"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    name = Column(String(255), nullable=False, unique=True, index=True)
+    transfer_number = Column(String(20), nullable=True)
+    npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by = Column(Integer, nullable=True)  # User ID who created (no FK - cross-db)
+
+    # Relationship to rep assignments
+    rep_assignments = relationship("FacilityRep", back_populates="facility", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_facilities_active_name', 'is_active', 'name'),
+    )
+
+
+class FacilityRep(Base):
+    """
+    Junction table linking facilities to reps.
+
+    Tracks which reps are assigned to which facilities for lead routing
+    and call transfers in the power dialer.
+    """
+    __tablename__ = "facility_reps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=False, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    assigned_by = Column(Integer, nullable=True)  # User ID who assigned (no FK - cross-db)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Relationship back to facility
+    facility = relationship("Facility", back_populates="rep_assignments")
+
+    __table_args__ = (
+        UniqueConstraint('facility_id', 'rep_id', name='uq_facility_rep'),
+        Index('ix_facility_reps_active', 'facility_id', 'is_active'),
+        Index('ix_facility_reps_rep_active', 'rep_id', 'is_active'),
+    )
+
+
+# =============================================================================
+# FACILITY REP ASSIGNMENTS (LEGACY - LINKS REPS TO FACILITIES FROM LEADS)
 # =============================================================================
 
 class FacilityRepAssignmentDB(Base):
@@ -1667,6 +1731,9 @@ class RepDialerSessionDB(Base):
     # Rep config (cached from user for quick access)
     transfer_phone = Column(String(50), nullable=True)
     rep_name = Column(String(255), nullable=True)
+
+    # Age group selection for dialing
+    selected_age_group = Column(String(20), default='all')  # 'new', 'recent', 'older', 'stale', 'all'
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

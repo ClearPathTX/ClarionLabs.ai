@@ -41,6 +41,11 @@ from app.models.auto_dialer_schemas import (
 )
 from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
 from app.db.session import MarketingSessionLocal
+from app.config.agent_cadences import (
+    get_retry_cadence_for_age_group,
+    get_age_group_for_lead,
+    get_max_attempts_for_age_group
+)
 
 # WebSocket manager for admin dashboard (set by admin_ws_api.py)
 _admin_websocket_manager = None
@@ -73,6 +78,14 @@ async def broadcast_call_transferred(
     lead_state: Optional[str] = None,
     form_responses: Optional[Dict[str, Any]] = None,
     transfer_to_number: Optional[str] = None,
+    lead_id: str = None,
+    campaign_name: Optional[str] = None,
+    ad_name: Optional[str] = None,
+    form_name: Optional[str] = None,
+    attempts: int = 0,
+    last_outcome: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    agent_name: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event when a lead answers and is being transferred.
@@ -92,6 +105,14 @@ async def broadcast_call_transferred(
             lead_state=lead_state,
             form_responses=form_responses,
             transfer_to_number=transfer_to_number,
+            lead_id=lead_id,
+            campaign_name=campaign_name,
+            ad_name=ad_name,
+            form_name=form_name,
+            attempts=attempts,
+            last_outcome=last_outcome,
+            agent_id=agent_id,
+            agent_name=agent_name,
         )
         logger.info(f"Broadcasted call_transferred for {lead_phone} to rep {rep_id}")
     except Exception as e:
@@ -316,15 +337,29 @@ class AutoDialerService:
         # Facility rep assignments (loaded from DB)
         self._facility_assignments: Dict[str, List[FacilityRepAssignment]] = {}  # {facility_name: [assignments]}
 
-        # Agent-based concurrent calling tracking
-        # Tracks active calls per agent (age bracket)
-        self._agent_active_calls: Dict[int, List[str]] = {i: [] for i in range(1, 9)}  # {agent_id: [call_sids]}
+        # Single-agent call tracking (simplified from 8-agent model)
+        # Each rep has one dialer that places one call at a time
+        self._current_call_sid: Optional[str] = None  # Track the single active call
+
+        # Track calls handled by timeout handler to prevent double processing
+        # When a call is canceled by timeout, the Twilio webhook will still fire
+        # This set prevents handle_call_status from processing it again
+        self._timeout_handled_calls: set = set()  # {call_sid}
 
         # Asyncio locks for thread-safe access to shared state
         self._active_calls_lock = asyncio.Lock()
         self._lead_lookup_lock = asyncio.Lock()
         self._round_robin_lock = asyncio.Lock()
         self._call_history_lock = asyncio.Lock()
+
+        # Power Dialer restructuring: Age group selection and decision state
+        self._selected_age_group: str = "all"
+        self._pending_decision_lead_id: Optional[str] = None
+        self._awaiting_decision: bool = False
+
+        # Last-called lead tracking for round-robin behavior
+        self._last_called_lead_id: Optional[int] = None
+        self._last_call_time: Optional[datetime] = None
 
         # Load facility rep assignments from database on initialization
         try:
@@ -429,6 +464,41 @@ class AutoDialerService:
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "paused_at": self._state.paused_at.isoformat() if self._state.paused_at else None,
         }
+
+    # =========================================================================
+    # Age Group Selection and Decision State Management
+    # =========================================================================
+
+    def set_age_group_selection(self, age_group: str) -> None:
+        """Set the selected age group for dialing."""
+        from app.config.agent_cadences import VALID_AGE_GROUPS
+        if age_group in VALID_AGE_GROUPS:
+            self._selected_age_group = age_group
+            logger.info(f"Rep {self._rep_id} selected age group: {age_group}")
+
+    def get_age_group_selection(self) -> str:
+        """Get the currently selected age group."""
+        return self._selected_age_group
+
+    def is_awaiting_decision(self) -> bool:
+        """Check if waiting for claim/keep decision."""
+        return self._awaiting_decision
+
+    def get_pending_decision_lead_id(self) -> Optional[str]:
+        """Get the lead ID pending decision."""
+        return self._pending_decision_lead_id
+
+    def set_awaiting_decision(self, lead_id: str) -> None:
+        """Set that we're awaiting a decision for a lead."""
+        self._pending_decision_lead_id = lead_id
+        self._awaiting_decision = True
+        logger.info(f"Rep {self._rep_id} awaiting decision for lead {lead_id}")
+
+    def clear_pending_decision(self) -> None:
+        """Clear the pending decision state and resume dialing."""
+        self._pending_decision_lead_id = None
+        self._awaiting_decision = False
+        logger.info(f"Rep {self._rep_id} decision cleared, dialer can resume")
 
     def _get_twilio_client(self) -> Client:
         """Get or create Twilio client."""
@@ -555,62 +625,22 @@ class AutoDialerService:
             logger.info(f"Trimmed call history by {trim_count} entries to prevent memory leak")
 
     # =========================================================================
-    # Age-Based Agent Configuration (Priority Dialing)
+    # Age-Based Configuration (Single-Agent Model)
     # =========================================================================
 
-    def _get_agent_id_for_age(self, age_hours: float) -> int:
-        """
-        Determine which agent (cadence configuration) based on lead age.
-
-        Agent 1: Day 1 (0-24 hours) - Aggressive, 7 attempts
-        Agent 2: Day 2 (24-48 hours) - Moderate, 3 attempts
-        Agent 3: Day 3 (48-72 hours) - Moderate, 3 attempts
-        Agents 4-7: Days 4-7 - Moderate, 3 attempts each
-        Agent 8: Day 8+ (168+ hours) - Sparse, 2 attempts
-        """
-        if age_hours < 24:
-            return 1  # Day 1: Fresh, aggressive
-        elif age_hours < 48:
-            return 2  # Day 2
-        elif age_hours < 72:
-            return 3  # Day 3
-        elif age_hours < 96:
-            return 4  # Day 4
-        elif age_hours < 120:
-            return 5  # Day 5
-        elif age_hours < 144:
-            return 6  # Day 6
-        elif age_hours < 168:
-            return 7  # Day 7
-        else:
-            return 8  # Day 8+ (stale)
+    def _get_age_group_for_lead(self, age_hours: float) -> str:
+        """Get age group from config file based on lead age."""
+        return get_age_group_for_lead(age_hours)
 
     def _get_max_attempts_for_age(self, age_hours: float) -> int:
-        """Get maximum attempts allowed based on lead age."""
-        if age_hours < 24:
-            return 7  # Day 1: Aggressive calling
-        elif age_hours < 168:
-            return 3  # Days 2-7: Moderate calling
-        else:
-            return 2  # Day 8+: Minimal calling
+        """Get max attempts from config file based on lead age."""
+        age_group = get_age_group_for_lead(age_hours)
+        return get_max_attempts_for_age_group(age_group)
 
     def _get_retry_cadence_for_age(self, age_hours: float) -> List[int]:
-        """
-        Get retry cadence (in minutes) based on lead age.
-
-        Returns list of delays for each subsequent attempt.
-        Index 0 = delay after attempt 1, Index 1 = delay after attempt 2, etc.
-        """
-        if age_hours < 24:
-            # Day 1: Aggressive - IMMEDIATE, +15min, +30min, +1hr, +4hr, +1day
-            return [0, 15, 30, 60, 240, 1440]
-        elif age_hours < 168:
-            # Days 2-7: Moderate - 3hr, 4hr
-            return [180, 240]
-        else:
-            # Day 8+: Sparse - Random 3-12 hours
-            import random
-            return [random.randint(180, 720)]
+        """Get retry cadence from config file based on lead age."""
+        age_group = get_age_group_for_lead(age_hours)
+        return get_retry_cadence_for_age_group(age_group)
 
     def _get_retry_step_description(self, lead_age_hours: float, attempts: int) -> str:
         """
@@ -679,13 +709,20 @@ class AutoDialerService:
 
         status = status_mapping.get(db_lead.dialer_status or 'new', LeadStatus.PENDING)
 
-        # Calculate agent info
+        # Calculate age group info (single-agent model) with proper timezone handling
+        from datetime import timezone as tz
         lead_age_hours = 0
+        now_utc = datetime.now(tz.utc)
         if db_lead.created_at:
-            lead_age_hours = (datetime.utcnow() - db_lead.created_at).total_seconds() / 3600
+            lead_created = db_lead.created_at
+            # Ensure created_at is timezone-aware for accurate comparison
+            if lead_created.tzinfo is None:
+                lead_created = lead_created.replace(tzinfo=tz.utc)
+            lead_age_hours = (now_utc - lead_created).total_seconds() / 3600
 
-        agent_id = self._get_agent_id_for_age(lead_age_hours)
-        agent_name = f"Agent {agent_id} - Day {agent_id}"
+        age_group = self._get_age_group_for_lead(lead_age_hours)
+        agent_id = 1  # Single agent model - always agent 1
+        agent_name = f"Age Group: {age_group.title()}"
         retry_step = self._get_retry_step_description(lead_age_hours, db_lead.attempts or 0)
 
         return DialerLead(
@@ -715,6 +752,8 @@ class AutoDialerService:
             agent_name=agent_name,
             lead_age_hours=round(lead_age_hours, 1),
             retry_step=retry_step,
+            # CRITICAL: Include created_at for retry cadence calculations
+            created_at=db_lead.created_at or datetime.utcnow(),
         )
 
     def _update_lead_status_in_db(self, lead_id: str, dialer_status: str) -> bool:
@@ -906,56 +945,55 @@ class AutoDialerService:
                 pass
             return False
 
-    def get_next_leads_from_db(self, agent_id: int, count: int = 1) -> List[DialerLead]:
+    def get_next_leads_from_db(self, count: int = 1) -> List[DialerLead]:
         """
-        Get multiple leads for concurrent calling for a specific agent.
+        Get leads for calling based on rep's selected age group.
+
+        Simplified single-agent model:
+        - No agent_id parameter needed
+        - Queries leads based on rep's selected age group
+        - Returns leads ready to be called
 
         Args:
-            agent_id: The agent ID (1-8) to get leads for
-            count: Number of leads to retrieve (for concurrent calling)
+            count: Number of leads to retrieve (typically 1 for single-call model)
 
         Returns:
-            List of DialerLead objects ready to be called by this agent
+            List of DialerLead objects ready to be called
         """
-        from app.config.agent_cadences import AGENT_CONFIGS
+        from app.config.agent_cadences import AGE_GROUP_CONFIGS
 
         leads = []
-        agent_config = AGENT_CONFIGS.get(agent_id)
-        if not agent_config:
-            return leads
 
         try:
             db = self._get_db_session()
             now = datetime.utcnow()
 
-            # Get age range for this agent
-            age_min = agent_config["age_min_hours"]
-            age_max = agent_config["age_max_hours"]
-            max_attempts = agent_config["max_attempts"]
+            # Get max attempts based on selected age group
+            age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
+            if age_group_config:
+                max_attempts = age_group_config["max_attempts"]
+            else:
+                max_attempts = 5  # Default for 'all'
 
-            # Debug: Log the age range being queried
-            age_max_str = f"{age_max}h" if age_max != float('inf') else "∞"
-            logger.info(f"[AGENT {agent_id}] Querying leads with age {age_min}h-{age_max_str}")
-
-            # Calculate lead age in hours
-            lead_age_hours = func.extract('epoch', now - PowerDialerLead.created_at) / 3600
-
-            # Query leads for this specific agent's age bracket
             # Fetch extra leads to account for timezone/blocked filtering
-            fetch_count = count * 10  # Fetch 10x to ensure we get enough after filtering
+            fetch_count = count * 10
 
             # Build base filters
-            # NOTE: 'queued' is EXCLUDED - once a lead is claimed by any agent,
-            # it should not be grabbed by other agents
             base_filters = [
-                # Must be callable status (new or retry only - NOT queued!)
-                PowerDialerLead.dialer_status.in_(['new', 'retry']),
-
-                # Must be in this agent's age range (lower bound)
-                lead_age_hours >= age_min,
-
-                # Must be ready to call
+                # Must be callable status:
+                # - 'new' or 'retry' are immediately callable
+                # - 'scheduled' leads are callable when their next_retry_at time has passed
                 or_(
+                    PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                    and_(
+                        PowerDialerLead.dialer_status == 'scheduled',
+                        PowerDialerLead.next_retry_at <= now
+                    )
+                ),
+
+                # Must be ready to call (for new/retry leads)
+                or_(
+                    PowerDialerLead.attempts == 0,  # Reset leads are always ready
                     PowerDialerLead.next_retry_at.is_(None),
                     PowerDialerLead.next_retry_at <= now
                 ),
@@ -964,35 +1002,49 @@ class AutoDialerService:
                 or_(
                     PowerDialerLead.attempts < max_attempts,
                     PowerDialerLead.attempts.is_(None)
-                )
+                ),
+
+                # Filter for leads still in dialer
+                PowerDialerLead.keep_in_dialer == True,
             ]
 
-            # Age filter - upper bound (only if not infinite, for Agent 8)
-            if age_max != float('inf'):
-                base_filters.append(lead_age_hours < age_max)
+            # Filter by selected age group if not 'all'
+            # Use created_time (Meta Ads submission time) for age calculation,
+            # falling back to created_at (DB insert time) if created_time is null.
+            # This matches the stats endpoint logic for consistency.
+            if self._selected_age_group != 'all' and age_group_config:
+                group_age_min_hours = age_group_config["age_min_hours"]
+                group_age_max_hours = age_group_config["age_max_hours"]
+
+                # Calculate time boundaries
+                if group_age_max_hours != float('inf'):
+                    min_created = now - timedelta(hours=group_age_max_hours)
+                else:
+                    min_created = datetime.min
+                max_created = now - timedelta(hours=group_age_min_hours)
+
+                # Use created_time (from Meta Ads) with fallback to created_at
+                effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+                base_filters.append(effective_created >= min_created)
+                base_filters.append(effective_created < max_created)
+                logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}' using created_time")
 
             # Per-rep filtering: Only get leads from rep's assigned facilities
-            print(f"[DIALER] get_next_leads_from_db: rep_id={self._rep_id}", flush=True)
             if self._rep_id:
-                # Get facilities assigned to this rep
                 assigned_facilities = self.get_facilities_for_rep(self._rep_id)
-                print(f"[DIALER] Rep {self._rep_id} assigned_facilities: {assigned_facilities}", flush=True)
 
                 if assigned_facilities:
-                    # Only dial leads from assigned facilities
                     base_filters.append(
                         PowerDialerLead.facility_name.in_(assigned_facilities)
                     )
-                    logger.debug(f"Rep {self._rep_id} filtering leads from facilities: {assigned_facilities}")
                 else:
-                    # Rep has no facilities assigned - raise explicit error
                     logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
                     raise ValueError(
                         f"Rep {self._rep_id} has no facilities assigned. "
                         "Please contact your administrator to assign facilities before dialing."
                     )
 
-                # Also filter by lead assignment (assigned to this rep OR unassigned)
+                # Filter by lead assignment (assigned to this rep OR unassigned)
                 base_filters.append(
                     or_(
                         PowerDialerLead.assigned_rep_id == self._rep_id,
@@ -1000,8 +1052,7 @@ class AutoDialerService:
                     )
                 )
 
-            # Use FOR UPDATE SKIP LOCKED to prevent race condition where
-            # multiple agents grab the same leads simultaneously
+            # Query leads with row-level locking
             db_leads = db.query(PowerDialerLead).filter(
                 and_(*base_filters)
             ).order_by(
@@ -1010,76 +1061,71 @@ class AutoDialerService:
                     (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
                     else_=1
                 ),
-                # Then newest first within this agent's bracket
+                # Prioritize immediate retries (next_retry_at in the past) over new leads
+                case(
+                    (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
+                    else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
+                ).asc(),
+                # Then newest first
                 PowerDialerLead.created_at.desc()
             ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
-            # Debug: Log leads found and their actual ages
             if db_leads:
-                logger.info(f"[AGENT {agent_id}] Found {len(db_leads)} leads. First 3 ages:")
-                for i, lead in enumerate(db_leads[:3]):
-                    actual_age_h = (now - lead.created_at).total_seconds() / 3600
-                    logger.info(f"  Lead {lead.id}: age={actual_age_h:.1f}h, status={lead.dialer_status}, phone={lead.phone_number[-4:]}")
+                logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
             else:
-                logger.info(f"[AGENT {agent_id}] Found 0 leads in age range {age_min}h-{age_max_str}")
+                logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
 
-            # ========== ATOMIC LEAD CLAIMING (CRITICAL) ==========
-            # Immediately mark ALL fetched leads as 'queued' BEFORE processing
-            # This prevents other agents from grabbing the same leads
-            # because: 1) 'queued' is excluded from our status filter
-            #          2) db.flush() makes changes visible to subsequent queries
-            if db_leads:
-                claimed_ids = [lead.id for lead in db_leads]
+            # DON'T mark all fetched leads as 'queued' upfront - only mark the ones we return
+            # This fixes a critical bug where extra leads got stuck in 'queued' status forever
+
+            # Convert and validate each lead - collect IDs of leads we'll actually use
+            leads_to_claim = []
+            for db_lead in db_leads:
+                if len(leads) >= count:
+                    break
+
+                # Skip the lead we just called if other options exist
+                # This prevents calling the same lead back-to-back
+                if (self._last_called_lead_id and
+                    db_lead.id == self._last_called_lead_id and
+                    len(db_leads) > len(leads) + 1):
+                    logger.debug(f"Skipping last-called lead {db_lead.id} - round-robin rotation")
+                    continue
+
+                # Skip blocked numbers (but don't persist the block - just skip)
+                # This prevents one blocked lead from cascading to block all leads with same phone
+                if db_lead.phone_number in self._blocked_numbers:
+                    logger.debug(f"Skipping blocked number: {db_lead.phone_number} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
+                    continue
+
+                # Check calling hours compliance
+                calling_info = get_calling_hours_info(db_lead.state)
+                if not calling_info['can_call']:
+                    logger.debug(
+                        f"[TIMEZONE] Skipping lead {db_lead.phone_number} - {calling_info['reason']}"
+                    )
+                    continue
+
+                # This lead is valid - add to list and convert
+                leads_to_claim.append(db_lead.id)
+                dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
+                leads.append(dialer_lead)
+
+            # NOW mark only the leads we're actually returning as 'queued'
+            if leads_to_claim:
                 db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id.in_(claimed_ids)
+                    PowerDialerLead.id.in_(leads_to_claim)
                 ).update(
                     {"dialer_status": "queued", "updated_at": datetime.utcnow()},
                     synchronize_session=False
                 )
-                db.flush()  # CRITICAL: Make visible to other agents immediately
-                logger.info(f"Agent {agent_id}: Claimed {len(claimed_ids)} leads (age range {age_min}-{age_max}h)")
-
-            # Convert and validate each lead (with timezone compliance check)
-            for db_lead in db_leads:
-                # Stop if we have enough leads
-                if len(leads) >= count:
-                    break
-
-                # Skip blocked numbers
-                if db_lead.phone_number in self._blocked_numbers:
-                    logger.info(f"Skipping blocked number: {db_lead.phone_number}")
-                    self._update_lead_in_db(
-                        str(db_lead.id),
-                        dialer_status='do_not_call',
-                        blocked=True,
-                        blocked_reason='manual'
-                    )
-                    continue
-
-                # ========== CALLING HOURS COMPLIANCE CHECK ==========
-                # Check if lead is within calling hours based on their timezone
-                calling_info = get_calling_hours_info(db_lead.state)
-                if not calling_info['can_call']:
-                    logger.debug(
-                        f"[TIMEZONE] Agent {agent_id} skipping lead {db_lead.phone_number} - {calling_info['reason']} "
-                        f"(state: {db_lead.state}, local time: {calling_info['local_hour']}:00 {calling_info['timezone']})"
-                    )
-                    # Don't change status - just skip for now, will be callable later
-                    continue
-
-                # Convert to DialerLead
-                dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
-
-                # NOTE: Status already set to 'queued' atomically above (before processing)
-                # No need to update again here
-
-                leads.append(dialer_lead)
-                logger.debug(f"Agent {agent_id} added lead {db_lead.phone_number} to batch")
+                db.flush()
+                logger.info(f"[DIALER] Claimed {len(leads_to_claim)} leads: {leads_to_claim}")
 
             return leads
 
         except Exception as e:
-            logger.error(f"Failed to get leads for agent {agent_id}: {e}")
+            logger.error(f"Failed to get leads: {e}")
             return []
 
     def get_next_lead_from_db(self) -> Optional[DialerLead]:
@@ -1125,7 +1171,9 @@ class AutoDialerService:
                 PowerDialerLead.dialer_status.in_(['new', 'retry']),
 
                 # Must be ready to call (retry time passed or never called)
+                # Special case: If attempts=0 (reset lead), ignore next_retry_at completely
                 or_(
+                    PowerDialerLead.attempts == 0,  # Reset leads are always ready
                     PowerDialerLead.next_retry_at.is_(None),
                     PowerDialerLead.next_retry_at <= now
                 ),
@@ -1134,7 +1182,12 @@ class AutoDialerService:
                 or_(
                     PowerDialerLead.attempts < max_attempts_for_age,
                     PowerDialerLead.attempts.is_(None)
-                )
+                ),
+
+                # ← REMOVED: blocked_at filter (dialer_status is source of truth)
+
+                # Filter for leads still in dialer (not removed by rep)
+                PowerDialerLead.keep_in_dialer == True
             ]
 
             # Per-rep filtering: Only get leads from rep's assigned facilities
@@ -1173,16 +1226,10 @@ class AutoDialerService:
             # Find first lead that passes all checks (blocked, timezone, attempts)
             db_lead = None
             for candidate in db_leads:
-                # Check if phone number is blocked
+                # Check if phone number is blocked (but don't persist - just skip)
+                # This prevents one blocked lead from cascading to block all leads with same phone
                 if candidate.phone_number in self._blocked_numbers:
-                    logger.info(f"Skipping blocked number from DB: {candidate.phone_number}")
-                    # Mark as do_not_call
-                    self._update_lead_in_db(
-                        str(candidate.id),
-                        dialer_status='do_not_call',
-                        blocked=True,
-                        blocked_reason='manual'
-                    )
+                    logger.debug(f"Skipping blocked number from DB: {candidate.phone_number} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
                     continue
 
                 # ========== CALLING HOURS COMPLIANCE CHECK ==========
@@ -1218,12 +1265,12 @@ class AutoDialerService:
             # Calculate actual age for this lead
             lead_age_hours_actual = (now - db_lead.created_at).total_seconds() / 3600
             max_for_age = self._get_max_attempts_for_age(lead_age_hours_actual)
-            agent_id = self._get_agent_id_for_age(lead_age_hours_actual)
+            age_group = self._get_age_group_for_lead(lead_age_hours_actual)
 
             # Check if max attempts exceeded for current age
             if db_lead.attempts and db_lead.attempts >= max_for_age:
                 logger.info(
-                    f"Lead {db_lead.phone_number} exhausted for age bracket "
+                    f"Lead {db_lead.phone_number} exhausted for age group {age_group} "
                     f"(age: {lead_age_hours_actual:.1f}h, attempts: {db_lead.attempts}/{max_for_age})"
                 )
                 # Mark as not_interested (gave up for now)
@@ -1236,7 +1283,7 @@ class AutoDialerService:
 
             # NOTE: Status already set to 'queued' atomically above
             logger.info(
-                f"Agent {agent_id} retrieved lead {db_lead.phone_number} "
+                f"[{age_group.upper()}] Retrieved lead {db_lead.phone_number} "
                 f"(age: {lead_age_hours_actual:.1f}h, "
                 f"attempts: {db_lead.attempts or 0}/{max_for_age})"
             )
@@ -1392,10 +1439,17 @@ class AutoDialerService:
             stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
 
             if not stuck_leads:
+                import sys
+                sys.stderr.write("[CLEANUP] No stuck leads found\n")
+                sys.stderr.flush()
                 logger.info("[STARTUP] No stuck leads found")
                 return 0
 
             # Reset each stuck lead
+            import sys
+            sys.stderr.write(f"[CLEANUP] Found {len(stuck_leads)} stuck leads - resetting to 'new'\n")
+            sys.stderr.flush()
+
             reset_count = 0
             for lead in stuck_leads:
                 old_status = lead.dialer_status
@@ -1408,6 +1462,8 @@ class AutoDialerService:
                 )
 
             db.commit()
+            sys.stderr.write(f"[CLEANUP] Successfully reset {reset_count} stuck leads to 'new' status\n")
+            sys.stderr.flush()
             logger.info(f"[STARTUP] Reset {reset_count} stuck leads to 'new' status")
             return reset_count
 
@@ -1424,9 +1480,31 @@ class AutoDialerService:
         if config:
             self._config = config
 
+        # ALWAYS clean up stuck leads first, even if dialer is already running
+        # This ensures stuck leads get recovered regardless of session state
+        stuck_count = self._cleanup_stuck_leads()
+        if stuck_count > 0:
+            logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
+
         if self._state.status == DialerStatus.RUNNING:
             logger.warning("Dialer already running")
             return self._state
+
+        # Reload facility assignments from database to get latest changes
+        # This ensures that facilities assigned after the service was created are visible
+        try:
+            self._load_facility_assignments_from_db()
+        except Exception as e:
+            logger.warning(f"Could not reload facility assignments: {e}")
+
+        # Clear and reload blocked numbers from database to get fresh state
+        # This prevents stale in-memory blocked numbers from previous sessions
+        try:
+            self._blocked_numbers.clear()
+            self._load_blocked_numbers_from_db()
+            logger.info(f"[STARTUP] Reloaded {len(self._blocked_numbers)} blocked numbers")
+        except Exception as e:
+            logger.warning(f"Could not reload blocked numbers: {e}")
 
         # Check if rep has facilities assigned BEFORE starting
         if self._rep_id:
@@ -1440,18 +1518,15 @@ class AutoDialerService:
                 raise ValueError(error_msg)
             logger.info(f"Rep {self._rep_id} starting dialer with facilities: {assigned_facilities}")
 
-        # Clean up any stuck leads from previous session BEFORE starting
-        stuck_count = self._cleanup_stuck_leads()
-        if stuck_count > 0:
-            logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
-
         self._state.status = DialerStatus.RUNNING
         self._state.is_paused = False
         self._state.started_at = datetime.utcnow()
         self._state.paused_at = None
 
-        # Start the dialing loop
+        # Start the dialing loop - add to _background_tasks to keep it alive
         self._dialing_task = asyncio.create_task(self._dialing_loop())
+        self._background_tasks.add(self._dialing_task)
+        self._dialing_task.add_done_callback(self._background_tasks.discard)
 
         # Sync to database and broadcast status (per-rep sessions)
         self._sync_session_to_db()
@@ -1469,6 +1544,10 @@ class AutoDialerService:
         if self._dialing_task:
             self._dialing_task.cancel()
             self._dialing_task = None
+
+        # Reset last-called tracking
+        self._last_called_lead_id = None
+        self._last_call_time = None
 
         # Sync to database and broadcast status (per-rep sessions)
         self._sync_session_to_db()
@@ -1526,16 +1605,14 @@ class AutoDialerService:
         return self._state
 
     # =========================================================================
-    # Agent Call Tracking
+    # Call Tracking (Single-Agent Model)
     # =========================================================================
 
-    def _remove_call_from_agent_tracking(self, call_sid: str):
-        """Remove a call from agent-based concurrent call tracking."""
-        for agent_id in range(1, 9):
-            if call_sid in self._agent_active_calls.get(agent_id, []):
-                self._agent_active_calls[agent_id].remove(call_sid)
-                logger.debug(f"Agent {agent_id} now has {len(self._agent_active_calls[agent_id])} active calls")
-                break
+    def _clear_current_call_tracking(self, call_sid: str):
+        """Clear the current call tracking when a call ends."""
+        if self._current_call_sid == call_sid:
+            self._current_call_sid = None
+            logger.debug(f"Cleared current call tracking for {call_sid}")
 
     # =========================================================================
     # Dialing Logic
@@ -1543,99 +1620,82 @@ class AutoDialerService:
 
     async def _dialing_loop(self):
         """
-        Main loop that dials leads with concurrent calling per agent.
+        Main loop that dials leads - simplified single-agent model.
 
-        Each agent (age bracket 1-8) can make CONCURRENT_CALLS_PER_AGENT simultaneous calls.
-        Priority: Agent 1 (newest leads) fills its slots first, then Agent 2, etc.
+        Single call at a time per rep:
+        - One rep = one dialer session = one call at a time
+        - Queries leads based on rep's selected age group
+        - Places one call, waits for it to complete, then places next
 
         Requirements:
-        - At least one rep must be available (rep_available = True)
+        - Rep must be available (rep_available = True)
         - System is not paused
-        - Each agent respects its concurrent call limit (no global limit)
+        - No active call in progress
         """
-        from app.config.agent_cadences import CONCURRENT_CALLS_PER_AGENT
-
-        print(f"[DIALER] ===== DIALING LOOP STARTED ({CONCURRENT_CALLS_PER_AGENT} calls per agent) =====")
-        logger.info(f"Dialing loop started (up to {CONCURRENT_CALLS_PER_AGENT} concurrent calls per agent, 24 total)")
+        print(f"[DIALER] ===== DIALING LOOP STARTED (Single-Agent Model) =====", flush=True)
+        logger.info(f"Dialing loop started (single call at a time per rep)")
 
         while self._state.status != DialerStatus.STOPPED:
-            print(f"[DIALER] Loop iteration - Status: {self._state.status.value}, Paused: {self._state.is_paused}, RepAvail: {self._state.rep_available}", flush=True)
             try:
-                logger.info(f"=== DIALING LOOP ITERATION === Status: {self._state.status}, Paused: {self._state.is_paused}, Rep Available: {self._state.rep_available}")
-
                 # Check if paused
                 if self._state.is_paused:
                     print("[DIALER] Paused - waiting...", flush=True)
-                    logger.info("Dialer is paused, waiting...")
                     await asyncio.sleep(1)
                     continue
 
-                # Check if at least one rep is available
+                # Check if rep is available
                 if not self._state.rep_available:
-                    print("[DIALER] No reps available - waiting...", flush=True)
-                    logger.info("No reps available - pausing dialing until rep becomes available")
+                    print("[DIALER] Rep not available - waiting...", flush=True)
                     await asyncio.sleep(2)
                     continue
 
-                print("[DIALER] Starting agent loop...", flush=True)
-                logger.info("Starting agent loop to place calls...")
+                # Check if awaiting claim/keep decision from rep
+                if self._awaiting_decision:
+                    print(f"[DIALER] Awaiting decision for lead {self._pending_decision_lead_id} - waiting...", flush=True)
+                    await asyncio.sleep(1)
+                    continue
 
-                # Process agents in priority order (1 = highest priority / newest leads)
-                for agent_id in range(1, 9):
-                    # Check if this agent has available slots
-                    active_for_agent = len(self._agent_active_calls.get(agent_id, []))
-                    available_slots = CONCURRENT_CALLS_PER_AGENT - active_for_agent
-
-                    logger.info(f"Agent {agent_id}: {active_for_agent}/{CONCURRENT_CALLS_PER_AGENT} active, {available_slots} slots available")
-
-                    if available_slots <= 0:
-                        # Agent is at capacity, try next agent
-                        logger.debug(f"Agent {agent_id} at capacity, skipping")
+                # Check if there's already an active call (single call per rep)
+                async with self._active_calls_lock:
+                    if len(self._active_calls) > 0:
+                        call_sids = list(self._active_calls.keys())
+                        print(f"[DIALER] Active call in progress: {call_sids} - waiting...", flush=True)
+                        await asyncio.sleep(2)
                         continue
 
-                    # Get leads for this agent to fill available slots
-                    print(f"[DIALER] Agent {agent_id}: Getting {available_slots} leads from DB...", flush=True)
-                    leads = self.get_next_leads_from_db(agent_id, count=available_slots)
-                    print(f"[DIALER] Agent {agent_id}: Got {len(leads)} leads", flush=True)
+                # Get the next lead to call based on rep's selected age group
+                print(f"[DIALER] Fetching next lead (age group: {self._selected_age_group})...", flush=True)
+                leads = self.get_next_leads_from_db(count=1)
 
-                    logger.info(f"Agent {agent_id}: Retrieved {len(leads)} leads for {available_slots} slots")
+                if not leads:
+                    # No leads available, wait before trying again
+                    print("[DIALER] No leads available - waiting...", flush=True)
+                    await asyncio.sleep(3)
+                    continue
 
-                    if not leads:
-                        # No leads for this agent, try next agent
-                        logger.debug(f"Agent {agent_id} has no leads available")
-                        continue
+                lead = leads[0]
+                # Log lead selection details for debugging
+                if self._last_called_lead_id:
+                    logger.debug(
+                        f"[QUEUE] Selected lead {lead.id}, last called: {self._last_called_lead_id}, "
+                        f"attempts: {lead.attempts}, next_retry_at: {lead.next_retry_at}"
+                    )
+                print(f"[DIALER] Placing call to {lead.name or lead.phone_number}...", flush=True)
+                logger.info(f"Placing call to lead {lead.id}: {lead.name or lead.phone_number}")
 
-                    # Place calls concurrently for all leads
-                    call_tasks = []
-                    for lead in leads:
-                        task = asyncio.create_task(self._place_call(lead))
-                        call_tasks.append(task)
+                # Place the call
+                result = await self._place_call(lead)
 
-                    # Wait for all calls to be initiated (non-blocking)
-                    if call_tasks:
-                        results = await asyncio.gather(*call_tasks, return_exceptions=True)
-
-                        # Log any exceptions
-                        success_count = 0
-                        for i, result in enumerate(results):
-                            if isinstance(result, Exception):
-                                print(f"[DIALER] Agent {agent_id} call {i+1} failed: {result}")
-                                logger.error(f"Agent {agent_id} call {i+1} failed: {result}")
-                            elif result is not None:
-                                success_count += 1
-
-                        print(f"[DIALER] Agent {agent_id}: Placed {success_count}/{len(call_tasks)} calls successfully")
-                        logger.info(
-                            f"Agent {agent_id}: Placed {success_count}/{len(call_tasks)} calls successfully "
-                            f"({active_for_agent + success_count}/{CONCURRENT_CALLS_PER_AGENT} active)"
-                        )
-
-                # If no leads were found for any agent, wait before trying again
-                if all(len(self._agent_active_calls.get(i, [])) == 0 for i in range(1, 9)):
-                    await asyncio.sleep(2)
+                if result:
+                    print(f"[DIALER] Call placed successfully - waiting for completion...", flush=True)
+                    logger.info(f"Call placed successfully to {lead.phone_number}")
                 else:
-                    # Small delay to avoid tight loop
-                    await asyncio.sleep(0.5)
+                    print(f"[DIALER] Failed to place call - will retry...", flush=True)
+                    logger.warning(f"Failed to place call to {lead.phone_number}")
+                    await asyncio.sleep(2)
+
+                # Small delay before next iteration
+                await asyncio.sleep(0.5)
 
             except asyncio.CancelledError:
                 print("[DIALER] Loop cancelled", flush=True)
@@ -1704,17 +1764,21 @@ class AutoDialerService:
                 sys.stderr.write(f"[PLACE_CALL] Test call detected (UUID lead_id), skipping atomic claim\n")
                 sys.stderr.flush()
 
+            # Track this lead as the last called to prevent immediate re-selection
+            self._last_called_lead_id = lead.id
+            self._last_call_time = datetime.utcnow()
+
             client = self._get_twilio_client()
             sys.stderr.write(f"[PLACE_CALL] Got Twilio client\n")
             sys.stderr.flush()
 
-            # Calculate lead age and determine agent assignment
+            # Calculate lead age for logging
             if hasattr(lead, 'created_at') and lead.created_at:
                 lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
-                agent_id = self._get_agent_id_for_age(lead_age_hours)
+                age_group = self._get_age_group_for_lead(lead_age_hours)
                 max_attempts = self._get_max_attempts_for_age(lead_age_hours)
                 logger.info(
-                    f"Agent {agent_id} calling lead {lead.phone_number} "
+                    f"[{age_group.upper()}] Calling lead {lead.phone_number} "
                     f"(age: {lead_age_hours:.1f}h, attempt {lead.attempts + 1}/{max_attempts})"
                 )
 
@@ -1799,28 +1863,23 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Pre-generate and cache ElevenLabs audio
-            audio_bytes = self._generate_elevenlabs_audio(self._config.transfer_message)
-            if audio_bytes:
-                logger.info("Audio pre-generated and cached for transfer message")
-
-            # Place the call with URL webhook (NOT inline TwiML)
-            # Our app cancels at 15 seconds, Twilio timeout is fallback at 20 seconds
+            # Place the call with AMD enabled for instant human/machine detection
+            # When human detected: INSTANT transfer to rep (no message, no delay)
+            # When machine detected: Hang up and schedule retry
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
-                "url": f"{webhook_base}/auto-dialer/webhook/answered",  # Webhook handles TwiML after answer
+                "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
                 "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
-                "status_callback_event": ["initiated", "ringing", "answered", "completed"],
+                "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # AMD (Answering Machine Detection) - only transfer to rep if HUMAN answers
-                # AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown
+                # AMD (Answering Machine Detection) - detects human vs voicemail during ring
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 10,  # Seconds to wait for AMD decision (3-60, default 30)
+                "machine_detection_timeout": 5,
             }
 
             import sys
@@ -1843,19 +1902,16 @@ class AutoDialerService:
 
             # CRITICAL: Add to _active_calls IMMEDIATELY after getting SID (before any webhooks arrive)
             # This prevents race condition where webhook fires before call is in _active_calls
+            # Use lock to prevent race condition with agent loop checking _active_calls
             call_record.call_sid = call.sid
-            self._active_calls[call.sid] = call_record
-            sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
-            sys.stderr.flush()
+            async with self._active_calls_lock:
+                self._active_calls[call.sid] = call_record
+                sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
+                sys.stderr.flush()
 
-            # Track this call for the agent (age bracket)
-            if hasattr(lead, 'created_at') and lead.created_at:
-                lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
-                agent_id = self._get_agent_id_for_age(lead_age_hours)
-                if agent_id not in self._agent_active_calls:
-                    self._agent_active_calls[agent_id] = []
-                self._agent_active_calls[agent_id].append(call.sid)
-                logger.debug(f"Agent {agent_id} now has {len(self._agent_active_calls[agent_id])} active calls")
+            # Track this call (single-agent model)
+            self._current_call_sid = call.sid
+            logger.debug(f"Tracking current call: {call.sid}")
 
             # Update lead (in-memory)
             lead.status = LeadStatus.IN_PROGRESS
@@ -1964,153 +2020,106 @@ class AutoDialerService:
                 sys.stderr.write(f"[TIMEOUT-HANDLER] Call canceled via Twilio API\n")
                 sys.stderr.flush()
 
+                # Mark this call as handled by timeout to prevent double processing
+                # when the Twilio "canceled" webhook arrives
+                self._timeout_handled_calls.add(call_sid)
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Added {call_sid} to timeout_handled_calls\n")
+                sys.stderr.flush()
+
                 # Clean up state manually (don't call handle_call_status - it schedules delayed retry)
-                if call_sid in self._active_calls:
-                    del self._active_calls[call_sid]
-                self._remove_call_from_agent_tracking(call_sid)
+                # FIX: Use lock to prevent race conditions
+                async with self._active_calls_lock:
+                    if call_sid in self._active_calls:
+                        # Update call status and move to history so UI reflects the change
+                        call_record = self._active_calls[call_sid]
+                        call_record.status = 'no_answer'
+                        call_record.ended_at = datetime.utcnow()
+                        if call_record.created_at:
+                            call_record.duration_seconds = int((call_record.ended_at - call_record.created_at).total_seconds())
+                        self._append_to_call_history(call_record)
+                        del self._active_calls[call_sid]
+                        logger.info(f"Removed call {call_sid} from _active_calls (timeout) and added to history")
+                self._clear_current_call_tracking(call_sid)
+
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state and moved to history\n")
+                sys.stderr.flush()
+
+                # Update lead state for retry scheduling
+                lead.last_outcome = CallOutcome.NO_ANSWER
                 self._state.no_answers_today += 1
 
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Cleaned up call state\n")
+                # Use _schedule_retry to apply proper retry cadence
+                # This ensures delays are applied correctly based on attempt count:
+                # - Attempt 1 → Immediate retry (attempt 2)
+                # - Attempt 2 → 15 min delay (attempt 3)
+                # - Attempt 3 → 30 min delay (attempt 4)
+                # etc.
+                self._schedule_retry(lead)
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Scheduled retry via _schedule_retry for lead {lead.id}\n")
                 sys.stderr.flush()
+                logger.info(f"[TIMEOUT] Lead {lead.id} scheduled for retry via _schedule_retry")
 
-                # IMMEDIATE RETRY: Only for first 2 attempts (call 1 and call 2)
-                # After that, use scheduled retry to prevent runaway calling
-                if lead.attempts >= 2:
-                    # Get the retry delay from cadence
-                    lead_age_hours = 0
-                    if hasattr(lead, 'created_at') and lead.created_at:
-                        lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
-                    retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
-                    # Use max(0, ...) to prevent negative indexing if attempts is 0
-                    attempt_index = max(0, min(lead.attempts - 1, len(retry_cadence) - 1))
-                    delay_minutes = retry_cadence[attempt_index]
-
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ⏰ Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes\n")
-                    sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] Attempt #{lead.attempts} - scheduling delayed retry in {delay_minutes} minutes")
-
-                    # Store transfer info for the delayed retry
-                    lead._retry_transfer_to = transfer_to_number
-                    lead._retry_transfer_name = transfer_to_name
-                    lead.status = LeadStatus.SCHEDULED
-                    lead.last_outcome = CallOutcome.NO_ANSWER
-
-                    # CRITICAL: Update database status to 'scheduled' so main loop ignores it
-                    # The delayed retry task will handle calling this lead later
-                    # Using 'scheduled' instead of 'new' prevents race condition where main loop picks it up
-                    next_retry_time = datetime.utcnow() + timedelta(minutes=delay_minutes)
-                    self._update_lead_in_db(
-                        lead.id,
-                        dialer_status='scheduled',
-                        outcome='no_answer',
-                        next_retry_at=next_retry_time
-                    )
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Set DB status to 'scheduled', next_retry_at={next_retry_time}\n")
-                    sys.stderr.flush()
-
-                    # Create async task to place call after delay (works for test calls too)
-                    # IMPORTANT: Store reference to prevent garbage collection
-                    task = asyncio.create_task(self._delayed_retry_call(lead, delay_minutes))
-                    self._background_tasks.add(task)
-                    task.add_done_callback(self._background_tasks.discard)
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Created delayed retry task: {task}\n")
-                    sys.stderr.flush()
-                    return
-
-                # IMMEDIATE RETRY: Reuse the SAME lead object to preserve tracking
-                sys.stderr.write(f"[TIMEOUT-HANDLER] 🔁 IMMEDIATE RETRY (attempt #{lead.attempts + 1}) - Calling {phone_number} again NOW\n")
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Using SAME lead ID: {lead.id}, transfer_to: {transfer_to_number}\n")
+                # Make rep available for next call
+                self._state.rep_available = True
+                self.clear_pending_decision()
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Rep now available for next call\n")
                 sys.stderr.flush()
-                logger.info(f"[TIMEOUT] 🔁 IMMEDIATE RETRY for {phone_number} (lead: {lead.id})")
-
-                # Update the lead object for retry - DON'T create a new one
-                lead.status = LeadStatus.PENDING
-                # Note: attempts was already incremented in _place_call, so this is attempt #2
-
-                # IMMEDIATE RETRY: Place call directly without atomic claim
-                # We already "own" this lead, so bypass _place_call() to avoid race with main loop
-                # Keep DB status as 'calling' to prevent main loop from picking it up
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Placing DIRECT retry call (bypassing atomic claim)...\n")
-                sys.stderr.flush()
-
-                try:
-                    # Get from number (local presence or default)
-                    from_number = self._select_from_number(lead) if lead else self._config.default_from_number
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] Using from_number: {from_number}\n")
-                    sys.stderr.flush()
-
-                    # Create call record for retry (use DialerCall, same as _place_call)
-                    retry_call_record = DialerCall(
-                        id=str(uuid.uuid4()),
-                        lead_id=lead.id,
-                        call_sid="",  # Will be set after Twilio call
-                        from_number=from_number,
-                        to_number=phone_number,
-                        status=CallOutcome.INITIATED,
-                        transfer_to_number=transfer_to_number,
-                        transfer_to_name=transfer_to_name,
-                        account_name=lead.account_name if hasattr(lead, 'account_name') else transfer_to_name,
-                        lead_name=lead.name if hasattr(lead, 'name') else None,
-                    )
-
-                    # Create Twilio call directly
-                    twilio_retry = self._twilio_client.calls.create(
-                        to=phone_number,
-                        from_=from_number,
-                        url=f"{self._config.webhook_base_url}/auto-dialer/webhook/answered",
-                        method='POST',
-                        timeout=20,
-                        status_callback=f"{self._config.webhook_base_url}/auto-dialer/webhook/status",
-                        status_callback_event=['initiated', 'ringing', 'answered', 'completed'],
-                        status_callback_method='POST',
-                        machine_detection='Enable',
-                        machine_detection_timeout=10
-                    )
-
-                    # Update call record with Twilio SID
-                    retry_call_record.call_sid = twilio_retry.sid
-                    retry_call = retry_call_record
-
-                    # Add to active calls
-                    self._active_calls[twilio_retry.sid] = retry_call_record
-                    self._lead_lookup[lead.id] = lead
-
-                    # Increment attempts (in-memory)
-                    lead.attempts += 1
-
-                    # Update DB: set status to 'calling' and persist attempt count
-                    self._update_lead_in_db(
-                        lead.id,
-                        dialer_status='calling',
-                        increment_attempts=True
-                    )
-
-                    # Schedule timeout for this retry call
-                    timeout_task = asyncio.create_task(
-                        self._cancel_call_if_not_answered(twilio_retry.sid, 15, lead)
-                    )
-                    self._background_tasks.add(timeout_task)
-                    timeout_task.add_done_callback(self._background_tasks.discard)
-
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ✅ Direct retry call created: {twilio_retry.sid}\n")
-                    sys.stderr.flush()
-                    logger.info(f"[TIMEOUT] ✅ Retry call placed: {twilio_retry.sid} for lead {lead.id}")
-
-                except Exception as retry_err:
-                    sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ Direct retry call FAILED: {retry_err}\n")
-                    sys.stderr.flush()
-                    logger.error(f"[TIMEOUT] Direct retry call failed: {retry_err}")
-                    retry_call = None
 
             else:
-                sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - no cancellation\n")
+                # Call is no longer ringing - it either connected, failed, or was handled elsewhere
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Status is {twilio_call.status} - call not ringing\n")
                 sys.stderr.flush()
                 logger.info(f"[TIMEOUT] Call {call_sid} status is {twilio_call.status} - no cancellation needed")
+
+                # If call failed/busy/no-answer and hasn't been handled by webhook yet, clean up
+                # This prevents leads from getting stuck in 'calling' status
+                if twilio_call.status in ['failed', 'busy', 'no-answer', 'canceled']:
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Call ended with {twilio_call.status} - cleaning up lead\n")
+                    sys.stderr.flush()
+
+                    # Clean up active call state
+                    async with self._active_calls_lock:
+                        if call_sid in self._active_calls:
+                            call_record = self._active_calls[call_sid]
+                            call_record.status = twilio_call.status
+                            call_record.ended_at = datetime.utcnow()
+                            self._append_to_call_history(call_record)
+                            del self._active_calls[call_sid]
+                            logger.info(f"Removed call {call_sid} from _active_calls ({twilio_call.status})")
+                    self._clear_current_call_tracking(call_sid)
+
+                    # Schedule retry for the lead (unless it's already been handled)
+                    lead.last_outcome = CallOutcome.NO_ANSWER if twilio_call.status != 'busy' else CallOutcome.BUSY
+                    self._schedule_retry(lead)
+                    sys.stderr.write(f"[TIMEOUT-HANDLER] Scheduled retry for lead {lead.id} after {twilio_call.status}\n")
+                    sys.stderr.flush()
+
+                    # Make rep available
+                    self._state.rep_available = True
+                    self.clear_pending_decision()
 
         except Exception as e:
             sys.stderr.write(f"[TIMEOUT-HANDLER] ❌ EXCEPTION: {e}\n")
             sys.stderr.flush()
             logger.error(f"[TIMEOUT] ERROR in timeout handler for {call_sid}: {e}", exc_info=True)
+
+            # Even if there's an exception, try to clean up the lead state to prevent stuck leads
+            try:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Attempting emergency cleanup for lead {lead.id}\n")
+                sys.stderr.flush()
+                # Reset lead to 'new' status so it can be retried
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='new',
+                    next_retry_at=datetime.utcnow() - timedelta(seconds=1)
+                )
+                self._state.rep_available = True
+                self.clear_pending_decision()
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Emergency cleanup successful\n")
+                sys.stderr.flush()
+            except Exception as cleanup_err:
+                sys.stderr.write(f"[TIMEOUT-HANDLER] Emergency cleanup failed: {cleanup_err}\n")
+                sys.stderr.flush()
 
     async def _delayed_retry_call(self, lead: DialerLead, delay_minutes: int):
         """
@@ -2250,8 +2259,11 @@ class AutoDialerService:
 
     def handle_call_answered(self, call_sid: str) -> VoiceResponse:
         """
-        Handle when a call is answered (human detected).
-        Returns TwiML to play message and dial rep.
+        Handle when a call is answered (human detected by AMD).
+        Returns TwiML to INSTANTLY transfer to rep - no message, no delay.
+
+        Args:
+            call_sid: Twilio call SID
         """
         import sys
         sys.stderr.write(f"[ANSWERED] handle_call_answered called for {call_sid}\n")
@@ -2290,48 +2302,32 @@ class AutoDialerService:
         lead = self._lead_lookup.get(call_record.lead_id)
         from_number = self._select_from_number(lead) if lead else self._config.default_from_number
 
-        # Build dynamic transfer message based on facility name
-        # Check lead first, then fall back to call_record.account_name
+        # Get facility name for logging
         facility_name = None
         if lead and hasattr(lead, 'account_name') and lead.account_name:
             facility_name = lead.account_name
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        if facility_name:
-            # Dynamic message with facility name
-            transfer_message = f"This is {facility_name}. Please hold while I transfer you to a live representative."
-        else:
-            # Fallback to config message if no facility name
-            transfer_message = self._config.transfer_message
-
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name}, Message: {transfer_message}\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - INSTANT TRANSFER (no message)\n")
         sys.stderr.flush()
 
-        # Use Polly TTS for reliability
-        response.say(
-            transfer_message,
-            voice="Polly.Joanna",
-            language="en-US"
-        )
-
-        # Add a 1-second pause to ensure the message completes before transfer
-        response.pause(length=1)
-        sys.stderr.write(f"[ANSWERED] Added 1s pause before transfer\n")
-        sys.stderr.flush()
-
-        # Dial the rep
+        # Dial the rep IMMEDIATELY - no message, no pause for fastest transfer
         # answerOnBridge=true means the moment the rep picks up, they're connected (no delay)
+        # action callback tells us when the dial completes (so we know if rep actually answered)
+        webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
         dial = Dial(
             caller_id=from_number,
             answer_on_bridge=True,
-            timeout=30
+            timeout=30,
+            action=f"{webhook_base}/auto-dialer/webhook/dial-status"
         )
         dial.number(rep_number)
         response.append(dial)
 
-        # Update call record
+        # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
+        call_record.was_transferred = True  # NEW: Track that transfer happened
         self._state.transferred_today += 1
 
         # CRITICAL: Now that we've confirmed human answered, mark rep as unavailable
@@ -2340,10 +2336,26 @@ class AutoDialerService:
         sys.stderr.write(f"[ANSWERED] Human confirmed - REP NOW UNAVAILABLE\n")
         sys.stderr.flush()
 
+        # Set awaiting decision state - dialer will pause until rep makes claim/keep decision
+        # NOTE: Only set this for confirmed human answers (not spam screening)
+        # If the call disconnects within a few seconds (spam screening), the status
+        # webhook will clear this flag via clear_pending_decision()
+        self.set_awaiting_decision(call_record.lead_id)
+        sys.stderr.write(f"[ANSWERED] Awaiting decision for lead {call_record.lead_id} (will auto-clear if call drops)\n")
+        sys.stderr.flush()
+
         # Broadcast call_transferred event for real-time UI update
         # This notifies the rep immediately when a lead answers
         try:
             import asyncio
+
+            # Get attempts and last_outcome from lead if available
+            lead_attempts = lead.attempts if lead and hasattr(lead, 'attempts') else 0
+            lead_last_outcome = None
+            if lead and hasattr(lead, 'last_outcome') and lead.last_outcome:
+                # Convert enum to string if needed
+                lead_last_outcome = lead.last_outcome.value if hasattr(lead.last_outcome, 'value') else str(lead.last_outcome)
+
             asyncio.create_task(broadcast_call_transferred(
                 rep_id=self._rep_id,
                 call_sid=call_sid,
@@ -2353,6 +2365,14 @@ class AutoDialerService:
                 lead_state=call_record.lead_state,
                 form_responses=call_record.form_responses,
                 transfer_to_number=rep_number,
+                lead_id=call_record.lead_id,
+                campaign_name=call_record.campaign_name,
+                ad_name=call_record.ad_name,
+                form_name=call_record.form_name,
+                attempts=lead_attempts,
+                last_outcome=lead_last_outcome,
+                agent_id=call_record.agent_id,
+                agent_name=call_record.agent_name,
             ))
         except Exception as e:
             logger.warning(f"Failed to broadcast call_transferred: {e}")
@@ -2360,12 +2380,23 @@ class AutoDialerService:
         logger.info(f"Call {call_sid} answered (human) - playing message and dialing rep {rep_number}")
         return response
 
-    def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
+    async def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""
         import sys
         sys.stderr.write(f"[STATUS] handle_call_status: {call_sid} -> {status} (duration={duration})\n")
         sys.stderr.flush()
         logger.info(f"Call status update: {call_sid} -> {status}")
+
+        # Check if this call was already handled by the timeout handler
+        # This prevents double processing when Twilio sends "canceled" webhook
+        # after we already canceled it via the timeout handler
+        if call_sid in self._timeout_handled_calls:
+            sys.stderr.write(f"[STATUS] Call {call_sid} already handled by timeout - skipping\n")
+            sys.stderr.flush()
+            logger.info(f"Call {call_sid} already handled by timeout handler - skipping webhook")
+            # Remove from set to prevent memory leak (call won't be processed again)
+            self._timeout_handled_calls.discard(call_sid)
+            return
 
         # Try to get call from memory first
         call = self._active_calls.get(call_sid)
@@ -2393,10 +2424,13 @@ class AutoDialerService:
                 if db_lead:
                     logger.info(f"Found lead in database: {db_lead.id} ({phone_number})")
                     # Create a temporary lead object for processing
+                    # IMPORTANT: Include attempts from DB to ensure correct retry cadence
                     lead = DialerLead(
                         id=str(db_lead.id),
                         phone_number=db_lead.phone_number,
                         name=db_lead.full_name,
+                        attempts=db_lead.attempts or 0,  # FIX: Include attempts from DB
+                        created_at=db_lead.created_at or datetime.utcnow(),  # FIX: Include created_at for age calculation
                     )
                     # Create temporary call record
                     call = DialerCall(
@@ -2438,8 +2472,12 @@ class AutoDialerService:
             if duration:
                 call.duration_seconds = duration
 
-            # Check if this was a successful human contact (call > 30 seconds usually means conversation)
-            if duration and duration >= 30 and self._config.auto_dnc_on_contact:
+            # LAYER 2: Check if this was a successful human contact
+            # Only mark as contacted if:
+            # 1. Call was transferred to rep (claim screen shown), AND
+            # 2. Duration >= 50 seconds (genuine conversation)
+            # This prevents iPhone screening and short calls from being marked as contacted
+            if call.was_transferred and duration and duration >= 50 and self._config.auto_dnc_on_contact:
                 # DNC: Mark lead as contacted, add to blocked list
                 if lead:
                     lead.status = LeadStatus.CONTACTED
@@ -2450,44 +2488,103 @@ class AutoDialerService:
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
 
-                    logger.info(f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s call")
+                    logger.info(
+                        f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s transferred call "
+                        f"(transferred={call.was_transferred})"
+                    )
+                # Moved to history, rep will make decision (claim vs keep_in_dialer)
+            elif call.was_transferred and duration and duration < 50:
+                # Call was transferred but too short
+                # Check if rep actually answered (rep_connected flag)
+                rep_connected = getattr(call, 'rep_connected', False)
+                if rep_connected:
+                    # Rep answered but call was short - wait for rep to make decision
+                    logger.info(
+                        f"Call {call_sid} transferred, rep connected, short ({duration}s) - "
+                        f"waiting for rep decision (claim vs keep_in_dialer)"
+                    )
+                    # Lead will be rescheduled if rep clicks "Keep in Dialer"
+                else:
+                    # Rep never answered - this is iPhone screening!
+                    # Schedule for retry immediately (don't wait for rep decision that won't come)
+                    logger.warning(
+                        f"Call {call_sid} transferred but rep NEVER connected ({duration}s) - "
+                        f"iPhone screening detected, scheduling retry"
+                    )
+                    if lead:
+                        lead.last_outcome = CallOutcome.SCREENING
+                        lead.status = 'new'
+                        self._schedule_retry(lead)
+            elif not call.was_transferred:
+                # Call was answered but never transferred (iPhone screening, early hangup)
+                # Schedule for retry
+                logger.info(
+                    f"Call {call_sid} answered but not transferred ({duration}s) - "
+                    f"likely iPhone screening, will reschedule"
+                )
+                if lead:
+                    lead.last_outcome = CallOutcome.NO_ANSWER
+                    lead.status = 'new'
+                    self._schedule_retry(lead)
 
             # Move to history
             self._append_to_call_history(call)
-            if call_sid in self._active_calls:
-                del self._active_calls[call_sid]
-            self._remove_call_from_agent_tracking(call_sid)
+            # FIX: Use lock to prevent race conditions
+            async with self._active_calls_lock:
+                if call_sid in self._active_calls:
+                    del self._active_calls[call_sid]
+                    logger.info(f"Removed call {call_sid} from _active_calls (completed)")
+            self._clear_current_call_tracking(call_sid)
             self._state.completed_today += 1
 
             # Rep is now available for next call
             self._state.rep_available = True
+            self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} completed - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
         elif status in ["no-answer", "canceled"]:
             # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
-            call.status = CallOutcome.NO_ANSWER
+            # This also handles iPhone spam screening rejections
+
+            # LAYER 3: Detect iPhone screening (call answered but hung up quickly)
+            screening_detected = False
+            if status == "canceled" and call.status == CallOutcome.ANSWERED and duration and duration < 15:
+                # Call was marked as answered (AMD said human), but hung up in < 15 seconds
+                # This is likely iPhone screening rejection
+                screening_detected = True
+                logger.warning(
+                    f"[SCREENING DETECTED] Call {call_sid} answered but hung up after {duration}s - "
+                    f"likely iPhone spam screening. Will reschedule for retry."
+                )
+
+            call.status = CallOutcome.SCREENING if screening_detected else CallOutcome.NO_ANSWER
             self._state.no_answers_today += 1
 
             # RETRY CADENCE: Schedule retry if under max attempts
             if lead:
-                lead.last_outcome = CallOutcome.NO_ANSWER
+                lead.last_outcome = CallOutcome.SCREENING if screening_detected else CallOutcome.NO_ANSWER
+                lead.status = 'new'  # ← FIX: Update in-memory object
                 self._schedule_retry(lead)
-
-                # Update database: back to new for retry
-                self._update_lead_status_in_db(lead.id, 'new')
+                # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
-            if call_sid in self._active_calls:
-                del self._active_calls[call_sid]
-            self._remove_call_from_agent_tracking(call_sid)
+            # FIX: Use lock to prevent race conditions
+            async with self._active_calls_lock:
+                if call_sid in self._active_calls:
+                    del self._active_calls[call_sid]
+                    logger.info(f"Removed call {call_sid} from _active_calls (no-answer/canceled)")
+            self._clear_current_call_tracking(call_sid)
 
-            # Rep is available for next call (call wasn't answered)
+            # CRITICAL: Always clear decision flags and make rep available
+            # This is especially important for iPhone spam screening rejections
+            # where the answered webhook may have fired before the rejection
             self._state.rep_available = True
-            sys.stderr.write(f"[STATUS] Call {call_sid} no-answer - REP NOW AVAILABLE\n")
+            self.clear_pending_decision()  # Clear any pending decision state
+            sys.stderr.write(f"[STATUS] Call {call_sid} no-answer/canceled - REP NOW AVAILABLE, DECISION CLEARED\n")
             sys.stderr.flush()
 
-            logger.info(f"Call {call_sid} {'canceled (9s timeout)' if status == 'canceled' else 'no-answer'} - scheduled for retry")
+            logger.info(f"Call {call_sid} {'canceled (likely spam screening or early hangup)' if status == 'canceled' else 'no-answer'} - scheduled for retry")
 
         elif status == "busy":
             call.status = CallOutcome.BUSY
@@ -2495,18 +2592,21 @@ class AutoDialerService:
             # RETRY CADENCE: Schedule retry for busy as well
             if lead:
                 lead.last_outcome = CallOutcome.BUSY
+                lead.status = 'new'  # ← FIX: Update in-memory object
                 self._schedule_retry(lead)
-
-                # Update database: back to new for retry
-                self._update_lead_status_in_db(lead.id, 'new')
+                # Status already updated by _schedule_retry(), no need to overwrite
 
             self._append_to_call_history(call)
-            if call_sid in self._active_calls:
-                del self._active_calls[call_sid]
-            self._remove_call_from_agent_tracking(call_sid)
+            # FIX: Use lock to prevent race conditions
+            async with self._active_calls_lock:
+                if call_sid in self._active_calls:
+                    del self._active_calls[call_sid]
+                    logger.info(f"Removed call {call_sid} from _active_calls (busy)")
+            self._clear_current_call_tracking(call_sid)
 
             # Rep is available for next call (call wasn't answered)
             self._state.rep_available = True
+            self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} busy - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
@@ -2522,12 +2622,16 @@ class AutoDialerService:
                 self._update_lead_status_in_db(lead.id, 'invalid')
 
             self._append_to_call_history(call)
-            if call_sid in self._active_calls:
-                del self._active_calls[call_sid]
-            self._remove_call_from_agent_tracking(call_sid)
+            # FIX: Use lock to prevent race conditions
+            async with self._active_calls_lock:
+                if call_sid in self._active_calls:
+                    del self._active_calls[call_sid]
+                    logger.info(f"Removed call {call_sid} from _active_calls (failed)")
+            self._clear_current_call_tracking(call_sid)
 
             # Rep is available for next call (call failed)
             self._state.rep_available = True
+            self.clear_pending_decision()  # Clear any pending decision state
             sys.stderr.write(f"[STATUS] Call {call_sid} failed - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
@@ -2655,13 +2759,21 @@ class AutoDialerService:
         """
         Schedule retry based on lead's CURRENT age using age-appropriate cadence.
 
-        Agent 1 (Day 1, 0-24h):   IMMEDIATE, 15min, 30min, 1hr, 4hr, 1day
+        Agent 1 (Day 1, 0-24h):   2min, 15min, 30min, 1hr, 4hr, 1day
         Agents 2-7 (Days 2-7):    3hr, 4hr
         Agent 8 (Day 8+, stale):  Random 3-12hr
         """
-        # Calculate current lead age
+        from datetime import timezone as tz
+
+        # Calculate current lead age with proper timezone handling
+        now_utc = datetime.now(tz.utc)
         if hasattr(lead, 'created_at') and lead.created_at:
-            lead_age_hours = (datetime.utcnow() - lead.created_at).total_seconds() / 3600
+            lead_created = lead.created_at
+            # Ensure created_at is timezone-aware for accurate comparison
+            if lead_created.tzinfo is None:
+                # Assume naive datetime is UTC (database stores UTC)
+                lead_created = lead_created.replace(tzinfo=tz.utc)
+            lead_age_hours = (now_utc - lead_created).total_seconds() / 3600
         else:
             # Fallback: assume fresh if no created_at
             lead_age_hours = 0
@@ -2669,13 +2781,20 @@ class AutoDialerService:
         # Get age-based configuration
         max_attempts = self._get_max_attempts_for_age(lead_age_hours)
         retry_cadence = self._get_retry_cadence_for_age(lead_age_hours)
-        agent_id = self._get_agent_id_for_age(lead_age_hours)
+        age_group = self._get_age_group_for_lead(lead_age_hours)
 
-        # Check if exhausted for current age bracket
+        # Debug logging to diagnose retry cadence issues
+        logger.info(
+            f"[RETRY-CADENCE-DEBUG] Lead {lead.id}: created_at={lead.created_at}, "
+            f"now_utc={now_utc.isoformat()}, age_hours={lead_age_hours:.2f}, "
+            f"age_group={age_group}, cadence={retry_cadence}, attempts={lead.attempts}"
+        )
+
+        # Check if exhausted for current age group
         if lead.attempts >= max_attempts:
             lead.status = LeadStatus.COMPLETED
             logger.info(
-                f"Agent {agent_id}: Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
+                f"[{age_group.upper()}] Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
                 f"exhausted ({lead.attempts}/{max_attempts} attempts)"
             )
             # Update database: mark as not_interested (gave up for this age bracket)
@@ -2685,48 +2804,37 @@ class AutoDialerService:
         # Get retry delay for this attempt (0-indexed)
         # Use max(0, ...) to prevent negative indexing if attempts is 0
         attempt_index = max(0, min(lead.attempts - 1, len(retry_cadence) - 1))
+        delay_minutes = retry_cadence[attempt_index]
 
-        # SPECIAL: Day 1, Attempt 2 is IMMEDIATE
-        if lead_age_hours < 24 and lead.attempts == 1:
-            delay_minutes = 0
-            retry_at = datetime.utcnow()  # NOW
-            lead.next_retry_at = retry_at
-            lead.status = LeadStatus.PENDING
+        # Add jitter to prevent multiple leads from having identical retry times
+        import random
+        jitter_seconds = random.randint(0, 30)
+        retry_at = datetime.utcnow() + timedelta(minutes=delay_minutes, seconds=jitter_seconds)
 
-            # Update database: set retry to NOW
-            self._update_lead_in_db(
-                lead.id,
-                dialer_status='new',
-                next_retry_at=retry_at
-            )
+        lead.next_retry_at = retry_at
+        lead.status = LeadStatus.SCHEDULED
 
-            logger.info(
-                f"Agent {agent_id}: Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
-                f"scheduled for IMMEDIATE retry #{lead.attempts + 1}"
-            )
-        else:
-            # Normal retry with delay
-            delay_minutes = retry_cadence[attempt_index]
-            retry_at = datetime.utcnow() + timedelta(minutes=delay_minutes)
-            lead.next_retry_at = retry_at
-            lead.status = LeadStatus.SCHEDULED
+        # Update database: set to 'scheduled' so main loop ignores until retry time
+        self._update_lead_in_db(
+            lead.id,
+            dialer_status='scheduled',
+            next_retry_at=retry_at
+        )
 
-            # Update database: set to 'scheduled' so main loop ignores until retry time
-            # A background task will move scheduled leads back to 'new' when ready
-            self._update_lead_in_db(
-                lead.id,
-                dialer_status='scheduled',
-                next_retry_at=retry_at
-            )
-
-            logger.info(
-                f"Agent {agent_id}: Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
-                f"scheduled for retry #{lead.attempts + 1}/{max_attempts} "
-                f"in {delay_minutes} minutes (at {retry_at.strftime('%H:%M:%S')})"
-            )
+        logger.info(
+            f"[{age_group.upper()}] Lead {lead.phone_number} (age: {lead_age_hours:.1f}h) "
+            f"scheduled for retry #{lead.attempts + 1}/{max_attempts} "
+            f"in {delay_minutes} min + {jitter_seconds}s jitter (at {retry_at.strftime('%H:%M:%S')})"
+        )
 
         # Legacy: Add to in-memory scheduled list (for backward compatibility)
         self._scheduled_leads.append(lead)
+
+        # Diagnostic logging to track lead state
+        logger.info(
+            f"Lead {lead.id} scheduled: dialer_status={'scheduled' if lead.status == LeadStatus.SCHEDULED else 'new'}, "
+            f"next_retry_at={retry_at.strftime('%Y-%m-%d %H:%M:%S')}, attempts={lead.attempts}"
+        )
 
     def get_scheduled_leads(self) -> List[DialerLead]:
         """Get all leads scheduled for retry."""
@@ -2835,6 +2943,52 @@ class AutoDialerService:
     def is_blocked(self, phone_number: str) -> bool:
         """Check if a phone number is blocked."""
         return phone_number in self._blocked_numbers
+
+    def reset_lead(self, lead_id: int) -> bool:
+        """
+        Reset a lead's attempts to 0 and clear retry scheduling.
+
+        This allows a lead to be called again immediately, bypassing any
+        scheduled retry time. Useful for:
+        - Testing specific leads
+        - Giving leads a fresh start after manual review
+        - Retrying leads that had temporary issues
+
+        Args:
+            lead_id: The database ID of the lead to reset
+
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            db = self._get_db_session()
+            db_lead = db.query(PowerDialerLead).filter(
+                PowerDialerLead.id == lead_id
+            ).first()
+
+            if not db_lead:
+                logger.warning(f"Reset failed: Lead {lead_id} not found")
+                return False
+
+            # Reset attempts and clear retry scheduling
+            db_lead.attempts = 0
+            db_lead.next_retry_at = None
+            db_lead.dialer_status = 'new'
+            db_lead.last_outcome = None
+            db_lead.updated_at = datetime.utcnow()
+
+            db.commit()
+
+            logger.info(
+                f"Reset lead {lead_id} ({db_lead.phone_number}): "
+                f"attempts=0, status=new, next_retry_at=NULL"
+            )
+            return True
+
+        except Exception as e:
+            logger.error(f"Failed to reset lead {lead_id}: {e}")
+            db.rollback()
+            return False
 
     # =========================================================================
     # Account Management Functions (Database-Backed)

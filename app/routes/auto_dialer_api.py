@@ -20,13 +20,22 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
-from app.db.session import get_app_db, MarketingSessionLocal
-from app.models.sqlalchemy_models import User, PowerDialerLead, RepDialerSessionDB
+import uuid
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.models.sqlalchemy_models import (
+    User,
+    PowerDialerLead,
+    RepDialerSessionDB,
+    FacilityRepAssignmentDB,
+    Facility as FacilityDB,
+    FacilityRep as FacilityRepDB,
+)
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
     DialerState,
     DialerCall,
+    CallOutcome,
     Facility,
     FacilityRepAssignment,
     AssignRepToFacilityRequest,
@@ -38,6 +47,7 @@ from app.models.auto_dialer_schemas import (
     DialerStatsResponse,
     TestCallRequest,
     BlockLeadRequest,
+    ResetLeadRequest,
     LocalPresenceConfig,
     # Admin schemas
     RepSessionStatus,
@@ -47,6 +57,14 @@ from app.models.auto_dialer_schemas import (
     UnassignLeadsRequest,
     UnassignLeadsResponse,
     FacilityLeadSummary,
+    # Facility management schemas
+    FacilityRepInfo,
+    FacilityCreateRequest,
+    FacilityUpdateRequest,
+    FacilityResponse,
+    FacilityAssignRepsRequest,
+    FacilityAssignRepsResponse,
+    FacilityRemoveRepResponse,
 )
 from app.services.auto_dialer_service import (
     get_rep_dialer_session_sync,
@@ -55,6 +73,7 @@ from app.services.auto_dialer_service import (
     AutoDialerService,
 )
 from app.core.security import get_current_user, get_current_active_user
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auto-dialer", tags=["Auto-Dialer"])
@@ -78,6 +97,15 @@ class RepAvailableRequest(BaseModel):
     available: bool
 
 
+class AgeGroupSelectionRequest(BaseModel):
+    age_group: str  # 'new', 'recent', 'older', 'stale', 'all'
+
+
+class LeadDecisionRequest(BaseModel):
+    lead_id: str
+    decision: str  # 'claim' or 'keep_in_dialer'
+
+
 # =============================================================================
 # LEGACY Lead Queue, Config, Test Call Routes REMOVED
 # =============================================================================
@@ -89,6 +117,45 @@ class RepAvailableRequest(BaseModel):
 # - PUT /config -> Use PUT /my/config (requires auth)
 # - POST /test-call -> Use POST /my/test-call (requires auth)
 # =============================================================================
+
+
+# =============================================================================
+# Helper Functions
+# =============================================================================
+
+def get_dialer_service(rep_id: int) -> Optional[AutoDialerService]:
+    """
+    Get an existing dialer service for a rep without creating a new one.
+
+    Used for checking service state (e.g., pending decisions) when we don't
+    want to create a new session if one doesn't exist.
+    """
+    manager = RepDialerSessionManager.get_instance_sync()
+    if rep_id in manager._sessions:
+        return manager._sessions[rep_id]
+    return None
+
+
+async def _clear_active_calls_for_lead(service: AutoDialerService, lead_id: str):
+    """
+    Clear any active calls associated with a lead from the service's _active_calls dict.
+
+    This is called after a rep makes a claim/keep decision to ensure the dialer
+    doesn't get stuck waiting for a call that has already ended.
+    """
+    try:
+        async with service._active_calls_lock:
+            # Find and remove any calls for this lead
+            calls_to_remove = []
+            for call_sid, call_record in service._active_calls.items():
+                if str(call_record.lead_id) == str(lead_id):
+                    calls_to_remove.append(call_sid)
+
+            for call_sid in calls_to_remove:
+                del service._active_calls[call_sid]
+                logger.info(f"Cleared active call {call_sid} for lead {lead_id} after decision")
+    except Exception as e:
+        logger.warning(f"Error clearing active calls for lead {lead_id}: {e}")
 
 
 # =============================================================================
@@ -105,7 +172,8 @@ async def webhook_call_answered(
     Twilio webhook: Called when outbound call is answered.
 
     With AMD enabled, checks AnsweredBy to determine if human or machine.
-    Only transfers to rep if a HUMAN answered the call.
+    - If human: INSTANT transfer to rep (no message, no delay)
+    - If machine: Hang up and schedule retry
     """
     from twilio.twiml.voice_response import VoiceResponse
 
@@ -123,13 +191,23 @@ async def webhook_call_answered(
 
     logger.info(f"[AMD] Active calls in memory: {list(service._active_calls.keys())}")
 
-    # Check AMD result - only transfer if human answered
-    if AnsweredBy and AnsweredBy != "human":
+    # Check AMD result - only hang up on DEFINITIVE machine detections
+    # Possible AnsweredBy values: human, machine_start, machine_end_beep, machine_end_silence, fax, unknown, None
+    # Only hang up on definitive machine/fax detections
+    # Treat "unknown" and None as potential humans (proceed with call)
+    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
+
+    if machine_detected:
         # Machine/voicemail detected - hang up immediately, don't transfer
         logger.info(f"[AMD] Machine detected ({AnsweredBy}) for {CallSid} - hanging up, will retry later")
 
+        # CRITICAL: Clear any decision flags BEFORE marking as no-answer
+        # This prevents the dialer from getting stuck if decision was set earlier
+        service.clear_pending_decision()
+        service._state.rep_available = True
+
         # Update the call record to mark as no-answer (for retry logic)
-        service.handle_call_status(
+        await service.handle_call_status(
             call_sid=CallSid,
             status="no-answer",  # Treat machine as no-answer for retry
             duration=0,
@@ -143,8 +221,8 @@ async def webhook_call_answered(
             media_type="application/xml"
         )
 
-    # Human answered (or AMD not available) - play message and transfer
-    logger.info(f"[AMD] Human detected for {CallSid} - proceeding with transfer")
+    # Human answered (or AMD uncertain) - INSTANT transfer to rep
+    logger.info(f"[AMD] Human/Unknown detected ({AnsweredBy}) for {CallSid} - INSTANT TRANSFER")
     twiml = service.handle_call_answered(CallSid)
 
     return Response(
@@ -177,7 +255,7 @@ async def webhook_call_status(
         logger.warning(f"Webhook: Call {CallSid} not found in any session - ignoring status {CallStatus}")
         return Response(content="", media_type="application/xml")
 
-    service.handle_call_status(
+    await service.handle_call_status(
         call_sid=CallSid,
         status=CallStatus,
         duration=duration,
@@ -311,6 +389,99 @@ async def webhook_inbound_status(
         content=str(response),
         media_type="application/xml"
     )
+
+
+# =============================================================================
+# Dial Status Webhook (for detecting if rep actually answered)
+# =============================================================================
+
+@router.post("/webhook/dial-status")
+async def webhook_dial_status(
+    request: Request,
+    CallSid: str = Form(...),
+    DialCallStatus: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the Dial (transfer to rep) completes.
+
+    This webhook tells us whether the rep actually answered the transfer call.
+    This is critical for iPhone screening detection - if the lead's phone
+    screening answered but the rep never got connected, we need to retry.
+
+    DialCallStatus values:
+    - 'completed': Rep answered and conversation happened
+    - 'no-answer': Rep didn't pick up (30s timeout)
+    - 'busy': Rep line busy
+    - 'canceled': Lead hung up before rep answered (iPhone screening!)
+    - 'failed': Technical failure
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    import sys
+
+    sys.stderr.write(f"[DIAL-STATUS] CallSid={CallSid}, DialCallStatus={DialCallStatus}, "
+                     f"DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Dial status callback: CallSid={CallSid}, DialCallStatus={DialCallStatus}, Duration={DialCallDuration}")
+
+    # Find the service that owns this call
+    service = get_service_for_call(CallSid)
+
+    if service is None:
+        logger.warning(f"[DIAL-STATUS] No service found for call {CallSid}")
+        return Response(content="", status_code=200)
+
+    # Get the call record
+    call_record = service._active_calls.get(CallSid)
+    if not call_record:
+        # Check call history
+        for hist_call in reversed(service._call_history[-20:]):
+            if hist_call.call_sid == CallSid:
+                call_record = hist_call
+                break
+
+    if not call_record:
+        logger.warning(f"[DIAL-STATUS] Call {CallSid} not found in active calls or history")
+        return Response(content="", status_code=200)
+
+    # Parse duration
+    duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+    if DialCallStatus == "completed" and duration > 0:
+        # Rep actually answered and spoke to lead!
+        call_record.rep_connected = True
+        call_record.rep_connected_at = datetime.utcnow()
+        logger.info(f"[DIAL-STATUS] Rep CONNECTED for call {CallSid} - duration={duration}s")
+        sys.stderr.write(f"[DIAL-STATUS] ✅ Rep connected for {CallSid}, duration={duration}s\n")
+        sys.stderr.flush()
+
+    elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
+        # Rep never answered - this is iPhone screening or rep unavailable
+        call_record.rep_connected = False
+        logger.warning(f"[DIAL-STATUS] Rep NOT connected for call {CallSid} - status={DialCallStatus}")
+        sys.stderr.write(f"[DIAL-STATUS] ❌ Rep NOT connected for {CallSid}, status={DialCallStatus}\n")
+        sys.stderr.flush()
+
+        # CRITICAL: Clear awaiting_decision since rep never connected
+        # This allows the dialer to proceed without waiting forever
+        service.clear_pending_decision()
+        service._state.rep_available = True
+
+        # Schedule retry for this lead immediately
+        lead = service._lead_lookup.get(call_record.lead_id)
+        if lead:
+            lead.last_outcome = CallOutcome.SCREENING
+            lead.status = 'new'  # Reset status so it can be picked up again
+            service._schedule_retry(lead)
+            logger.info(f"[DIAL-STATUS] Scheduled retry for lead {lead.id} (phone: {lead.phone_number}) - rep never connected")
+            sys.stderr.write(f"[DIAL-STATUS] 📅 Scheduled retry for lead {lead.id}\n")
+            sys.stderr.flush()
+        else:
+            logger.warning(f"[DIAL-STATUS] Lead not found for call {CallSid} (lead_id: {call_record.lead_id})")
+
+    # Return empty response (Twilio doesn't expect TwiML here)
+    return Response(content="", status_code=200)
 
 
 # =============================================================================
@@ -1259,6 +1430,39 @@ async def unblock_my_lead(
     return {"success": True, "message": f"Phone {phone_number} unblocked"}
 
 
+@router.post("/my/reset-lead")
+async def reset_my_lead(
+    request: ResetLeadRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Reset a lead's attempts to 0 and clear retry scheduling.
+
+    This allows a lead to be called again immediately, bypassing any
+    scheduled retry time. Useful for:
+    - Testing specific leads
+    - Giving leads a fresh start after manual review
+    - Retrying leads that had temporary issues
+
+    The reset will:
+    - Set attempts = 0
+    - Set dialer_status = 'new'
+    - Clear next_retry_at
+    - Clear last_outcome
+    """
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    success = session.reset_lead(request.lead_id)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
+
+
 @router.get("/my/blocked")
 async def get_my_blocked_numbers(
     current_user: User = Depends(get_current_active_user),
@@ -1318,5 +1522,598 @@ async def get_my_dialer_debug(
         "task_cancelled": task_cancelled,
         "task_exception": task_exception,
         "active_calls_count": len(session._active_calls),
-        "agent_active_calls": {k: len(v) for k, v in session._agent_active_calls.items()}
+        "current_call_sid": session._current_call_sid
     }
+
+
+# =============================================================================
+# Per-Rep Age Group Selection & Lead Decision Endpoints
+# =============================================================================
+
+@router.post("/my/age-group")
+async def set_age_group_selection(
+    request: AgeGroupSelectionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Set the rep's selected age group for dialing."""
+    from app.config.agent_cadences import VALID_AGE_GROUPS
+
+    if request.age_group not in VALID_AGE_GROUPS:
+        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+
+    service = get_dialer_service(current_user.id)
+    if service:
+        service.set_age_group_selection(request.age_group)
+
+    # Also persist to database
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    if session:
+        session.selected_age_group = request.age_group
+        db.commit()
+
+    return {"status": "ok", "age_group": request.age_group}
+
+
+@router.get("/my/age-group")
+async def get_age_group_selection(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get the rep's current age group selection."""
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    age_group = session.selected_age_group if session else "all"
+    return {"age_group": age_group}
+
+
+@router.get("/my/age-group-stats")
+async def get_age_group_stats(
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db),
+):
+    """Get lead counts per age group for the rep's assigned facilities."""
+    from app.config.agent_cadences import AGE_GROUP_CONFIGS
+    from datetime import datetime, timedelta
+    from sqlalchemy import func, and_
+
+    # Get rep's assigned facilities from FacilityRepAssignmentDB
+    # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
+    assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
+        FacilityRepAssignmentDB.rep_id == current_user.id,
+        FacilityRepAssignmentDB.is_active == True
+    ).all()
+    facility_names = [a.facility_name for a in assignments]
+
+    if not facility_names:
+        stats = {group: 0 for group in AGE_GROUP_CONFIGS.keys()}
+        stats["all"] = 0
+        return {"stats": stats, "total": 0}
+
+    now = datetime.utcnow()
+    stats = {}
+    total = 0
+
+    # Use created_time if available, otherwise treat as current time (0 hours old = new)
+    # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
+    effective_created = func.coalesce(PowerDialerLead.created_time, now)
+
+    # Query leads by facility assignment (consistent with frontend age calculation)
+    for group_id, config in AGE_GROUP_CONFIGS.items():
+        min_age = timedelta(hours=config["age_min_hours"])
+        max_age = timedelta(hours=config["age_max_hours"]) if config["age_max_hours"] != float('inf') else timedelta(days=365*10)
+
+        min_created = now - max_age
+        max_created = now - min_age
+
+        count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            and_(
+                PowerDialerLead.facility_name.in_(facility_names),
+                PowerDialerLead.keep_in_dialer == True,
+                effective_created >= min_created,
+                effective_created < max_created
+            )
+        ).scalar() or 0
+
+        stats[group_id] = count
+        total += count
+
+    # Calculate "all" count directly (total leads in assigned facilities)
+    all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        and_(
+            PowerDialerLead.facility_name.in_(facility_names),
+            PowerDialerLead.keep_in_dialer == True
+        )
+    ).scalar() or 0
+    stats["all"] = all_count
+
+    return {"stats": stats, "total": all_count}
+
+
+@router.post("/my/lead-decision")
+async def submit_lead_decision(
+    request: LeadDecisionRequest,
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """Submit decision to claim or keep lead in dialer after connected call."""
+    from datetime import datetime
+
+    if request.decision not in ['claim', 'keep_in_dialer']:
+        raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
+
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == int(request.lead_id)).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    service = get_dialer_service(current_user.id)
+
+    if request.decision == 'claim':
+        lead.claimed_at = datetime.utcnow()
+        lead.claimed_by_rep_id = current_user.id
+        lead.claim_reason = 'connected'
+        lead.keep_in_dialer = False
+        lead.dialer_status = 'claimed'
+        lead.blocked_at = datetime.utcnow()
+        lead.blocked_reason = 'claimed'
+        if service:
+            service.clear_pending_decision()
+            # CRITICAL: Also set rep available and clear active calls
+            # This ensures the dialer can proceed after claiming
+            service._state.rep_available = True
+            # Clear any lingering active calls for this lead
+            await _clear_active_calls_for_lead(service, request.lead_id)
+    else:  # keep_in_dialer
+        lead.keep_in_dialer = True
+        lead.last_connected_rep_id = current_user.id
+        lead.dialer_status = 'scheduled'  # ← Changed from 'retry' to 'scheduled'
+        lead.attempts = (lead.attempts or 0) + 1
+
+        if service:
+            service.clear_pending_decision()
+            # CRITICAL: Also set rep available and clear active calls
+            service._state.rep_available = True
+            await _clear_active_calls_for_lead(service, request.lead_id)
+
+            # NEW: Schedule retry for this lead
+            # Convert DB model to DialerLead for retry scheduling
+            from app.services.auto_dialer_service import DialerLead
+            dialer_lead = DialerLead(
+                id=str(lead.id),
+                phone_number=lead.phone_number,
+                name=lead.full_name or '',
+                status=lead.dialer_status,
+                created_at=lead.created_at or datetime.utcnow(),
+                attempts=lead.attempts or 0,
+                last_outcome=lead.last_outcome or 'no_answer',
+                account_id=str(lead.account_id) if lead.account_id else None,
+                account_name=lead.facility_name,
+            )
+            service._schedule_retry(dialer_lead)
+            logger.info(
+                f"Rep clicked 'Keep in Dialer' for lead {lead.id} ({lead.phone_number}) - "
+                f"scheduled for retry"
+            )
+
+    marketing_db.commit()
+
+    return {"status": "ok", "decision": request.decision, "lead_id": request.lead_id}
+
+
+@router.get("/my/pending-decision")
+async def get_pending_decision(
+    current_user: User = Depends(get_current_user)
+):
+    """Check if there's a pending lead decision needed."""
+    service = get_dialer_service(current_user.id)
+    if service and service.is_awaiting_decision():
+        return {
+            "pending": True,
+            "lead_id": service.get_pending_decision_lead_id()
+        }
+    return {"pending": False}
+
+
+# =============================================================================
+# FACILITY MANAGEMENT ENDPOINTS (Admin CRUD)
+# =============================================================================
+
+def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
+    """Helper to get lead stats for a facility from marketing database."""
+    try:
+        with MarketingSessionLocal() as mkt_db:
+            # Get today's start timestamp (UTC)
+            today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+
+            total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name
+            ).scalar() or 0
+
+            pending = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
+            ).scalar() or 0
+
+            # Count leads that were called today (have last_call_at >= today)
+            calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.last_call_at >= today_start
+            ).scalar() or 0
+
+            return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
+    except Exception as e:
+        logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
+        return {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
+
+
+def _build_facility_response(
+    facility: FacilityDB,
+    db: Session,
+    include_stats: bool = True
+) -> FacilityResponse:
+    """Helper to build a FacilityResponse from a facility model."""
+    # Get assigned reps with user info
+    assigned_reps = []
+    for assignment in facility.rep_assignments:
+        if assignment.is_active:
+            # Try to get user info from app database
+            user = db.query(User).filter(User.id == assignment.rep_id).first()
+            assigned_reps.append(FacilityRepInfo(
+                rep_id=assignment.rep_id,
+                rep_name=user.full_name if user else None,
+                rep_email=user.email if user else None,
+                assigned_at=assignment.assigned_at,
+                assigned_by=assignment.assigned_by,
+                is_active=assignment.is_active
+            ))
+
+    # Get lead stats if requested
+    stats = {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
+    if include_stats:
+        stats = _get_facility_lead_stats(db, facility.name)
+
+    return FacilityResponse(
+        id=facility.id,
+        name=facility.name,
+        transfer_number=facility.transfer_number,
+        npi=facility.npi,
+        is_active=facility.is_active,
+        created_at=facility.created_at,
+        updated_at=facility.updated_at,
+        created_by=facility.created_by,
+        total_leads=stats["total_leads"],
+        pending_leads=stats["pending_leads"],
+        calls_today=stats["calls_today"],
+        assigned_reps_count=len(assigned_reps),
+        assigned_reps=assigned_reps
+    )
+
+
+@router.get("/facilities/all", response_model=List[FacilityResponse])
+async def list_all_facilities(
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+    include_inactive: bool = False,
+):
+    """
+    List all facilities with their stats and assigned reps.
+
+    Requires rep_admin role.
+
+    Args:
+        include_inactive: If True, include inactive facilities
+    """
+    query = db.query(FacilityDB)
+    if not include_inactive:
+        query = query.filter(FacilityDB.is_active == True)
+
+    facilities = query.order_by(FacilityDB.name).all()
+
+    return [_build_facility_response(f, db, include_stats=True) for f in facilities]
+
+
+@router.post("/facilities/create", response_model=FacilityResponse)
+async def create_facility(
+    request: FacilityCreateRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Create a new facility.
+
+    Requires rep_admin role.
+    """
+    # Check if facility with same name already exists
+    existing = db.query(FacilityDB).filter(FacilityDB.name == request.name).first()
+    if existing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Facility with name '{request.name}' already exists"
+        )
+
+    # Create new facility
+    facility = FacilityDB(
+        id=str(uuid.uuid4()),
+        name=request.name,
+        transfer_number=request.transfer_number,
+        npi=request.npi,
+        is_active=request.is_active,
+        created_by=current_user.id,
+    )
+
+    db.add(facility)
+    db.commit()
+    db.refresh(facility)
+
+    logger.info(f"Facility '{facility.name}' created by user {current_user.id}")
+
+    return _build_facility_response(facility, db, include_stats=False)
+
+
+@router.put("/facilities/{facility_id}", response_model=FacilityResponse)
+async def update_facility(
+    facility_id: str,
+    request: FacilityUpdateRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Update a facility.
+
+    Requires rep_admin role.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    # Check for name conflict if renaming
+    if request.name and request.name != facility.name:
+        existing = db.query(FacilityDB).filter(
+            FacilityDB.name == request.name,
+            FacilityDB.id != facility_id
+        ).first()
+        if existing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Facility with name '{request.name}' already exists"
+            )
+        facility.name = request.name
+
+    # Update other fields if provided
+    if request.transfer_number is not None:
+        facility.transfer_number = request.transfer_number
+
+    if request.npi is not None:
+        facility.npi = request.npi
+
+    if request.is_active is not None:
+        facility.is_active = request.is_active
+
+    db.commit()
+    db.refresh(facility)
+
+    logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
+
+    return _build_facility_response(facility, db, include_stats=True)
+
+
+@router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
+async def assign_reps_to_facility(
+    facility_id: str,
+    request: FacilityAssignRepsRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Assign reps to a facility.
+
+    Requires rep_admin role.
+
+    This creates FacilityRep entries linking reps to the facility.
+    If a rep is already assigned, they are skipped (counted in already_assigned_count).
+
+    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
+    used by power_dialer_leads_api.py for lead filtering.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    assigned_count = 0
+    already_assigned_count = 0
+    assigned_rep_info = []  # Track (rep_id, rep_name) for legacy table sync
+
+    for rep_id in request.rep_ids:
+        # Check if user exists and has appropriate role
+        user = db.query(User).filter(User.id == rep_id).first()
+        if not user:
+            logger.warning(f"User {rep_id} not found when assigning to facility {facility_id}")
+            continue
+
+        if user.role not in ['rep', 'rep_admin']:
+            logger.warning(f"User {rep_id} has role '{user.role}', not rep or rep_admin")
+            continue
+
+        # Check if already assigned
+        existing = db.query(FacilityRepDB).filter(
+            FacilityRepDB.facility_id == facility_id,
+            FacilityRepDB.rep_id == rep_id
+        ).first()
+
+        if existing:
+            # Reactivate if was deactivated
+            if not existing.is_active:
+                existing.is_active = True
+                existing.assigned_at = datetime.utcnow()
+                existing.assigned_by = current_user.id
+                assigned_count += 1
+                assigned_rep_info.append((rep_id, user.full_name or user.email))
+            else:
+                already_assigned_count += 1
+        else:
+            # Create new assignment
+            assignment = FacilityRepDB(
+                facility_id=facility_id,
+                rep_id=rep_id,
+                assigned_by=current_user.id,
+                is_active=True
+            )
+            db.add(assignment)
+            assigned_count += 1
+            assigned_rep_info.append((rep_id, user.full_name or user.email))
+
+    db.commit()
+
+    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # This table is used by power_dialer_leads_api.py for lead filtering
+    if assigned_rep_info:
+        try:
+            with MarketingSessionLocal() as mkt_db:
+                for rep_id, rep_name in assigned_rep_info:
+                    # Check if record exists
+                    existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
+                        FacilityRepAssignmentDB.facility_name == facility.name,
+                        FacilityRepAssignmentDB.rep_id == rep_id
+                    ).first()
+
+                    if existing_legacy:
+                        # Reactivate if was deactivated
+                        existing_legacy.is_active = True
+                        existing_legacy.rep_name = rep_name
+                        existing_legacy.updated_at = datetime.utcnow()
+                    else:
+                        # Create new assignment
+                        legacy_assignment = FacilityRepAssignmentDB(
+                            facility_name=facility.name,
+                            rep_id=rep_id,
+                            rep_name=rep_name,
+                            is_active=True
+                        )
+                        mkt_db.add(legacy_assignment)
+
+                mkt_db.commit()
+                logger.info(f"Synced {len(assigned_rep_info)} rep assignments to legacy FacilityRepAssignmentDB")
+        except Exception as e:
+            logger.error(f"Failed to sync to legacy FacilityRepAssignmentDB: {e}")
+            # Don't fail the request - the primary FacilityRep table was updated successfully
+
+    logger.info(
+        f"Assigned {assigned_count} reps to facility '{facility.name}' "
+        f"({already_assigned_count} already assigned) by user {current_user.id}"
+    )
+
+    return FacilityAssignRepsResponse(
+        facility_id=facility_id,
+        facility_name=facility.name,
+        assigned_count=assigned_count,
+        already_assigned_count=already_assigned_count,
+        rep_ids=request.rep_ids
+    )
+
+
+@router.get("/facilities/{facility_id}/reps", response_model=List[FacilityRepInfo])
+async def get_facility_reps(
+    facility_id: str,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+    include_inactive: bool = False,
+):
+    """
+    Get all reps assigned to a facility.
+
+    Requires rep_admin role.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    reps = []
+    for assignment in facility.rep_assignments:
+        if not include_inactive and not assignment.is_active:
+            continue
+
+        user = db.query(User).filter(User.id == assignment.rep_id).first()
+        reps.append(FacilityRepInfo(
+            rep_id=assignment.rep_id,
+            rep_name=user.full_name if user else None,
+            rep_email=user.email if user else None,
+            assigned_at=assignment.assigned_at,
+            assigned_by=assignment.assigned_by,
+            is_active=assignment.is_active
+        ))
+
+    return reps
+
+
+@router.delete("/facilities/{facility_id}/reps/{rep_id}", response_model=FacilityRemoveRepResponse)
+async def remove_rep_from_facility(
+    facility_id: str,
+    rep_id: int,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_app_db),
+):
+    """
+    Remove a rep from a facility.
+
+    Requires rep_admin role.
+
+    This soft-deletes the assignment by setting is_active=False.
+
+    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
+    used by power_dialer_leads_api.py for lead filtering.
+    """
+    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    if not facility:
+        raise HTTPException(status_code=404, detail="Facility not found")
+
+    assignment = db.query(FacilityRepDB).filter(
+        FacilityRepDB.facility_id == facility_id,
+        FacilityRepDB.rep_id == rep_id
+    ).first()
+
+    if not assignment:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Rep {rep_id} is not assigned to this facility"
+        )
+
+    if not assignment.is_active:
+        return FacilityRemoveRepResponse(
+            facility_id=facility_id,
+            rep_id=rep_id,
+            success=True,
+            message="Rep was already removed from this facility"
+        )
+
+    # Soft delete - set is_active to False
+    assignment.is_active = False
+    db.commit()
+
+    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # This table is used by power_dialer_leads_api.py for lead filtering
+    try:
+        with MarketingSessionLocal() as mkt_db:
+            existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
+                FacilityRepAssignmentDB.facility_name == facility.name,
+                FacilityRepAssignmentDB.rep_id == rep_id
+            ).first()
+
+            if existing_legacy:
+                existing_legacy.is_active = False
+                existing_legacy.updated_at = datetime.utcnow()
+                mkt_db.commit()
+                logger.info(f"Deactivated rep {rep_id} in legacy FacilityRepAssignmentDB for facility '{facility.name}'")
+    except Exception as e:
+        logger.error(f"Failed to sync removal to legacy FacilityRepAssignmentDB: {e}")
+        # Don't fail the request - the primary FacilityRep table was updated successfully
+
+    logger.info(
+        f"Removed rep {rep_id} from facility '{facility.name}' "
+        f"(ID: {facility_id}) by user {current_user.id}"
+    )
+
+    return FacilityRemoveRepResponse(
+        facility_id=facility_id,
+        rep_id=rep_id,
+        success=True,
+        message=f"Rep successfully removed from facility '{facility.name}'"
+    )
