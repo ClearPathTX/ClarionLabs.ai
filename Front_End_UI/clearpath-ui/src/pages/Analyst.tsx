@@ -12,6 +12,7 @@ import { ChatRecommendationCard } from '../components/ChatRecommendationCard'
 import { ShareConversationModal } from '../components/messaging/ShareConversationModal'
 import { llmApi } from '../services/llmApi'
 import { callAnalysisApi } from '../services/callAnalysisApi'
+import { metaAnalystApi, detectPlatform } from '../services/metaAnalystApi'
 import { conversationApi, type Message as ApiMessage } from '../services/conversationApi'
 import type { InsightResponse } from '../services/llmApi'
 import { API_URL } from '../config'
@@ -39,7 +40,7 @@ interface Message {
 const WELCOME_MESSAGE: Message = {
   id: '1',
   role: 'assistant',
-  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across all tables including performance metrics, calls, leads, keywords, and more.\n\n**NEW: ML-Powered Call Analysis** 🤖\nI can now predict which keywords will generate calls and identify money-wasting keywords!\n\n**Tip:** Mention the campaign name in your query for campaign-specific analysis.\n\nTry asking:\n• "What worked and didn\'t work for calls in ForwardRecovery campaign?"\n• "Which keywords are wasting money with no calls?"\n• "What should I do to increase calls for ForwardRecovery?"\n• "Forward Recovery cost nov 3-7"\n• "Give me Wellnesshaven report for oct 17-24"\n• "What\'s the admission rate for last month?"',
+  content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your campaign data across **Google Ads** and **Meta (Facebook/Instagram) Ads**.\n\n**NEW: Meta Ads Analysis** 📱\nI can now analyze your Facebook and Instagram ad performance including CPL, demographics, and creative effectiveness!\n\n**Cross-Platform Comparison** 🔄\nCompare Google vs Meta performance with attribution-aware insights.\n\n**Tip:** Mention the platform or campaign name in your query.\n\nTry asking:\n• "How are my Facebook ads performing for Forward Recovery?"\n• "Compare Meta vs Google for Forward Recovery"\n• "What\'s our CPL on Instagram this month?"\n• "Forward Recovery cost nov 3-7" (Google Ads)\n• "Which keywords are wasting money with no calls?"\n• "What\'s the admission rate for last month?"',
   timestamp: new Date(),
 }
 
@@ -511,8 +512,11 @@ export const Analyst = () => {
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
       const isCallQuestion = callKeywords.some(keyword => input.toLowerCase().includes(keyword))
 
+      // Detect platform (google, meta, or both for cross-platform comparison)
+      const platform = detectPlatform(input)
+
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
-      let lookbackDays = 14 // default
+      let lookbackDays = 30 // default (changed from 14 to 30 for better data)
       const daysMatch = input.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
@@ -521,6 +525,15 @@ export const Analyst = () => {
       } else if (input.match(/last\s+month/i)) {
         lookbackDays = 30
       }
+
+      // Get conversation history (last 10 messages, excluding welcome)
+      const conversationHistory = messages
+        .filter(msg => msg.id !== '1')
+        .slice(-10)
+        .map(msg => ({
+          role: msg.role,
+          content: msg.content,
+        }))
 
       let assistantMessage: Message
 
@@ -538,21 +551,67 @@ export const Analyst = () => {
           content: response.answer,
           timestamp: new Date(),
         }
-      } else {
-        // Use regular LLM API for other questions
-        // Get conversation history (last 10 messages, excluding welcome)
-        const conversationHistory = messages
-          .filter(msg => msg.id !== '1')
-          .slice(-10)
-          .map(msg => ({
-            role: msg.role,
-            content: msg.content,
-          }))
+      } else if (platform === 'both') {
+        // Cross-platform comparison (Google vs Meta)
+        console.log('🔄 Cross-platform comparison detected')
+        const response = await metaAnalystApi.comparePlatforms({
+          message: input,
+          days: lookbackDays,
+          conversation_history: conversationHistory,
+        }, abortController.signal)
 
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.response,
+          timestamp: new Date(),
+          data: {
+            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
+            days_analyzed: response.data_summary.time_period_days,
+            campaigns_analyzed: (response.data_summary.platforms_compared.meta?.campaigns || 0) +
+                               (response.data_summary.platforms_compared.google?.campaigns || 0),
+            facilities_requested: response.data_summary.facilities_analyzed,
+            data_sources_used: response.data_summary.comparison_summary.platforms_available,
+            metrics: {
+              total_cost: (response.data_summary.platforms_compared.meta?.total_spend || 0) +
+                         (response.data_summary.platforms_compared.google?.total_spend || 0),
+            }
+          } as InsightResponse['data_summary'],
+        }
+      } else if (platform === 'meta') {
+        // Meta (Facebook/Instagram) Ads analysis
+        console.log('📱 Meta Ads query detected')
+        const response = await metaAnalystApi.generateInsight({
+          message: input,
+          days: lookbackDays,
+          conversation_history: conversationHistory,
+        }, abortController.signal)
+
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.response,
+          timestamp: new Date(),
+          data: {
+            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
+            days_analyzed: response.data_summary.time_period_days,
+            campaigns_analyzed: response.data_summary.campaigns_analyzed,
+            total_leads: response.data_summary.total_leads,
+            data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
+            metrics: {
+              total_cost: response.data_summary.total_spend,
+              total_impressions: response.data_summary.total_impressions,
+              total_clicks: response.data_summary.total_clicks,
+              overall_ctr: response.data_summary.overall_ctr,
+            }
+          } as InsightResponse['data_summary'],
+        }
+      } else {
+        // Google Ads analysis (default)
         const response = await llmApi.generateInsight({
           message: input,
           conversation_history: conversationHistory,
-          days: 30,
+          days: lookbackDays,
           include_recommendations: true,
         }, abortController.signal)
 
@@ -1044,12 +1103,8 @@ export const Analyst = () => {
               {isTyping && (
                 <div className="flex justify-start animate-fadeIn">
                   <div className="bg-gradient-to-br from-navy-800/90 via-navy-850/90 to-navy-900/90 border border-cyan-500/30 backdrop-blur-md shadow-xl rounded-2xl px-6 py-5">
-                    <div className="flex items-center gap-4">
-                      <div className="flex gap-1.5">
-                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '0ms' }}></div>
-                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '150ms' }}></div>
-                        <div className="w-2.5 h-2.5 bg-cyan-400 rounded-full animate-bounce shadow-lg shadow-cyan-400/50" style={{ animationDelay: '300ms' }}></div>
-                      </div>
+                    <div className="flex items-center gap-3">
+                      <div className="typing-spinner"></div>
                       <span className="text-sm text-gray-200 font-medium">Claude is analyzing your data...</span>
                     </div>
                   </div>

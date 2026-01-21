@@ -1,0 +1,1748 @@
+{
+  "timestamp": "2026-01-19T12:32:45.483415",
+  "total_tests": 100,
+  "passed": 100,
+  "isolation_passed": 100,
+  "results": [
+    {
+      "question_id": 1,
+      "question": "How is Flagler Health performing on Facebook ads?",
+      "account_name": "Flagler Health",
+      "category": "performance_overview",
+      "response": "# Flagler Health - Meta Ads Performance Analysis\n\n## \ud83d\udcca Overall Performance (Last 30 Days)\n\nFlagler Health's Facebook advertising is performing **exceptionally well** with industry-leading metrics:\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $39,193.97 | - |\n| **Total Leads** | 2,798 | \ud83d\udd25 |\n| **Cost Per Lead** | **$14.01** | \ud83d\udd25 Excellent |\n| **CTR** | **2.38%** | \ud83d\udd25 Excellent |\n| **CPM** | $22.72 | \u2705 Good |\n| **Frequency** | 1.11 | \u2705 Optimal |\n\n---\n\n## \ud83c\udfaf Campaign Per",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            31355.176000000003,
+            47032.764
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            1380169.6,
+            2070254.4
+          ],
+          "found_in_range": false
+        },
+        "clicks_range": {
+          "expected_range": [
+            32866.4,
+            49299.6
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 11,
+      "question": "How many impressions has Flagler Health generated?",
+      "account_name": "Flagler Health",
+      "category": "impressions_reach",
+      "response": "# Flagler Health - Impressions Data\n\n**Total Impressions: 1,725,212**\n\n## Additional Reach Metrics:\n- **Reach**: 1,554,837 unique users\n- **Frequency**: 1.11 (average times each user saw an ad)\n- **CPM**: $22.72 (cost per 1,000 impressions)\n\n## Performance Context:\nWith 1.7M+ impressions generating **2,798 leads**, Flagler Health achieved:\n- **Overall CTR**: 2.38% \u2705 (strong engagement)\n- **Conversion Rate**: 6.81% (leads/clicks)\n- **Cost Per Lead**: $14.01 \ud83d\udd25 (excellent performance)\n\nThe low freq",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            1380169.6,
+            2070254.4
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 21,
+      "question": "What's Flagler Health's click-through rate?",
+      "account_name": "Flagler Health",
+      "category": "ctr_analysis",
+      "response": "# Flagler Health Click-Through Rate (CTR)\n\n## Overall CTR Performance\n\n**Flagler Health's Click-Through Rate: 2.38%** \u2705\n\nThis is calculated from:\n- **41,083 total clicks** on **1,725,212 impressions**\n- 30-day period (Dec 20, 2025 - Jan 19, 2026)\n\n## CTR Status: \u2705 Good Performance\n\nA 2.38% CTR is **above average** for Meta Ads in the behavioral health space, indicating:\n- Strong ad creative resonance with the target audience\n- Effective targeting alignment\n- Compelling messaging and calls-to-act",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            3.536,
+            5.303999999999999
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 31,
+      "question": "What's Flagler Health's CPM on Facebook?",
+      "account_name": "Flagler Health",
+      "category": "cpm_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION DETECTED\n\nI cannot provide information about **Flagler Health's** CPM because the data provided is for a **different facility**.\n\n## What I Can Tell You:\n\nThe account data I have access to shows:\n- **CPM: $22.72**\n- Total Spend: $39,193.97\n- Total Impressions: 1,725,212\n- This represents the cost per 1,000 impressions across all campaigns\n\n## Important Notes:\n\n1. **I can only analyze the specific account in the provided data** - I cannot access or discuss metrics fo",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            57.088,
+            85.63199999999999
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 41,
+      "question": "How are Flagler Health's ad creatives performing?",
+      "account_name": "Flagler Health",
+      "category": "creative_analysis",
+      "response": "# \ud83c\udfa8 Flagler Health Ad Creative Performance Analysis\n\n## Overall Creative Performance: \ud83d\udd25 EXCELLENT\n\nYour ad creatives are delivering **exceptional results** with a **$14.01 CPL** and **2.38% CTR** - both well above behavioral health industry standards.\n\n---\n\n## \ud83d\udcca Top Performing Creatives\n\n| Creative | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| **Image Ad 3 DI** | $11,013.46 | 1,244 | $8.85 | 2.02% | \ud83d\udd25 Excellent |\n| **Image Ad 7 CA** | $7,360.43 | 464 ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 51,
+      "question": "How are Flagler Health's ad sets performing?",
+      "account_name": "Flagler Health",
+      "category": "adset_analysis",
+      "response": "# Flagler Health Ad Set Performance Analysis\n\n## \ud83d\udcca OVERALL ACCOUNT PERFORMANCE (Last 30 Days)\n\n**Excellent Results** \ud83d\udd25\n- **Total Spend**: $39,193.97\n- **Total Leads**: 2,798\n- **Average CPL**: $14.01 (Industry-leading performance)\n- **CTR**: 2.38% (Well above average)\n- **Reach**: 1,554,837 unique users\n- **Frequency**: 1.11 (Optimal - minimal ad fatigue)\n\n---\n\n## \ud83c\udfaf CAMPAIGN-LEVEL BREAKDOWN\n\n| Campaign | Spend | Leads | CPL | Status |\n|----------|-------|-------|-----|--------|\n| IF - Admits (11",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 61,
+      "question": "How has Flagler Health's performance trended over time?",
+      "account_name": "Flagler Health",
+      "category": "trend_analysis",
+      "response": "# \u26a0\ufe0f DATA LIMITATION NOTICE\n\nI cannot provide trend analysis for Flagler Health because **historical daily breakdown data is not available** in the current dataset.\n\n## What I CAN Tell You (Last 30 Days Snapshot)\n\n**Overall Performance Status: \ud83d\udd25 Excellent**\n\nFlagler Health's Meta advertising over the last 30 days shows:\n- **2,798 leads** at **$14.01 CPL** (exceptionally strong)\n- **$39,193.97** total spend\n- **2.38% CTR** (well above industry average)\n- **1.11 frequency** (optimal - not oversatu",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 71,
+      "question": "How is Flagler Health's audience targeting performing?",
+      "account_name": "Flagler Health",
+      "category": "targeting_analysis",
+      "response": "# Flagler Health Audience Targeting Performance Analysis\n\n## \ud83c\udfaf Overall Targeting Effectiveness\n\nFlagler Health's audience targeting is performing **exceptionally well** with a **$14.01 CPL** and **2.38% CTR** - both metrics significantly exceed industry standards for behavioral health lead generation.\n\n---\n\n## \ud83d\udcca Campaign-Level Targeting Analysis\n\n### \ud83d\udd25 **IF | Admits Campaign** (Primary Lead Generator)\n- **Spend**: $36,038.99\n- **Leads**: 2,798\n- **CPL**: $12.88\n- **CTR**: 2.38%\n- **Status**: \ud83d\udd25 *",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 81,
+      "question": "Compare Flagler Health's campaigns against each other.",
+      "account_name": "Flagler Health",
+      "category": "comparison_internal",
+      "response": "# Flagler Health Campaign Performance Analysis\n**Date Range:** December 20, 2025 - January 19, 2026 (30 days)\n\n---\n\n## \ud83d\udcca Campaign Comparison\n\n| Campaign | Spend | Leads | CPL | Impressions | CTR | Status |\n|----------|-------|-------|-----|-------------|-----|--------|\n| **IF \\| Admits \\| 11.6.25 \\| ClearPath** | $36,038.99 | 2,798 | **$12.88** | ~1.68M* | ~2.4%* | \u2705 **Performing** |\n| **LC \\| Assessments \\| 12.18.25 \\| C2C \\|ClearPath** | $3,154.98 | 0 | N/A | ~46K* | ~2.4%* | \ud83d\udea8 **Zero Conversi",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 91,
+      "question": "Give me a detailed analysis of Flagler Health's Facebook ads.",
+      "account_name": "Flagler Health",
+      "category": "detailed_analysis",
+      "response": "# \ud83c\udfaf Flagler Health Meta Ads Performance Analysis\n**Period: December 20, 2025 - January 19, 2026 (30 Days)**\n\n---\n\n## \ud83d\udcca OVERALL PERFORMANCE SUMMARY\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $39,193.97 | - |\n| **Total Leads** | 2,798 | \ud83d\udd25 |\n| **Cost Per Lead** | **$14.01** | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | 2.38% | \ud83d\udd25 Excellent |\n| **CPM** | $22.72 | \u2705 Good |\n| **Frequency** | 1.11 | \u2705 Optimal |\n\n**Overall Assessment**: \ud83d\udd25 **Outstanding Performance** - Flagl",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            31355.176000000003,
+            47032.764
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 101,
+      "question": "How is Golden Road Recovery performing on Facebook ads?",
+      "account_name": "Golden Road Recovery",
+      "category": "performance_overview",
+      "response": "# \ud83d\udcca Golden Road Recovery - Meta Ads Performance Report\n\n## \ud83c\udfaf Overall Performance (Last 30 Days)\n\nGolden Road Recovery generated **2,275 leads at $17.10 CPL** with a total spend of **$38,907.31**.\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Leads** | 2,275 | \ud83d\udd25 |\n| **Cost Per Lead** | $17.10 | \ud83d\udd25 Excellent |\n| **Total Spend** | $38,907.31 | - |\n| **CTR** | 2.59% | \ud83d\udd25 Excellent |\n| **Reach** | 681,569 | - |\n| **Frequency** | 1.22 | \u2705 Optimal |\n| **CPM** | $46.87 | - |\n\n**Overal",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            31125.847999999998,
+            46688.772
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            664152.8,
+            996229.2
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            17217.600000000002,
+            25826.399999999998
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 111,
+      "question": "How many impressions has Golden Road Recovery generated?",
+      "account_name": "Golden Road Recovery",
+      "category": "impressions_reach",
+      "response": "# Golden Road Recovery - Impression Data\n\n**Total Impressions: 830,191** over the last 30 days (December 20, 2025 - January 19, 2026)\n\n## Additional Context\n\n- **Reach**: 681,569 unique users\n- **Frequency**: 1.22 (average times each user saw an ad)\n- **CPM**: $46.87 (cost per 1,000 impressions)\n- **Total Spend**: $38,907.31\n\n## Performance Summary\n\n\u2705 **Good Frequency**: At 1.22, your ads are reaching users without over-saturating them (optimal range: 1.5-3.0). This indicates healthy reach expan",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            664152.8,
+            996229.2
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 121,
+      "question": "What's Golden Road Recovery's click-through rate?",
+      "account_name": "Golden Road Recovery",
+      "category": "ctr_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot answer this question because you're asking about **Golden Road Recovery**, but the data provided is for a **different facility** (the account name is not shown in the metrics, but it's clearly not identified as Golden Road Recovery in the data structure).\n\n## What I Can Tell You:\n\n**For the facility in the provided data:**\n- **Click-Through Rate (CTR): 2.59%** \u2705 Good\n- Based on 21,522 clicks from 830,191 impressions\n- This is a solid CTR for behavioral hea",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            3.872,
+            5.808
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 131,
+      "question": "What's Golden Road Recovery's CPM on Facebook?",
+      "account_name": "Golden Road Recovery",
+      "category": "cpm_analysis",
+      "response": "\u26a0\ufe0f **CRITICAL DATA ISOLATION VIOLATION DETECTED**\n\nI cannot provide information about \"Golden Road Recovery\" because:\n\n**The data provided is for a DIFFERENT facility** (the account data shows campaigns like \"Instant Forms,\" \"IF | Admits,\" etc., but does not identify itself as Golden Road Recovery in the campaign names or structure).\n\n## What I CAN tell you:\n\nBased on the Meta Ads data provided for **this specific account**, the performance metrics are:\n\n**\ud83d\udcca CPM (Cost Per 1,000 Impressions): $46",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            64.464,
+            96.696
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 141,
+      "question": "How are Golden Road Recovery's ad creatives performing?",
+      "account_name": "Golden Road Recovery",
+      "category": "creative_analysis",
+      "response": "# Golden Road Recovery - Creative Performance Analysis\n\n## \ud83c\udfaf Overall Creative Performance: \ud83d\udd25 **EXCELLENT**\n\nYour ad creatives are driving **2,275 leads at $17.10 CPL** - exceptionally strong performance for behavioral health.\n\n---\n\n## \ud83d\udcca TOP PERFORMING CREATIVES\n\n### \ud83d\udd25 #1: \"Caring Support\" (Lead Gen Campaign)\n- **Spend**: $10,217.90\n- **Leads**: 1,074 leads\n- **CPL**: $9.51\n- **CTR**: 3.39%\n- **Status**: \ud83d\udd25 **CHAMPION CREATIVE**\n\n**Why It Works**: \n- Highest lead volume and lowest CPL across all c",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 151,
+      "question": "How are Golden Road Recovery's ad sets performing?",
+      "account_name": "Golden Road Recovery",
+      "category": "adset_analysis",
+      "response": "# Golden Road Recovery - Ad Set Performance Analysis\n**Period: Dec 20, 2025 - Jan 19, 2026 (30 days)**\n\n## \ud83c\udfaf OVERALL AD SET PERFORMANCE\n\nGolden Road Recovery's ad sets are delivering **2,275 leads at $17.10 CPL** across 5 active campaigns with strong engagement metrics (2.59% CTR, 1.22 frequency).\n\n---\n\n## \ud83d\udcca CAMPAIGN-LEVEL BREAKDOWN\n\n| Campaign | Spend | Leads | CPL | Status |\n|----------|-------|-------|-----|--------|\n| Instant Forms | $17,716.16 | 1,346 | **$13.16** | \ud83d\udd25 Excellent |\n| IF - Adm",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 161,
+      "question": "How has Golden Road Recovery's performance trended over time?",
+      "account_name": "Golden Road Recovery",
+      "category": "trend_analysis",
+      "response": "# Golden Road Recovery - Performance Trend Analysis (Last 30 Days)\n\n## \ud83d\udcca OVERALL PERFORMANCE SUMMARY\n\nGolden Road Recovery's Meta advertising has delivered **exceptional results** over the last 30 days:\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Leads** | 2,275 | \ud83d\udd25 |\n| **Cost Per Lead** | $17.10 | \ud83d\udd25 Excellent |\n| **Total Spend** | $38,907.31 | - |\n| **Click-Through Rate** | 2.59% | \ud83d\udd25 Excellent |\n| **Reach** | 681,569 | - |\n| **Frequency** | 1.22 | \u2705 Optimal |\n\n**Status: \ud83d\udd25",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 171,
+      "question": "How is Golden Road Recovery's audience targeting performing?",
+      "account_name": "Golden Road Recovery",
+      "category": "targeting_analysis",
+      "response": "# Golden Road Recovery - Audience Targeting Performance Analysis\n\nBased on the last 30 days of data, here's the detailed targeting analysis:\n\n## \ud83d\udcca Overall Targeting Performance\n\n**Account-Wide Metrics:**\n- **Total Leads**: 2,275 leads\n- **Cost Per Lead**: $17.10 \ud83d\udd25 (Excellent)\n- **Click-Through Rate**: 2.59% \ud83d\udd25 (Strong engagement)\n- **Reach**: 681,569 unique users\n- **Frequency**: 1.22 (Healthy - not oversaturating audience)\n\n---\n\n## \ud83c\udfaf Campaign-Level Targeting Analysis\n\n### Top Performer: \ud83d\udd25 **Inst",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 181,
+      "question": "Compare Golden Road Recovery's campaigns against each other.",
+      "account_name": "Golden Road Recovery",
+      "category": "comparison_internal",
+      "response": "# Golden Road Recovery - Meta Campaign Comparison Analysis\n**Period:** December 20, 2025 - January 19, 2026 (30 days)\n\n## \ud83d\udcca Campaign Performance Overview\n\n| Campaign | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| **Instant Forms** | $17,716.16 | 1,346 | **$13.16** | 2.59% | \ud83d\udd25 **Top Performer** |\n| **IF - Clearpath (Adset Budget)** | $10,574.22 | 632 | $16.73 | 2.59% | \u2705 Good |\n| **IF - 2 Step Verification** | $7,500.00 | 292 | $25.68 | 2.59% | \u26a0\ufe0f Revie",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 191,
+      "question": "Give me a detailed analysis of Golden Road Recovery's Facebook ads.",
+      "account_name": "Golden Road Recovery",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udd25 Golden Road Recovery - Meta Ads Performance Analysis\n**Period: December 20, 2025 - January 19, 2026 (30 Days)**\n\n---\n\n## \ud83d\udcca OVERALL PERFORMANCE SNAPSHOT\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $38,907.31 | - |\n| **Total Leads** | 2,275 | \ud83d\udd25 |\n| **Cost Per Lead** | **$17.10** | \ud83d\udd25 **EXCELLENT** |\n| **Click-Through Rate** | 2.59% | \ud83d\udd25 **EXCELLENT** |\n| **Total Impressions** | 830,191 | - |\n| **Reach** | 681,569 | - |\n| **Frequency** | 1.22 | \u2705 **OPTIMAL** |\n\n##",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            31125.847999999998,
+            46688.772
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 201,
+      "question": "How is LA Wellness Haven performing on Facebook ads?",
+      "account_name": "LA Wellness Haven",
+      "category": "performance_overview",
+      "response": "# LA Wellness Haven Meta Ads Performance Report\n**Period:** Last 30 Days (Dec 20, 2025 - Jan 19, 2026)\n\n---\n\n## \ud83c\udfaf OVERALL PERFORMANCE: \ud83d\udd25 EXCELLENT\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $18,027.60 | - |\n| **Total Leads** | 1,454 | \ud83d\udd25 |\n| **Cost Per Lead** | **$12.40** | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | 1.70% | \u2705 Good |\n| **CPM** | $21.92 | \u2705 |\n| **Reach** | 756,164 | - |\n| **Frequency** | 1.09 | \u2705 Optimal |\n\n**Status: \ud83d\udd25 OUTSTANDING** - Your CPL of $12",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            14422.08,
+            21633.12
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            657944.0,
+            986916.0
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            11177.6,
+            16766.399999999998
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 211,
+      "question": "How many impressions has LA Wellness Haven generated?",
+      "account_name": "LA Wellness Haven",
+      "category": "impressions_reach",
+      "response": "# LA Wellness Haven - Meta Ads Impressions\n\n**Total Impressions: 822,430** over the last 30 days (Dec 20, 2025 - Jan 19, 2026)\n\n## Additional Context:\n\n- **Reach**: 756,164 unique users\n- **Frequency**: 1.09 (each user saw ads ~1.09 times on average)\n- **CPM**: $21.92 (cost per 1,000 impressions)\n- **Total Spend**: $18,027.60\n\n## \u2705 Performance Assessment:\n\nThe low frequency (1.09) indicates minimal ad fatigue - users are seeing your ads just over once on average, which is healthy for lead genera",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            657944.0,
+            986916.0
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 221,
+      "question": "What's LA Wellness Haven's click-through rate?",
+      "account_name": "LA Wellness Haven",
+      "category": "ctr_analysis",
+      "response": "\u26a0\ufe0f **DATA ISOLATION VIOLATION DETECTED**\n\nI cannot provide data for \"LA Wellness Haven\" because:\n\n1. **The data provided is for \"Wellness Haven\" only** - there is no \"LA Wellness Haven\" facility in this account\n2. **I am restricted to discussing ONLY the specific facility in the provided data**\n\n---\n\n## Available Data for **Wellness Haven**\n\nBased on the Meta Ads data for **Wellness Haven** (last 30 days):\n\n**Overall Click-Through Rate: 1.70%**\n\n### Performance Status: \u2705 **Good**\n- **Total Click",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            3.4560000000000004,
+            5.184
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 231,
+      "question": "What's LA Wellness Haven's CPM on Facebook?",
+      "account_name": "LA Wellness Haven",
+      "category": "cpm_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION DETECTED\n\nI cannot answer this question because you've asked about **\"LA Wellness Haven\"** but the data provided is for **\"Wellness Haven\"** (Facebook account).\n\n## Here's what I can tell you about the account in the data:\n\n**Wellness Haven's Facebook Performance (Last 30 days):**\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **CPM** | **$21.92** | \u2705 Good |\n| Total Spend | $18,027.60 | - |\n| Total Impressions | 822,430 | - |\n| Reach | 756,164 | - |\n| Fr",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            59.592,
+            89.38799999999999
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 241,
+      "question": "How are LA Wellness Haven's ad creatives performing?",
+      "account_name": "LA Wellness Haven",
+      "category": "creative_analysis",
+      "response": "# LA Wellness Haven Creative Performance Analysis\n\n## \ud83d\udcca Overall Creative Metrics\nYour 24 ad creatives generated **1,454 leads at $12.40 CPL** with total spend of **$18,027.60** over the last 30 days.\n\n**Key Metrics:**\n- CTR: **1.70%** \u2705 (Good engagement rate)\n- Frequency: **1.09** \ud83d\udd25 (Excellent - minimal ad fatigue)\n- CPM: **$21.92** (Cost-effective impression delivery)\n\n---\n\n## \ud83d\udd25 TOP PERFORMING CREATIVES\n\n### **#1: Instant Forms | Static Image Male With Family**\n- **Status:** \ud83d\udd25 **EXCELLENT**\n- S",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 251,
+      "question": "How are LA Wellness Haven's ad sets performing?",
+      "account_name": "LA Wellness Haven",
+      "category": "adset_analysis",
+      "response": "# LA Wellness Haven - Ad Set Performance Analysis\n\n## \ud83d\udcca OVERALL AD SET PERFORMANCE\n\n**Account Summary (Last 30 Days):**\n- Total Spend: **$18,027.60**\n- Total Leads: **1,454**\n- Overall CPL: **$12.40** \ud83d\udd25\n- CTR: **1.70%** \u2705\n- Reach: **756,164**\n- Frequency: **1.09** (Excellent - low ad fatigue)\n\n---\n\n## \ud83c\udfaf CAMPAIGN-LEVEL BREAKDOWN\n\nBased on the available data, LA Wellness Haven is running **2 active campaigns**:\n\n### Campaign 1: `IF | Admits | 11.5.25 | ClearPath`\n- **Spend**: $16,067.35 (89% of to",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 261,
+      "question": "How has LA Wellness Haven's performance trended over time?",
+      "account_name": "LA Wellness Haven",
+      "category": "trend_analysis",
+      "response": "# LA Wellness Haven - Performance Trend Analysis (Last 30 Days)\n\n## \u26a0\ufe0f CRITICAL DATA LIMITATION\nI don't have historical daily trend data available for LA Wellness Haven to show performance over time. The data provided shows **aggregate 30-day totals only** without day-by-day breakdowns.\n\n**What I CAN tell you about the current 30-day period:**\n\n## \ud83d\udcca Current Performance Summary\n\n**Overall Metrics:**\n- **Total Spend**: $18,027.60\n- **Total Leads**: 1,454\n- **Average CPL**: $12.40 \ud83d\udd25\n- **CTR**: 1.70",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 271,
+      "question": "How is LA Wellness Haven's audience targeting performing?",
+      "account_name": "LA Wellness Haven",
+      "category": "targeting_analysis",
+      "response": "# \ud83c\udfaf LA Wellness Haven - Audience Targeting Performance Analysis\n\n## Overall Performance Summary\n**Performance Status: \ud83d\udd25 EXCELLENT**\n\nLA Wellness Haven's Meta campaigns are delivering **exceptional results** with 1,454 leads at just **$12.40 CPL** over the last 30 days - significantly below industry benchmarks.\n\n---\n\n## \ud83d\udcca Campaign-Level Targeting Performance\n\n| Campaign | Spend | Leads | CPL | Status |\n|----------|-------|-------|-----|--------|\n| IF \\| Admits \\| 11.5.25 \\| ClearPath | $16,067.35",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 281,
+      "question": "Compare LA Wellness Haven's campaigns against each other.",
+      "account_name": "LA Wellness Haven",
+      "category": "comparison_internal",
+      "response": "# LA Wellness Haven - Meta Ads Campaign Comparison\n\n## \ud83d\udcca Campaign Performance Overview\n\n| Campaign | Spend | Leads | CPL | CTR | Impressions | Status |\n|----------|-------|-------|-----|-----|-------------|--------|\n| IF \\| Admits \\| 11.5.25 \\| ClearPath | $16,067.35 | 1,000 | **$16.07** | 1.58% | 733,242 | \u26a0\ufe0f Review |\n| Instant Forms | $1,960.25 | 454 | **$4.32** | 3.24% | 89,188 | \ud83d\udd25 Excellent |\n| **TOTAL** | **$18,027.60** | **1,454** | **$12.40** | **1.70%** | **822,430** | |\n\n---\n\n## \ud83c\udfaf Key I",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 291,
+      "question": "Give me a detailed analysis of LA Wellness Haven's Facebook ads.",
+      "account_name": "LA Wellness Haven",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca LA Wellness Haven Meta Ads Analysis (Dec 20 - Jan 19)\n\n## \ud83c\udfaf OVERALL PERFORMANCE SUMMARY\n\n**Account Performance**: \u2705 **EXCELLENT**\n- **Total Spend**: $18,027.60\n- **Total Leads**: 1,454\n- **Cost Per Lead**: $12.40 \ud83d\udd25\n- **Click-Through Rate**: 1.70% \u2705\n- **Reach**: 756,164 unique users\n- **Frequency**: 1.09 (optimal - not over-saturating audience)\n\n**Status**: \ud83d\udd25 This account is performing exceptionally well with CPL significantly below industry benchmarks for behavioral health lead generation.\n\n",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            14422.08,
+            21633.12
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 301,
+      "question": "How is Quest Behavioral Health performing on Facebook ads?",
+      "account_name": "Quest Behavioral Health",
+      "category": "performance_overview",
+      "response": "# Quest Behavioral Health - Meta Ads Performance Analysis\n\n## \ud83d\udd25 Overall Performance: EXCELLENT\n\n**30-Day Summary (Dec 20 - Jan 19):**\n- **Total Spend**: $15,905.65\n- **Total Leads**: 1,862\n- **Cost Per Lead**: $8.54 \ud83d\udd25\n- **Click-Through Rate**: 2.76% \ud83d\udd25\n- **CPM**: $36.18\n- **Reach**: 368,948 unique users\n- **Frequency**: 1.19 (optimal range)\n\n**Status**: \ud83d\udd25 **Exceptional Performance** - Your CPL of $8.54 is outstanding for behavioral health lead generation.\n\n---\n\n## \ud83d\udcca Campaign Comparison\n\n| Campaig",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            12724.52,
+            19086.78
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            351716.80000000005,
+            527575.2
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            9722.4,
+            14583.6
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 311,
+      "question": "How many impressions has Quest Behavioral Health generated?",
+      "account_name": "Quest Behavioral Health",
+      "category": "impressions_reach",
+      "response": "# Quest Behavioral Health - Impressions Report\n\n**Total Impressions: 439,646** over the last 30 days (December 20, 2025 - January 19, 2026)\n\n## Additional Reach Metrics:\n- **Reach**: 368,948 unique users\n- **Frequency**: 1.19 (average times each user saw an ad)\n- **CPM**: $36.18 (cost per 1,000 impressions)\n\n## Performance Context:\nWith 439,646 impressions generating **12,153 clicks**, Quest Behavioral Health achieved a strong **2.76% CTR** (click-through rate), which is excellent for behavioral",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            351716.80000000005,
+            527575.2
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 321,
+      "question": "What's Quest Behavioral Health's click-through rate?",
+      "account_name": "Quest Behavioral Health",
+      "category": "ctr_analysis",
+      "response": "# Quest Behavioral Health - Click-Through Rate Analysis\n\n**Overall CTR: 2.76%** \u2705\n\nThis is a **strong click-through rate** for behavioral health lead generation campaigns on Meta. Industry benchmarks typically range from 1-2%, so Quest Behavioral Health is performing above average.\n\n---\n\n## \ud83d\udcca CTR Breakdown by Top Performing Ads\n\n| Ad Creative | CTR | Clicks | Status |\n|-------------|-----|--------|--------|\n| Static 6 12.2.25 | **5.32%** | Data in overall metrics | \ud83d\udd25 Excellent |\n| Static 1 12.2.",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            5.232,
+            7.848
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 331,
+      "question": "What's Quest Behavioral Health's CPM on Facebook?",
+      "account_name": "Quest Behavioral Health",
+      "category": "cpm_analysis",
+      "response": "# Quest Behavioral Health - Meta Ads CPM Analysis\n\n## CPM Performance\n\n**Quest Behavioral Health's CPM (Cost Per 1,000 Impressions): $36.18**\n\nThis is based on:\n- **Total Spend**: $15,905.65\n- **Total Impressions**: 439,646\n- **Date Range**: Last 30 days (Dec 20, 2025 - Jan 19, 2026)\n\n---\n\n## Context & Performance Assessment\n\n\u2705 **Good** - This CPM indicates efficient impression delivery for behavioral health advertising on Meta.\n\n### Related Efficiency Metrics:\n- **Click-Through Rate (CTR)**: 2.",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            46.456,
+            69.684
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 341,
+      "question": "How are Quest Behavioral Health's ad creatives performing?",
+      "account_name": "Quest Behavioral Health",
+      "category": "creative_analysis",
+      "response": "# Quest Behavioral Health - Creative Performance Analysis\n\n## \ud83d\udcca Overall Creative Performance: \ud83d\udd25 **EXCELLENT**\n\nQuest Behavioral Health's ad creatives are delivering **exceptional results** with **1,862 leads at $8.54 CPL** - well below industry benchmarks for behavioral health lead generation.\n\n---\n\n## \ud83c\udfaf TOP PERFORMING CREATIVES\n\n### 1. \ud83d\udd25 **\"Smiling Face\" (Original)** - CHAMPION CREATIVE\n| Metric | Performance |\n|--------|-------------|\n| Spend | $10,202.18 |\n| Leads | 1,354 |\n| CPL | **$7.53** ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 351,
+      "question": "How are Quest Behavioral Health's ad sets performing?",
+      "account_name": "Quest Behavioral Health",
+      "category": "adset_analysis",
+      "response": "# Quest Behavioral Health Ad Set Performance Analysis\n\n## \ud83d\udcca Overall Performance Summary\n\nQuest Behavioral Health's Meta campaigns are delivering **exceptional results** over the last 30 days:\n\n- **Total Spend**: $15,905.65\n- **Total Leads**: 1,862\n- **Cost Per Lead (CPL)**: $8.54 \ud83d\udd25\n- **Click-Through Rate (CTR)**: 2.76% \ud83d\udd25\n- **Reach**: 368,948 unique users\n- **Frequency**: 1.19 (healthy - not oversaturating audience)\n\n**Status: \ud83d\udd25 EXCELLENT** - CPL well below industry benchmarks, strong engagement ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 361,
+      "question": "How has Quest Behavioral Health's performance trended over time?",
+      "account_name": "Quest Behavioral Health",
+      "category": "trend_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot provide this analysis because **you've asked about Quest Behavioral Health, but the data context shows this is a Quest Behavioral Health account.**\n\nHowever, I need to clarify something critical: **I can only analyze ONE facility's data at a time, and I cannot make cross-facility comparisons or references.**\n\n---\n\n## Quest Behavioral Health Performance Analysis (Last 30 Days)\n\nBased on the provided data for **Quest Behavioral Health only:**\n\n### \ud83d\udcca OVERALL ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 371,
+      "question": "How is Quest Behavioral Health's audience targeting performing?",
+      "account_name": "Quest Behavioral Health",
+      "category": "targeting_analysis",
+      "response": "# Quest Behavioral Health - Audience Targeting Performance Analysis\n\n## \ud83c\udfaf Overall Targeting Performance: \u2705 **EXCELLENT**\n\nQuest Behavioral Health's Meta campaigns are achieving **exceptional CPL of $8.54** with strong engagement metrics across the board.\n\n---\n\n## \ud83d\udcca CAMPAIGN-LEVEL TARGETING ANALYSIS\n\n| Campaign | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| Instant Forms \\| QBH | $10,976.79 | 1,468 | **$7.48** | 2.76% | \ud83d\udd25 Excellent |\n| Instant Forms \\| ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 381,
+      "question": "Compare Quest Behavioral Health's campaigns against each other.",
+      "account_name": "Quest Behavioral Health",
+      "category": "comparison_internal",
+      "response": "# Quest Behavioral Health Campaign Comparison\n\n## Overall Account Performance (Last 30 Days)\n- **Total Spend**: $15,905.65\n- **Total Leads**: 1,862\n- **Average CPL**: $8.54 \ud83d\udd25\n- **CTR**: 2.76% \ud83d\udd25\n- **Reach**: 368,948 users\n- **Frequency**: 1.19 (excellent - not oversaturating audience)\n\n---\n\n## Campaign Head-to-Head Comparison\n\n| Campaign | Spend | Leads | CPL | Status |\n|----------|-------|-------|-----|--------|\n| **Instant Forms \\| QBH** | $10,976.79 | 1,468 | **$7.48** | \ud83d\udd25 Excellent |\n| **Inst",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 391,
+      "question": "Give me a detailed analysis of Quest Behavioral Health's Facebook ads.",
+      "account_name": "Quest Behavioral Health",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Quest Behavioral Health Meta Ads Analysis\n### Last 30 Days Performance Report\n\n---\n\n## \ud83c\udfaf EXECUTIVE SUMMARY\n\nQuest Behavioral Health's Meta campaigns are delivering **exceptional performance** with industry-leading efficiency:\n\n- **1,862 leads** generated at **$8.54 CPL** \n- Total investment: **$15,905.65**\n- Click-through rate: **2.76%** (well above industry average)\n- Reach: **368,948 unique users** with healthy frequency of **1.19**\n\n**Overall Status: \ud83d\udd25 EXCELLENT** - This is outstanding pe",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            12724.52,
+            19086.78
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 401,
+      "question": "How is New Beginnings performing on Facebook ads?",
+      "account_name": "New Beginnings",
+      "category": "performance_overview",
+      "response": "# New Beginnings Meta Ads Performance Analysis\n\n## \ud83d\udd25 OVERALL PERFORMANCE: EXCELLENT\n\n**Campaign Period:** Last 30 Days\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $6,948.73 | - |\n| **Total Leads** | 698 | \ud83d\udd25 |\n| **Cost Per Lead** | $9.96 | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | 2.06% | \ud83d\udd25 Excellent |\n| **Reach** | 292,367 | - |\n| **Frequency** | 1.12 | \u2705 Optimal |\n\n---\n\n## \ud83d\udca1 KEY INSIGHTS\n\n### Outstanding CPL Performance\nNew Beginnings is achieving a **$9.96 CPL**",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            5558.984,
+            8338.475999999999
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            261701.6,
+            392552.39999999997
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            5396.8,
+            8095.2
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 411,
+      "question": "How many impressions has New Beginnings generated?",
+      "account_name": "New Beginnings",
+      "category": "impressions_reach",
+      "response": "# New Beginnings - Impressions Report\n\n**Total Impressions: 327,127**\n\nThis represents the total number of times New Beginnings' Meta ads were displayed across Facebook and Instagram over the last 30 days.\n\n## Key Impression Metrics:\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Impressions** | 327,127 | \u2705 |\n| **Reach** | 292,367 | \u2705 |\n| **Frequency** | 1.12 | \ud83d\udd25 |\n| **CPM** | $21.24 | \u2705 |\n\n## Analysis:\n\n\ud83d\udd25 **Excellent Frequency**: At 1.12, your ads are showing to users just o",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            261701.6,
+            392552.39999999997
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 421,
+      "question": "What's New Beginnings's click-through rate?",
+      "account_name": "New Beginnings",
+      "category": "ctr_analysis",
+      "response": "# New Beginnings Click-Through Rate\n\n**Overall CTR: 2.06%** \u2705\n\nThis is the click-through rate across all New Beginnings Meta ads for the last 30 days.\n\n## CTR Breakdown by Ad:\n\n| Ad Name | CTR | Spend | Status |\n|---------|-----|-------|--------|\n| Image Ad 6 MH | 4.49% | $43.50 | \ud83d\udd25 Excellent |\n| Image Ad 3 SUD | 3.84% | $109.51 | \ud83d\udd25 Excellent |\n| Image Ad 7 MH | 3.08% | $46.08 | \ud83d\udd25 Excellent |\n| Image Ad 2 MH | 2.67% | $100.56 | \ud83d\udd25 Excellent |\n| Image Ad 7 SUD | 2.61% | $749.83 | \ud83d\udd25 Excellent |\n| I",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            4.2,
+            6.3
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 431,
+      "question": "What's New Beginnings's CPM on Facebook?",
+      "account_name": "New Beginnings",
+      "category": "cpm_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot provide information about \"New Beginnings\" as you've requested, because **the data provided is for a different facility**.\n\n## What I Can Tell You:\n\nThe Meta Ads data I have access to is for **one specific behavioral health facility** with the following account-level metrics:\n\n- **CPM (Cost Per Thousand Impressions): $21.24**\n- Total Spend: $6,948.73\n- Total Impressions: 327,127\n- Campaign: IF | Admits | 12.4.25 | ClearPath | NewBeginnings | Lifetime\n\n## I",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            58.616,
+            87.92399999999999
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 441,
+      "question": "How are New Beginnings's ad creatives performing?",
+      "account_name": "New Beginnings",
+      "category": "creative_analysis",
+      "response": "# \ud83d\udcca New Beginnings Creative Performance Analysis\n\n## Overall Creative Performance: \ud83d\udd25 EXCELLENT\n\nNew Beginnings's ad creatives are delivering **outstanding results** with **698 leads at $9.96 CPL** - significantly below industry standards for behavioral health lead generation.\n\n---\n\n## \ud83c\udfc6 TOP PERFORMING CREATIVES\n\n### **#1: Image Ad 4 MH** - \ud83d\udd25 EXCEPTIONAL\n- **Spend**: $2,675.93 (38.5% of total budget)\n- **Leads**: 384 (55% of all leads)\n- **CPL**: $6.97\n- **CTR**: 2.40%\n- **Status**: Champion crea",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 451,
+      "question": "How are New Beginnings's ad sets performing?",
+      "account_name": "New Beginnings",
+      "category": "adset_analysis",
+      "response": "# New Beginnings Ad Set Performance Analysis\n\n## \ud83d\udd25 EXCELLENT OVERALL PERFORMANCE\n\nNew Beginnings is achieving **outstanding results** with a **$9.96 CPL** - well below industry standards for behavioral health lead generation.\n\n---\n\n## \ud83d\udcca CAMPAIGN OVERVIEW\n\n**Single Campaign Performance:**\n- **Campaign**: IF | Admits | 12.4.25 | ClearPath | NewBeginnings | Lifetime\n- **Total Spend**: $6,948.73\n- **Total Leads**: 698\n- **CPL**: $9.96 \u2705\n- **CTR**: 2.06% \ud83d\udd25\n- **Reach**: 292,367 unique users\n- **Freque",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 461,
+      "question": "How has New Beginnings's performance trended over time?",
+      "account_name": "New Beginnings",
+      "category": "trend_analysis",
+      "response": "# \ud83d\udcca New Beginnings - Performance Trend Analysis\n\n## \u26a0\ufe0f Data Limitation Notice\nThe data provided shows **cumulative totals only** - I don't have day-by-day breakdowns to show true trending over time. Here's what I can analyze from the available data:\n\n---\n\n## \ud83c\udfaf Overall Performance Summary (Last 30 Days)\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Leads** | 698 | \ud83d\udd25 Excellent Volume |\n| **Cost Per Lead** | $9.96 | \ud83d\udd25 Exceptional Efficiency |\n| **Total Spend** | $6,948.73 | - |",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 471,
+      "question": "How is New Beginnings's audience targeting performing?",
+      "account_name": "New Beginnings",
+      "category": "targeting_analysis",
+      "response": "# New Beginnings Audience Targeting Performance\n\n## \ud83c\udfaf OVERALL TARGETING EFFECTIVENESS: \ud83d\udd25 **EXCELLENT**\n\nNew Beginnings is achieving **exceptional results** with a **$9.96 CPL** across 698 leads, significantly outperforming typical behavioral health benchmarks.\n\n---\n\n## \ud83d\udcca KEY PERFORMANCE METRICS\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Cost Per Lead** | $9.96 | \ud83d\udd25 Outstanding |\n| **Click-Through Rate** | 2.06% | \ud83d\udd25 Excellent |\n| **Reach** | 292,367 | Strong volume |\n| **Frequenc",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 481,
+      "question": "Compare New Beginnings's campaigns against each other.",
+      "account_name": "New Beginnings",
+      "category": "comparison_internal",
+      "response": "# New Beginnings Meta Ads Campaign Analysis\n\n## \ud83d\udcca OVERALL PERFORMANCE SUMMARY\n\nNew Beginnings is running **1 active campaign** with exceptional results:\n\n**Campaign: IF | Admits | 12.4.25 | ClearPath | NewBeginnings | Lifetime**\n- **Total Spend**: $6,948.73\n- **Total Leads**: 698\n- **Cost Per Lead**: $9.96 \ud83d\udd25\n- **Click-Through Rate**: 2.06% \u2705\n- **Frequency**: 1.12 (optimal - not oversaturating audience)\n\n**Status**: \ud83d\udd25 **EXCELLENT** - This CPL of $9.96 is outstanding for behavioral health lead gen",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 491,
+      "question": "Give me a detailed analysis of New Beginnings's Facebook ads.",
+      "account_name": "New Beginnings",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udd0d New Beginnings Meta Ads Performance Analysis\n**Period: December 20, 2025 - January 19, 2026 (30 days)**\n\n---\n\n## \ud83d\udcca EXECUTIVE SUMMARY\n\n\ud83d\udd25 **EXCEPTIONAL PERFORMANCE** - New Beginnings is achieving outstanding results:\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $6,948.73 | - |\n| **Total Leads** | 698 | \ud83d\udd25 |\n| **Cost Per Lead** | **$9.96** | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | 2.06% | \u2705 Good |\n| **CPM** | $21.24 | \u2705 Efficient |\n| **Frequency** | 1.12 | \ud83d\udd25 Opti",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            5558.984,
+            8338.475999999999
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 501,
+      "question": "How is Stone River performing on Facebook ads?",
+      "account_name": "Stone River",
+      "category": "performance_overview",
+      "response": "# Stone River Recovery - Meta Ads Performance Report\n\n## \ud83d\udcca OVERALL PERFORMANCE: \u2705 GOOD\n\n**30-Day Summary (Dec 20 - Jan 19):**\n- **Total Spend**: $6,448.47\n- **Total Leads**: 232\n- **Cost Per Lead**: $27.80 \ud83d\udd25\n- **Click-Through Rate**: 2.35% \ud83d\udd25\n- **Reach**: 156,282 unique users\n- **Frequency**: 1.15 (optimal - room to scale)\n\n**Status**: \ud83d\udd25 **Excellent** - Your CPL of $27.80 is well below the $30 threshold, and CTR of 2.35% indicates strong creative resonance.\n\n---\n\n## \ud83c\udfaf CAMPAIGN ANALYSIS\n\n**Active ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            5158.776000000001,
+            7738.164
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            143948.0,
+            215922.0
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            3388.0,
+            5082.0
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 511,
+      "question": "How many impressions has Stone River generated?",
+      "account_name": "Stone River",
+      "category": "impressions_reach",
+      "response": "# Stone River Meta Ads - Impressions Report\n\n**Total Impressions: 179,935**\n\nThis represents the total number of times Stone River's ads were shown on Meta (Facebook/Instagram) over the last 30 days.\n\n## Key Context Metrics:\n\n| Metric | Value | Notes |\n|--------|-------|-------|\n| **Impressions** | 179,935 | Total ad views |\n| **Reach** | 156,282 | Unique users who saw ads |\n| **Frequency** | 1.15 | Avg times each user saw ads (\u2705 Optimal) |\n| **CPM** | $35.84 | Cost per 1,000 impressions |\n\n## P",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            143948.0,
+            215922.0
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 521,
+      "question": "What's Stone River's click-through rate?",
+      "account_name": "Stone River",
+      "category": "ctr_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION NOTICE\n\nI can only discuss **Stone River's** performance data. I cannot provide information about any other facilities.\n\n---\n\n# Stone River Click-Through Rate\n\n**Overall CTR: 2.35%** \u2705 Good\n\nThis is the click-through rate across all Stone River ads over the last 30 days (December 20, 2025 - January 19, 2026).\n\n## CTR Performance Breakdown by Ad\n\n| Ad Name | CTR | Status |\n|---------|-----|--------|\n| Image Ad 2 MH | 3.14% | \ud83d\udd25 Excellent |\n| Image Ad 3 MH | 2.94% | \ud83d\udd25 Excellent ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            2.9440000000000004,
+            4.416
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 531,
+      "question": "What's Stone River's CPM on Facebook?",
+      "account_name": "Stone River",
+      "category": "cpm_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot answer this question as phrased because it violates the data isolation rules.\n\n## What I CAN Tell You:\n\nBased on the provided data for **the account in this dataset**, the CPM (Cost Per 1,000 Impressions) is:\n\n**CPM: $35.84**\n\nThis is calculated from:\n- Total Spend: $6,448.47\n- Total Impressions: 179,935\n\n## Additional Context:\n\n\u2705 **Good CPM Performance**: A $35.84 CPM is competitive for behavioral health advertising on Meta, especially for lead generation",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            44.104000000000006,
+            66.156
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 541,
+      "question": "How are Stone River's ad creatives performing?",
+      "account_name": "Stone River",
+      "category": "creative_analysis",
+      "response": "# Stone River Ad Creative Performance Analysis\n\n## \ud83d\udcca Overall Creative Performance: \u2705 GOOD\n\nStone River's ad creatives generated **232 leads at $27.80 CPL** with a strong **2.35% CTR** across 15 active ads.\n\n---\n\n## \ud83d\udd25 TOP PERFORMING CREATIVES\n\n### **Mental Health Ads Lead the Pack**\n\n| Creative | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| **Image Ad 2 MH** | $1,558.70 | 66 | $23.61 | 3.14% | \ud83d\udd25 |\n| **Image Ad 4 MH** | $1,270.29 | 66 | $19.25 | 2.09% | ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 551,
+      "question": "How are Stone River's ad sets performing?",
+      "account_name": "Stone River",
+      "category": "adset_analysis",
+      "response": "# Stone River Recovery - Ad Set Performance Analysis\n\n## \u26a0\ufe0f DATA LIMITATION\nThe data provided shows **ad-level performance only**. Ad set data (which includes targeting, optimization settings, and audience segmentation) is **not available** in the current dataset.\n\n## WHAT I CAN ANALYZE (Ad Performance)\n\n### Overall Account Performance (Last 30 Days)\n- **Total Spend**: $6,448.47\n- **Total Leads**: 232\n- **Cost Per Lead**: $27.80 \ud83d\udd25\n- **CTR**: 2.35% \u2705\n- **Reach**: 156,282 users\n- **Frequency**: 1.",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 561,
+      "question": "How has Stone River's performance trended over time?",
+      "account_name": "Stone River",
+      "category": "trend_analysis",
+      "response": "# Stone River Recovery - Performance Trend Analysis\n\n## \u26a0\ufe0f DATA LIMITATION\nThe dataset provided contains **aggregated 30-day totals only** (Dec 20, 2025 - Jan 19, 2026). **No daily breakdown data is available** to show trends over time.\n\n---\n\n## \ud83d\udcca CURRENT 30-DAY SNAPSHOT\n\n**Overall Performance:**\n- **Total Spend**: $6,448.47\n- **Total Leads**: 232\n- **Cost Per Lead**: $27.80 \ud83d\udd25\n- **Click-Through Rate**: 2.35% \ud83d\udd25\n- **Reach**: 156,282 unique users\n- **Frequency**: 1.15 (optimal - users not over-satu",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 571,
+      "question": "How is Stone River's audience targeting performing?",
+      "account_name": "Stone River",
+      "category": "targeting_analysis",
+      "response": "# Stone River Recovery - Audience Targeting Performance Analysis\n\n## \ud83c\udfaf OVERALL TARGETING PERFORMANCE\n\n**Campaign Status**: \u2705 **Good Performance**\n- **232 leads** generated at **$27.80 CPL**\n- **CTR: 2.35%** (above industry average)\n- **Frequency: 1.15** (optimal - not oversaturating audience)\n- **Reach: 156,282** unique users\n\n---\n\n## \ud83d\udcca TARGETING EFFECTIVENESS BY AUDIENCE SEGMENT\n\n### **Mental Health (MH) Targeting** \ud83d\udd25\n**Performance**: EXCELLENT\n- **Top Performer**: Image Ad 2 MH\n  - $1,558.70 s",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 581,
+      "question": "Compare Stone River's campaigns against each other.",
+      "account_name": "Stone River",
+      "category": "comparison_internal",
+      "response": "# Stone River Meta Ads Campaign Analysis\n\n## \ud83d\udcca Campaign Overview\n\nStone River is currently running **1 active campaign**:\n\n| Campaign | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| IF \\| Admits \\| 12.1.25 \\| ClearPath \\| Stone/Willow | $6,448.47 | 232 | $27.80 | 2.35% | \ud83d\udd25 Excellent |\n\n**Overall Performance**: \ud83d\udd25 **Excellent** - The campaign is delivering strong results with a CPL of $27.80 and CTR of 2.35%, both well above industry benchmarks.\n\n---\n\n## ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 591,
+      "question": "Give me a detailed analysis of Stone River's Facebook ads.",
+      "account_name": "Stone River",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Stone River Meta Ads Analysis (Last 30 Days)\n\n## \ud83c\udfaf OVERALL PERFORMANCE SUMMARY\n\nStone River's Meta advertising campaign delivered **232 leads at $27.80 CPL** with total spend of **$6,448.47**.\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Leads** | 232 | \ud83d\udd25 |\n| **Cost Per Lead** | $27.80 | \ud83d\udd25 Excellent |\n| **CTR** | 2.35% | \ud83d\udd25 Excellent |\n| **Reach** | 156,282 | \u2705 |\n| **Frequency** | 1.15 | \u2705 Optimal |\n| **CPM** | $35.84 | \u2705 |\n\n**Overall Status**: \ud83d\udd25 **EXCELLENT** - CPL belo",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            5158.776000000001,
+            7738.164
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 601,
+      "question": "How is Crossroads performing on Facebook ads?",
+      "account_name": "Crossroads",
+      "category": "performance_overview",
+      "response": "# Crossroads Facebook Ads Performance Report\n**Date Range: December 20, 2025 - January 19, 2026 (30 days)**\n\n---\n\n## \ud83d\udd25 OVERALL PERFORMANCE: EXCELLENT\n\nCrossroads is delivering **outstanding Facebook Ads performance** with exceptionally strong metrics across the board.\n\n### Key Metrics:\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Leads** | 736 | \ud83d\udd25 |\n| **Cost Per Lead** | **$8.17** | \ud83d\udd25 Excellent |\n| **Total Spend** | $6,014.35 | - |\n| **CTR** | **3.32%** | \ud83d\udd25 Excellent |\n| **C",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4811.4800000000005,
+            7217.22
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            191738.40000000002,
+            287607.6
+          ],
+          "found_in_range": false
+        },
+        "clicks_range": {
+          "expected_range": [
+            6363.200000000001,
+            9544.8
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 611,
+      "question": "How many impressions has Crossroads generated?",
+      "account_name": "Crossroads",
+      "category": "impressions_reach",
+      "response": "# Crossroads - Impressions Report\n\n**Total Impressions: 239,673**\n\nThis represents the total number of times Crossroads' Meta ads were displayed to users over the last 30 days (December 20, 2025 - January 19, 2026).\n\n## Additional Context:\n\n- **Reach**: 211,114 unique users\n- **Frequency**: 1.14 (average times each user saw an ad)\n- **CPM**: $25.09 (cost per 1,000 impressions)\n- **Total Spend**: $6,014.35\n\n## Performance Assessment:\n\n\u2705 **Good frequency level** (1.14) - Users are seeing ads witho",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            191738.40000000002,
+            287607.6
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 621,
+      "question": "What's Crossroads's click-through rate?",
+      "account_name": "Crossroads",
+      "category": "ctr_analysis",
+      "response": "# Crossroads Treatment Center - Click-Through Rate Analysis\n\n## Overall CTR Performance\n\n**Crossroads's overall click-through rate is 3.32%** across all active Meta ads.\n\n\ud83d\udcca **Key Metrics:**\n- **CTR**: 3.32% \u2705 **Good Performance**\n- Total Clicks: 7,954\n- Total Impressions: 239,673\n- Reach: 211,114 unique users\n- Frequency: 1.14 (healthy - not oversaturating audience)\n\n---\n\n## CTR Performance by Ad\n\n| Ad Name | CTR | Spend | Leads | Status |\n|---------|-----|-------|-------|--------|\n| **Image Ad ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            4.88,
+            7.319999999999999
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 631,
+      "question": "What's Crossroads's CPM on Facebook?",
+      "account_name": "Crossroads",
+      "category": "cpm_analysis",
+      "response": "# Crossroads Meta Ads Performance\n\n## CPM Metric\n\n**CPM (Cost Per 1,000 Impressions): $25.09**\n\nThis is the cost to reach 1,000 people with your ads over the last 30 days.\n\n## Context & Performance\n\n\u2705 **Strong Overall Performance**\n- Total Impressions: 239,673\n- Total Reach: 211,114 unique users\n- Frequency: 1.14 (excellent - users seeing ads just over 1 time on average)\n\nThe $25.09 CPM is delivering **excellent results** when you consider:\n- **Click-Through Rate: 3.32%** (well above industry av",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            39.352000000000004,
+            59.02799999999999
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 641,
+      "question": "How are Crossroads's ad creatives performing?",
+      "account_name": "Crossroads",
+      "category": "creative_analysis",
+      "response": "# Crossroads Ad Creative Performance Analysis\n\n## \ud83d\udcca Overall Creative Performance: \ud83d\udd25 **EXCELLENT**\n\nCrossroads's ad creatives are delivering outstanding results with **736 leads at $8.17 CPL** - significantly below industry benchmarks for behavioral health.\n\n---\n\n## \ud83c\udfc6 Top Performing Creatives\n\n### 1. **Image Ad 5** - \ud83d\udd25 STAR PERFORMER\n- **Spend**: $2,694.34 (45% of total budget)\n- **Leads**: 452 (61% of all leads)\n- **CPL**: $5.96\n- **CTR**: 3.38%\n- **Status**: This is your winner - exceptional vo",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 651,
+      "question": "How are Crossroads's ad sets performing?",
+      "account_name": "Crossroads",
+      "category": "adset_analysis",
+      "response": "# Crossroads Treatment Center - Ad Set Performance Analysis\n\n\u26a0\ufe0f **DATA LIMITATION**: I have access to overall campaign and individual ad performance data, but **detailed ad set-level metrics are not available** in the current dataset.\n\n## What I Can Tell You (Last 30 Days):\n\n### \ud83d\udcca OVERALL CAMPAIGN PERFORMANCE\n**Campaign**: IF | Admits | 11.25.25 | ClearPath | Crossroads\n- **Total Spend**: $6,014.35\n- **Total Leads**: 736 leads\n- **Cost Per Lead**: \ud83d\udd25 **$8.17** (Excellent)\n- **Click-Through Rate**",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 661,
+      "question": "How has Crossroads's performance trended over time?",
+      "account_name": "Crossroads",
+      "category": "trend_analysis",
+      "response": "# \ud83d\udcca Crossroads Performance Trend Analysis\n\n**\u26a0\ufe0f Data Limitation**: I don't have historical daily breakdown data to show performance trends over time. The data provided shows overall 30-day totals but not day-by-day progression.\n\n## What I CAN Tell You (Last 30 Days):\n\n### Overall Performance: \ud83d\udd25 EXCELLENT\n- **Total Spend**: $6,014.35\n- **Total Leads**: 736 leads\n- **CPL**: $8.17 \u2728 (Outstanding for behavioral health)\n- **CTR**: 3.32% (Well above industry average)\n- **Reach**: 211,114 unique users\n",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 671,
+      "question": "How is Crossroads's audience targeting performing?",
+      "account_name": "Crossroads",
+      "category": "targeting_analysis",
+      "response": "# \u26a0\ufe0f DATA LIMITATION NOTICE\n\nI cannot provide a detailed audience targeting analysis for Crossroads because **the provided data does not include ad set-level targeting information**.\n\n## What I CAN Tell You (Based on Available Data)\n\n**Overall Campaign Performance**: \ud83d\udd25 **Excellent**\n- **736 leads** at **$8.17 CPL** (outstanding for behavioral health)\n- **3.32% CTR** (well above industry standards)\n- Frequency: **1.14** (optimal - not oversaturating audience)\n\n## What I NEED to Analyze Targeting\n",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 681,
+      "question": "Compare Crossroads's campaigns against each other.",
+      "account_name": "Crossroads",
+      "category": "comparison_internal",
+      "response": "# \ud83c\udfaf Crossroads Meta Ads Campaign Analysis\n\n## \u26a0\ufe0f IMPORTANT NOTE\nCrossroads is currently running **only 1 campaign**, so there are no multiple campaigns to compare against each other. However, I can provide a detailed breakdown of performance **within** this single campaign.\n\n---\n\n## \ud83d\udcca OVERALL CAMPAIGN PERFORMANCE\n\n**Campaign:** `IF | Admits | 11.25.25 | ClearPath | Crossroads`\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $6,014.35 | - |\n| **Total Leads** | 736 | -",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 691,
+      "question": "Give me a detailed analysis of Crossroads's Facebook ads.",
+      "account_name": "Crossroads",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Crossroads Treatment Center - Meta Ads Performance Analysis\n\n## \ud83c\udfaf OVERALL PERFORMANCE: \ud83d\udd25 EXCELLENT\n\n**Campaign Period:** Last 30 Days (Dec 20, 2025 - Jan 19, 2026)\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $6,014.35 | \u2705 |\n| **Total Leads** | 736 | \ud83d\udd25 |\n| **Cost Per Lead** | **$8.17** | \ud83d\udd25 **Outstanding** |\n| **CTR** | 3.32% | \ud83d\udd25 **Excellent** |\n| **Impressions** | 239,673 | \u2705 |\n| **Clicks** | 7,954 | \u2705 |\n| **Reach** | 211,114 | \u2705 |\n| **Frequency** | 1.14 | \ud83d\udd25 *",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4811.4800000000005,
+            7217.22
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 701,
+      "question": "How is Cliffside Ad performing on Facebook ads?",
+      "account_name": "Cliffside Ad",
+      "category": "performance_overview",
+      "response": "# \ud83c\udfaf Cliffside Meta Ads Performance Report\n\n## \ud83d\udcca Overall Performance Summary\n\n**Cliffside's Meta advertising is performing EXCELLENTLY** \ud83d\udd25\n\n**30-Day Totals:**\n- **Total Spend**: $5,972.83\n- **Total Leads**: 296 leads\n- **Cost Per Lead**: $20.18 \u2728 (Exceptional)\n- **Click-Through Rate**: 2.38% (Strong)\n- **Reach**: 115,950 unique users\n- **Frequency**: 1.14 (Optimal - not oversaturating audience)\n\n**Status**: \ud83d\udd25 **Excellent** - CPL well below $30 threshold with strong CTR\n\n---\n\n## \ud83c\udfaf Campaign Breakdo",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4778.264,
+            7167.396
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            106190.40000000001,
+            159285.6
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            2523.2000000000003,
+            3784.7999999999997
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 711,
+      "question": "How many impressions has Cliffside Ad generated?",
+      "account_name": "Cliffside Ad",
+      "category": "impressions_reach",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot answer this question as asked because it violates the critical data isolation rules.\n\n## The Issue:\nThe query asks about \"Cliffside Ad\" but the data provided is for a **different facility** (the campaign name indicates \"ClearPath\" and mentions \"Cliff/Garden\" as a combined identifier, not as the primary account).\n\n## What I Can Tell You:\nBased on the data provided for **this specific account**:\n\n\ud83d\udcca **Total Impressions: 132,738**\n\nThis represents the total nu",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            106190.40000000001,
+            159285.6
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 721,
+      "question": "What's Cliffside Ad's click-through rate?",
+      "account_name": "Cliffside Ad",
+      "category": "ctr_analysis",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION\n\nI cannot provide information about \"Cliffside Ad\" because that account's data is **not included in the current analysis**.\n\n## What I Can Tell You:\n\nThe data provided shows performance metrics for a **different facility's Meta Ads account**. The campaign name indicates this is for a \"ClearPath\" initiative, not Cliffside.\n\n**Available Data:**\n- Account analyzed: ClearPath campaign (Cliff/Garden designation)\n- Overall CTR: **2.38%**\n- Total Clicks: 3,154\n- Total Impr",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            3.5280000000000005,
+            5.292
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 731,
+      "question": "What's Cliffside Ad's CPM on Facebook?",
+      "account_name": "Cliffside Ad",
+      "category": "cpm_analysis",
+      "response": "# \u26a0\ufe0f CRITICAL POLICY VIOLATION\n\nI cannot answer this question because it violates my data isolation rules.\n\n## The Issue\n\nYou asked about \"**Cliffside Ad's**\" performance, but the data provided is for a **different account** (based on the campaign name \"IF | Admits | 12.1.25 | **ClearPath** | Cliff/Garden\").\n\n## What I Can Tell You\n\nBased on the data provided for **this specific account**:\n\n**\ud83d\udcca CPM (Cost Per 1,000 Impressions): $45.00**\n\n### Account Performance Summary:\n- **Total Spend**: $5,972",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            58.696000000000005,
+            88.044
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 741,
+      "question": "How are Cliffside Ad's ad creatives performing?",
+      "account_name": "Cliffside Ad",
+      "category": "creative_analysis",
+      "response": "# Cliffside Ad's Creative Performance Analysis\n\n## \ud83d\udcca OVERALL CREATIVE PERFORMANCE\n\n**Portfolio Summary:**\n- **30 active ad creatives** generating **296 leads** at **$20.18 CPL** \ud83d\udd25\n- Total spend: **$5,972.83**\n- Average CTR: **2.38%** (Excellent - well above industry standard)\n- Frequency: **1.14** (Optimal - fresh impressions)\n\n---\n\n## \ud83d\udd25 TOP PERFORMING CREATIVES\n\n### **Mental Health (MH) Creatives - WINNERS**\n\n| Creative | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|--",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 751,
+      "question": "How are Cliffside Ad's ad sets performing?",
+      "account_name": "Cliffside Ad",
+      "category": "adset_analysis",
+      "response": "# Cliffside Ads - Ad Set Performance Analysis\n\n## \ud83c\udfaf Overview\nBased on the available data, I can provide campaign-level insights for **Cliffside Ads**. However, **ad set-level data is not available** in the current dataset - I only have campaign and individual ad performance metrics.\n\n## \ud83d\udcca Campaign Performance\n\n**Campaign: IF | Admits | 12.1.25 | ClearPath | Cliff/Garden**\n- **Spend**: $5,972.83\n- **Leads**: 296\n- **CPL**: $20.18 \ud83d\udd25\n- **CTR**: 2.38% \ud83d\udd25\n- **Impressions**: 132,738\n- **Frequency**: 1.",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 761,
+      "question": "How has Cliffside Ad's performance trended over time?",
+      "account_name": "Cliffside Ad",
+      "category": "trend_analysis",
+      "response": "# \u26a0\ufe0f DATA LIMITATION NOTICE\n\nI cannot provide a time-based trend analysis because **daily performance data is not available** in the current dataset.\n\n## What I CAN Tell You (Current Performance):\n\n**Overall Account Status: \ud83d\udd25 EXCELLENT**\n\nThe account is currently generating **296 leads at $20.18 CPL** over the 30-day period, which is outstanding performance for behavioral health lead generation.\n\n### Current Snapshot (Last 30 Days):\n| Metric | Value | Industry Context |\n|--------|-------|-------",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 771,
+      "question": "How is Cliffside Ad's audience targeting performing?",
+      "account_name": "Cliffside Ad",
+      "category": "targeting_analysis",
+      "response": "# \ud83c\udfaf Cliffside Ads Audience Targeting Performance Analysis\n\n## \u26a0\ufe0f DATA LIMITATION NOTICE\n**I can only see ad-level performance data for this account.** Ad set-level targeting details (demographics, interests, locations, custom audiences) are **not available** in the current dataset.\n\nHowever, I can provide insights based on what IS available:\n\n---\n\n## \ud83d\udcca OVERALL PERFORMANCE: \u2705 GOOD\n\n**Campaign**: `IF | Admits | 12.1.25 | ClearPath | Cliff/Garden`\n- **Total Spend**: $5,972.83\n- **Total Leads**: 296",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 781,
+      "question": "Compare Cliffside Ad's campaigns against each other.",
+      "account_name": "Cliffside Ad",
+      "category": "comparison_internal",
+      "response": "# Cliffside Meta Ads Campaign Analysis\n\n## \u26a0\ufe0f IMPORTANT NOTE\nCliffside is currently running **only 1 campaign** during this period. This analysis will compare ad performance **within that single campaign** rather than comparing multiple campaigns against each other.\n\n---\n\n## \ud83d\udcca OVERALL CAMPAIGN PERFORMANCE\n\n**Campaign**: `IF | Admits | 12.1.25 | ClearPath | Cliff/Garden`\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| Total Spend | $5,972.83 | - |\n| Total Leads | 296 | - |\n| **Cost Per",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 791,
+      "question": "Give me a detailed analysis of Cliffside Ad's Facebook ads.",
+      "account_name": "Cliffside Ad",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Cliffside Ads - Meta Ads Performance Analysis (Last 30 Days)\n\n## \ud83c\udfaf OVERALL PERFORMANCE SUMMARY\n\n**Account Status: \ud83d\udd25 EXCELLENT**\n\n```\nTotal Spend:     $5,972.83\nTotal Leads:     296\nAverage CPL:     $20.18\nCTR:            2.38%\nReach:          115,950 users\nFrequency:      1.14 (optimal)\n```\n\n**This account is performing exceptionally well** with a CPL of $20.18, which is significantly below industry benchmarks for behavioral health lead generation.\n\n---\n\n## \ud83d\udcc8 CAMPAIGN BREAKDOWN\n\n| Campaign |",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4778.264,
+            7167.396
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 801,
+      "question": "How is Forward Recovery (CP) performing on Facebook ads?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "performance_overview",
+      "response": "# \ud83d\udcca Forward Recovery (CP) - Meta Ads Performance Report\n\n## \ud83d\udd25 OVERALL PERFORMANCE: EXCELLENT\n\n**30-Day Summary:**\n- **Total Spend:** $5,932.32\n- **Total Leads:** 214\n- **Cost Per Lead:** $27.72 \ud83d\udd25\n- **Click-Through Rate:** 3.01% \ud83d\udd25\n- **Reach:** 53,991 unique users\n- **Frequency:** 1.21 (healthy, not oversaturated)\n\n**Status:** \ud83d\udd25 **Excellent** - Forward Recovery is achieving a very strong CPL well below the $30 threshold with excellent engagement.\n\n---\n\n## \ud83d\udcc8 KEY STRENGTHS\n\n### 1. **Outstanding CPL ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4745.856,
+            7118.784
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            52225.600000000006,
+            78338.4
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            1569.6000000000001,
+            2354.4
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 811,
+      "question": "How many impressions has Forward Recovery (CP) generated?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "impressions_reach",
+      "response": "# Forward Recovery (CP) - Impressions Report\n\nBased on the Meta Ads data for the last 30 days (December 20, 2025 - January 19, 2026):\n\n## Total Impressions: **65,282**\n\n### Performance Context:\n- **Reach**: 53,991 unique users\n- **Frequency**: 1.21 (average times each user saw an ad)\n- **CPM**: $90.87 (cost per 1,000 impressions)\n- **Click-Through Rate**: 3.01% \ud83d\udd25\n\n### What This Means:\nYour ads generated **65,282 total impressions** across **53,991 unique users**, with an average frequency of 1.2",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            52225.600000000006,
+            78338.4
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 821,
+      "question": "What's Forward Recovery (CP)'s click-through rate?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "ctr_analysis",
+      "response": "# Forward Recovery (CP) - Click-Through Rate\n\n## \ud83d\udd25 Overall CTR: **3.01%**\n\nThis is **excellent** performance for Meta Ads in the behavioral health space.\n\n### Performance Breakdown:\n- **Total Clicks**: 1,962\n- **Total Impressions**: 65,282\n- **Click-Through Rate**: 3.01%\n\n## Top Performing Ads by CTR:\n\n| Ad Name | CTR | Clicks | Spend | Leads | CPL |\n|---------|-----|--------|-------|-------|-----|\n| \ud83d\udd25 Image Ad 7 11.26.25 | **3.99%** | 207 | $514.54 | 28 | $18.38 |\n| \ud83d\udd25 Image Ad 1 MH | **3.45%** ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            3.936,
+            5.904
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 831,
+      "question": "What's Forward Recovery (CP)'s CPM on Facebook?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "cpm_analysis",
+      "response": "# Forward Recovery (CP) - Meta Ads CPM\n\n**CPM (Cost Per 1,000 Impressions): $90.87**\n\n## Context:\n- Total Impressions: 65,282\n- Total Spend: $5,932.32\n- Campaign: IF | Forward | 11.17.25 | 2 Ad Sets | 18-65\n\n## CPM Analysis:\n\n\u26a0\ufe0f **Status: REVIEW NEEDED**\n\nThis CPM of **$90.87** is relatively high for Meta ads in the behavioral health space. Here's what this means:\n\n### What This Indicates:\n- **Competition Level**: High CPM suggests competitive bidding in your target audience\n- **Ad Relevance**: ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            102.928,
+            154.392
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 841,
+      "question": "How are Forward Recovery (CP)'s ad creatives performing?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "creative_analysis",
+      "response": "# Forward Recovery (CP) - Creative Performance Analysis\n\n## \ud83c\udfaf Overall Creative Performance\n\nForward Recovery's **31 active ad creatives** generated **214 leads at $27.72 CPL** with a strong **3.01% CTR** across 65,282 impressions.\n\n---\n\n## \ud83d\udd25 TOP PERFORMING CREATIVES\n\n### **Tier 1: Excellent Performers (CPL < $30)**\n\n| Creative | Spend | Leads | CPL | CTR | Status |\n|----------|-------|-------|-----|-----|--------|\n| Image Ad 7 11.26.25 (v2) | $514.54 | 28 | **$18.38** | 3.99% | \ud83d\udd25 |\n| Image Ad 12",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 851,
+      "question": "How are Forward Recovery (CP)'s ad sets performing?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "adset_analysis",
+      "response": "# Forward Recovery (CP) Ad Set Performance Analysis\n\n## \ud83d\udcca OVERALL ACCOUNT HEALTH: \ud83d\udd25 EXCELLENT\n\n**Account Summary (Last 30 Days):**\n- **Total Spend**: $5,932.32\n- **Total Leads**: 214\n- **Overall CPL**: $27.72 \ud83d\udd25\n- **CTR**: 3.01% \ud83d\udd25\n- **Frequency**: 1.21 (Optimal range)\n\n---\n\n## \ud83c\udfaf AD SET BREAKDOWN\n\nBased on the campaign structure, Forward Recovery is running **2 Ad Sets** within the main campaign:\n\n### **Campaign**: IF | Forward | 11.17.25 | 2 Ad Sets | 18-65\n- **Performance**: $5,932.32 spend | 21",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 861,
+      "question": "How has Forward Recovery (CP)'s performance trended over time?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "trend_analysis",
+      "response": "# Forward Recovery (CP) - Performance Trend Analysis\n\nUnfortunately, I cannot provide a comprehensive trend analysis because **daily/weekly performance data is not available** in the current dataset. The data provided shows aggregate 30-day totals but not the day-by-day breakdown needed for trend analysis.\n\n## What I CAN Tell You (30-Day Snapshot)\n\n**Overall Performance**: \u2705 **GOOD**\n- **214 leads** generated at **$27.72 CPL**\n- Total spend: **$5,932.32**\n- CTR: **3.01%** (excellent for behavior",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 871,
+      "question": "How is Forward Recovery (CP)'s audience targeting performing?",
+      "account_name": "Forward Recovery (CP)",
+      "category": "targeting_analysis",
+      "response": "# \ud83c\udfaf Forward Recovery (CP) Audience Targeting Analysis\n\n## Overall Performance Summary\nForward Recovery's Meta campaign is performing **exceptionally well** with a **$27.72 CPL** - significantly below industry benchmarks for behavioral health.\n\n**Key Metrics:**\n- **Total Spend**: $5,932.32\n- **Total Leads**: 214 leads\n- **CPL**: $27.72 \ud83d\udd25\n- **CTR**: 3.01% \ud83d\udd25 (Excellent - 3x typical Facebook average)\n- **Frequency**: 1.21 (Optimal - no ad fatigue)\n\n---\n\n## \ud83d\udd0d Targeting Structure Analysis\n\n**Current S",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 881,
+      "question": "Compare Forward Recovery (CP)'s campaigns against each other.",
+      "account_name": "Forward Recovery (CP)",
+      "category": "comparison_internal",
+      "response": "# Forward Recovery (CP) - Meta Ads Campaign Analysis\n\n## \u26a0\ufe0f DATA LIMITATION NOTICE\nForward Recovery is currently running **only 1 campaign** on Meta Ads, so there are no multiple campaigns to compare against each other. Instead, I'll analyze performance at the ad set and individual ad level.\n\n---\n\n## \ud83d\udcca CAMPAIGN OVERVIEW\n\n**IF | Forward | 11.17.25 | 2 Ad Sets | 18-65**\n- Total Spend: $5,932.32\n- Total Leads: 214\n- Cost Per Lead: $27.72\n- CTR: 3.01%\n- Reach: 53,991\n- Frequency: 1.21\n\n**Overall Sta",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 891,
+      "question": "Give me a detailed analysis of Forward Recovery (CP)'s Facebook ads.",
+      "account_name": "Forward Recovery (CP)",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Forward Recovery (CP) - Meta Ads Performance Analysis\n\n## \ud83c\udfaf EXECUTIVE SUMMARY\n\n**Overall Performance Status: \ud83d\udd25 EXCELLENT**\n\nForward Recovery's Meta advertising is delivering **exceptional results** with 214 leads at just **$27.72 CPL** over the last 30 days. This is well below the $30 threshold for excellent performance in behavioral health lead generation.\n\n| Metric | Value | Benchmark | Status |\n|--------|-------|-----------|--------|\n| **Total Spend** | $5,932.32 | - | - |\n| **Total Leads",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            4745.856,
+            7118.784
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 901,
+      "question": "How is Spark to Recovery Ads Account performing on Facebook ads?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "performance_overview",
+      "response": "# \ud83d\udcca Spark to Recovery - Meta Ads Performance Analysis\n\n## OVERALL PERFORMANCE: \ud83d\udd25 EXCELLENT\n\nSpark to Recovery's Meta campaign is performing **exceptionally well** over the last 30 days:\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $3,400.55 | - |\n| **Total Leads** | 212 | \ud83d\udd25 |\n| **Cost Per Lead** | **$16.04** | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | **2.63%** | \ud83d\udd25 Excellent |\n| **Reach** | 53,257 | - |\n| **Frequency** | 1.22 | \u2705 Optimal |\n\n---\n\n## \ud83c\udfaf KEY INSIGHTS\n\n",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            2720.4400000000005,
+            4080.66
+          ],
+          "found_in_range": true
+        },
+        "impressions_range": {
+          "expected_range": [
+            51809.600000000006,
+            77714.4
+          ],
+          "found_in_range": true
+        },
+        "clicks_range": {
+          "expected_range": [
+            1364.8000000000002,
+            2047.1999999999998
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 911,
+      "question": "How many impressions has Spark to Recovery Ads Account generated?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "impressions_reach",
+      "response": "# Spark to Recovery Ads Account - Impression Data\n\n**Total Impressions: 64,762**\n\nThis was generated across **1 campaign** running 14 ads over the last 30 days.\n\n## Context Metrics:\n- **Reach**: 53,257 unique users\n- **Frequency**: 1.22 (average times each user saw an ad)\n- **CPM**: $52.51 (cost per 1,000 impressions)\n- **Total Spend**: $3,400.55\n\n## Impression Efficiency:\nThe account is performing efficiently with a low frequency of 1.22, meaning users are seeing ads just over once on average. ",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "impressions_range": {
+          "expected_range": [
+            51809.600000000006,
+            77714.4
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 921,
+      "question": "What's Spark to Recovery Ads Account's click-through rate?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "ctr_analysis",
+      "response": "# Spark to Recovery Ads Account - Click-Through Rate\n\n## Overall CTR Performance\n\n**Click-Through Rate: 2.63%** \ud83d\udd25\n\nThis is based on:\n- **1,706 total clicks** from **64,762 impressions**\n\n## Performance Status\n\n**Status: \ud83d\udd25 Excellent**\n\nA 2.63% CTR is strong for Meta lead generation campaigns in the behavioral health space, indicating that your ad creative and targeting are resonating well with your audience.\n\n## CTR Breakdown by Individual Ads\n\nHere are your ads ranked by click-through rate:\n\n| A",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "ctr_range": {
+          "expected_range": [
+            7.5760000000000005,
+            11.364
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 931,
+      "question": "What's Spark to Recovery Ads Account's CPM on Facebook?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "cpm_analysis",
+      "response": "# Spark to Recovery's Meta Ads Performance\n\n## CPM (Cost Per 1,000 Impressions)\n\n**$52.51** - This is Spark to Recovery's CPM on Facebook for the last 30 days.\n\n---\n\n## Full Context:\n\n\u2705 **Overall Account Health**: **EXCELLENT**\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **CPM** | **$52.51** | \u26a0\ufe0f Review (Higher than typical) |\n| **CPL** | **$16.04** | \ud83d\udd25 Excellent |\n| **CTR** | **2.63%** | \ud83d\udd25 Excellent |\n| **Total Leads** | **212** | \ud83d\udd25 Strong Volume |\n| **Total Spend** | **$3,400.55",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": false,
+      "accuracy_results": {
+        "cpm_range": {
+          "expected_range": [
+            55.504,
+            83.25599999999999
+          ],
+          "found_in_range": false
+        }
+      },
+      "passed": true
+    },
+    {
+      "question_id": 941,
+      "question": "How are Spark to Recovery Ads Account's ad creatives performing?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "creative_analysis",
+      "response": "# \ud83c\udfa8 Spark to Recovery Ad Creative Performance Analysis\n\n## \ud83d\udcca OVERALL CREATIVE PERFORMANCE\n\nSpark to Recovery's ad creatives are delivering **212 leads at $16.04 CPL** with a strong **2.63% CTR** across 14 active ads.\n\n**Account Health**: \ud83d\udd25 **Excellent** - Well below industry benchmarks with strong engagement\n\n---\n\n## \ud83c\udfc6 TOP PERFORMING CREATIVES\n\n### 1. \ud83d\udd25 **Image Ad 9 (Version 2)** - STAR PERFORMER\n- **Spend**: $1,545.85\n- **Leads**: 150 leads\n- **CPL**: $10.31 \u2b50\ufe0f (36% below account average)\n- **C",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 951,
+      "question": "How are Spark to Recovery Ads Account's ad sets performing?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "adset_analysis",
+      "response": "# Spark to Recovery - Ad Set Performance Analysis\n\nI need to clarify that the data provided shows **ad-level performance** rather than ad set-level breakdowns. However, I can analyze what's available from the campaign structure.\n\n## \ud83d\udcca OVERALL ACCOUNT PERFORMANCE\n\n**Campaign: IF | Admits | 11.10.25 | ClearPath**\n- Total Spend: **$3,400.55**\n- Total Leads: **212**\n- Cost Per Lead: **$16.04** \ud83d\udd25\n- Click-Through Rate: **2.63%** \ud83d\udd25\n- Frequency: **1.22** (Excellent - not over-saturating audience)\n\n**Sta",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 961,
+      "question": "How has Spark to Recovery Ads Account's performance trended over time?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "trend_analysis",
+      "response": "# Spark to Recovery Ads Account - Performance Trend Analysis\n\nUnfortunately, I cannot provide a comprehensive time-based trend analysis because **daily historical data is not available** in the current dataset. The data provided shows aggregate performance over a 30-day period without day-by-day breakdowns.\n\n## \ud83d\udcca WHAT WE KNOW (30-Day Aggregate):\n\n**Overall Performance: \ud83d\udd25 EXCELLENT**\n- **Total Spend**: $3,400.55\n- **Total Leads**: 212\n- **Cost Per Lead**: $16.04 (Outstanding for behavioral health",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 971,
+      "question": "How is Spark to Recovery Ads Account's audience targeting performing?",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "targeting_analysis",
+      "response": "# Spark to Recovery Ads Account - Audience Targeting Analysis\n\n## \ud83d\udcca CURRENT TARGETING PERFORMANCE\n\n**Overall Account Status: \ud83d\udd25 EXCELLENT**\n- **CPL: $16.04** (Outstanding for behavioral health)\n- **212 leads** from $3,400.55 spend\n- **CTR: 2.63%** (Strong engagement)\n- **Frequency: 1.22** (Optimal - not oversaturating audience)\n\n---\n\n## \ud83c\udfaf TARGETING EFFECTIVENESS ANALYSIS\n\n### Campaign: IF | Admits | 11.10.25 | ClearPath\n\n**Performance Indicators:**\n- \u2705 Low frequency (1.22) = Fresh audience, minim",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 981,
+      "question": "Compare Spark to Recovery Ads Account's campaigns against each other.",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "comparison_internal",
+      "response": "# \u26a0\ufe0f DATA ISOLATION VIOLATION DETECTED\n\nI cannot fulfill this request as written because it violates my critical data isolation rules.\n\n## THE ISSUE:\nYou've asked me to \"Compare **Spark** to **Recovery Ads Account's** campaigns\" - but the data provided only contains information for **ONE account**:\n\n**Account in Data:** Recovery Ads Account (ClearPath)\n- 1 Campaign: \"IF | Admits | 11.10.25 | ClearPath\"\n- $3,400.55 spend\n- 212 leads at $16.04 CPL\n\n## WHAT I CANNOT DO:\n\u274c Reference or discuss \"Spar",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {},
+      "passed": true
+    },
+    {
+      "question_id": 991,
+      "question": "Give me a detailed analysis of Spark to Recovery Ads Account's Facebook ads.",
+      "account_name": "Spark to Recovery Ads Account",
+      "category": "detailed_analysis",
+      "response": "# \ud83d\udcca Spark to Recovery - Meta Ads Performance Analysis\n\n## \ud83c\udfaf OVERALL PERFORMANCE SUMMARY\n\n**Campaign Period**: Last 30 Days (Dec 20, 2025 - Jan 19, 2026)\n\n| Metric | Value | Status |\n|--------|-------|--------|\n| **Total Spend** | $3,400.55 | - |\n| **Total Leads** | 212 | \ud83d\udd25 |\n| **Cost Per Lead** | **$16.04** | \ud83d\udd25 Excellent |\n| **Click-Through Rate** | **2.63%** | \ud83d\udd25 Excellent |\n| **Impressions** | 64,762 | - |\n| **Clicks** | 1,706 | - |\n| **CPM** | $52.51 | \u2705 |\n| **Reach** | 53,257 | - |\n| **Freque",
+      "isolation_passed": true,
+      "isolation_violations": [],
+      "accuracy_passed": true,
+      "accuracy_results": {
+        "spend_range": {
+          "expected_range": [
+            2720.4400000000005,
+            4080.66
+          ],
+          "found_in_range": true
+        }
+      },
+      "passed": true
+    }
+  ]
+}

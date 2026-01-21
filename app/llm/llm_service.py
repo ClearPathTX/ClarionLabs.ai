@@ -178,7 +178,56 @@ class ClaudeService:
         # ========================================================================
         # CRITICAL: SUMMARY METRICS AT THE TOP (Most Important!)
         # ========================================================================
-        if "summary" in context_data:
+
+        # Check for Meta Ads data (nested in meta_data)
+        if "meta_data" in context_data and context_data["meta_data"]:
+            meta_data = context_data["meta_data"]
+            summary = meta_data.get("summary", {})
+            campaigns = meta_data.get("campaigns", [])
+            ads = meta_data.get("ads", [])
+
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📱 META ADS METRICS - USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+            context_parts.append("**OVERALL PERFORMANCE:**\n")
+            context_parts.append(f"- Total Spend: ${summary.get('total_spend', 0):,.2f}\n")
+            context_parts.append(f"- Total Leads: {summary.get('total_leads', 0)}\n")
+            context_parts.append(f"- Cost Per Lead (CPL): ${summary.get('overall_cpl', 0) or 0:,.2f}\n")
+            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+            context_parts.append(f"- CPM: ${summary.get('overall_cpm', 0):.2f}\n")
+            context_parts.append(f"- Reach: {summary.get('total_reach', 0):,}\n")
+            context_parts.append(f"- Frequency: {summary.get('overall_frequency', 0):.2f}\n")
+            context_parts.append(f"- Campaigns: {summary.get('campaign_count', 0)}\n")
+            context_parts.append(f"- Ads: {summary.get('ad_count', 0)}\n\n")
+
+            # Add campaign details
+            if campaigns:
+                context_parts.append("**CAMPAIGN BREAKDOWN:**\n")
+                for c in campaigns[:10]:
+                    context_parts.append(f"- {c.get('name', 'Unknown')}: ")
+                    context_parts.append(f"${c.get('spend', 0):.2f} spend, ")
+                    context_parts.append(f"{c.get('leads', 0)} leads, ")
+                    context_parts.append(f"CPL: ${c.get('cpl', 0) or 0:.2f}\n")
+                context_parts.append("\n")
+
+            # Add top ads
+            if ads:
+                context_parts.append("**TOP ADS BY SPEND:**\n")
+                for a in ads[:10]:
+                    context_parts.append(f"- {a.get('name', 'Unknown')}: ")
+                    context_parts.append(f"${a.get('spend', 0):.2f} spend, ")
+                    context_parts.append(f"{a.get('leads', 0)} leads, ")
+                    context_parts.append(f"CTR: {a.get('ctr', 0):.2f}%\n")
+                context_parts.append("\n")
+
+            context_parts.append("⚠️ IMPORTANT: Use these EXACT values in your response.\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+        # Check for Google Ads summary (existing behavior)
+        elif "summary" in context_data:
             summary = context_data["summary"]
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 KEY METRICS - USE THESE EXACT VALUES IN YOUR RESPONSE\n")

@@ -6,12 +6,49 @@ interface ProtectedRouteProps {
 }
 
 /**
+ * Decode JWT token to check its type
+ * SaaS tokens have type: "saas_access" in the payload
+ */
+function isSaaSToken(token: string): boolean {
+  try {
+    // JWT format: header.payload.signature
+    const parts = token.split('.')
+    if (parts.length !== 3) return false
+
+    // Decode the payload (middle part)
+    const payload = JSON.parse(atob(parts[1]))
+
+    // SaaS tokens have type: "saas_access"
+    return payload.type === 'saas_access'
+  } catch {
+    return false
+  }
+}
+
+/**
  * ProtectedRoute - Ensures user is authenticated before rendering children.
  * Redirects to login page if not authenticated.
  * Preserves the attempted URL so user can be redirected back after login.
+ *
+ * IMPORTANT: SaaS users should not access internal routes - redirect to /saas/dashboard
  */
 export const ProtectedRoute = ({ children }: ProtectedRouteProps) => {
   const location = useLocation()
+
+  // Check if there's a token at all
+  const token = localStorage.getItem('auth_token')
+
+  // If token exists, check if it's a SaaS token (which shouldn't access internal routes)
+  if (token && isSaaSToken(token)) {
+    // This is a SaaS token - user should not access internal routes
+    return <Navigate to="/saas/dashboard" replace />
+  }
+
+  // Also check the localStorage marker as a fallback
+  const isSaaSUserMarker = localStorage.getItem('is_saas_user') === 'true'
+  if (isSaaSUserMarker) {
+    return <Navigate to="/saas/dashboard" replace />
+  }
 
   if (!authApi.isAuthenticated()) {
     // Redirect to login, preserving the attempted URL
