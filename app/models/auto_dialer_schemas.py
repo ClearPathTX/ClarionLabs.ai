@@ -457,6 +457,7 @@ class FacilityResponse(BaseModel):
     # Stats
     total_leads: int = 0
     pending_leads: int = 0
+    calls_today: int = 0
     assigned_reps_count: int = 0
     assigned_reps: List[FacilityRepInfo] = Field(default_factory=list)
 

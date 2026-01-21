@@ -1721,6 +1721,9 @@ def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
     """Helper to get lead stats for a facility from marketing database."""
     try:
         with MarketingSessionLocal() as mkt_db:
+            # Get today's start timestamp (UTC)
+            today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+
             total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
                 PowerDialerLead.facility_name == facility_name
             ).scalar() or 0
@@ -1730,10 +1733,16 @@ def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
                 PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
             ).scalar() or 0
 
-            return {"total_leads": total, "pending_leads": pending}
+            # Count leads that were called today (have last_call_at >= today)
+            calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.last_call_at >= today_start
+            ).scalar() or 0
+
+            return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
     except Exception as e:
         logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
-        return {"total_leads": 0, "pending_leads": 0}
+        return {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
 
 
 def _build_facility_response(
@@ -1758,7 +1767,7 @@ def _build_facility_response(
             ))
 
     # Get lead stats if requested
-    stats = {"total_leads": 0, "pending_leads": 0}
+    stats = {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
     if include_stats:
         stats = _get_facility_lead_stats(db, facility.name)
 
@@ -1773,6 +1782,7 @@ def _build_facility_response(
         created_by=facility.created_by,
         total_leads=stats["total_leads"],
         pending_leads=stats["pending_leads"],
+        calls_today=stats["calls_today"],
         assigned_reps_count=len(assigned_reps),
         assigned_reps=assigned_reps
     )

@@ -1660,7 +1660,7 @@ export const AutoDialer = () => {
           is_active: f.is_active,
           lead_count: f.total_leads || 0,
           rep_count: f.assigned_reps_count || f.assigned_reps?.length || 0,
-          calls_today: 0, // TODO: Add to backend response
+          calls_today: f.calls_today || 0,
           assigned_reps: (f.assigned_reps || []).map((rep: any) => ({
             rep_id: rep.rep_id,
             rep_name: rep.rep_name || rep.rep_email || `Rep ${rep.rep_id}`,
@@ -1805,11 +1805,17 @@ export const AutoDialer = () => {
     // Pre-select currently assigned reps
     const assignedRepIds = new Set(facility.assigned_reps.map(r => r.rep_id))
     setSelectedRepsForAssignment(assignedRepIds)
-    // Load reps with status
-    const repsStatus: RepWithStatus[] = reps.map(rep => ({
-      ...rep,
-      status: adminData?.reps.find(r => r.rep_id === rep.id)?.dialer_status === 'running' ? 'available' : 'offline'
-    }))
+    // Load reps with status - map dialer status to display status
+    const repsStatus: RepWithStatus[] = reps.map(rep => {
+      const adminRep = adminData?.reps.find(r => r.rep_id === rep.id)
+      let status: 'available' | 'busy' | 'offline' | 'on_call' = 'offline'
+      if (adminRep) {
+        if (adminRep.active_calls > 0) status = 'on_call'
+        else if (adminRep.dialer_status === 'running') status = 'available'
+        else if (adminRep.dialer_status === 'paused') status = 'busy'
+      }
+      return { ...rep, status }
+    })
     setRepsWithStatus(repsStatus)
     setShowRepAssignmentModal(true)
   }
@@ -1818,11 +1824,23 @@ export const AutoDialer = () => {
   const handleSaveRepAssignments = async () => {
     if (!selectedFacility) return
 
+    // Get IDs of reps that were NEWLY added (not just retained)
+    const originalRepIds = new Set(selectedFacility.assigned_reps.map(r => r.rep_id))
+    const newRepIds = Array.from(selectedRepsForAssignment).filter(id => !originalRepIds.has(id))
+
+    // If no new reps to add, just close (removals already saved via DELETE)
+    if (newRepIds.length === 0) {
+      setShowRepAssignmentModal(false)
+      fetchFacilitiesData()
+      return
+    }
+
+    // POST only the new reps
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}/assign-reps`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ rep_ids: Array.from(selectedRepsForAssignment) }),
+        body: JSON.stringify({ rep_ids: newRepIds }),
       })
       if (!response.ok) throw new Error('Failed to assign reps')
       toast.success('Reps assigned successfully')
@@ -4197,6 +4215,14 @@ export const AutoDialer = () => {
                                   newSet.delete(repId)
                                   setSelectedRepsForAssignment(newSet)
                                   toast.success('Rep removed from facility')
+                                  // Sync selectedFacility to prevent stale data when saving
+                                  if (selectedFacility) {
+                                    setSelectedFacility({
+                                      ...selectedFacility,
+                                      assigned_reps: selectedFacility.assigned_reps.filter(r => r.rep_id !== repId),
+                                      rep_count: selectedFacility.rep_count - 1
+                                    })
+                                  }
                                 } else {
                                   const error = await res.json().catch(() => ({ detail: 'Failed to remove rep' }))
                                   toast.error(error.detail || 'Failed to remove rep')
