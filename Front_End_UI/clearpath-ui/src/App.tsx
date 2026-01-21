@@ -49,6 +49,14 @@ const RepGuard = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>
 }
 
+// Route guard: Blocks media_generator users from all pages except Media Generator
+const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
+  if (authApi.isMediaGenerator()) {
+    return <Navigate to="/media-generator" replace />
+  }
+  return <>{children}</>
+}
+
 function App() {
   return (
     <ToastProvider>
@@ -61,45 +69,46 @@ function App() {
         <Route path="/reset-password" element={<ResetPassword />} />
 
         {/* Protected routes - authentication required */}
-        <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
-        <Route path="/database" element={<ProtectedRoute><RepGuard><Database /></RepGuard></ProtectedRoute>} />
-        <Route path="/dashboard" element={<ProtectedRoute><RepGuard><Dashboard /></RepGuard></ProtectedRoute>} />
-        <Route path="/client-dashboard" element={<ProtectedRoute><ClientDashboard /></ProtectedRoute>} />
-        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><RepGuard><CampaignDetail /></RepGuard></ProtectedRoute>} />
-        <Route path="/analyst" element={<ProtectedRoute><RepGuard><Analyst /></RepGuard></ProtectedRoute>} />
-        <Route path="/blogpost" element={<ProtectedRoute><RepGuard><BlogpostJournalist /></RepGuard></ProtectedRoute>} />
-        <Route path="/googleads" element={<ProtectedRoute><RepGuard><GoogleAdsGenerator /></RepGuard></ProtectedRoute>} />
+        <Route path="/home" element={<ProtectedRoute><MediaGeneratorGuard><Home /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/database" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Database /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Dashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/client-dashboard" element={<ProtectedRoute><MediaGeneratorGuard><ClientDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/dashboard/campaign/:campaignId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><CampaignDetail /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/analyst" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Analyst /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/blogpost" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><BlogpostJournalist /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/googleads" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><GoogleAdsGenerator /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* CRM - accessible to reps (but still requires auth) */}
-        <Route path="/crm" element={<ProtectedRoute><CRM /></ProtectedRoute>} />
-        <Route path="/crm/dashboard" element={<ProtectedRoute><CRMDashboard /></ProtectedRoute>} />
-        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><LeadDetail /></ProtectedRoute>} />
+        <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRM /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        <Route path="/recommendations" element={<ProtectedRoute><RepGuard><Recommendations /></RepGuard></ProtectedRoute>} />
-        <Route path="/outcomes" element={<ProtectedRoute><RepGuard><OutcomesDashboard /></RepGuard></ProtectedRoute>} />
-        <Route path="/settings" element={<ProtectedRoute><RepGuard><Settings /></RepGuard></ProtectedRoute>} />
+        <Route path="/recommendations" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Recommendations /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/outcomes" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><OutcomesDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/settings" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Settings /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Messages - accessible to reps (but still requires auth) */}
-        <Route path="/messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
+        <Route path="/messages" element={<ProtectedRoute><MediaGeneratorGuard><Messages /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        <Route path="/prospector" element={<ProtectedRoute><RepGuard><LeadProspector /></RepGuard></ProtectedRoute>} />
+        <Route path="/prospector" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><LeadProspector /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Tasks - accessible to reps (but still requires auth) */}
-        <Route path="/tasks" element={<ProtectedRoute><Tasks /></ProtectedRoute>} />
+        <Route path="/tasks" element={<ProtectedRoute><MediaGeneratorGuard><Tasks /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        <Route path="/website-builder" element={<ProtectedRoute><RepGuard><WebsiteBuilder /></RepGuard></ProtectedRoute>} />
-        <Route path="/website-preview/:websiteId" element={<ProtectedRoute><RepGuard><WebsitePreview /></RepGuard></ProtectedRoute>} />
+        <Route path="/website-builder" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><WebsiteBuilder /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/website-preview/:websiteId" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><WebsitePreview /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Media Generator & Meta Dashboard - accessible to media_generator role (no MediaGeneratorGuard here) */}
         <Route path="/media-generator" element={<ProtectedRoute><RepGuard><ErrorBoundary><MediaGenerator /></ErrorBoundary></RepGuard></ProtectedRoute>} />
         <Route path="/meta-dashboard" element={<ProtectedRoute><RepGuard><MetaDashboard /></RepGuard></ProtectedRoute>} />
 
         {/* B.E.N. - accessible to reps (but still requires auth) */}
-        <Route path="/ben" element={<ProtectedRoute><BEN /></ProtectedRoute>} />
+        <Route path="/ben" element={<ProtectedRoute><MediaGeneratorGuard><BEN /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
-        <Route path="/auto-dialer" element={<ProtectedRoute><AutoDialer /></ProtectedRoute>} />
+        <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Activity Dashboard - admin only */}
-        <Route path="/activity" element={<ProtectedRoute><RepGuard><ActivityDashboard /></RepGuard></ProtectedRoute>} />
+        <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />

@@ -209,6 +209,14 @@ class AuthApiService {
   }
 
   /**
+   * Check if current user is media generator only (only sees Media Generator)
+   */
+  isMediaGenerator(): boolean {
+    const user = this.getUser()
+    return user?.role === 'media_generator'
+  }
+
+  /**
    * Get allowed campaign IDs for current user
    */
   getAllowedCampaignIds(): number[] | null {
