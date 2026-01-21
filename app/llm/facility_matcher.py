@@ -67,6 +67,9 @@ class FacilityMatcher:
         """
         Match facility names to campaign IDs and names.
 
+        Returns ALL matching campaigns above the confidence threshold,
+        not just the best match.
+
         Args:
             facility_names: List of facility names from query
 
@@ -80,12 +83,17 @@ class FacilityMatcher:
         campaigns = self._get_all_campaigns()
 
         matched_campaigns = []
+        seen_campaign_ids = set()
 
         for facility_name in facility_names:
-            best_match = self._find_best_match(facility_name, campaigns)
+            # Find ALL matches, not just the best one
+            all_matches = self._find_all_matches(facility_name, campaigns)
 
-            if best_match:
-                matched_campaigns.append(best_match)
+            for match in all_matches:
+                # Avoid duplicate campaign IDs
+                if match['campaign_id'] not in seen_campaign_ids:
+                    matched_campaigns.append(match)
+                    seen_campaign_ids.add(match['campaign_id'])
 
         return matched_campaigns
 
@@ -230,6 +238,66 @@ class FacilityMatcher:
             f"(best score: {best_score:.2f})"
         )
         return None
+
+    def _find_all_matches(
+        self,
+        facility_name: str,
+        campaigns: List[Dict],
+        threshold: float = 0.6
+    ) -> List[Dict]:
+        """
+        Find ALL matching campaigns for a facility name above threshold.
+
+        This is the key method for ISS-007 fix - returns ALL campaigns
+        that match the search term, not just the single best match.
+
+        Args:
+            facility_name: Facility name from query
+            campaigns: List of campaign dictionaries
+            threshold: Minimum confidence threshold (default 0.6)
+
+        Returns:
+            List of all matches above threshold, sorted by confidence
+        """
+        if not campaigns:
+            return []
+
+        facility_lower = facility_name.lower().strip()
+        matches = []
+        seen_campaign_ids = set()
+
+        for campaign in campaigns:
+            campaign_name = campaign['campaign_name']
+            campaign_id = campaign['campaign_id']
+
+            # Skip if we've already matched this campaign_id
+            if campaign_id in seen_campaign_ids:
+                continue
+
+            # Calculate similarity score
+            score = self._calculate_similarity(facility_name, campaign_name)
+
+            if score >= threshold:
+                matches.append({
+                    **campaign,
+                    'matched_name': facility_name,
+                    'confidence': round(score, 2),
+                    'match_type': self._determine_match_type(score)
+                })
+                seen_campaign_ids.add(campaign_id)
+
+        # Sort by confidence descending
+        matches.sort(key=lambda x: x['confidence'], reverse=True)
+
+        if matches:
+            logger.info(
+                f"Found {len(matches)} campaigns matching '{facility_name}': "
+                f"{[m['campaign_name'] for m in matches]}"
+            )
+        else:
+            logger.warning(f"No matches found for '{facility_name}' above threshold {threshold}")
+
+        return matches
 
     def _calculate_similarity(self, query: str, target: str) -> float:
         """

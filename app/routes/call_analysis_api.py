@@ -364,7 +364,18 @@ async def chat_analysis(
 
         # Extract campaign IDs (can be multiple for comparisons)
         campaign_ids = []
-        if request.campaign_id:
+
+        # ISS-011 FIX: Detect if user wants ALL campaigns
+        question_lower = request.question.lower()
+        user_wants_all = any(phrase in question_lower for phrase in [
+            'all campaigns', 'all campaign', 'every campaign', 'all accounts',
+            'all facilities', 'entire account', 'whole account', 'everything'
+        ])
+
+        if user_wants_all:
+            logger.info("User explicitly wants ALL campaigns - skipping campaign filter")
+            campaign_ids = None  # None means fetch all campaigns
+        elif request.campaign_id:
             campaign_ids = [request.campaign_id]
             logger.info(f"Using campaign_id from request: {request.campaign_id}")
         else:
@@ -406,13 +417,43 @@ async def chat_analysis(
                 logger.warning(f"Could not detect campaigns from question: {request.question}")
 
         # For backwards compatibility, set campaign_id to first found
-        campaign_id = campaign_ids[0] if campaign_ids else None
+        # campaign_ids can be: None (all campaigns), [] (no match), or [id1, id2, ...] (specific campaigns)
+        campaign_id = campaign_ids[0] if campaign_ids and len(campaign_ids) > 0 else None
 
         # Gather relevant data based on question
         # If ML model is available, use it for analysis. Otherwise, fetch raw data.
         if ml_available and engine:
+            # ISS-011: If user wants ALL campaigns, use InsightsGenerator which handles this properly
+            if campaign_ids is None:
+                # User wants all campaigns - use InsightsGenerator for comprehensive data fetch
+                from app.llm.insights_generator import InsightsGenerator
+                logger.info("Using InsightsGenerator for ALL campaigns query")
+
+                insights_gen = InsightsGenerator(db)
+                result = await insights_gen.generate_smart_insight(
+                    user_message=request.question,
+                    conversation_history=conversation_history if conversation_history else None
+                )
+
+                return {
+                    "status": "success",
+                    "question": request.question,
+                    "answer": result.get("response", ""),
+                    "data_sources": ["llm_insights"],
+                    "campaign_id": None,
+                    "campaign_ids": None,
+                    "recommendations_saved": 0,
+                    "ml_mode": "all_campaigns",
+                    "conflict_summary": {
+                        "total_recommendations": 0,
+                        "recommendations_with_conflicts": 0,
+                        "high_severity_conflicts": 0,
+                        "recommendations": []
+                    }
+                }
+
             # If multiple campaigns detected (e.g., "X vs Y"), analyze all of them
-            if len(campaign_ids) > 1:
+            elif len(campaign_ids) > 1:
                 # Multi-campaign comparison
                 context_data['campaigns'] = {}
                 for cid in campaign_ids:

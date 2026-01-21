@@ -1508,6 +1508,62 @@ class MetaAdsInsightsDemographics(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+class MetaLead(Base):
+    """
+    Lead form submissions from Meta (Facebook/Instagram) Lead Ads.
+
+    These leads come from:
+    1. Real-time webhooks (instant notifications when user submits form)
+    2. Leadgen API sync (pull historical leads)
+
+    Maps to the meta_leads table in clarion_postgres (marketing DB).
+    """
+    __tablename__ = "meta_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    lead_id = Column(String(50), unique=True, nullable=False, index=True)  # Meta's lead ID
+    ad_account_id = Column(String(50), nullable=False, index=True)
+    campaign_id = Column(String(50), nullable=True, index=True)
+    adset_id = Column(String(50), nullable=True)
+    ad_id = Column(String(50), nullable=True, index=True)
+    form_id = Column(String(50), nullable=True, index=True)  # Lead form ID
+    page_id = Column(String(50), nullable=True, index=True)  # Facebook Page ID
+
+    # Lead information (from form fields)
+    full_name = Column(String(255), nullable=True)
+    first_name = Column(String(100), nullable=True)
+    last_name = Column(String(100), nullable=True)
+    email = Column(String(255), nullable=True, index=True)
+    phone = Column(String(50), nullable=True, index=True)
+    city = Column(String(100), nullable=True)
+    state = Column(String(100), nullable=True)
+    zip_code = Column(String(20), nullable=True)
+    country = Column(String(50), nullable=True)
+
+    # Custom form fields stored as JSON (insurance type, treatment type, etc.)
+    custom_fields = Column(JSONB, nullable=True)
+
+    # Platform info
+    platform = Column(String(50), nullable=True)  # facebook, instagram
+    device = Column(String(50), nullable=True)  # mobile, desktop
+
+    # Status tracking for CRM workflow
+    status = Column(String(50), default='new', index=True)  # new, contacted, qualified, vob_pending, admitted, lost
+    vob_verified = Column(Boolean, default=False, index=True)
+    admitted = Column(Boolean, default=False)
+    notes = Column(Text, nullable=True)
+
+    # Auto-dialer integration
+    dialer_status = Column(String(50), nullable=True)  # pending, queued, called, dnc
+    dialer_attempts = Column(Integer, default=0)
+    last_dialer_attempt = Column(DateTime, nullable=True)
+
+    # Timestamps
+    created_time = Column(DateTime, nullable=False)  # When user submitted the form (from Meta)
+    created_at = Column(DateTime, default=datetime.utcnow)  # When we received it
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 # =============================================================================
 # POWER DIALER LEADS (META ADS LEADS FROM GOOGLE SHEETS VIA ZAPIER)
 # =============================================================================

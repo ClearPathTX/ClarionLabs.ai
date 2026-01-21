@@ -13,7 +13,7 @@ Note: campaign_performance and conversion_actions tables are not used (empty/no 
 from typing import Dict, List, Optional, Any
 from datetime import datetime, date as date_type
 from sqlalchemy.orm import Session
-from sqlalchemy import func, and_
+from sqlalchemy import func, and_, extract
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
@@ -79,6 +79,8 @@ class EnhancedDataFetcher:
             logger.info(f"Filtering by customer_ids (accounts): {customer_ids}")
         if campaign_ids:
             logger.info(f"Filtering by campaign_ids: {campaign_ids}")
+        else:
+            logger.info("No campaign_ids filter - fetching data from ALL campaigns")
         result = {}
 
         # Determine which tables to query based on metrics
@@ -1546,46 +1548,53 @@ class EnhancedDataFetcher:
     ) -> List[Dict]:
         """
         Fetch campaign performance aggregated by day of week.
-        Uses ad_group_performance table which has day_of_week column.
+        Uses EXTRACT(DOW FROM date) on campaign_performance table to calculate
+        day-of-week from actual dates, since the day_of_week column is not populated.
+
+        PostgreSQL EXTRACT(DOW FROM date) returns: 0=Sunday, 1=Monday, ..., 6=Saturday
         """
         try:
-            from sqlalchemy import func
-
             logger.info("=" * 80)
             logger.info("FETCHING DAY-OF-WEEK PERFORMANCE")
             logger.info(f"  Date Range: {start_date} to {end_date}")
             if campaign_ids:
                 logger.info(f"  Campaign IDs: {campaign_ids}")
 
+            # Extract day of week from date column (0=Sunday, 1=Monday, ..., 6=Saturday)
+            dow_extract = extract('dow', CampaignPerformance.date)
+
             query = self.db.query(
-                AdGroupPerformance.day_of_week,
-                func.sum(AdGroupPerformance.clicks).label('total_clicks'),
-                func.sum(AdGroupPerformance.impressions).label('total_impressions'),
-                func.sum(AdGroupPerformance.cost_micros).label('total_cost'),
-                func.sum(AdGroupPerformance.conversions).label('total_conversions'),
-                func.sum(AdGroupPerformance.conversion_value).label('total_conv_value')
+                dow_extract.label('day_num'),
+                func.sum(CampaignPerformance.clicks).label('total_clicks'),
+                func.sum(CampaignPerformance.impressions).label('total_impressions'),
+                func.sum(CampaignPerformance.cost_micros).label('total_cost'),
+                func.sum(CampaignPerformance.conversions).label('total_conversions'),
+                func.sum(CampaignPerformance.conversion_value).label('total_conv_value')
             ).filter(
-                AdGroupPerformance.date >= start_date,
-                AdGroupPerformance.date <= end_date,
-                AdGroupPerformance.day_of_week.isnot(None)
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.date <= end_date
             )
 
             if campaign_ids:
-                query = query.filter(AdGroupPerformance.campaign_id.in_(campaign_ids))
+                query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
 
-            query = query.group_by(AdGroupPerformance.day_of_week)
+            query = query.group_by(dow_extract).order_by(dow_extract)
 
             results = query.all()
 
-            logger.info(f"  ✅ Retrieved day-of-week data for {len(results)} days")
+            logger.info(f"  Retrieved day-of-week data for {len(results)} days")
             logger.info("=" * 80)
 
-            # Define day order for sorting
-            day_order = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY']
+            # Map day numbers to names (PostgreSQL: 0=Sunday, 1=Monday, ..., 6=Saturday)
+            day_names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+            # Define day order for sorting (Monday first)
+            day_order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
             # Convert to dictionaries and calculate metrics
             data = []
             for row in results:
+                day_name = day_names[int(row.day_num)]
                 total_cost = float(row.total_cost or 0) / 1_000_000  # Convert micros to dollars
                 total_clicks = int(row.total_clicks or 0)
                 total_impressions = int(row.total_impressions or 0)
@@ -1593,7 +1602,7 @@ class EnhancedDataFetcher:
                 total_conv_value = float(row.total_conv_value or 0)
 
                 data.append({
-                    "day": row.day_of_week,
+                    "day": day_name,
                     "clicks": total_clicks,
                     "impressions": total_impressions,
                     "cost": round(total_cost, 2),
@@ -1605,7 +1614,7 @@ class EnhancedDataFetcher:
                     "roas": round((total_conv_value / total_cost), 2) if total_cost > 0 else 0
                 })
 
-            # Sort by day order
+            # Sort by day order (Monday first)
             data.sort(key=lambda x: day_order.index(x['day']) if x['day'] in day_order else 999)
 
             return data

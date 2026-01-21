@@ -230,7 +230,12 @@ class InsightsGenerator:
                 'all facilities', 'entire account', 'whole account', 'everything'
             ])
 
-            if not campaign_ids and conversation_history and not user_wants_all:
+            # ISS-010 FIX: When user explicitly asks for "all campaigns", ensure no campaign filter is applied
+            if user_wants_all:
+                campaign_ids = None  # Explicitly set to None to fetch ALL campaigns
+                matched_campaigns = []  # Clear any matched campaigns
+                logger.info("User explicitly wants ALL campaigns - setting campaign_ids=None to fetch all data")
+            elif not campaign_ids and conversation_history:
                 logger.info("No campaigns detected, checking conversation history for context")
                 for i, msg in enumerate(reversed(conversation_history)):
                     logger.info(f"  Checking history[{i}]: role={msg.get('role')}, content preview: {msg.get('content', '')[:80]}...")
@@ -247,8 +252,6 @@ class InsightsGenerator:
                                 matched_campaigns = prev_matched
                                 logger.info(f"Inherited campaign context from history: {campaign_ids}")
                                 break
-            elif user_wants_all:
-                logger.info("User explicitly wants ALL campaigns - not inheriting from conversation history")
 
             # Get date range
             date_info = parsed['date_range']
