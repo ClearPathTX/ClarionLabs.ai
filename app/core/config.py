@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
 
+    # Zapier Webhook Authentication (for Power Dialer lead ingestion)
+    ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
+
     # JWT Authentication settings
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
     JWT_ALGORITHM: str = "HS256"
@@ -114,7 +117,10 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = os.getenv("SMTP_USER")
     SMTP_PASSWORD: Optional[str] = os.getenv("SMTP_PASSWORD")
     FROM_EMAIL: str = os.getenv("FROM_EMAIL", "noreply@clearpath.com")
-    FROM_NAME: str = os.getenv("FROM_NAME", "ClearPath Analytics")
+    FROM_NAME: str = os.getenv("FROM_NAME", "ClarionLabs.AI")
+
+    # Frontend URL (for password reset and email links)
+    FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
@@ -122,6 +128,38 @@ class Settings(BaseSettings):
 
     # CORS settings - include all common local dev ports
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175")
+
+    # ==========================================================================
+    # META (FACEBOOK) ADS OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Create app at: https://developers.facebook.com/apps
+    # Required permissions: ads_read, ads_management, business_management
+    # ==========================================================================
+    META_APP_ID: Optional[str] = os.getenv("META_APP_ID")
+    META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
+    META_OAUTH_REDIRECT_URI: str = os.getenv(
+        "META_OAUTH_REDIRECT_URI",
+        "https://www.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+    )
+    # Scopes for Meta Ads API access
+    META_OAUTH_SCOPES: str = os.getenv(
+        "META_OAUTH_SCOPES",
+        "ads_read,ads_management,business_management"
+    )
+
+    # ==========================================================================
+    # SALESFORCE OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Create Connected App at: Setup → App Manager → New Connected App
+    # Required scopes: api, refresh_token, offline_access
+    # Set "Refresh Token Policy" to "Refresh token is valid until revoked"
+    # ==========================================================================
+    SALESFORCE_CLIENT_ID: Optional[str] = os.getenv("SALESFORCE_CLIENT_ID")
+    SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
+    SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
+        "SALESFORCE_OAUTH_REDIRECT_URI",
+        "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+    )
 
     # ==========================================================================
     # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
@@ -139,14 +177,14 @@ class Settings(BaseSettings):
     # Base URL for Twilio webhooks (must be publicly accessible)
     TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
         "TWILIO_WEBHOOK_BASE_URL",
-        "https://clarion.clearpathtx.com/api/v1/outbound-calling"
+        "https://www.clarionlabs.ai/api/v1/outbound-calling"
     )
 
     # WebSocket host for OpenAI Real-Time API bridge
     # Must support wss:// connections
     WEBSOCKET_HOST: str = os.getenv(
         "WEBSOCKET_HOST",
-        "wss://clarion.clearpathtx.com/api/v1/outbound-calling"
+        "wss://www.clarionlabs.ai/api/v1/outbound-calling"
     )
 
     # OpenAI API for Real-Time Voice API

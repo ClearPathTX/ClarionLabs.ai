@@ -459,7 +459,7 @@ interface DashboardData {
   payer_denial_rates: PayerDenialRate[]
 }
 
-// Chart colors matching ClearPath theme
+// Chart colors matching ClarionLabs.AI theme
 const CHART_COLORS = [
   '#06b6d4', // cyan-500
   '#3b82f6', // blue-500
@@ -2084,7 +2084,7 @@ export const BEN = () => {
               <div className="flex items-center gap-4">
                 <button onClick={() => navigate('/home')} className="relative group">
                   <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                  <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+                  <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
                 </button>
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
@@ -2796,7 +2796,7 @@ export const BEN = () => {
             <div className="flex items-center gap-4">
               <button onClick={() => navigate('/home')} className="relative group">
                 <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
               </button>
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-gradient-to-br from-green-500 to-emerald-600 rounded-lg flex items-center justify-center shadow-lg shadow-emerald-500/20">
@@ -5220,7 +5220,7 @@ export const BEN = () => {
               <div className="flex items-center gap-3">
                 <button onClick={() => navigate('/home')} className="relative group">
                   <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-                  <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-10 w-10 object-contain" />
+                  <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-10 w-10 object-contain" />
                 </button>
                 <button
                   onClick={() => {

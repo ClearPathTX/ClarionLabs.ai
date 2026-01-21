@@ -1,0 +1,535 @@
+"""
+Power Dialer Leads API.
+
+Endpoints for:
+- Zapier webhook ingestion from Google Sheets (Meta Ads leads)
+- Lead management and status updates
+- Duplicate detection
+- Statistics and reporting
+"""
+
+import logging
+from typing import List, Optional
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+import uuid
+
+from app.db.session import get_marketing_db, AppSessionLocal
+from app.core.security import verify_zapier_webhook, get_current_active_user
+from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
+from app.models.power_dialer_schemas import (
+    ZapierLeadPayload,
+    BulkZapierPayload,
+    PowerDialerLeadResponse,
+    WebhookResponse,
+    BulkWebhookResponse,
+    LeadStatsResponse,
+    FacilityLeadCount,
+    LeadStatusUpdate,
+    DialerLeadStatus,
+)
+from app.services.lead_column_mapper import map_zapier_payload_to_lead
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
+
+
+# =============================================================================
+# Access Control Helpers
+# =============================================================================
+
+def is_admin_user(user: User) -> bool:
+    """Check if user has admin privileges (unrestricted lead access).
+
+    Note: rep_admin role does NOT get unrestricted access - they still see
+    only their assigned facilities. Only clearpath_employee and superusers
+    can see all leads across all facilities.
+    """
+    return user.is_superuser or user.role == 'clearpath_employee'
+
+
+def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
+    """Get facility names assigned to a rep."""
+    assignments = db.query(FacilityRepAssignmentDB.facility_name).filter(
+        FacilityRepAssignmentDB.rep_id == rep_id,
+        FacilityRepAssignmentDB.is_active == True
+    ).all()
+    return [a.facility_name for a in assignments]
+
+
+def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
+    """
+    Ensure a facility exists in the facilities table (app_db).
+
+    Called when new leads come in via Zapier webhook. If the facility doesn't
+    exist, it's automatically created. This keeps the facilities table in sync
+    with the leads coming from Meta Ads / Google Sheets.
+
+    Args:
+        facility_name: The facility name from the lead
+        transfer_number: Optional transfer phone number from the lead
+    """
+    if not facility_name:
+        return
+
+    try:
+        with AppSessionLocal() as app_db:
+            # Check if facility exists
+            existing = app_db.query(Facility).filter(
+                Facility.name == facility_name
+            ).first()
+
+            if existing:
+                # Update transfer number if we have one and the existing doesn't
+                if transfer_number and not existing.transfer_number:
+                    existing.transfer_number = transfer_number
+                    existing.updated_at = datetime.utcnow()
+                    app_db.commit()
+                    logger.info(f"Updated transfer number for facility '{facility_name}'")
+                return
+
+            # Create new facility
+            new_facility = Facility(
+                id=str(uuid.uuid4()),
+                name=facility_name,
+                transfer_number=transfer_number,
+                is_active=True,
+                created_at=datetime.utcnow()
+            )
+            app_db.add(new_facility)
+            app_db.commit()
+            logger.info(f"Auto-created facility '{facility_name}' from incoming lead")
+
+    except Exception as e:
+        # Don't fail the lead ingestion if facility creation fails
+        logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
+
+
+# =============================================================================
+# Zapier Webhook Endpoints
+# =============================================================================
+
+@router.post("/webhook", response_model=WebhookResponse)
+async def ingest_lead_webhook(
+    payload: ZapierLeadPayload,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_marketing_db),
+    _auth: str = Depends(verify_zapier_webhook)
+):
+    """
+    Zapier webhook endpoint for ingesting leads from Google Sheets.
+
+    Configure Zapier to:
+    1. Monitor Google Sheet for new rows (trigger: "New Spreadsheet Row")
+    2. Include 'sheet_name' field with the tab name
+    3. Send POST to this endpoint with X-Webhook-Secret header
+
+    Handles:
+    - Meta Ads prefix stripping (l:, ag:, as:, c:, f:, p:)
+    - Phone number normalization to E.164 format
+    - State normalization to 2-letter codes
+    - Duplicate detection by meta_lead_id + form_id
+    """
+    try:
+        # Convert payload to dict and map columns
+        payload_dict = payload.model_dump(exclude_none=True)
+
+        logger.info("=" * 80)
+        logger.info("RECEIVED ZAPIER WEBHOOK")
+        logger.info(f"Sheet name: {payload.sheet_name}")
+        logger.info(f"Payload keys: {list(payload_dict.keys())}")
+        logger.info(f"Full payload: {payload_dict}")
+        logger.info("=" * 80)
+
+        mapped_data = map_zapier_payload_to_lead(payload_dict)
+
+        # Validate phone number exists
+        if not mapped_data.get('phone_number'):
+            logger.warning(f"No valid phone number in payload from sheet: {payload.sheet_name}")
+            return WebhookResponse(
+                success=False,
+                message="No valid phone number found in payload",
+                is_duplicate=False
+            )
+
+        # Check for duplicates by meta_lead_id + form_id (exact same lead)
+        meta_lead_id = mapped_data.get('meta_lead_id')
+        form_id = mapped_data.get('form_id')
+
+        if meta_lead_id and form_id:
+            existing_lead = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id == meta_lead_id,
+                PowerDialerLead.form_id == form_id
+            ).first()
+
+            if existing_lead:
+                logger.info(f"Duplicate lead detected: meta_lead_id={meta_lead_id}, form_id={form_id}")
+                return WebhookResponse(
+                    success=True,
+                    message="Duplicate lead - same meta_lead_id and form_id already exists",
+                    lead_id=existing_lead.id,
+                    is_duplicate=True,
+                    duplicate_of=existing_lead.id
+                )
+
+        # Also check for duplicate phone + facility (different lead, same person)
+        phone_normalized = mapped_data['phone_number']
+        facility = mapped_data.get('facility_name')
+
+        existing_by_phone = db.query(PowerDialerLead).filter(
+            PowerDialerLead.phone_number == phone_normalized,
+            PowerDialerLead.facility_name == facility,
+            PowerDialerLead.is_duplicate == False
+        ).first()
+
+        # Create new lead
+        new_lead = PowerDialerLead(
+            meta_lead_id=mapped_data.get('meta_lead_id'),
+            form_id=mapped_data.get('form_id'),
+            ad_id=mapped_data.get('ad_id'),
+            adset_id=mapped_data.get('adset_id'),
+            campaign_id=mapped_data.get('campaign_id'),
+            ad_name=mapped_data.get('ad_name'),
+            adset_name=mapped_data.get('adset_name'),
+            campaign_name=mapped_data.get('campaign_name'),
+            form_name=mapped_data.get('form_name'),
+            full_name=mapped_data.get('full_name'),
+            phone_number=mapped_data['phone_number'],
+            phone_raw=mapped_data.get('phone_raw'),
+            state=mapped_data.get('state'),
+            created_time=mapped_data.get('created_time'),
+            platform=mapped_data.get('platform'),
+            is_organic=mapped_data.get('is_organic', False),
+            sheet_name=mapped_data['sheet_name'],
+            facility_name=mapped_data.get('facility_name'),
+            meta_lead_status=mapped_data.get('meta_lead_status'),
+            dialer_status='new',
+            form_responses=mapped_data.get('form_responses'),  # Custom form questions
+            is_duplicate=existing_by_phone is not None,
+            duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
+        )
+
+        db.add(new_lead)
+        db.commit()
+        db.refresh(new_lead)
+
+        # Ensure facility exists in the facilities table (for the Facilities tab)
+        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
+
+        if existing_by_phone:
+            logger.info(f"Created duplicate lead {new_lead.id} (same phone as {existing_by_phone.id}) for {facility}")
+            return WebhookResponse(
+                success=True,
+                message="Lead created but marked as duplicate (same phone number exists for this facility)",
+                lead_id=new_lead.id,
+                is_duplicate=True,
+                duplicate_of=existing_by_phone.id
+            )
+
+        logger.info(f"Created PowerDialerLead {new_lead.id} for {facility}: {phone_normalized}")
+
+        return WebhookResponse(
+            success=True,
+            message="Lead created successfully",
+            lead_id=new_lead.id,
+            is_duplicate=False
+        )
+
+    except Exception as e:
+        logger.error(f"Error ingesting lead: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Failed to ingest lead: {str(e)}")
+
+
+@router.post("/webhook/bulk", response_model=BulkWebhookResponse)
+async def ingest_leads_bulk(
+    payload: BulkZapierPayload,
+    db: Session = Depends(get_marketing_db),
+    _auth: str = Depends(verify_zapier_webhook)
+):
+    """
+    Bulk webhook endpoint for batch lead ingestion.
+
+    Use when importing multiple leads at once or for manual imports.
+    """
+    created = 0
+    duplicates = 0
+    errors = []
+    facilities_to_sync = {}  # Track unique facilities: {name: transfer_number}
+
+    for idx, lead_payload in enumerate(payload.leads):
+        try:
+            payload_dict = lead_payload.model_dump(exclude_none=True)
+            mapped_data = map_zapier_payload_to_lead(payload_dict)
+
+            if not mapped_data.get('phone_number'):
+                errors.append(f"Row {idx}: No valid phone number")
+                continue
+
+            # Check for exact duplicate (same meta_lead_id + form_id)
+            meta_lead_id = mapped_data.get('meta_lead_id')
+            form_id = mapped_data.get('form_id')
+
+            if meta_lead_id and form_id:
+                existing = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.meta_lead_id == meta_lead_id,
+                    PowerDialerLead.form_id == form_id
+                ).first()
+
+                if existing:
+                    duplicates += 1
+                    continue
+
+            # Check for phone duplicate
+            phone_normalized = mapped_data['phone_number']
+            facility = mapped_data.get('facility_name')
+
+            existing_by_phone = db.query(PowerDialerLead).filter(
+                PowerDialerLead.phone_number == phone_normalized,
+                PowerDialerLead.facility_name == facility,
+                PowerDialerLead.is_duplicate == False
+            ).first()
+
+            new_lead = PowerDialerLead(
+                meta_lead_id=mapped_data.get('meta_lead_id'),
+                form_id=mapped_data.get('form_id'),
+                ad_id=mapped_data.get('ad_id'),
+                adset_id=mapped_data.get('adset_id'),
+                campaign_id=mapped_data.get('campaign_id'),
+                ad_name=mapped_data.get('ad_name'),
+                adset_name=mapped_data.get('adset_name'),
+                campaign_name=mapped_data.get('campaign_name'),
+                form_name=mapped_data.get('form_name'),
+                full_name=mapped_data.get('full_name'),
+                phone_number=mapped_data['phone_number'],
+                phone_raw=mapped_data.get('phone_raw'),
+                state=mapped_data.get('state'),
+                created_time=mapped_data.get('created_time'),
+                platform=mapped_data.get('platform'),
+                is_organic=mapped_data.get('is_organic', False),
+                sheet_name=mapped_data['sheet_name'],
+                facility_name=mapped_data.get('facility_name'),
+                meta_lead_status=mapped_data.get('meta_lead_status'),
+                dialer_status='new',
+                form_responses=mapped_data.get('form_responses'),  # Custom form questions
+                is_duplicate=existing_by_phone is not None,
+                duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
+            )
+
+            db.add(new_lead)
+            created += 1
+
+            # Track facility for syncing after commit
+            if facility and facility not in facilities_to_sync:
+                facilities_to_sync[facility] = mapped_data.get('facility_transfer_number')
+
+        except Exception as e:
+            errors.append(f"Row {idx}: {str(e)}")
+
+    try:
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+    # Ensure all facilities exist in the facilities table
+    for facility_name, transfer_number in facilities_to_sync.items():
+        ensure_facility_exists(facility_name, transfer_number)
+
+    return BulkWebhookResponse(
+        success=len(errors) == 0,
+        total_received=len(payload.leads),
+        leads_created=created,
+        duplicates_skipped=duplicates,
+        errors=errors[:10]  # Limit error messages
+    )
+
+
+# =============================================================================
+# Lead Management Endpoints (Authenticated)
+# =============================================================================
+
+@router.get("/", response_model=List[PowerDialerLeadResponse])
+async def list_leads(
+    status: Optional[str] = Query(None, description="Filter by dialer_status"),
+    facility: Optional[str] = Query(None, description="Filter by facility name"),
+    sheet_name: Optional[str] = Query(None, description="Filter by sheet name"),
+    include_duplicates: bool = Query(False, description="Include duplicate leads"),
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Get paginated list of power dialer leads (requires authentication)."""
+    query = db.query(PowerDialerLead)
+
+    if not include_duplicates:
+        query = query.filter(PowerDialerLead.is_duplicate == False)
+
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            logger.warning(f"Rep {current_user.id} ({current_user.email}) has no facility assignments")
+            return []
+        query = query.filter(PowerDialerLead.facility_name.in_(assigned_facilities))
+        logger.debug(f"Rep {current_user.id} filtered to facilities: {assigned_facilities}")
+
+    if status:
+        query = query.filter(PowerDialerLead.dialer_status == status)
+    if facility:
+        query = query.filter(PowerDialerLead.facility_name.ilike(f"%{facility}%"))
+    if sheet_name:
+        query = query.filter(PowerDialerLead.sheet_name == sheet_name)
+
+    leads = query.order_by(PowerDialerLead.created_at.desc()).offset(offset).limit(limit).all()
+
+    return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
+
+
+@router.get("/stats", response_model=LeadStatsResponse)
+async def get_lead_stats(
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Get statistics about power dialer leads."""
+    # Create base filter list
+    base_filter = [PowerDialerLead.is_duplicate == False]
+
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            return LeadStatsResponse(by_status={}, by_facility={}, today=0, total=0)
+        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+
+    # Total counts by status
+    status_counts = db.query(
+        PowerDialerLead.dialer_status,
+        func.count(PowerDialerLead.id)
+    ).filter(
+        *base_filter
+    ).group_by(PowerDialerLead.dialer_status).all()
+
+    # Counts by facility
+    facility_counts = db.query(
+        PowerDialerLead.facility_name,
+        func.count(PowerDialerLead.id)
+    ).filter(
+        *base_filter
+    ).group_by(PowerDialerLead.facility_name).all()
+
+    # Today's leads
+    today_count = db.query(func.count(PowerDialerLead.id)).filter(
+        *base_filter,
+        func.date(PowerDialerLead.created_at) == func.current_date()
+    ).scalar() or 0
+
+    return LeadStatsResponse(
+        by_status={status: count for status, count in status_counts},
+        by_facility={facility or "Unknown": count for facility, count in facility_counts},
+        today=today_count,
+        total=sum(count for _, count in status_counts)
+    )
+
+
+@router.get("/{lead_id}", response_model=PowerDialerLeadResponse)
+async def get_lead(
+    lead_id: int,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Get a single lead by ID."""
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if lead.facility_name not in assigned_facilities:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads from this facility"
+            )
+
+    return PowerDialerLeadResponse.model_validate(lead)
+
+
+@router.patch("/{lead_id}/status")
+async def update_lead_status(
+    lead_id: int,
+    status_update: LeadStatusUpdate,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Update lead dialer status."""
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    lead.dialer_status = status_update.status.value
+    lead.updated_at = datetime.utcnow()
+    db.commit()
+
+    return {"success": True, "lead_id": lead_id, "status": status_update.status.value}
+
+
+@router.get("/facilities/list", response_model=List[FacilityLeadCount])
+async def list_facilities(
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Get list of all facilities/sheet names with lead counts."""
+    # Create base filter list
+    base_filter = [PowerDialerLead.is_duplicate == False]
+
+    # Apply facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if not assigned_facilities:
+            return []
+        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+
+    results = db.query(
+        PowerDialerLead.facility_name,
+        PowerDialerLead.sheet_name,
+        func.count(PowerDialerLead.id).label('lead_count'),
+        func.count(PowerDialerLead.id).filter(PowerDialerLead.dialer_status == 'new').label('new_count')
+    ).filter(
+        *base_filter
+    ).group_by(
+        PowerDialerLead.facility_name,
+        PowerDialerLead.sheet_name
+    ).all()
+
+    return [
+        FacilityLeadCount(
+            facility_name=r.facility_name,
+            sheet_name=r.sheet_name,
+            total_leads=r.lead_count,
+            new_leads=r.new_count or 0
+        )
+        for r in results
+    ]
+
+
+@router.delete("/{lead_id}")
+async def delete_lead(
+    lead_id: int,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """Delete a lead by ID."""
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    db.delete(lead)
+    db.commit()
+
+    return {"success": True, "message": f"Lead {lead_id} deleted"}

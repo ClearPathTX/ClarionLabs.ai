@@ -326,3 +326,99 @@ def clear_url_cache() -> int:
     count = len(_url_cache)
     _url_cache.clear()
     return count
+
+
+# =============================================================================
+# BASE64 FUNCTIONS FOR CLAUDE VISION
+# =============================================================================
+
+def get_image_base64(s3_path: str) -> Optional[str]:
+    """
+    Retrieve image from S3 and return as base64 for Claude Vision.
+
+    Args:
+        s3_path: Full S3 key (e.g., "images/123456/abc123.jpg")
+
+    Returns:
+        Base64 encoded image string or None if error
+    """
+    import base64
+
+    try:
+        client = get_s3_client()
+        response = client.get_object(
+            Bucket=S3_META_ADS_BUCKET,
+            Key=s3_path
+        )
+        image_bytes = response['Body'].read()
+        return base64.b64encode(image_bytes).decode('utf-8')
+
+    except ClientError as e:
+        error_code = e.response.get('Error', {}).get('Code', '')
+        if error_code == '404':
+            logger.debug(f"S3 object not found for base64: {s3_path}")
+        else:
+            logger.error(f"Error retrieving image from S3: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error getting base64 for {s3_path}: {e}")
+        return None
+
+
+def get_image_with_metadata(s3_path: str) -> Optional[tuple]:
+    """
+    Get image as base64 with content type and size for Claude Vision.
+
+    Args:
+        s3_path: Full S3 key (e.g., "images/123456/abc123.jpg")
+
+    Returns:
+        Tuple of (base64_data, content_type, size_bytes) or None if error
+    """
+    import base64
+
+    try:
+        client = get_s3_client()
+        response = client.get_object(
+            Bucket=S3_META_ADS_BUCKET,
+            Key=s3_path
+        )
+        image_bytes = response['Body'].read()
+        content_type = response.get('ContentType', 'image/jpeg')
+        size = len(image_bytes)
+        base64_data = base64.b64encode(image_bytes).decode('utf-8')
+
+        return (base64_data, content_type, size)
+
+    except ClientError as e:
+        error_code = e.response.get('Error', {}).get('Code', '')
+        if error_code == '404':
+            logger.debug(f"S3 object not found for metadata: {s3_path}")
+        else:
+            logger.error(f"Error retrieving image metadata from S3: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Unexpected error getting image metadata for {s3_path}: {e}")
+        return None
+
+
+def get_image_base64_by_hash(account_id: str, image_hash: str) -> Optional[tuple]:
+    """
+    Get image as base64 by account ID and image hash.
+    Tries jpg, png, gif extensions.
+
+    Args:
+        account_id: Meta ad account ID
+        image_hash: Image hash from creative
+
+    Returns:
+        Tuple of (base64_data, content_type, size_bytes) or None if not found
+    """
+    for ext in ['jpg', 'png', 'gif']:
+        s3_path = f"images/{account_id}/{image_hash}.{ext}"
+        result = get_image_with_metadata(s3_path)
+        if result:
+            return result
+
+    logger.debug(f"No image found for account {account_id}, hash {image_hash}")
+    return None

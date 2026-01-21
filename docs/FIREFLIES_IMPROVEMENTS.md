@@ -205,7 +205,7 @@ curl -X POST http://localhost:3002/api/tasks/fireflies/sync \
 - ✅ Services running
 - ⏳ Ready for testing
 
-### AWS (3.15.24.114):
+### AWS (18.224.18.240):
 - ⏳ Copy new Python files
 - ⏳ Update requirements.txt
 - ⏳ Rebuild backend container

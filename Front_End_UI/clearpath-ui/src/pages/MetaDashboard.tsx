@@ -53,16 +53,64 @@ import type {
   ImagePerformance,
   StatePerformance,
   CityPerformance,
-  MetaAccount
+  MetaAccount,
+  MetaApiOptions
 } from '../services/metaAdsApi'
 import { USMapChart } from '../components/USMapChart'
 
 type TabType = 'summary' | 'campaigns' | 'audience' | 'creative'
 
+// API Service interface for dependency injection
+export interface MetaAdsApiService {
+  getAccounts(): Promise<MetaAccount[]>
+  getKPIs(options?: MetaApiOptions): Promise<MetaKPIResponse>
+  getConversionFunnel(options?: MetaApiOptions): Promise<ConversionFunnel>
+  getTimeSeries(options?: MetaApiOptions): Promise<TimeSeriesPoint[]>
+  getTopCampaigns(options?: MetaApiOptions, limit?: number): Promise<MetaCampaign[]>
+  getCampaigns(options?: MetaApiOptions): Promise<MetaCampaign[]>
+  getTopAdsByLeads(options?: MetaApiOptions, limit?: number): Promise<MetaAd[]>
+  getTopAdsByEfficiency(options?: MetaApiOptions, limit?: number): Promise<MetaAd[]>
+  getProblemAds(options?: MetaApiOptions): Promise<ProblemAd[]>
+  getPerformanceByAge(options?: MetaApiOptions): Promise<DemographicPerformance[]>
+  getPerformanceByGender(options?: MetaApiOptions): Promise<DemographicPerformance[]>
+  getAgeGenderHeatmap(options?: MetaApiOptions): Promise<AgeGenderHeatmap[]>
+  getPerformanceByInterest(options?: MetaApiOptions): Promise<DemographicPerformance[]>
+  getPerformanceByLocation(options?: MetaApiOptions): Promise<DemographicPerformance[]>
+  getStatePerformance(options?: MetaApiOptions): Promise<StatePerformance[]>
+  getCityPerformance(options?: MetaApiOptions): Promise<CityPerformance[]>
+  getPerformanceByCTA(options?: MetaApiOptions): Promise<CTAPerformance[]>
+  getQualityRankings(options?: MetaApiOptions): Promise<QualityRanking[]>
+  getMediaGallery(accountId: string, limit?: number): Promise<{ account_id: string; total_images: number; images: MediaGalleryImage[] }>
+  getImagePerformance(accountId: string, imageHash: string, days?: number): Promise<ImagePerformance>
+  exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
+}
+
+export interface MetaDashboardProps {
+  /** Optional API service - defaults to metaAdsApi (internal) */
+  apiService?: MetaAdsApiService
+  /** Optional title override */
+  title?: string
+  /** Optional subtitle override */
+  subtitle?: string
+  /** Whether to show home navigation (disabled for SaaS) */
+  showHomeNav?: boolean
+  /** Home URL for navigation */
+  homeUrl?: string
+}
+
 const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
 
-export const MetaDashboard = () => {
+export const MetaDashboard = ({
+  apiService = metaAdsApi,
+  title = 'Meta Ads Dashboard',
+  subtitle = 'Facebook & Instagram Performance',
+  showHomeNav = true,
+  homeUrl = '/home'
+}: MetaDashboardProps) => {
   const navigate = useNavigate()
+
+  // Use the injected API service
+  const api = apiService
 
   // Tab state
   const [activeTab, setActiveTab] = useState<TabType>('summary')
@@ -138,7 +186,7 @@ export const MetaDashboard = () => {
 
   const loadAccounts = async () => {
     try {
-      const accountsData = await metaAdsApi.getAccounts()
+      const accountsData = await api.getAccounts()
       setAccounts(accountsData)
     } catch (err) {
       console.error('Error loading accounts:', err)
@@ -151,7 +199,7 @@ export const MetaDashboard = () => {
       if (selectedAccountId) {
         options.account_id = selectedAccountId
       }
-      const campaignsData = await metaAdsApi.getCampaigns(options)
+      const campaignsData = await api.getCampaigns(options)
       setCampaigns(campaignsData)
     } catch (err) {
       console.error('Error loading campaigns:', err)
@@ -187,10 +235,10 @@ export const MetaDashboard = () => {
 
       if (activeTab === 'summary') {
         const [kpisData, funnelData, timeSeriesData, topCampaignsData] = await Promise.all([
-          metaAdsApi.getKPIs(options),
-          metaAdsApi.getConversionFunnel(options),
-          metaAdsApi.getTimeSeries(options),
-          metaAdsApi.getTopCampaigns(options, 5)
+          api.getKPIs(options),
+          api.getConversionFunnel(options),
+          api.getTimeSeries(options),
+          api.getTopCampaigns(options, 5)
         ])
         setKpis(kpisData)
         setFunnel(funnelData)
@@ -198,10 +246,10 @@ export const MetaDashboard = () => {
         setTopCampaigns(topCampaignsData)
       } else if (activeTab === 'campaigns') {
         const [campaignsData, topLeads, topEfficiency, problems] = await Promise.all([
-          metaAdsApi.getCampaigns(options),
-          metaAdsApi.getTopAdsByLeads(options),
-          metaAdsApi.getTopAdsByEfficiency(options),
-          metaAdsApi.getProblemAds(options)
+          api.getCampaigns(options),
+          api.getTopAdsByLeads(options),
+          api.getTopAdsByEfficiency(options),
+          api.getProblemAds(options)
         ])
         setCampaigns(campaignsData)
         setTopAdsByLeads(topLeads)
@@ -209,13 +257,13 @@ export const MetaDashboard = () => {
         setProblemAds(problems)
       } else if (activeTab === 'audience') {
         const [age, gender, heatmap, interests, locations, states, cities] = await Promise.all([
-          metaAdsApi.getPerformanceByAge(options),
-          metaAdsApi.getPerformanceByGender(options),
-          metaAdsApi.getAgeGenderHeatmap(options),
-          metaAdsApi.getPerformanceByInterest(options),
-          metaAdsApi.getPerformanceByLocation(options),
-          metaAdsApi.getStatePerformance(options),
-          metaAdsApi.getCityPerformance(options)
+          api.getPerformanceByAge(options),
+          api.getPerformanceByGender(options),
+          api.getAgeGenderHeatmap(options),
+          api.getPerformanceByInterest(options),
+          api.getPerformanceByLocation(options),
+          api.getStatePerformance(options),
+          api.getCityPerformance(options)
         ])
         setAgePerformance(age)
         setGenderPerformance(gender)
@@ -226,8 +274,8 @@ export const MetaDashboard = () => {
         setCityPerformance(cities)
       } else if (activeTab === 'creative') {
         const [cta, quality] = await Promise.all([
-          metaAdsApi.getPerformanceByCTA(options),
-          metaAdsApi.getQualityRankings(options)
+          api.getPerformanceByCTA(options),
+          api.getQualityRankings(options)
         ])
         setCtaPerformance(cta)
         setQualityRankings(quality)
@@ -258,18 +306,20 @@ export const MetaDashboard = () => {
         <div className="max-w-7xl mx-auto">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-4">
-              <div
-                className="relative group cursor-pointer"
-                onClick={() => navigate('/home')}
-              >
-                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-                <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
-              </div>
+              {showHomeNav && (
+                <div
+                  className="relative group cursor-pointer"
+                  onClick={() => navigate(homeUrl)}
+                >
+                  <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
+                  <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
+                </div>
+              )}
               <div className="flex flex-col">
                 <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Meta Ads Dashboard
+                  {title}
                 </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Facebook & Instagram Performance</p>
+                <p className="text-xs text-cyan-500/70 font-medium">{subtitle}</p>
               </div>
             </div>
             <ProfileButton />
@@ -502,6 +552,7 @@ export const MetaDashboard = () => {
                 topAdsByLeads={topAdsByLeads}
                 topAdsByEfficiency={topAdsByEfficiency}
                 problemAds={problemAds}
+                apiService={api}
               />
             )}
 
@@ -523,6 +574,7 @@ export const MetaDashboard = () => {
                 qualityRankings={qualityRankings}
                 selectedAccountId={selectedAccountId}
                 accounts={accounts}
+                apiService={api}
               />
             )}
           </>
@@ -734,9 +786,10 @@ interface CampaignsTabProps {
   topAdsByLeads: MetaAd[]
   topAdsByEfficiency: MetaAd[]
   problemAds: ProblemAd[]
+  apiService: MetaAdsApiService
 }
 
-const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds }: CampaignsTabProps) => {
+const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds, apiService }: CampaignsTabProps) => {
   return (
     <div className="space-y-6">
       {/* Campaign Comparison */}
@@ -744,7 +797,7 @@ const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle>Campaign Performance</CardTitle>
-            <Button variant="secondary" size="sm" onClick={() => metaAdsApi.exportCampaignsToCSV(campaigns)}>
+            <Button variant="secondary" size="sm" onClick={() => apiService.exportCampaignsToCSV(campaigns)}>
               <Download className="w-4 h-4 mr-2" />
               Export
             </Button>
@@ -1184,6 +1237,7 @@ interface CreativeTabProps {
   qualityRankings: QualityRanking[]
   selectedAccountId: string | null
   accounts: MetaAccount[]
+  apiService: MetaAdsApiService
 }
 
 // Extended type to track which account each image belongs to
@@ -1191,7 +1245,7 @@ interface GalleryImage extends MediaGalleryImage {
   account_id: string
 }
 
-const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts }: CreativeTabProps) => {
+const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts, apiService }: CreativeTabProps) => {
   const [gallery, setGallery] = useState<GalleryImage[]>([])
   const [galleryLoading, setGalleryLoading] = useState(false)
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
@@ -1218,7 +1272,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
     try {
       if (selectedAccountId) {
         // Load images for selected account
-        const response = await metaAdsApi.getMediaGallery(selectedAccountId, 100)
+        const response = await apiService.getMediaGallery(selectedAccountId, 100)
         // Add account_id to each image
         const imagesWithAccount = response.images.map(img => ({
           ...img,
@@ -1230,7 +1284,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
         const allImages: GalleryImage[] = []
         for (const acc of accounts) {
           try {
-            const response = await metaAdsApi.getMediaGallery(acc.account_id, 20)
+            const response = await apiService.getMediaGallery(acc.account_id, 20)
             // Add account_id to each image
             const imagesWithAccount = response.images.map(img => ({
               ...img,
@@ -1253,7 +1307,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
   const loadImagePerformance = async (imageHash: string, accountId: string) => {
     setPerformanceLoading(true)
     try {
-      const response = await metaAdsApi.getImagePerformance(accountId, imageHash, 90)
+      const response = await apiService.getImagePerformance(accountId, imageHash, 90)
       setImagePerformance(response)
     } catch (err) {
       console.error('Error loading image performance:', err)

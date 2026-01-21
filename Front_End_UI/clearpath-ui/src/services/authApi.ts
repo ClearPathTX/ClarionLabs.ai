@@ -14,24 +14,31 @@ export interface LoginResponse {
   access_token: string
   token_type: string
   user: {
-    id: number
+    id: number | string
     email: string
     full_name: string
     is_active: boolean
     role?: string
     allowed_campaign_ids?: number[]
     allowed_customer_ids?: string[]
+    company_name?: string
+    subscription_tier?: string
+    subscription_status?: string
   }
+  user_type: 'internal' | 'saas'
 }
 
 export interface User {
-  id: number
+  id: number | string
   email: string
   full_name: string
   is_active: boolean
   role?: string
   allowed_campaign_ids?: number[]
   allowed_customer_ids?: string[]
+  company_name?: string
+  subscription_tier?: string
+  subscription_status?: string
 }
 
 class AuthApiService {
@@ -45,6 +52,7 @@ class AuthApiService {
 
   /**
    * Login with email and password
+   * Handles both internal and SaaS users
    */
   async login(email: string, password: string): Promise<LoginResponse> {
     const response = await fetch(`${this.baseUrl}/login`, {
@@ -62,9 +70,29 @@ class AuthApiService {
 
     const data: LoginResponse = await response.json()
 
-    // Store token and user info
-    this.setToken(data.access_token)
-    this.setUser(data.user)
+    if (data.user_type === 'saas') {
+      // Store SaaS user data in saas_* keys
+      localStorage.setItem('saas_token', data.access_token)
+      localStorage.setItem('saas_user', JSON.stringify({
+        user_id: data.user.id,
+        email: data.user.email,
+        first_name: data.user.full_name.split(' ')[0] || '',
+        last_name: data.user.full_name.split(' ').slice(1).join(' ') || '',
+        company_name: data.user.company_name,
+        subscription_tier: data.user.subscription_tier,
+        subscription_status: data.user.subscription_status
+      }))
+      // Set marker for SaaS user
+      localStorage.setItem('is_saas_user', 'true')
+    } else {
+      // Store internal user data
+      this.setToken(data.access_token)
+      this.setUser(data.user as User)
+      // Ensure no SaaS markers
+      localStorage.removeItem('is_saas_user')
+      localStorage.removeItem('saas_token')
+      localStorage.removeItem('saas_user')
+    }
 
     return data
   }
@@ -181,6 +209,14 @@ class AuthApiService {
   }
 
   /**
+   * Check if current user is media generator only (only sees Media Generator)
+   */
+  isMediaGenerator(): boolean {
+    const user = this.getUser()
+    return user?.role === 'media_generator'
+  }
+
+  /**
    * Get allowed campaign IDs for current user
    */
   getAllowedCampaignIds(): number[] | null {
@@ -267,6 +303,60 @@ class AuthApiService {
     const updatedUser = await response.json()
     this.setUser(updatedUser)
     return updatedUser
+  }
+
+  // =============================================================================
+  // PASSWORD RESET
+  // =============================================================================
+
+  /**
+   * Request password reset email
+   */
+  async forgotPassword(email: string): Promise<{ message: string }> {
+    const response = await fetch(`${this.baseUrl}/forgot-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ email }),
+    })
+
+    return response.json()
+  }
+
+  /**
+   * Validate a password reset token
+   */
+  async validateResetToken(token: string): Promise<{ valid: boolean; email?: string }> {
+    const response = await fetch(`${this.baseUrl}/validate-reset-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ token }),
+    })
+
+    return response.json()
+  }
+
+  /**
+   * Reset password using token
+   */
+  async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+    const response = await fetch(`${this.baseUrl}/reset-password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ token, new_password: newPassword }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to reset password' }))
+      throw new Error(error.detail || 'Failed to reset password')
+    }
+
+    return response.json()
   }
 
   // =============================================================================

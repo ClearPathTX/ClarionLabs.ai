@@ -84,7 +84,7 @@ Complete guide for deploying ClearPath ML Analytics to AWS using Docker and EC2.
 - [x] AWS Account with admin access
 - [x] AWS RDS PostgreSQL credentials (already have)
 - [x] Anthropic API key (already have)
-- [x] Domain name: `clarion.clearpathtx.com`
+- [x] Domain name: `clarionlabs.ai`
 - [ ] AWS Access Key ID and Secret
 - [ ] SSH key pair for EC2 access
 
@@ -196,8 +196,8 @@ Routing policy: Simple
 
 1. Go to **AWS Certificate Manager** → **Request certificate**
 2. **Domain names**:
-   - `clarion.clearpathtx.com`
-   - `*.clarion.clearpathtx.com` (optional wildcard)
+   - `clarionlabs.ai`
+   - `*.clarionlabs.ai` (optional wildcard)
 3. **Validation method**: DNS validation
 4. **Add CNAME records** to Route 53 (ACM provides them)
 5. Wait for certificate to be **Issued** (5-30 minutes)
@@ -322,7 +322,7 @@ REDIS_PASSWORD=<generate-with-openssl-rand-hex-16>
 # ------------------------------------------------------------------------------
 # DOMAIN AND CORS SETTINGS
 # ------------------------------------------------------------------------------
-ALLOWED_ORIGINS=https://clarion.clearpathtx.com,http://localhost:3000
+ALLOWED_ORIGINS=https://clarionlabs.ai,http://localhost:3000
 
 # ------------------------------------------------------------------------------
 # ANTHROPIC API
@@ -431,18 +431,18 @@ sudo nano /etc/nginx/sites-available/clearpath
 # Redirect HTTP to HTTPS
 server {
     listen 80;
-    server_name clarion.clearpathtx.com;
+    server_name clarionlabs.ai;
     return 301 https://$server_name$request_uri;
 }
 
 # HTTPS server
 server {
     listen 443 ssl http2;
-    server_name clarion.clearpathtx.com;
+    server_name clarionlabs.ai;
 
     # SSL Configuration (Certbot will add this)
-    # ssl_certificate /etc/letsencrypt/live/clarion.clearpathtx.com/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/clarion.clearpathtx.com/privkey.pem;
+    # ssl_certificate /etc/letsencrypt/live/clarionlabs.ai/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/clarionlabs.ai/privkey.pem;
 
     # Security headers
     add_header X-Content-Type-Options nosniff;
@@ -500,7 +500,7 @@ sudo ln -s /etc/nginx/sites-available/clearpath /etc/nginx/sites-enabled/
 sudo nginx -t
 
 # Obtain SSL certificate
-sudo certbot --nginx -d clarion.clearpathtx.com
+sudo certbot --nginx -d clarionlabs.ai
 
 # Auto-renewal is set up automatically
 sudo certbot renew --dry-run
@@ -585,7 +585,7 @@ git push origin main
 1. Go to **Actions** tab in GitHub
 2. Watch the deployment workflow
 3. Check for any errors
-4. Verify at: `https://clarion.clearpathtx.com`
+4. Verify at: `https://clarionlabs.ai`
 
 ---
 
@@ -619,10 +619,10 @@ docker-compose -f docker-compose.prod.yml logs frontend --tail=50 --follow
 
 ```bash
 # Backend API
-curl https://clarion.clearpathtx.com/api/health
+curl https://clarionlabs.ai/api/health
 
 # Frontend
-curl https://clarion.clearpathtx.com
+curl https://clarionlabs.ai
 
 # Check container status
 docker-compose -f docker-compose.prod.yml ps

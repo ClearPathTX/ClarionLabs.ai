@@ -1,0 +1,267 @@
+"""
+Activity Tracking Middleware
+
+Captures request metadata for:
+- Real-time presence tracking (Redis)
+- Usage analytics logging (PostgreSQL via Celery)
+- Rate limiting enforcement
+- Security monitoring
+"""
+import time
+from typing import Callable, Optional, Set
+from loguru import logger
+
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import Response, JSONResponse
+
+from app.services.activity_service import (
+    ActivityService,
+    check_rate_limit,
+    update_presence,
+)
+from app.services.security_service import SecurityService, is_ip_blocked
+from app.workers.activity_tasks import queue_activity_for_batch_insert
+
+
+# Endpoints to exclude from tracking (health checks, static files, etc.)
+EXCLUDED_ENDPOINTS: Set[str] = {
+    "/",
+    "/health",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/favicon.ico",
+}
+
+# Endpoints with stricter rate limits
+AUTH_ENDPOINTS: Set[str] = {
+    "/auth/login",
+    "/auth/register",
+    "/auth/forgot-password",
+}
+
+# Rate limit configurations
+RATE_LIMITS = {
+    "auth_login": {"limit": 5, "window": 900},      # 5 attempts per 15 min
+    "auth_register": {"limit": 3, "window": 3600},  # 3 per hour
+    "authenticated": {"limit": 100, "window": 60},  # 100 per minute
+    "unauthenticated": {"limit": 30, "window": 60}, # 30 per minute
+}
+
+
+class ActivityTrackingMiddleware(BaseHTTPMiddleware):
+    """
+    Middleware for tracking user activity, enforcing rate limits,
+    and managing real-time presence.
+    """
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        # Skip excluded endpoints
+        path = request.url.path
+        if path in EXCLUDED_ENDPOINTS or path.startswith("/docs") or path.startswith("/static"):
+            return await call_next(request)
+
+        start_time = time.time()
+        ip_address = self._get_client_ip(request)
+        user_agent = request.headers.get("user-agent", "")
+
+        # Check if IP is blocked
+        blocked, reason = is_ip_blocked(ip_address)
+        if blocked:
+            logger.warning(f"Blocked request from {ip_address}: {reason}")
+            return JSONResponse(
+                status_code=403,
+                content={"detail": f"Access denied: {reason}"}
+            )
+
+        # Check rate limits
+        rate_limited, response = await self._check_rate_limits(
+            request, ip_address, path
+        )
+        if rate_limited:
+            return response
+
+        # Process the request
+        response = await call_next(request)
+
+        # Calculate response time
+        response_time_ms = int((time.time() - start_time) * 1000)
+
+        # Get user_id from request state (set by auth dependency)
+        user_id = getattr(request.state, "user_id", None)
+
+        # Update presence for authenticated users
+        if user_id:
+            update_presence(user_id, path, ip_address)
+
+        # Queue activity for batch insert (non-blocking)
+        self._queue_activity(
+            user_id=user_id,
+            endpoint=path,
+            method=request.method,
+            status_code=response.status_code,
+            response_time_ms=response_time_ms,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+        # Update real-time stats
+        ActivityService.increment_daily_stats()
+        if user_id:
+            ActivityService.track_unique_user(user_id)
+
+        return response
+
+    def _get_client_ip(self, request: Request) -> str:
+        """Extract client IP, accounting for proxies"""
+        # Check X-Forwarded-For header (from nginx/load balancer)
+        forwarded_for = request.headers.get("x-forwarded-for")
+        if forwarded_for:
+            # Get first IP in chain (original client)
+            return forwarded_for.split(",")[0].strip()
+
+        # Check X-Real-IP header
+        real_ip = request.headers.get("x-real-ip")
+        if real_ip:
+            return real_ip
+
+        # Fall back to direct client IP
+        if request.client:
+            return request.client.host
+
+        return "unknown"
+
+    async def _check_rate_limits(
+        self,
+        request: Request,
+        ip_address: str,
+        path: str,
+    ) -> tuple[bool, Optional[Response]]:
+        """
+        Check rate limits based on endpoint and authentication status.
+
+        Returns:
+            Tuple of (is_rate_limited, response_if_limited)
+        """
+        # Special handling for auth endpoints
+        if path == "/auth/login":
+            config = RATE_LIMITS["auth_login"]
+            is_allowed, count = check_rate_limit(
+                ip_address, "auth_login", config["limit"], config["window"]
+            )
+            if not is_allowed:
+                logger.warning(f"Rate limit exceeded for login from {ip_address}: {count} attempts")
+                return True, JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many login attempts. Please try again later.",
+                        "retry_after_seconds": config["window"],
+                    }
+                )
+
+        elif path == "/auth/register":
+            config = RATE_LIMITS["auth_register"]
+            is_allowed, count = check_rate_limit(
+                ip_address, "auth_register", config["limit"], config["window"]
+            )
+            if not is_allowed:
+                return True, JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many registration attempts. Please try again later.",
+                        "retry_after_seconds": config["window"],
+                    }
+                )
+
+        # General API rate limiting
+        elif path.startswith("/api") or path.startswith("/auth"):
+            # Check if user is authenticated (will be set by auth middleware)
+            user_id = getattr(request.state, "user_id", None)
+
+            if user_id:
+                config = RATE_LIMITS["authenticated"]
+                identifier = f"user:{user_id}"
+            else:
+                config = RATE_LIMITS["unauthenticated"]
+                identifier = ip_address
+
+            is_allowed, count = check_rate_limit(
+                identifier, "global", config["limit"], config["window"]
+            )
+
+            if not is_allowed:
+                logger.warning(f"Rate limit exceeded for {identifier}: {count} requests/min")
+                return True, JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many requests. Please slow down.",
+                        "retry_after_seconds": config["window"],
+                    }
+                )
+
+        return False, None
+
+    def _queue_activity(
+        self,
+        user_id: Optional[int],
+        endpoint: str,
+        method: str,
+        status_code: int,
+        response_time_ms: int,
+        ip_address: str,
+        user_agent: str,
+    ) -> None:
+        """Queue activity data for batch insertion"""
+        try:
+            activity_data = {
+                "user_id": user_id,
+                "endpoint": endpoint,
+                "method": method,
+                "status_code": status_code,
+                "response_time_ms": response_time_ms,
+                "ip_address": ip_address,
+                "user_agent": user_agent[:500] if user_agent else None,
+            }
+
+            # Extract resource info from path if applicable
+            resource_type, resource_id = self._extract_resource_info(endpoint)
+            if resource_type:
+                activity_data["resource_type"] = resource_type
+                activity_data["resource_id"] = resource_id
+
+            queue_activity_for_batch_insert(activity_data)
+
+        except Exception as e:
+            # Don't fail the request if logging fails
+            logger.warning(f"Failed to queue activity: {e}")
+
+    def _extract_resource_info(self, path: str) -> tuple[Optional[str], Optional[str]]:
+        """
+        Extract resource type and ID from path.
+
+        Examples:
+            /conversations/123 -> ('conversation', '123')
+            /crm/leads/456 -> ('lead', '456')
+            /campaigns/789/details -> ('campaign', '789')
+        """
+        parts = path.strip("/").split("/")
+
+        # Resource type mappings
+        resource_types = {
+            "conversations": "conversation",
+            "leads": "lead",
+            "campaigns": "campaign",
+            "tasks": "task",
+            "websites": "website",
+            "recommendations": "recommendation",
+        }
+
+        for i, part in enumerate(parts):
+            if part in resource_types and i + 1 < len(parts):
+                resource_id = parts[i + 1]
+                # Check if next part looks like an ID (numeric or UUID-like)
+                if resource_id.isdigit() or len(resource_id) == 36:
+                    return resource_types[part], resource_id
+
+        return None, None

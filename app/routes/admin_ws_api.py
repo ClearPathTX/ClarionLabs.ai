@@ -1,0 +1,554 @@
+"""
+Admin WebSocket API for real-time dialer dashboard.
+
+Provides real-time updates to admin dashboard showing:
+- Rep login/logout status
+- Dialer start/stop/pause status
+- Rep availability changes
+- Active call updates
+"""
+
+import asyncio
+import logging
+from typing import Set, Dict, Any, Optional
+from datetime import datetime
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query, HTTPException
+from jose import jwt, JWTError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.session import AppSessionLocal
+from app.models.sqlalchemy_models import User
+
+logger = logging.getLogger(__name__)
+router = APIRouter(tags=["Admin WebSocket"])
+
+
+class AdminWebSocketManager:
+    """
+    Manages WebSocket connections for admin dashboard.
+
+    Singleton pattern to allow broadcasts from auto_dialer_service.
+    """
+
+    _instance: Optional['AdminWebSocketManager'] = None
+
+    def __init__(self):
+        self.active_connections: Set[WebSocket] = set()
+        self._lock = asyncio.Lock()
+
+    @classmethod
+    def get_instance(cls) -> 'AdminWebSocketManager':
+        """Get or create the singleton instance."""
+        if cls._instance is None:
+            cls._instance = AdminWebSocketManager()
+        return cls._instance
+
+    async def connect(self, websocket: WebSocket):
+        """Accept and register a new WebSocket connection."""
+        await websocket.accept()
+        async with self._lock:
+            self.active_connections.add(websocket)
+        logger.info(f"Admin WebSocket connected. Total: {len(self.active_connections)}")
+
+    async def disconnect(self, websocket: WebSocket):
+        """Remove a WebSocket connection."""
+        async with self._lock:
+            self.active_connections.discard(websocket)
+        logger.info(f"Admin WebSocket disconnected. Total: {len(self.active_connections)}")
+
+    async def broadcast(self, message: Dict[str, Any]):
+        """Broadcast a message to all connected admins."""
+        if not self.active_connections:
+            return
+
+        dead_connections = set()
+
+        for connection in list(self.active_connections):
+            try:
+                await connection.send_json(message)
+            except Exception as e:
+                logger.warning(f"Failed to send to WebSocket: {e}")
+                dead_connections.add(connection)
+
+        # Clean up dead connections
+        if dead_connections:
+            async with self._lock:
+                self.active_connections -= dead_connections
+
+    async def send_initial_state(self, websocket: WebSocket):
+        """Send current state when admin first connects."""
+        from app.services.auto_dialer_service import RepDialerSessionManager
+        from app.models.sqlalchemy_models import RepDialerSessionDB
+        from app.db.session import MarketingSessionLocal
+
+        # Get all rep users
+        with AppSessionLocal() as app_db:
+            reps = app_db.query(User).filter(
+                User.role.in_(['rep', 'rep_admin']),
+                User.is_active == True
+            ).all()
+            rep_list = [(r.id, r.full_name or r.email) for r in reps]
+
+        # Get live sessions
+        manager = await RepDialerSessionManager.get_instance()
+        live_sessions = {s['rep_id']: s for s in manager.get_all_sessions_status()}
+
+        # Get persisted sessions
+        with MarketingSessionLocal() as mkt_db:
+            persisted = mkt_db.query(RepDialerSessionDB).all()
+            persisted_map = {s.rep_id: s for s in persisted}
+
+        reps_status = []
+        for rep_id, rep_name in rep_list:
+            live = live_sessions.get(rep_id)
+            persist = persisted_map.get(rep_id)
+
+            if live:
+                reps_status.append({
+                    'rep_id': rep_id,
+                    'rep_name': rep_name,
+                    'is_online': True,
+                    'dialer_status': live.get('status', 'stopped'),
+                    'is_available': live.get('is_available', False),
+                    'active_calls': live.get('active_calls', 0),
+                    'completed_today': live.get('completed_today', 0),
+                    'transferred_today': live.get('transferred_today', 0),
+                    'no_answers_today': live.get('no_answers_today', 0),
+                })
+            elif persist:
+                reps_status.append({
+                    'rep_id': rep_id,
+                    'rep_name': rep_name,
+                    'is_online': False,  # Persisted but not live
+                    'dialer_status': persist.status,
+                    'is_available': persist.is_available,
+                    'active_calls': persist.active_calls,
+                    'completed_today': persist.completed_today,
+                    'transferred_today': persist.transferred_today,
+                    'no_answers_today': persist.no_answers_today,
+                })
+            else:
+                reps_status.append({
+                    'rep_id': rep_id,
+                    'rep_name': rep_name,
+                    'is_online': False,
+                    'dialer_status': 'stopped',
+                    'is_available': False,
+                    'active_calls': 0,
+                })
+
+        await websocket.send_json({
+            'type': 'initial_state',
+            'timestamp': datetime.utcnow().isoformat(),
+            'reps': reps_status,
+        })
+
+
+def verify_admin_token(token: str) -> Optional[User]:
+    """
+    Verify JWT token and return user if they have rep_admin role.
+
+    Returns None if token is invalid or user is not an admin.
+    """
+    try:
+        # Disable subject validation since our tokens use integer sub claims
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=["HS256"],
+            options={"verify_sub": False}
+        )
+        user_id = payload.get("sub")
+        if user_id is None:
+            return None
+
+        with AppSessionLocal() as db:
+            user = db.query(User).filter(User.id == int(user_id)).first()
+            if not user or user.role != 'rep_admin':
+                return None
+            return user
+
+    except JWTError as e:
+        logger.warning(f"JWT verification failed: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Error in verify_admin_token: {e}")
+        return None
+
+
+def verify_rep_token(token: str) -> Optional[User]:
+    """
+    Verify JWT token and return user if they have rep or rep_admin role.
+
+    Returns None if token is invalid or user is not a rep.
+    """
+    try:
+        # Disable subject validation since our tokens use integer sub claims
+        payload = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=["HS256"],
+            options={"verify_sub": False}
+        )
+        user_id = payload.get("sub")
+        if user_id is None:
+            return None
+
+        with AppSessionLocal() as db:
+            user = db.query(User).filter(User.id == int(user_id)).first()
+            if not user or user.role not in ('rep', 'rep_admin'):
+                return None
+            return user
+
+    except JWTError as e:
+        logger.warning(f"JWT verification failed: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"Error in verify_rep_token: {e}")
+        return None
+
+
+@router.websocket("/admin/ws/dashboard")
+async def admin_dashboard_websocket(
+    websocket: WebSocket,
+    token: str = Query(...),
+):
+    """
+    WebSocket endpoint for admin dashboard.
+
+    Requires JWT token with rep_admin role.
+
+    Events sent to client:
+    - initial_state: Full state when first connecting
+    - rep_status_update: When a rep's status changes
+    - rep_availability_changed: When rep marks available/unavailable
+    - call_started: When a new call is placed
+    - call_ended: When a call completes
+
+    Example client connection:
+    ```javascript
+    const ws = new WebSocket('ws://localhost:8000/admin/ws/dashboard?token=<jwt>')
+    ws.onmessage = (e) => {
+        const data = JSON.parse(e.data)
+        if (data.type === 'rep_status_update') {
+            updateRepCard(data.rep_id, data.status)
+        }
+    }
+    ```
+    """
+    # Verify admin access
+    user = verify_admin_token(token)
+    if not user:
+        await websocket.close(code=4003, reason="Unauthorized")
+        return
+
+    manager = AdminWebSocketManager.get_instance()
+
+    try:
+        await manager.connect(websocket)
+        logger.info(f"Admin {user.email} connected to dashboard WebSocket")
+
+        # Send initial state
+        await manager.send_initial_state(websocket)
+
+        # Keep connection alive with heartbeat
+        while True:
+            try:
+                # Wait for any message (ping/pong or commands)
+                data = await asyncio.wait_for(
+                    websocket.receive_json(),
+                    timeout=30.0
+                )
+
+                # Handle client messages
+                if data.get('type') == 'ping':
+                    await websocket.send_json({
+                        'type': 'pong',
+                        'timestamp': datetime.utcnow().isoformat()
+                    })
+                elif data.get('type') == 'refresh':
+                    # Client requests full state refresh
+                    await manager.send_initial_state(websocket)
+
+            except asyncio.TimeoutError:
+                # Send heartbeat
+                try:
+                    await websocket.send_json({
+                        'type': 'heartbeat',
+                        'timestamp': datetime.utcnow().isoformat()
+                    })
+                except Exception:
+                    break
+
+    except WebSocketDisconnect:
+        logger.info(f"Admin {user.email} disconnected from dashboard WebSocket")
+    except Exception as e:
+        logger.error(f"WebSocket error: {e}")
+    finally:
+        await manager.disconnect(websocket)
+
+
+# Rep WebSocket Manager for per-rep call notifications
+class RepWebSocketManager:
+    """
+    Manages WebSocket connections for individual reps.
+
+    Each rep has their own connection to receive call notifications.
+    """
+
+    _instance: Optional['RepWebSocketManager'] = None
+
+    def __init__(self):
+        # Map of rep_id -> set of WebSocket connections
+        self.connections: Dict[int, Set[WebSocket]] = {}
+        self._lock = asyncio.Lock()
+
+    @classmethod
+    def get_instance(cls) -> 'RepWebSocketManager':
+        """Get or create the singleton instance."""
+        if cls._instance is None:
+            cls._instance = RepWebSocketManager()
+        return cls._instance
+
+    async def connect(self, rep_id: int, websocket: WebSocket):
+        """Accept and register a new WebSocket connection for a rep."""
+        await websocket.accept()
+        async with self._lock:
+            if rep_id not in self.connections:
+                self.connections[rep_id] = set()
+            self.connections[rep_id].add(websocket)
+        logger.info(f"Rep {rep_id} WebSocket connected. Total connections: {len(self.connections.get(rep_id, set()))}")
+
+    async def disconnect(self, rep_id: int, websocket: WebSocket):
+        """Remove a WebSocket connection for a rep."""
+        async with self._lock:
+            if rep_id in self.connections:
+                self.connections[rep_id].discard(websocket)
+                if not self.connections[rep_id]:
+                    del self.connections[rep_id]
+        logger.info(f"Rep {rep_id} WebSocket disconnected")
+
+    async def send_to_rep(self, rep_id: int, message: Dict[str, Any]):
+        """Send a message to a specific rep."""
+        if rep_id not in self.connections:
+            return
+
+        dead_connections = set()
+
+        for connection in list(self.connections.get(rep_id, [])):
+            try:
+                await connection.send_json(message)
+            except Exception as e:
+                logger.warning(f"Failed to send to rep {rep_id} WebSocket: {e}")
+                dead_connections.add(connection)
+
+        # Clean up dead connections
+        if dead_connections:
+            async with self._lock:
+                if rep_id in self.connections:
+                    self.connections[rep_id] -= dead_connections
+
+    async def broadcast_all(self, message: Dict[str, Any]):
+        """Broadcast a message to all connected reps."""
+        for rep_id in list(self.connections.keys()):
+            await self.send_to_rep(rep_id, message)
+
+
+@router.websocket("/rep/ws/calls")
+async def rep_calls_websocket(
+    websocket: WebSocket,
+    token: str = Query(...),
+):
+    """
+    WebSocket endpoint for rep call notifications.
+
+    Allows reps to receive real-time notifications when calls are answered/transferred.
+
+    Events sent to client:
+    - call_transferred: When a lead answers and is being transferred to the rep
+    - heartbeat: Keep-alive ping
+
+    Example client connection:
+    ```javascript
+    const ws = new WebSocket('ws://localhost:8000/rep/ws/calls?token=<jwt>')
+    ws.onmessage = (e) => {
+        const data = JSON.parse(e.data)
+        if (data.type === 'call_transferred') {
+            showCallNotification(data)
+        }
+    }
+    ```
+    """
+    # Verify rep access
+    user = verify_rep_token(token)
+    if not user:
+        await websocket.close(code=4003, reason="Unauthorized")
+        return
+
+    manager = RepWebSocketManager.get_instance()
+
+    try:
+        await manager.connect(user.id, websocket)
+        logger.info(f"Rep {user.email} (id={user.id}) connected to calls WebSocket")
+
+        # Keep connection alive with heartbeat
+        while True:
+            try:
+                # Wait for any message (ping/pong)
+                data = await asyncio.wait_for(
+                    websocket.receive_json(),
+                    timeout=30.0
+                )
+
+                # Handle client messages
+                if data.get('type') == 'ping':
+                    await websocket.send_json({
+                        'type': 'pong',
+                        'timestamp': datetime.utcnow().isoformat()
+                    })
+
+            except asyncio.TimeoutError:
+                # Send heartbeat
+                try:
+                    await websocket.send_json({
+                        'type': 'heartbeat',
+                        'timestamp': datetime.utcnow().isoformat()
+                    })
+                except Exception:
+                    break
+
+    except WebSocketDisconnect:
+        logger.info(f"Rep {user.email} disconnected from calls WebSocket")
+    except Exception as e:
+        logger.error(f"Rep WebSocket error: {e}")
+    finally:
+        await manager.disconnect(user.id, websocket)
+
+
+# Helper function for broadcasting call transferred events to specific rep
+async def broadcast_call_transferred_to_rep(
+    rep_id: int,
+    call_sid: str,
+    lead_name: Optional[str],
+    lead_phone: str,
+    facility_name: Optional[str],
+    lead_state: Optional[str] = None,
+    form_responses: Optional[Dict[str, Any]] = None,
+    transfer_to_number: Optional[str] = None,
+    lead_id: str = None,
+    campaign_name: Optional[str] = None,
+    ad_name: Optional[str] = None,
+    form_name: Optional[str] = None,
+    attempts: int = 0,
+    last_outcome: Optional[str] = None,
+    agent_id: Optional[int] = None,
+    agent_name: Optional[str] = None,
+):
+    """
+    Broadcast call_transferred event to a specific rep.
+
+    Called when a lead answers and is being transferred.
+    Includes comprehensive lead data for the claim modal.
+    """
+    message_payload = {
+        'type': 'call_transferred',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'lead_id': lead_id,
+        'lead_name': lead_name,
+        'lead_phone': lead_phone,
+        'facility_name': facility_name,
+        'lead_state': lead_state,
+        'form_responses': form_responses,
+        'transfer_to_number': transfer_to_number,
+        'campaign_name': campaign_name,
+        'ad_name': ad_name,
+        'form_name': form_name,
+        'attempts': attempts,
+        'last_outcome': last_outcome,
+        'agent_id': agent_id,
+        'agent_name': agent_name,
+    }
+
+    manager = RepWebSocketManager.get_instance()
+    await manager.send_to_rep(rep_id, message_payload)
+
+    # Also broadcast to admin dashboard
+    admin_manager = AdminWebSocketManager.get_instance()
+    await admin_manager.broadcast(message_payload)
+
+
+# Helper function for broadcasting from auto_dialer_service
+async def broadcast_to_admins(message: Dict[str, Any]):
+    """
+    Broadcast a message to all connected admin dashboards.
+
+    Called from auto_dialer_service when rep status changes.
+    """
+    manager = AdminWebSocketManager.get_instance()
+    await manager.broadcast(message)
+
+
+# Specific event broadcasters
+async def broadcast_rep_status_update(
+    rep_id: int,
+    rep_name: str,
+    status: str,
+    is_available: bool,
+    active_calls: int,
+    completed_today: int = 0,
+    transferred_today: int = 0,
+    no_answers_today: int = 0,
+):
+    """Broadcast rep status change to admins."""
+    await broadcast_to_admins({
+        'type': 'rep_status_update',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'rep_name': rep_name,
+        'dialer_status': status,
+        'is_available': is_available,
+        'active_calls': active_calls,
+        'completed_today': completed_today,
+        'transferred_today': transferred_today,
+        'no_answers_today': no_answers_today,
+    })
+
+
+async def broadcast_call_started(
+    rep_id: int,
+    call_sid: str,
+    lead_name: Optional[str],
+    facility_name: Optional[str],
+    phone_number: str,
+):
+    """Broadcast new call to admins."""
+    await broadcast_to_admins({
+        'type': 'call_started',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'lead_name': lead_name,
+        'facility_name': facility_name,
+        'phone_number': phone_number,
+    })
+
+
+async def broadcast_call_ended(
+    rep_id: int,
+    call_sid: str,
+    outcome: str,  # 'transferred', 'no_answer', 'completed', etc.
+    duration_seconds: Optional[int],
+):
+    """Broadcast call completion to admins."""
+    await broadcast_to_admins({
+        'type': 'call_ended',
+        'timestamp': datetime.utcnow().isoformat(),
+        'rep_id': rep_id,
+        'call_sid': call_sid,
+        'outcome': outcome,
+        'duration_seconds': duration_seconds,
+    })

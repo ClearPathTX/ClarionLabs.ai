@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_api_key
 from app.db.session import Base, app_engine, get_marketing_db
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, auto_dialer_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, auto_dialer_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api
+from app.middleware.activity_tracking import ActivityTrackingMiddleware
+from app.middleware.auth_state import AuthStateMiddleware
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -35,7 +37,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Add Activity Tracking Middleware (after CORS)
+app.add_middleware(ActivityTrackingMiddleware)
+
+# Add Auth State Middleware (runs BEFORE activity tracking due to LIFO order)
+# This extracts user_id from JWT token and sets it in request.state
+app.add_middleware(AuthStateMiddleware)
+
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
+logger.info("Activity tracking middleware enabled with auth state extraction")
 
 
 # Add validation error handler to log full details
@@ -83,11 +93,19 @@ app.include_router(website_builder_api.router)  # Website Builder - Create and d
 app.include_router(media_api.router)  # Media Generator - AI-powered ad creatives with Sora
 app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
 app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
+app.include_router(meta_analyst_api.router)  # Meta Ads AI Analyst
+app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue detection, demographics, anomalies
 app.include_router(ben_api.router)  # B.E.N. - Benefits Eligibility Navigator (Insurance Verification)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
 app.include_router(auto_dialer_api.router)  # Auto-Dialer - Transfer dialer for live reps
+app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
+app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
+app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events
+app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
+app.include_router(saas_billing_api.router)  # SaaS Billing - Stripe subscription management
+app.include_router(saas_meta_api.router)  # SaaS Meta Ads - Live Meta API data for SaaS users
 
 
 @app.get("/")

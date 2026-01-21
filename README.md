@@ -23,6 +23,7 @@ i have th# ClearPath ML Analytics
 - [Deployment](#deployment)
 - [Project Structure](#project-structure)
 - [Development](#development)
+- [Development Workflow & Deployment](#development-workflow--deployment)
 - [Testing](#testing)
 
 ---
@@ -406,6 +407,103 @@ alembic upgrade head
 
 ---
 
+## Development Workflow & Deployment
+
+> **CRITICAL**: Follow this workflow to prevent deployment conflicts between developers.
+
+### The Problem We're Solving
+
+When multiple developers deploy directly from their feature branches to AWS, changes get overwritten. Developer A deploys their branch, then Developer B deploys their branch, overwriting A's changes. This breaks features and causes production issues.
+
+### The Rules
+
+1. **NEVER deploy directly from a feature branch to production**
+2. **ALL changes must be merged to `main` before deploying**
+3. **ALWAYS pull the latest `main` before deploying**
+
+### Standard Workflow
+
+```
+┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│  Work on        │     │  Push & Create  │     │  Merge PR       │     │  Deploy from    │
+│  feature branch │ ──▶ │  Pull Request   │ ──▶ │  to main        │ ──▶ │  main branch    │
+└─────────────────┘     └─────────────────┘     └─────────────────┘     └─────────────────┘
+```
+
+### Step-by-Step Process
+
+**1. Create and work on your feature branch:**
+```bash
+git checkout main
+git pull origin main
+git checkout -b feature/your-feature-name
+# Make your changes...
+git add .
+git commit -m "Add your feature"
+git push origin feature/your-feature-name
+```
+
+**2. Create a Pull Request on GitHub:**
+- Go to GitHub repository
+- Click "New Pull Request"
+- Select your feature branch → main
+- Review changes and create PR
+
+**3. Merge the PR:**
+- Review the changes (self-approve for small teams if needed)
+- Click "Merge pull request"
+- Delete the feature branch (optional)
+
+**4. Deploy from main:**
+```bash
+git checkout main
+git pull origin main
+# Now deploy to AWS
+./scripts/deployment/deploy-to-aws-complete.sh 18.224.18.240
+```
+
+### Before Every Deployment
+
+Always run these checks:
+```bash
+# 1. Make sure you're on main
+git branch --show-current  # Should output: main
+
+# 2. Pull latest changes
+git pull origin main
+
+# 3. Check for any uncommitted changes
+git status  # Should be clean
+
+# 4. Now deploy
+./scripts/deployment/deploy-to-aws-complete.sh <aws-ip>
+```
+
+### Common Mistakes to Avoid
+
+| ❌ DON'T | ✅ DO |
+|----------|-------|
+| Deploy from feature branch | Deploy from main only |
+| Deploy without pulling | Always `git pull origin main` first |
+| Skip the PR process | Create PR even for small changes |
+| Deploy without checking branch | Run `git branch` before deploying |
+
+### Emergency Hotfix Process
+
+If you need to fix production urgently:
+```bash
+git checkout main
+git pull origin main
+git checkout -b hotfix/fix-description
+# Make minimal fix
+git add .
+git commit -m "Hotfix: description"
+git push origin hotfix/fix-description
+# Create PR, merge immediately, then deploy from main
+```
+
+---
+
 ## Testing
 
 ```bash
@@ -449,6 +547,6 @@ python scripts/validation/test_analyst_query.py
 
 ---
 
-**Last Updated:** 2025-12-26
-**Version:** 1.2
+**Last Updated:** 2026-01-08
+**Version:** 1.3
 **Status:** Production-Ready ✅

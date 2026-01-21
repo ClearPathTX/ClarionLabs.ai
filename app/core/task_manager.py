@@ -31,6 +31,7 @@ celery_app = Celery(
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
         'app.workers.outbound_calling_tasks',
+        'app.workers.activity_tasks',
     ]
 )
 
@@ -458,5 +459,34 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
         'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ACTIVITY MONITORING TASKS
+    # =========================================================================
+    # Batch insert queued activities every 30 seconds
+    'activity-batch-insert': {
+        'task': 'app.workers.activity_tasks.batch_insert_activities',
+        'schedule': 30.0,  # Every 30 seconds
+        'options': {'expires': 30}
+    },
+    # Generate daily activity report at 1 AM
+    'activity-daily-report': {
+        'task': 'app.workers.activity_tasks.generate_daily_report',
+        'schedule': crontab(hour=1, minute=0),  # Daily at 1 AM
+        'options': {'expires': 3600}
+    },
+    # Cleanup old activity logs weekly on Sunday at 3 AM
+    'activity-cleanup-old': {
+        'task': 'app.workers.activity_tasks.cleanup_old_activities',
+        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Weekly Sunday 3 AM
+        'kwargs': {'retention_days': 90},
+        'options': {'expires': 7200}
+    },
+    # Cleanup old security events monthly (first of month at 4 AM)
+    'activity-cleanup-security-events': {
+        'task': 'app.workers.activity_tasks.cleanup_old_security_events',
+        'schedule': crontab(day_of_month=1, hour=4, minute=0),  # Monthly 1st at 4 AM
+        'kwargs': {'retention_days': 365},
+        'options': {'expires': 7200}
     },
 }

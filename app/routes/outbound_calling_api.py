@@ -104,7 +104,7 @@ async def twilio_twiml_webhook(
             assistant_config = metadata.get("assistant_config", {})
 
         # Get WebSocket URL for media streaming
-        ws_host = getattr(settings, 'WEBSOCKET_HOST', 'clarion.clearpathtx.com')
+        ws_host = getattr(settings, 'WEBSOCKET_HOST', 'www.clarionlabs.ai')
         ws_url = f"wss://{ws_host}/outbound-calling/media-stream"
 
         # Generate TwiML

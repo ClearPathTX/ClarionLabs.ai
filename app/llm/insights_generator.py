@@ -14,11 +14,15 @@ from app.llm.llm_service import ClaudeService
 from app.llm.prompts import (
     MARKETING_ANALYST_SYSTEM_PROMPT,
     SEARCH_TERM_OPPORTUNITY_ANALYSIS_PROMPT,
+    META_ANALYST_SYSTEM_PROMPT,
+    CROSS_PLATFORM_SYSTEM_PROMPT,
     build_context_prompt
 )
 from app.llm.query_parser import QueryParser
 from app.llm.facility_matcher import FacilityMatcher
 from app.llm.data_fetcher import EnhancedDataFetcher
+from app.llm.meta_query_parser import MetaQueryParser, Platform
+from app.llm.meta_data_fetcher import MetaDataFetcher
 
 
 class InsightsGenerator:
@@ -44,7 +48,10 @@ class InsightsGenerator:
         self.query_parser = QueryParser()
         self.facility_matcher = FacilityMatcher(db)
         self.data_fetcher = EnhancedDataFetcher(db)
-        logger.info("InsightsGenerator initialized with enhanced data fetcher")
+        # Meta Ads integration
+        self.meta_query_parser = MetaQueryParser()
+        self.meta_data_fetcher = MetaDataFetcher(db)
+        logger.info("InsightsGenerator initialized with enhanced data fetcher and Meta support")
 
     async def generate_campaign_insight(
         self,
@@ -682,6 +689,413 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         except Exception as e:
             logger.error(f"Error generating general insight: {str(e)}")
             raise
+
+    async def generate_meta_insight(
+        self,
+        user_message: str,
+        account_ids: Optional[List[str]] = None,
+        campaign_ids: Optional[List[str]] = None,
+        days: int = 30,
+        include_creatives: bool = False,
+        compare_with_google: bool = False,
+        conversation_history: Optional[List[Dict[str, str]]] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate AI insights for Meta (Facebook/Instagram) Ads data.
+
+        Args:
+            user_message: User's question about Meta Ads
+            account_ids: Optional list of Meta ad account IDs
+            campaign_ids: Optional list of Meta campaign IDs
+            days: Number of days of historical data (default 30)
+            include_creatives: Whether to include creative content analysis
+            compare_with_google: Whether to compare with Google Ads data
+            conversation_history: Previous conversation for context
+
+        Returns:
+            Dictionary with insight response and metadata
+        """
+        try:
+            logger.info(f"Generating Meta insight: accounts={account_ids}, campaigns={campaign_ids}, "
+                       f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
+
+            # 1. Parse the query to extract context
+            parsed = self.query_parser.parse(user_message)
+            meta_context = self.meta_query_parser.extract_meta_context(user_message)
+
+            logger.info(f"Query parsed: platform={meta_context.platform}, "
+                       f"demographics={meta_context.demographic_breakdown_requested}, "
+                       f"creatives={meta_context.creative_analysis_requested}")
+
+            # 2. If no account IDs provided, try to match from facilities in query
+            if not account_ids and parsed.get("facilities"):
+                matched = self.facility_matcher.match_meta_accounts(parsed["facilities"])
+                account_ids = [m["account_id"] for m in matched]
+                logger.info(f"Matched Meta accounts from facilities: {account_ids}")
+
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
+
+            # 4. Fetch Meta data
+            meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+                account_ids=account_ids,
+                campaign_ids=campaign_ids,
+                start_date=start_date,
+                end_date=end_date,
+                include_demographics=meta_context.demographic_breakdown_requested,
+                include_creatives=include_creatives or meta_context.creative_analysis_requested
+            )
+
+            logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
+                       f"{len(meta_data.get('ads', []))} ads, "
+                       f"{len(meta_data.get('demographics', []))} demographic rows")
+
+            # 5. Optionally fetch Google data for comparison
+            google_data = None
+            if compare_with_google or meta_context.platform == Platform.BOTH:
+                # Match facilities to Google campaigns
+                google_campaigns = self.facility_matcher.match_facilities(parsed.get("facilities", []))
+                if google_campaigns:
+                    google_campaign_ids = [c["campaign_id"] for c in google_campaigns]
+                    google_data = await self.data_fetcher.fetch_comprehensive_data(
+                        campaign_ids=google_campaign_ids,
+                        start_date=start_date.date(),
+                        end_date=end_date.date()
+                    )
+                    logger.info(f"Google data fetched for comparison: {len(google_campaigns)} campaigns")
+
+            # 6. Build context for Claude
+            context = {
+                "meta_data": meta_data,
+                "query_understanding": {
+                    "original_query": user_message,
+                    "facilities_requested": parsed.get("facilities", []),
+                    "date_range": parsed.get("date_range", {}),
+                    "platform": meta_context.platform.value,
+                    "demographics_requested": meta_context.demographic_breakdown_requested,
+                    "creative_analysis_requested": meta_context.creative_analysis_requested
+                }
+            }
+
+            if google_data:
+                context["google_data"] = google_data
+
+            # 7. Select appropriate system prompt
+            if google_data:
+                system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
+                logger.info("Using cross-platform system prompt")
+            else:
+                system_prompt = META_ANALYST_SYSTEM_PROMPT
+                logger.info("Using Meta analyst system prompt")
+
+            # 8. Generate insight using Claude
+            response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=system_prompt,
+                context_data=context,
+                conversation_history=conversation_history
+            )
+
+            # 9. Build response summary
+            data_summary = {
+                "time_period_days": days,
+                "date_range": {
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat()
+                },
+                "accounts_analyzed": len(meta_data.get("accounts", [])),
+                "campaigns_analyzed": len(meta_data.get("campaigns", [])),
+                "ads_analyzed": len(meta_data.get("ads", [])),
+                "demographics_available": len(meta_data.get("demographics", [])) > 0,
+                "creatives_available": len(meta_data.get("creatives", [])) > 0,
+                "compared_with_google": google_data is not None,
+                "data_sources": meta_data.get("data_sources", []),
+                "summary_metrics": meta_data.get("summary", {})
+            }
+
+            return {
+                "response": response,
+                "data_summary": data_summary,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+        except Exception as e:
+            logger.error(f"Error generating Meta insight: {str(e)}")
+            raise
+
+    async def generate_cross_platform_insight(
+        self,
+        user_message: str,
+        facility_names: Optional[List[str]] = None,
+        meta_account_ids: Optional[List[str]] = None,
+        google_campaign_ids: Optional[List[int]] = None,
+        days: int = 30,
+        include_demographics: bool = False,
+        conversation_history: Optional[List[Dict[str, str]]] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate cross-platform insights comparing Google Ads and Meta Ads.
+
+        This method fetches data from both platforms and provides comparative analysis
+        with proper attribution window disclaimers.
+
+        Args:
+            user_message: User's question about cross-platform comparison
+            facility_names: Facility names to match to both platforms
+            meta_account_ids: Explicit Meta ad account IDs
+            google_campaign_ids: Explicit Google campaign IDs
+            days: Number of days of historical data (default 30)
+            include_demographics: Include Meta demographic breakdown
+            conversation_history: Previous conversation for context
+
+        Returns:
+            Dictionary with cross-platform insight and comparison data
+        """
+        try:
+            logger.info(f"Generating cross-platform insight: facilities={facility_names}, "
+                       f"meta_accounts={meta_account_ids}, google_campaigns={google_campaign_ids}, days={days}")
+
+            # 1. Parse the query to extract context
+            parsed = self.query_parser.parse(user_message)
+
+            # Use facility names from parameter or parsed query
+            facilities = facility_names or parsed.get("facilities", [])
+
+            # 2. Match facilities to both platforms
+            matched_meta = []
+            matched_google = []
+
+            if facilities:
+                matched_meta = self.facility_matcher.match_meta_accounts(facilities)
+                matched_google = self.facility_matcher.match_facilities(facilities)
+                logger.info(f"Matched {len(matched_meta)} Meta accounts, {len(matched_google)} Google campaigns")
+
+            # Use explicit IDs if provided, otherwise use matched
+            final_meta_ids = meta_account_ids or [m["account_id"] for m in matched_meta]
+            final_google_ids = google_campaign_ids or [c["campaign_id"] for c in matched_google]
+
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
+
+            # 4. Fetch data from both platforms
+            meta_data = None
+            google_data = None
+
+            # Fetch Meta data if we have account IDs
+            if final_meta_ids:
+                meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+                    account_ids=final_meta_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    include_demographics=include_demographics,
+                    include_creatives=False
+                )
+                logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns")
+            else:
+                logger.warning("No Meta account IDs available for comparison")
+
+            # Fetch Google data if we have campaign IDs
+            if final_google_ids:
+                google_data = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=final_google_ids,
+                    start_date=start_date.date(),
+                    end_date=end_date.date()
+                )
+                logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
+            else:
+                logger.warning("No Google campaign IDs available for comparison")
+
+            # 5. Build unified comparison context
+            comparison_summary = self._build_cross_platform_comparison(
+                meta_data=meta_data,
+                google_data=google_data,
+                days=days
+            )
+
+            context = {
+                "cross_platform_comparison": comparison_summary,
+                "meta_data": meta_data,
+                "google_data": google_data,
+                "query_understanding": {
+                    "original_query": user_message,
+                    "facilities_requested": facilities,
+                    "matched_meta_accounts": [
+                        {"name": m.get("name"), "account_id": m.get("account_id"), "confidence": m.get("confidence")}
+                        for m in matched_meta
+                    ] if matched_meta else [],
+                    "matched_google_campaigns": [
+                        {"name": c.get("campaign_name"), "campaign_id": c.get("campaign_id"), "confidence": c.get("confidence")}
+                        for c in matched_google
+                    ] if matched_google else [],
+                    "date_range": parsed.get("date_range", {}),
+                    "days_analyzed": days
+                },
+                "attribution_disclaimer": {
+                    "google": "30-day click attribution window",
+                    "meta": "7-day click / 1-day view attribution window",
+                    "note": "Direct CPL/CPA comparisons should account for different attribution models"
+                }
+            }
+
+            # 6. Enhanced system prompt with comparison context
+            enhanced_prompt = f"""{CROSS_PLATFORM_SYSTEM_PROMPT}
+
+## Current Query Context:
+- Facilities analyzed: {', '.join(facilities) if facilities else 'All available'}
+- Date range: Last {days} days ({start_date.date()} to {end_date.date()})
+- Meta accounts: {len(final_meta_ids)} accounts
+- Google campaigns: {len(final_google_ids)} campaigns
+
+## Data Available:
+- Meta Ads: {'✅ Available' if meta_data else '❌ Not available'}
+- Google Ads: {'✅ Available' if google_data else '❌ Not available'}
+
+## CRITICAL COMPARISON RULES:
+1. ALWAYS mention attribution window differences when comparing CPL/CPA
+2. Meta's shorter attribution window typically shows LOWER lead counts
+3. Google's intent-based model typically has HIGHER conversion intent
+4. Compare cost efficiency within context of lead quality
+5. Include a unified metrics table with side-by-side comparison
+"""
+
+            # 7. Generate insight using Claude
+            response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=enhanced_prompt,
+                context_data=context,
+                conversation_history=conversation_history
+            )
+
+            # 8. Build response summary
+            data_summary = {
+                "time_period_days": days,
+                "date_range": {
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat()
+                },
+                "platforms_compared": {
+                    "meta": {
+                        "available": meta_data is not None,
+                        "accounts": len(final_meta_ids),
+                        "campaigns": len(meta_data.get("campaigns", [])) if meta_data else 0,
+                        "total_spend": meta_data.get("summary", {}).get("total_spend", 0) if meta_data else 0,
+                        "total_leads": meta_data.get("summary", {}).get("total_leads", 0) if meta_data else 0
+                    },
+                    "google": {
+                        "available": google_data is not None,
+                        "campaigns": len(final_google_ids),
+                        "total_spend": google_data.get("summary", {}).get("total_cost", 0) if google_data else 0,
+                        "total_conversions": google_data.get("summary", {}).get("total_conversions", 0) if google_data else 0
+                    }
+                },
+                "comparison_summary": comparison_summary,
+                "facilities_analyzed": facilities
+            }
+
+            return {
+                "response": response,
+                "data_summary": data_summary,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+        except Exception as e:
+            logger.error(f"Error generating cross-platform insight: {str(e)}")
+            raise
+
+    def _build_cross_platform_comparison(
+        self,
+        meta_data: Optional[Dict],
+        google_data: Optional[Dict],
+        days: int
+    ) -> Dict[str, Any]:
+        """
+        Build a unified comparison summary between platforms.
+
+        Returns structured comparison data for Claude to analyze.
+        """
+        comparison = {
+            "platforms_available": [],
+            "unified_metrics": {},
+            "meta_summary": None,
+            "google_summary": None,
+            "performance_indicators": {}
+        }
+
+        # Meta summary
+        if meta_data and meta_data.get("summary"):
+            meta_summary = meta_data["summary"]
+            comparison["platforms_available"].append("Meta (Facebook/Instagram)")
+            comparison["meta_summary"] = {
+                "spend": meta_summary.get("total_spend", 0),
+                "leads": meta_summary.get("total_leads", 0),
+                "impressions": meta_summary.get("total_impressions", 0),
+                "clicks": meta_summary.get("total_clicks", 0),
+                "reach": meta_summary.get("total_reach", 0),
+                "cpl": meta_summary.get("overall_cpl"),
+                "ctr": meta_summary.get("overall_ctr", 0),
+                "cpm": meta_summary.get("overall_cpm", 0),
+                "frequency": meta_summary.get("overall_frequency", 0),
+                "attribution_window": "7-day click / 1-day view"
+            }
+
+        # Google summary
+        if google_data and google_data.get("summary"):
+            google_summary = google_data["summary"]
+            comparison["platforms_available"].append("Google Ads")
+            comparison["google_summary"] = {
+                "spend": google_summary.get("total_cost", 0),
+                "conversions": google_summary.get("total_conversions", 0),
+                "impressions": google_summary.get("total_impressions", 0),
+                "clicks": google_summary.get("total_clicks", 0),
+                "cpa": google_summary.get("overall_cpa"),
+                "ctr": google_summary.get("overall_ctr", 0),
+                "roas": google_summary.get("overall_roas", 0),
+                "attribution_window": "30-day click"
+            }
+
+        # Unified metrics (when both available)
+        if comparison["meta_summary"] and comparison["google_summary"]:
+            meta = comparison["meta_summary"]
+            google = comparison["google_summary"]
+
+            total_spend = meta["spend"] + google["spend"]
+            total_leads_conversions = (meta.get("leads", 0) or 0) + (google.get("conversions", 0) or 0)
+
+            comparison["unified_metrics"] = {
+                "total_combined_spend": round(total_spend, 2),
+                "total_combined_actions": total_leads_conversions,  # Meta leads + Google conversions
+                "spend_allocation": {
+                    "meta_percent": round((meta["spend"] / total_spend * 100), 1) if total_spend > 0 else 0,
+                    "google_percent": round((google["spend"] / total_spend * 100), 1) if total_spend > 0 else 0
+                },
+                "action_allocation": {
+                    "meta_percent": round(((meta.get("leads", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0,
+                    "google_percent": round(((google.get("conversions", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0
+                }
+            }
+
+            # Performance indicators
+            meta_cpl = meta.get("cpl") or 0
+            google_cpa = google.get("cpa") or 0
+
+            if meta_cpl and google_cpa:
+                comparison["performance_indicators"]["cpl_cpa_comparison"] = {
+                    "meta_cpl": meta_cpl,
+                    "google_cpa": google_cpa,
+                    "difference_percent": round(((meta_cpl - google_cpa) / google_cpa * 100), 1) if google_cpa > 0 else 0,
+                    "note": "Attribution windows differ - Meta (7d click/1d view) vs Google (30d click)"
+                }
+
+            # CTR comparison
+            comparison["performance_indicators"]["ctr_comparison"] = {
+                "meta_ctr": meta.get("ctr", 0),
+                "google_ctr": google.get("ctr", 0),
+                "note": "CTR comparison is more directly comparable between platforms"
+            }
+
+        return comparison
 
     async def _fetch_campaign_data_by_dates(
         self,

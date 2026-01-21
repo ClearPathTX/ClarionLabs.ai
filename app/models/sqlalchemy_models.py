@@ -36,6 +36,8 @@ class User(Base):
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
     facility_services = relationship("FacilityService", back_populates="user", cascade="all, delete-orphan")
+    custom_columns = relationship("ProspectorCustomColumn", back_populates="user", cascade="all, delete-orphan")
+    prospector_folders = relationship("ProspectorFolder", back_populates="user", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
@@ -760,11 +762,12 @@ class ProspectorSearch(Base):
 
 
 class Prospect(Base):
-    """Stores individual business prospects from Google Places"""
+    """Stores individual business prospects from Google Places or website imports"""
     __tablename__ = "prospects"
 
     id = Column(Integer, primary_key=True, index=True)
-    search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=False, index=True)
+    search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=True, index=True)  # Nullable for website-imported leads
+    user_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)  # Direct user ownership for website imports
 
     # Google Places data
     place_id = Column(String(255), nullable=False, index=True)  # Google Place ID
@@ -804,6 +807,105 @@ class Prospect(Base):
         Index('ix_prospect_place_id', 'place_id'),
         Index('ix_prospect_lead_status', 'lead_status', 'created_at'),
         UniqueConstraint('search_id', 'place_id', name='uq_search_place'),
+    )
+
+
+# =============================================================================
+# PROSPECTOR CUSTOM COLUMNS (App DB - Per User Custom Fields)
+# =============================================================================
+
+class ProspectorCustomColumn(Base):
+    """
+    User-defined custom columns for the My Leads table.
+    Each user can create their own columns (e.g., "Call Back Date", "Priority", etc.)
+    """
+    __tablename__ = "prospector_custom_columns"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    column_order = Column(Integer, default=0)  # For ordering columns
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="custom_columns")
+    values = relationship("ProspectorCustomColumnValue", back_populates="column", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'name', name='uq_user_column_name'),
+    )
+
+
+class ProspectorCustomColumnValue(Base):
+    """
+    Values for custom columns per prospect.
+    Links a prospect to a custom column with the user-entered value.
+    """
+    __tablename__ = "prospector_custom_column_values"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    column_id = Column(Integer, ForeignKey("prospector_custom_columns.id", ondelete="CASCADE"), nullable=False, index=True)
+    prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
+    value = Column(Text, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    column = relationship("ProspectorCustomColumn", back_populates="values")
+    prospect = relationship("Prospect")
+
+    __table_args__ = (
+        UniqueConstraint('column_id', 'prospect_id', name='uq_column_prospect'),
+    )
+
+
+# =============================================================================
+# PROSPECTOR FOLDERS (App DB - Per User Lead Organization)
+# =============================================================================
+
+class ProspectorFolder(Base):
+    """
+    User-defined folders for organizing leads in My Leads.
+    Each user can create their own folders (e.g., "Hot Leads", "Follow Up", "Austin Area", etc.)
+    """
+    __tablename__ = "prospector_folders"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    name = Column(String(100), nullable=False)
+    color = Column(String(20), default="gray")  # Color for visual identification
+    folder_order = Column(Integer, default=0)  # For ordering folders in UI
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="prospector_folders")
+    prospect_assignments = relationship("ProspectorFolderAssignment", back_populates="folder", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint('user_id', 'name', name='uq_user_folder_name'),
+    )
+
+
+class ProspectorFolderAssignment(Base):
+    """
+    Links prospects to folders. A prospect can be in multiple folders.
+    """
+    __tablename__ = "prospector_folder_assignments"
+    __bind_key__ = "app"
+
+    id = Column(Integer, primary_key=True, index=True)
+    folder_id = Column(Integer, ForeignKey("prospector_folders.id", ondelete="CASCADE"), nullable=False, index=True)
+    prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
+    added_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    folder = relationship("ProspectorFolder", back_populates="prospect_assignments")
+    prospect = relationship("Prospect")
+
+    __table_args__ = (
+        UniqueConstraint('folder_id', 'prospect_id', name='uq_folder_prospect'),
     )
 
 
@@ -1404,6 +1506,291 @@ class MetaAdsInsightsDemographics(Base):
     cost_per_action_type = Column(JSONB, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# =============================================================================
+# POWER DIALER LEADS (META ADS LEADS FROM GOOGLE SHEETS VIA ZAPIER)
+# =============================================================================
+
+class PowerDialerLead(Base):
+    """
+    Leads from Meta Ads captured via Google Sheets and Zapier webhook.
+
+    These leads come from Facebook/Instagram lead forms and are stored
+    in Google Sheets by customer. Zapier monitors the sheets and sends
+    new leads to this table via webhook.
+
+    Stored in clarion_postgres (marketing database) alongside other Meta Ads data.
+    """
+    __tablename__ = "power_dialer_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Meta Ads source identifiers (prefixes stripped: l:, ag:, as:, c:, f:)
+    meta_lead_id = Column(String(50), nullable=True, index=True)  # From 'id' column, strip 'l:'
+    form_id = Column(String(50), nullable=True, index=True)       # Strip 'f:'
+    ad_id = Column(String(50), nullable=True, index=True)         # Strip 'ag:'
+    adset_id = Column(String(50), nullable=True, index=True)      # Strip 'as:'
+    campaign_id = Column(String(50), nullable=True, index=True)   # Strip 'c:'
+
+    # Ad info (names)
+    ad_name = Column(String(500), nullable=True)
+    adset_name = Column(String(500), nullable=True)
+    campaign_name = Column(String(500), nullable=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Contact information
+    full_name = Column(String(500), nullable=True)
+    phone_number = Column(String(50), nullable=False, index=True)  # Normalized E.164 format
+    phone_raw = Column(String(100), nullable=True)                 # Original format from sheet (with p: prefix)
+
+    # Location
+    state = Column(String(50), nullable=True, index=True)  # Normalized to 2-letter code when possible
+
+    # Lead metadata from Meta Ads
+    created_time = Column(DateTime(timezone=True), nullable=True, index=True)  # From Meta Ads
+    platform = Column(String(20), nullable=True)   # 'fb' or 'ig'
+    is_organic = Column(Boolean, default=False)
+
+    # Customer/Facility identification (from Google Sheet tab name)
+    sheet_name = Column(String(255), nullable=False, index=True)   # Google Sheet tab name
+    facility_name = Column(String(255), nullable=True, index=True) # Derived from sheet name
+    facility_transfer_number = Column(String(20), nullable=True)   # Phone number for call transfers
+
+    # Status tracking
+    meta_lead_status = Column(String(50), nullable=True, index=True)  # Status from Meta/sheet (CREATED, etc.)
+    dialer_status = Column(String(50), default='new', nullable=False, index=True)
+    # dialer_status values: new, queued, calling, contacted, qualified, not_interested, invalid, duplicate
+
+    # Auto Dialer tracking (added 2026-01-08)
+    attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
+    max_attempts = Column(Integer, default=6, nullable=True)  # Max attempts before giving up
+    last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
+    last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
+    blocked_at = Column(DateTime(timezone=True), nullable=True)  # When added to DNC list
+    blocked_reason = Column(String(50), nullable=True)  # contacted, manual, opt-out
+
+    # Form responses (custom form questions - varies by form/sheet)
+    # Stores all non-standard columns as key-value pairs for call center display
+    form_responses = Column(JSONB, nullable=True)
+
+    # Deduplication
+    is_duplicate = Column(Boolean, default=False, index=True)
+    duplicate_of_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='SET NULL'), nullable=True)
+
+    # Rep assignment (for per-rep dialer sessions)
+    assigned_rep_id = Column(Integer, nullable=True, index=True)  # User ID (no FK - cross-db)
+
+    # Lead claiming (after connected call)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    claimed_by_rep_id = Column(Integer, nullable=True, index=True)
+    claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
+    keep_in_dialer = Column(Boolean, default=True, index=True)
+    last_connected_rep_id = Column(Integer, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        # Unique constraint for deduplication (same lead from same form)
+        UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),
+        # Composite indexes for common queries
+        Index('ix_power_dialer_lead_phone_facility', 'phone_number', 'facility_name'),
+        Index('ix_power_dialer_lead_status_created', 'dialer_status', 'created_at'),
+        Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
+        Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
+        Index('ix_power_dialer_lead_keep_age', 'keep_in_dialer', 'created_at', 'dialer_status'),
+    )
+
+
+# =============================================================================
+# FACILITIES MANAGEMENT (POWER DIALER)
+# =============================================================================
+
+class Facility(Base):
+    """
+    Facility entity for managing treatment centers in the power dialer.
+
+    Facilities are independent entities with their own transfer numbers and NPI.
+    Reps are assigned to facilities via the FacilityRep junction table.
+    """
+    __tablename__ = "facilities"
+
+    id = Column(String(36), primary_key=True)  # UUID
+    name = Column(String(255), nullable=False, unique=True, index=True)
+    transfer_number = Column(String(20), nullable=True)
+    npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by = Column(Integer, nullable=True)  # User ID who created (no FK - cross-db)
+
+    # Relationship to rep assignments
+    rep_assignments = relationship("FacilityRep", back_populates="facility", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_facilities_active_name', 'is_active', 'name'),
+    )
+
+
+class FacilityRep(Base):
+    """
+    Junction table linking facilities to reps.
+
+    Tracks which reps are assigned to which facilities for lead routing
+    and call transfers in the power dialer.
+    """
+    __tablename__ = "facility_reps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=False, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    assigned_by = Column(Integer, nullable=True)  # User ID who assigned (no FK - cross-db)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Relationship back to facility
+    facility = relationship("Facility", back_populates="rep_assignments")
+
+    __table_args__ = (
+        UniqueConstraint('facility_id', 'rep_id', name='uq_facility_rep'),
+        Index('ix_facility_reps_active', 'facility_id', 'is_active'),
+        Index('ix_facility_reps_rep_active', 'rep_id', 'is_active'),
+    )
+
+
+# =============================================================================
+# FACILITY REP ASSIGNMENTS (LEGACY - LINKS REPS TO FACILITIES FROM LEADS)
+# =============================================================================
+
+class FacilityRepAssignmentDB(Base):
+    """
+    Links reps to facilities. Facilities come from power_dialer_leads.facility_name.
+
+    This is a simple many-to-many relationship between facility names and rep IDs.
+    No need to duplicate facility data - we just reference the facility_name string.
+    """
+    __tablename__ = "facility_rep_assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Facility name (matches power_dialer_leads.facility_name)
+    facility_name = Column(String(255), nullable=False, index=True)
+
+    # Rep info
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    rep_name = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('facility_name', 'rep_id', name='uq_facility_rep_assignment'),
+        Index('ix_facility_rep_facility_name', 'facility_name'),
+        Index('ix_facility_rep_rep_id', 'rep_id'),
+    )
+
+
+# =============================================================================
+# PER-REP DIALER SESSIONS (INDEPENDENT DIALER STATE PER REP)
+# =============================================================================
+
+class RepDialerSessionDB(Base):
+    """
+    Tracks each rep's independent dialer session state.
+
+    Each rep has their own dialer session that runs independently.
+    When a rep starts their dialer, only their leads are processed.
+    Admin dashboard monitors all sessions in real-time.
+    """
+    __tablename__ = "rep_dialer_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rep_id = Column(Integer, nullable=False, unique=True, index=True)  # User ID (no FK - cross-db)
+
+    # Session state
+    status = Column(String(20), default='stopped', nullable=False, index=True)  # running, paused, stopped
+    is_available = Column(Boolean, default=False, nullable=False)  # Auto-pause when false
+
+    # Stats (reset daily or on session start)
+    active_calls = Column(Integer, default=0, nullable=False)
+    completed_today = Column(Integer, default=0, nullable=False)
+    transferred_today = Column(Integer, default=0, nullable=False)
+    no_answers_today = Column(Integer, default=0, nullable=False)
+
+    # Timestamps
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    paused_at = Column(DateTime(timezone=True), nullable=True)
+    last_call_at = Column(DateTime(timezone=True), nullable=True)
+    stats_reset_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Rep config (cached from user for quick access)
+    transfer_phone = Column(String(50), nullable=True)
+    rep_name = Column(String(255), nullable=True)
+
+    # Age group selection for dialing
+    selected_age_group = Column(String(20), default='all')  # 'new', 'recent', 'older', 'stale', 'all'
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationship to active calls
+    active_calls_rel = relationship("RepActiveCallDB", back_populates="session", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_rep_dialer_sessions_status_available', 'status', 'is_available'),
+    )
+
+
+class RepActiveCallDB(Base):
+    """
+    Real-time call tracking for admin dashboard.
+
+    Tracks active calls per rep for the admin dashboard to display
+    which reps are on calls and call details.
+    """
+    __tablename__ = "rep_active_calls"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
+    session_id = Column(Integer, ForeignKey('rep_dialer_sessions.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Call identifiers
+    call_sid = Column(String(50), nullable=False, unique=True, index=True)
+    lead_id = Column(Integer, nullable=True)  # No FK - power_dialer_leads may be in different DB
+
+    # Phone numbers
+    from_number = Column(String(50), nullable=True)
+    to_number = Column(String(50), nullable=True)
+
+    # Status tracking
+    status = Column(String(30), nullable=False, index=True)  # dialing, ringing, answered, transferred, completed
+    started_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+    transferred_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+    duration_seconds = Column(Integer, nullable=True)
+
+    # Lead context (denormalized for quick dashboard display)
+    lead_name = Column(String(255), nullable=True)
+    lead_state = Column(String(10), nullable=True)
+    facility_name = Column(String(255), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    # Relationships
+    session = relationship("RepDialerSessionDB", back_populates="active_calls_rel")
+    # Note: No relationship to PowerDialerLead - may be in different database
+
+    __table_args__ = (
+        Index('ix_rep_active_calls_rep_status', 'rep_id', 'status'),
+    )
 
 
 # =============================================================================
@@ -2313,3 +2700,40 @@ class OutboundDailyStat(Base):
         UniqueConstraint('stat_date', 'facility_id', name='uq_daily_stat_date_facility'),
         Index('ix_daily_stats_facility_date', 'facility_id', 'stat_date'),
     )
+
+
+# =============================================================================
+# WEBSITE CONTACT FORM SUBMISSIONS
+# =============================================================================
+
+class WebsiteContact(Base):
+    """
+    Contact form submissions from facility websites.
+    These are general inquiries submitted through the contact form.
+    """
+    __tablename__ = "contacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), nullable=False, index=True)
+    phone = Column(String(50), nullable=True)
+    message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class WebsiteAssessment(Base):
+    """
+    Assessment/intake form submissions from facility websites.
+    These contain structured answers to service-specific questions.
+    """
+    __tablename__ = "assessments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    service_type = Column(String(100), nullable=False, index=True)
+    answers = Column(JSONB, nullable=False)  # Structured Q&A responses
+    contact_name = Column(String(255), nullable=False)
+    contact_email = Column(String(255), nullable=False, index=True)
+    contact_phone = Column(String(50), nullable=True)
+    contact_company = Column(String(255), nullable=True)
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)

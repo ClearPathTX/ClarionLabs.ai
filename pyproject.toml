@@ -52,6 +52,7 @@ google-auth-oauthlib = ">=1.0.0"
 google-auth-httplib2 = ">=0.1.0"
 reportlab = ">=4.0.0"
 a2wsgi = ">=1.0.0"
+stripe = ">=7.0.0"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

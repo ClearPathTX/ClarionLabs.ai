@@ -1,0 +1,991 @@
+"""
+Meta Ads AI Analyst API endpoints.
+Provides AI-powered insights for Meta (Facebook/Instagram) advertising data.
+
+Data Isolation:
+- Internal users (ClearPath employees): Full access to all Meta accounts
+- SaaS users: Only see data from their connected Meta accounts
+"""
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+from loguru import logger
+
+from app.db.session import get_marketing_db, get_app_db
+from app.llm.insights_generator import InsightsGenerator
+from app.core.security import get_unified_current_user, UnifiedUser
+from app.models.sqlalchemy_models import User, MetaAdsAccount
+from app.models.saas_models import SaaSoAuthConnection
+from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS
+from app.llm.creative_analyzer import CreativeAnalyzer
+from app.services.s3_meta_media import get_ad_media_urls
+
+
+def get_saas_user_meta_accounts(db: Session, saas_user_id: str) -> List[str]:
+    """
+    Get the list of Meta ad account IDs that a SaaS user has connected.
+    Returns empty list if no Meta accounts are connected.
+    """
+    connections = db.query(SaaSoAuthConnection).filter(
+        SaaSoAuthConnection.user_id == saas_user_id,
+        SaaSoAuthConnection.service == "meta_ads",
+        SaaSoAuthConnection.is_connected == True
+    ).all()
+
+    account_ids = []
+    for conn in connections:
+        if conn.account_id:
+            account_ids.append(conn.account_id)
+
+    return account_ids
+
+
+def validate_saas_data_access(
+    current_user: UnifiedUser,
+    app_db: Session,
+    requested_account_ids: Optional[List[str]] = None
+) -> Optional[List[str]]:
+    """
+    Validate and return the account IDs a user can access.
+
+    For internal users: Returns requested_account_ids or None (all access)
+    For SaaS users: Returns only their connected accounts, filtered by requested_account_ids
+
+    Raises HTTPException if SaaS user has no connected accounts.
+    """
+    if current_user.user_type == "internal":
+        # Internal users have full access
+        return requested_account_ids
+
+    # SaaS user - get their connected accounts
+    connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+
+    if not connected_accounts:
+        raise HTTPException(
+            status_code=403,
+            detail="No Meta Ads accounts connected. Please connect your Meta Ads account in Settings to view your data."
+        )
+
+    # If specific accounts requested, filter to only ones they have access to
+    if requested_account_ids:
+        accessible = [aid for aid in requested_account_ids if aid in connected_accounts]
+        if not accessible:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have access to the requested Meta Ads accounts."
+            )
+        return accessible
+
+    # Return all their connected accounts
+    return connected_accounts
+
+
+router = APIRouter(prefix="/meta-analyst", tags=["Meta AI Analyst"])
+
+
+# Request/Response Models
+class MetaInsightRequest(BaseModel):
+    """Request model for Meta Ads AI insights."""
+    message: str = Field(..., description="User's question about Meta Ads performance")
+    account_ids: Optional[List[str]] = Field(None, description="Filter by specific Meta ad account IDs")
+    campaign_ids: Optional[List[str]] = Field(None, description="Filter by specific Meta campaign IDs")
+    days: int = Field(30, ge=1, le=365, description="Number of days of historical data")
+    include_creatives: bool = Field(False, description="Include creative content in analysis")
+    compare_with_google: bool = Field(False, description="Compare with Google Ads performance")
+    conversation_history: Optional[List[Dict[str, str]]] = Field(
+        None, description="Previous conversation messages for context"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "message": "How are my Facebook campaigns performing?",
+                "days": 30,
+                "include_creatives": False,
+                "compare_with_google": False
+            }
+        }
+
+
+class MetaInsightResponse(BaseModel):
+    """Response model for Meta Ads AI insights."""
+    response: str
+    data_summary: Dict[str, Any]
+    timestamp: str
+
+
+class MetaAccountResponse(BaseModel):
+    """Response model for Meta ad account info."""
+    account_id: str
+    name: str
+    status: Optional[str] = None
+
+
+@router.post("/insights", response_model=MetaInsightResponse)
+async def generate_meta_insights(
+    request: MetaInsightRequest,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Generate AI-powered insights for Meta Ads data.
+
+    Supports natural language queries like:
+    - "How are my Meta campaigns performing?"
+    - "Which demographics have the lowest CPL?"
+    - "Compare my top 3 creatives"
+    - "Show me Facebook ad performance for Forward Recovery"
+
+    Data Isolation:
+    - Internal users: Full access to all Meta accounts
+    - SaaS users: Only see data from their connected Meta accounts
+    """
+    try:
+        logger.info(f"Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
+
+        # Validate and get accessible account IDs
+        accessible_account_ids = validate_saas_data_access(
+            current_user, app_db, request.account_ids
+        )
+
+        generator = InsightsGenerator(marketing_db)
+
+        # Convert conversation history to expected format
+        conversation_history = None
+        if request.conversation_history:
+            conversation_history = [
+                {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+                for msg in request.conversation_history
+            ]
+
+        result = await generator.generate_meta_insight(
+            user_message=request.message,
+            account_ids=accessible_account_ids,
+            campaign_ids=request.campaign_ids,
+            days=request.days,
+            include_creatives=request.include_creatives,
+            compare_with_google=request.compare_with_google,
+            conversation_history=conversation_history
+        )
+
+        logger.info(f"Meta insight generated successfully for user {current_user.id}")
+
+        return MetaInsightResponse(
+            response=result["response"],
+            data_summary=result["data_summary"],
+            timestamp=result["timestamp"]
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating Meta insight: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+
+
+@router.post("/insights/stream")
+async def stream_meta_insights(
+    request: MetaInsightRequest,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Stream AI-powered insights for Meta Ads data.
+
+    Returns a streaming response for real-time text generation.
+
+    Data Isolation:
+    - Internal users: Full access to all Meta accounts
+    - SaaS users: Only see data from their connected Meta accounts
+    """
+    try:
+        logger.info(f"Meta streaming insight request from user {current_user.id} ({current_user.user_type})")
+
+        # Validate and get accessible account IDs
+        accessible_account_ids = validate_saas_data_access(
+            current_user, app_db, request.account_ids
+        )
+
+        generator = InsightsGenerator(marketing_db)
+
+        # For now, generate full response and return
+        # TODO: Implement true streaming with ClaudeService.stream_insight
+        result = await generator.generate_meta_insight(
+            user_message=request.message,
+            account_ids=accessible_account_ids,
+            campaign_ids=request.campaign_ids,
+            days=request.days,
+            include_creatives=request.include_creatives,
+            compare_with_google=request.compare_with_google,
+            conversation_history=request.conversation_history
+        )
+
+        async def generate():
+            # Yield the response as a single chunk for now
+            yield result["response"]
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream"
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error streaming Meta insight: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+
+
+@router.get("/accounts", response_model=List[MetaAccountResponse])
+async def list_meta_accounts(
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    List available Meta ad accounts.
+
+    Data Isolation:
+    - Internal users: Returns all accounts from database + known mappings
+    - SaaS users: Returns only their connected Meta accounts
+    """
+    try:
+        if current_user.user_type == "saas":
+            # SaaS users only see their connected accounts
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+
+            if not connected_accounts:
+                # Return empty list - frontend should prompt to connect
+                logger.info(f"SaaS user {current_user.id} has no connected Meta accounts")
+                return []
+
+            # Fetch account details from database for connected accounts
+            accounts = marketing_db.query(MetaAdsAccount).filter(
+                MetaAdsAccount.account_id.in_(connected_accounts)
+            ).all()
+
+            result = [
+                MetaAccountResponse(
+                    account_id=str(a.account_id),
+                    name=a.name,
+                    status=a.account_status
+                )
+                for a in accounts
+            ]
+
+            logger.info(f"SaaS user {current_user.id} has {len(result)} connected Meta accounts")
+            return result
+
+        # Internal users - return all accounts
+        db_accounts = []
+        try:
+            accounts = marketing_db.query(MetaAdsAccount).all()
+            db_accounts = [
+                MetaAccountResponse(
+                    account_id=str(a.account_id),
+                    name=a.name,
+                    status=a.account_status
+                )
+                for a in accounts
+            ]
+        except Exception as e:
+            logger.warning(f"Could not fetch Meta accounts from database: {e}")
+
+        # Add known accounts from mappings (deduplicated)
+        seen_ids = {a.account_id for a in db_accounts}
+        mapping_accounts = []
+        for name, data in META_ACCOUNT_MAPPINGS.items():
+            if data["account_id"] not in seen_ids:
+                seen_ids.add(data["account_id"])
+                mapping_accounts.append(
+                    MetaAccountResponse(
+                        account_id=data["account_id"],
+                        name=data["name"],
+                        status="known"
+                    )
+                )
+
+        all_accounts = db_accounts + mapping_accounts
+
+        logger.info(f"Returning {len(all_accounts)} Meta accounts for internal user ({len(db_accounts)} from DB, {len(mapping_accounts)} from mappings)")
+
+        return all_accounts
+
+    except Exception as e:
+        logger.error(f"Error listing Meta accounts: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error listing accounts: {str(e)}")
+
+
+@router.get("/accounts/{account_id}/summary")
+async def get_account_summary(
+    account_id: str,
+    days: int = 30,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Get a quick summary of a specific Meta ad account.
+
+    Returns key metrics without AI analysis.
+
+    Data Isolation:
+    - Internal users: Can access any account
+    - SaaS users: Can only access their connected accounts
+    """
+    try:
+        # Validate access to this account
+        accessible_accounts = validate_saas_data_access(
+            current_user, app_db, [account_id]
+        )
+
+        from app.llm.meta_data_fetcher import MetaDataFetcher
+        from datetime import timedelta
+
+        fetcher = MetaDataFetcher(marketing_db)
+
+        end_date = datetime.utcnow()
+        start_date = end_date - timedelta(days=days)
+
+        data = fetcher.fetch_comprehensive_data(
+            account_ids=accessible_accounts,
+            start_date=start_date,
+            end_date=end_date,
+            include_demographics=False,
+            include_creatives=False
+        )
+
+        return {
+            "account_id": account_id,
+            "date_range": {
+                "start": start_date.isoformat(),
+                "end": end_date.isoformat(),
+                "days": days
+            },
+            "summary": data.get("summary", {}),
+            "campaign_count": len(data.get("campaigns", [])),
+            "ad_count": len(data.get("ads", []))
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting account summary: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+
+
+# =============================================================================
+# CREATIVE ANALYSIS ENDPOINTS (Phase 2)
+# =============================================================================
+
+class CreativeAnalysisRequest(BaseModel):
+    """Request model for single creative analysis."""
+    s3_path: Optional[str] = Field(None, description="Direct S3 path to image")
+    account_id: Optional[str] = Field(None, description="Meta ad account ID")
+    image_hash: Optional[str] = Field(None, description="Image hash from creative")
+    headline: Optional[str] = Field(None, description="Ad headline text")
+    body: Optional[str] = Field(None, description="Ad body copy")
+    cta: Optional[str] = Field(None, description="Call to action text")
+    performance_context: Optional[Dict[str, Any]] = Field(
+        None, description="Performance metrics (ctr, cpl, leads, spend)"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "account_id": "1364220978822205",
+                "image_hash": "abc123def456",
+                "headline": "Get Help Today",
+                "body": "Expert addiction treatment available 24/7",
+                "cta": "Learn More",
+                "performance_context": {
+                    "ctr": 1.5,
+                    "cpl": 45.00,
+                    "leads": 25,
+                    "spend": 1125.00
+                }
+            }
+        }
+
+
+class CreativeCompareRequest(BaseModel):
+    """Request model for comparing multiple creatives."""
+    creatives: List[Dict[str, Any]] = Field(
+        ...,
+        min_length=2,
+        max_length=4,
+        description="List of 2-4 creatives to compare"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "creatives": [
+                    {
+                        "account_id": "1364220978822205",
+                        "image_hash": "abc123",
+                        "headline": "Get Help Today",
+                        "ctr": 1.8,
+                        "cpl": 35.00
+                    },
+                    {
+                        "account_id": "1364220978822205",
+                        "image_hash": "def456",
+                        "headline": "Recovery Starts Here",
+                        "ctr": 0.9,
+                        "cpl": 65.00
+                    }
+                ]
+            }
+        }
+
+
+class QuickScoreRequest(BaseModel):
+    """Request model for quick creative scoring."""
+    account_id: str
+    image_hash: str
+    headline: Optional[str] = None
+
+
+@router.post("/creatives/analyze")
+async def analyze_creative(
+    request: CreativeAnalysisRequest,
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Analyze a single ad creative using Claude Vision.
+
+    Provides detailed analysis of:
+    - Visual elements and design
+    - Message clarity and emotional appeal
+    - Brand safety and compliance
+    - Target audience fit
+    - Improvement recommendations
+
+    Requires either s3_path OR (account_id + image_hash).
+    """
+    if not request.s3_path and not (request.account_id and request.image_hash):
+        raise HTTPException(
+            status_code=400,
+            detail="Must provide either s3_path OR (account_id + image_hash)"
+        )
+
+    # Validate access to the account for SaaS users
+    if request.account_id and current_user.user_type == "saas":
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+        if request.account_id not in connected_accounts:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have access to this Meta Ads account."
+            )
+
+    try:
+        logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
+
+        analyzer = CreativeAnalyzer()
+        result = analyzer.analyze_creative(
+            s3_path=request.s3_path,
+            account_id=request.account_id,
+            image_hash=request.image_hash,
+            headline=request.headline,
+            body=request.body,
+            cta=request.cta,
+            performance_context=request.performance_context
+        )
+
+        if "error" in result:
+            logger.warning(f"Creative analysis failed: {result['error']}")
+            raise HTTPException(status_code=400, detail=result["error"])
+
+        logger.info("Creative analysis completed successfully")
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing creative: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+
+
+@router.post("/creatives/compare")
+async def compare_creatives(
+    request: CreativeCompareRequest,
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Compare 2-4 ad creatives and rank them.
+
+    Provides:
+    - Ranking from best to worst
+    - Analysis of top performer
+    - Gap analysis for underperformers
+    - A/B test hypothesis
+    - Improvement recommendations
+
+    Each creative should include s3_path OR (account_id + image_hash).
+    """
+    try:
+        logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
+
+        analyzer = CreativeAnalyzer()
+        result = analyzer.compare_creatives(request.creatives)
+
+        if "error" in result:
+            logger.warning(f"Creative comparison failed: {result['error']}")
+            raise HTTPException(status_code=400, detail=result["error"])
+
+        logger.info("Creative comparison completed successfully")
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error comparing creatives: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Comparison failed: {str(e)}")
+
+
+@router.post("/creatives/quick-score")
+async def quick_score_creative(
+    request: QuickScoreRequest,
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Get quick numerical scores for a creative.
+
+    Returns scores (1-10) for:
+    - visual_quality
+    - message_clarity
+    - emotional_appeal
+    - brand_safety
+    - overall_effectiveness
+
+    Suitable for batch processing and leaderboards.
+    """
+    try:
+        logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
+
+        analyzer = CreativeAnalyzer()
+        result = analyzer.quick_score(
+            account_id=request.account_id,
+            image_hash=request.image_hash,
+            headline=request.headline
+        )
+
+        if "error" in result:
+            logger.warning(f"Quick score failed: {result['error']}")
+            raise HTTPException(status_code=400, detail=result["error"])
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error quick scoring: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Scoring failed: {str(e)}")
+
+
+@router.get("/creatives/{ad_id}")
+async def get_creative_info(
+    ad_id: str,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Get creative information for a specific ad with presigned media URLs.
+
+    Returns creative details including:
+    - Headline, body, CTA
+    - Presigned image/video URLs (1 hour expiry)
+    - Performance metrics if available
+
+    Data Isolation:
+    - Internal users: Can access any ad
+    - SaaS users: Can only access ads from their connected accounts
+    """
+    try:
+        from app.models.sqlalchemy_models import MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily
+
+        # Get ad with creative
+        ad = marketing_db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+        if not ad:
+            raise HTTPException(status_code=404, detail=f"Ad {ad_id} not found")
+
+        # Validate access to this ad's account for SaaS users
+        if current_user.user_type == "saas":
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            if ad.account_id not in connected_accounts:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You don't have access to this ad's account."
+                )
+
+        # Get creative details
+        creative = None
+        if ad.creative_id:
+            creative = marketing_db.query(MetaAdsCreative).filter(
+                MetaAdsCreative.creative_id == ad.creative_id
+            ).first()
+
+        # Get latest performance
+        latest_insight = marketing_db.query(MetaAdsInsightsDaily).filter(
+            MetaAdsInsightsDaily.ad_id == ad_id
+        ).order_by(MetaAdsInsightsDaily.date_start.desc()).first()
+
+        # Build response
+        result = {
+            "ad_id": ad_id,
+            "ad_name": ad.name,
+            "status": ad.effective_status,
+            "account_id": ad.account_id,
+            "creative": None,
+            "media_urls": None,
+            "performance": None
+        }
+
+        if creative:
+            result["creative"] = {
+                "creative_id": creative.creative_id,
+                "headline": creative.headline,
+                "body": creative.body,
+                "call_to_action": creative.cta_type,  # Field is cta_type in model
+                "link_url": creative.link_url,
+                "image_hash": creative.image_hash,
+                "video_id": creative.video_id
+            }
+
+            # Get presigned URLs
+            result["media_urls"] = get_ad_media_urls(
+                account_id=ad.account_id,
+                creative_id=creative.creative_id,
+                image_hash=creative.image_hash,
+                video_id=creative.video_id
+            )
+
+        if latest_insight:
+            impressions = latest_insight.impressions or 0
+            clicks = latest_insight.clicks or 0
+            spend = float(latest_insight.spend or 0)
+            leads = 0
+
+            # Extract leads from actions
+            if latest_insight.actions:
+                for action in latest_insight.actions:
+                    if action.get("action_type") in ["lead", "leadgen_grouped", "onsite_conversion.lead_grouped"]:
+                        leads += int(action.get("value", 0))
+
+            ctr = (clicks / impressions * 100) if impressions > 0 else 0
+            cpl = (spend / leads) if leads > 0 else None
+
+            result["performance"] = {
+                "date": latest_insight.date_start.isoformat() if latest_insight.date_start else None,
+                "impressions": impressions,
+                "clicks": clicks,
+                "spend": spend,
+                "leads": leads,
+                "ctr": round(ctr, 2),
+                "cpl": round(cpl, 2) if cpl else None
+            }
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting creative info: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting creative: {str(e)}")
+
+
+# =============================================================================
+# CROSS-PLATFORM COMPARISON ENDPOINTS (Phase 3)
+# =============================================================================
+
+class CrossPlatformComparisonRequest(BaseModel):
+    """Request model for cross-platform (Google vs Meta) comparison."""
+    message: str = Field(
+        ...,
+        description="User's question about cross-platform performance"
+    )
+    facility_names: Optional[List[str]] = Field(
+        None,
+        description="Facility names to match to both platforms"
+    )
+    meta_account_ids: Optional[List[str]] = Field(
+        None,
+        description="Explicit Meta ad account IDs"
+    )
+    google_campaign_ids: Optional[List[int]] = Field(
+        None,
+        description="Explicit Google campaign IDs"
+    )
+    days: int = Field(
+        30,
+        ge=1,
+        le=365,
+        description="Number of days of historical data"
+    )
+    include_demographics: bool = Field(
+        False,
+        description="Include Meta demographic breakdown"
+    )
+    conversation_history: Optional[List[Dict[str, str]]] = Field(
+        None,
+        description="Previous conversation messages for context"
+    )
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "message": "Compare Facebook and Google Ads performance for Forward Recovery",
+                "facility_names": ["Forward Recovery"],
+                "days": 30,
+                "include_demographics": False
+            }
+        }
+
+
+class CrossPlatformComparisonResponse(BaseModel):
+    """Response model for cross-platform comparison."""
+    response: str
+    data_summary: Dict[str, Any]
+    timestamp: str
+
+
+@router.post("/compare", response_model=CrossPlatformComparisonResponse)
+async def compare_platforms(
+    request: CrossPlatformComparisonRequest,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Compare Google Ads and Meta Ads performance with AI-powered analysis.
+
+    Provides cross-platform insights including:
+    - Side-by-side performance metrics
+    - Attribution window disclaimers (Google 30d vs Meta 7d/1d)
+    - Unified KPI calculations
+    - Budget allocation recommendations
+    - Platform-specific strengths and weaknesses
+
+    Supports queries like:
+    - "Compare Meta vs Google for Forward Recovery"
+    - "Which platform has lower CPL for my campaigns?"
+    - "How should I allocate budget between Facebook and Google?"
+
+    Data Isolation:
+    - Internal users: Full access to all accounts
+    - SaaS users: Only their connected accounts
+    """
+    try:
+        logger.info(f"Cross-platform comparison request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
+
+        # Validate and get accessible Meta account IDs
+        accessible_meta_account_ids = validate_saas_data_access(
+            current_user, app_db, request.meta_account_ids
+        )
+
+        generator = InsightsGenerator(marketing_db)
+
+        # Convert conversation history to expected format
+        conversation_history = None
+        if request.conversation_history:
+            conversation_history = [
+                {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+                for msg in request.conversation_history
+            ]
+
+        result = await generator.generate_cross_platform_insight(
+            user_message=request.message,
+            facility_names=request.facility_names,
+            meta_account_ids=accessible_meta_account_ids,
+            google_campaign_ids=request.google_campaign_ids,
+            days=request.days,
+            include_demographics=request.include_demographics,
+            conversation_history=conversation_history
+        )
+
+        logger.info(f"Cross-platform comparison generated successfully for user {current_user.id}")
+
+        return CrossPlatformComparisonResponse(
+            response=result["response"],
+            data_summary=result["data_summary"],
+            timestamp=result["timestamp"]
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating cross-platform comparison: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error generating comparison: {str(e)}")
+
+
+@router.get("/compare/summary")
+async def get_cross_platform_summary(
+    facility_name: Optional[str] = None,
+    days: int = 30,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Get a quick cross-platform metrics summary without AI analysis.
+
+    Returns raw comparison data for both platforms including:
+    - Total spend per platform
+    - Total leads/conversions
+    - CPL/CPA comparison
+    - Attribution window information
+
+    Data Isolation:
+    - Internal users: Full access to all accounts
+    - SaaS users: Only their connected accounts
+    """
+    try:
+        from app.llm.meta_data_fetcher import MetaDataFetcher
+        from app.llm.facility_matcher import FacilityMatcher
+        from datetime import timedelta
+
+        logger.info(f"Cross-platform summary request from user {current_user.id} ({current_user.user_type}): facility={facility_name}, days={days}")
+
+        fetcher_meta = MetaDataFetcher(marketing_db)
+        matcher = FacilityMatcher(marketing_db)
+
+        end_date = datetime.utcnow()
+        start_date = end_date - timedelta(days=days)
+
+        # For SaaS users, get their connected Meta accounts
+        saas_meta_account_ids = None
+        if current_user.user_type == "saas":
+            saas_meta_account_ids = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            if not saas_meta_account_ids:
+                # SaaS user with no connected accounts
+                return {
+                    "facility": facility_name or "All",
+                    "date_range": {
+                        "start": start_date.isoformat(),
+                        "end": end_date.isoformat(),
+                        "days": days
+                    },
+                    "meta": None,
+                    "google": None,
+                    "comparison": None,
+                    "message": "No Meta Ads accounts connected. Please connect your Meta Ads account in Settings."
+                }
+
+        # Get Meta data
+        meta_data = None
+        meta_accounts = []
+        if current_user.user_type == "saas":
+            # For SaaS users, use their connected accounts directly
+            meta_account_ids = saas_meta_account_ids
+            meta_data = fetcher_meta.fetch_comprehensive_data(
+                account_ids=meta_account_ids,
+                start_date=start_date,
+                end_date=end_date,
+                include_demographics=False,
+                include_creatives=False
+            )
+            meta_accounts = [{"account_id": aid} for aid in meta_account_ids]
+        elif facility_name:
+            # For internal users with facility name filter
+            meta_accounts = matcher.match_meta_accounts([facility_name])
+            if meta_accounts:
+                meta_account_ids = [m["account_id"] for m in meta_accounts]
+                meta_data = fetcher_meta.fetch_comprehensive_data(
+                    account_ids=meta_account_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    include_demographics=False,
+                    include_creatives=False
+                )
+
+        # Get Google data (internal users only for now)
+        google_data = None
+        google_campaigns = []
+        if current_user.user_type == "internal" and facility_name:
+            google_campaigns = matcher.match_facilities([facility_name])
+            if google_campaigns:
+                google_campaign_ids = [c["campaign_id"] for c in google_campaigns]
+                from app.llm.data_fetcher import EnhancedDataFetcher
+                fetcher_google = EnhancedDataFetcher(marketing_db)
+                google_data = await fetcher_google.fetch_comprehensive_data(
+                    campaign_ids=google_campaign_ids,
+                    start_date=start_date.date(),
+                    end_date=end_date.date()
+                )
+
+        # Build summary response
+        summary = {
+            "facility": facility_name or "All",
+            "date_range": {
+                "start": start_date.isoformat(),
+                "end": end_date.isoformat(),
+                "days": days
+            },
+            "meta": None,
+            "google": None,
+            "comparison": None,
+            "message": None
+        }
+
+        # Add helpful message if no facility specified
+        if not facility_name:
+            summary["message"] = "Provide a facility_name parameter to get platform-specific comparison data"
+
+        if meta_data and meta_data.get("summary"):
+            meta_summary = meta_data["summary"]
+            summary["meta"] = {
+                "accounts_matched": len(meta_accounts),
+                "campaigns": meta_summary.get("campaign_count", 0),
+                "spend": meta_summary.get("total_spend", 0),
+                "leads": meta_summary.get("total_leads", 0),
+                "cpl": meta_summary.get("overall_cpl"),
+                "ctr": meta_summary.get("overall_ctr", 0),
+                "attribution": "7-day click / 1-day view"
+            }
+
+        if google_data and google_data.get("summary"):
+            google_summary = google_data["summary"]
+            summary["google"] = {
+                "campaigns_matched": len(google_campaigns),
+                "spend": google_summary.get("total_cost", 0),
+                "conversions": google_summary.get("total_conversions", 0),
+                "cpa": google_summary.get("overall_cpa"),
+                "ctr": google_summary.get("overall_ctr", 0),
+                "attribution": "30-day click"
+            }
+
+        # Calculate comparison metrics if both available
+        if summary["meta"] and summary["google"]:
+            meta = summary["meta"]
+            google = summary["google"]
+            total_spend = (meta.get("spend") or 0) + (google.get("spend") or 0)
+
+            summary["comparison"] = {
+                "total_combined_spend": round(total_spend, 2),
+                "spend_allocation": {
+                    "meta_percent": round((meta.get("spend", 0) / total_spend * 100), 1) if total_spend > 0 else 0,
+                    "google_percent": round((google.get("spend", 0) / total_spend * 100), 1) if total_spend > 0 else 0
+                },
+                "cpl_vs_cpa": {
+                    "meta_cpl": meta.get("cpl"),
+                    "google_cpa": google.get("cpa"),
+                    "note": "Direct comparison limited by different attribution windows"
+                }
+            }
+
+        return summary
+
+    except Exception as e:
+        logger.error(f"Error getting cross-platform summary: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")

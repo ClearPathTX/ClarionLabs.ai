@@ -104,7 +104,7 @@ class TwilioOpenAIService:
         Args:
             to_phone: Customer phone number (E.164 format)
             from_phone: Outbound phone number (E.164 format)
-            webhook_url: Base URL for webhooks (e.g., https://clarion.clearpathtx.com)
+            webhook_url: Base URL for webhooks (e.g., https://www.clarionlabs.ai)
             assistant_config: AI assistant configuration (system_prompt, first_message, etc.)
             customer_name: Optional customer name for personalization
             metadata: Optional metadata to pass through
@@ -136,7 +136,7 @@ class TwilioOpenAIService:
                 from_=from_formatted,
                 url=twiml_url,
                 status_callback=status_callback,
-                status_callback_event=['initiated', 'ringing', 'answered', 'completed'],
+                status_callback_event=['initiated', 'ringing', 'answered', 'completed', 'no-answer', 'busy', 'failed'],
                 status_callback_method='POST',
                 record=True,  # Enable recording for HIPAA storage
                 recording_status_callback=f"{webhook_url}/outbound-calling/webhooks/twilio/recording",

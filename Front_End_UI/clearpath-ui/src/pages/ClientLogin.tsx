@@ -29,32 +29,7 @@ export const ClientLogin = () => {
     setIsLoading(true)
 
     try {
-      // HARDCODED TEST CLIENT - For testing purposes only
-      if (email === 'client@test.com' && password === 'client123') {
-        // Create a mock client user and store in localStorage
-        const mockClientUser = {
-          id: 999,
-          email: 'client@test.com',
-          full_name: 'Forward Recovery Client',
-          is_active: true,
-          role: 'client',
-          allowed_campaign_ids: [23027192055], // Forward Recovery campaign ID
-          allowed_customer_ids: []
-        }
-
-        // Create a mock token
-        const mockToken = 'mock-client-token-' + Date.now()
-
-        // Store in localStorage using authApi methods
-        authApi.setToken(mockToken)
-        authApi.setUser(mockClientUser)
-
-        // Navigate to client dashboard
-        navigate('/client-dashboard')
-        return
-      }
-
-      // For other credentials, try actual API authentication
+      // Authenticate via API
       const response = await authApi.login(email, password)
 
       // Check if user has client role

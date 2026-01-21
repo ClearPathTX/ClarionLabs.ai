@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
 import { Sparkles } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 
 export const Login = () => {
   const navigate = useNavigate()
@@ -13,7 +14,20 @@ export const Login = () => {
   const [rememberMe, setRememberMe] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
+  const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
+
+  // Clear ALL auth data on mount to ensure fresh login
+  useEffect(() => {
+    // Clear internal auth
+    localStorage.removeItem('auth_token')
+    localStorage.removeItem('auth_user')
+    // Clear SaaS auth
+    localStorage.removeItem('saas_token')
+    localStorage.removeItem('saas_refresh_token')
+    localStorage.removeItem('saas_user')
+    localStorage.removeItem('is_saas_user')
+  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -32,17 +46,19 @@ export const Login = () => {
 
     try {
       // Call the actual authentication API
-      await authApi.login(email, password)
+      const response = await authApi.login(email, password)
 
       // Show splash screen animation
       setShowSplash(true)
 
-      // After animation completes, navigate to home
+      // Navigate based on user type
+      const destination = response.user_type === 'saas' ? '/saas/dashboard' : '/home'
+
+      // After animation completes, navigate to appropriate dashboard
       setTimeout(() => {
-        navigate('/home')
+        navigate(destination)
       }, 2500) // 2.5 seconds for animation
     } catch (error) {
-      // Show error message
       const errorMessage = error instanceof Error ? error.message : 'Login failed'
       setErrors({ password: errorMessage })
       setIsLoading(false)
@@ -72,7 +88,7 @@ export const Login = () => {
             <div className="relative animate-scaleIn">
               <img
                 src="/clearpath-logo.png"
-                alt="ClearPath Logo"
+                alt="ClarionLabs.AI Logo"
                 className="h-40 w-40 mx-auto drop-shadow-[0_0_40px_rgba(6,182,212,0.8)] animate-float"
               />
 
@@ -117,12 +133,12 @@ export const Login = () => {
             <div className="relative inline-block">
               <img
                 src="/clearpath-logo.png"
-                alt="ClarionAI Logo"
+                alt="ClarionLabs.AI Logo"
                 className="h-28 w-auto drop-shadow-[0_0_20px_rgba(0,191,255,0.6)] hover:drop-shadow-[0_0_30px_rgba(0,191,255,0.8)] transition-all duration-300"
               />
             </div>
           </div>
-          <h1 className="text-5xl font-bold mb-2 gradient-text">ClarionAI</h1>
+          <h1 className="text-5xl font-bold mb-2 gradient-text">ClarionLabs.AI</h1>
           <div className="h-px w-24 mx-auto bg-gradient-to-r from-transparent via-cyan-500 to-transparent mb-3 opacity-50"></div>
           <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
             <Sparkles className="w-4 h-4 text-cyan-500" />
@@ -167,9 +183,13 @@ export const Login = () => {
                 <span className="ml-2 text-sm text-gray-400 group-hover:text-gray-300 transition-colors">Remember me</span>
               </label>
 
-              <a href="#" className="text-sm text-primary-400 hover:text-primary-300 transition-colors">
+              <button
+                type="button"
+                onClick={() => setShowForgotPassword(true)}
+                className="text-sm text-primary-400 hover:text-primary-300 transition-colors"
+              >
                 Forgot password?
-              </a>
+              </button>
             </div>
 
             <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
@@ -187,14 +207,14 @@ export const Login = () => {
             </div>
           </div>
 
-          {/* Client Sign In Button */}
+          {/* Client Sign Up Button */}
           <Button
             type="button"
             variant="secondary"
             className="w-full"
-            onClick={() => navigate('/client-login')}
+            onClick={() => navigate('/saas/register')}
           >
-            Switch into Clarion Personal Dashboard
+            Sign Up for ClarionLabs
           </Button>
         </Card>
 
@@ -204,6 +224,12 @@ export const Login = () => {
         </div>
       </div>
     </div>
+
+      {/* Forgot Password Modal */}
+      <ForgotPasswordModal
+        isOpen={showForgotPassword}
+        onClose={() => setShowForgotPassword(false)}
+      />
     </>
   )
 }

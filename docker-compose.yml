@@ -77,6 +77,16 @@ services:
       # Fireflies API (for Tasks/Meeting Transcripts)
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
 
+      # Twilio API (for AutoDialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+
+      # ElevenLabs API (for Voice)
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 
@@ -89,10 +99,55 @@ services:
       # App Settings
       - ENVIRONMENT=${ENVIRONMENT:-production}
       - APP_VERSION=${APP_VERSION:-0.1.0}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+
+      # Security - Additional
+      - ZAPIER_WEBHOOK_SECRET=${ZAPIER_WEBHOOK_SECRET}
+      - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
+
+      # Email/SMTP Settings
+      - SMTP_HOST=${SMTP_HOST}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - FROM_EMAIL=${FROM_EMAIL}
+      - FROM_NAME=${FROM_NAME}
+      - FRONTEND_URL=${FRONTEND_URL}
+
+      # Meta Ads API
+      - META_ACCESS_TOKEN=${META_ACCESS_TOKEN}
+      - META_APP_ID=${META_APP_ID}
+      - META_APP_SECRET=${META_APP_SECRET}
+      - META_OAUTH_REDIRECT_URI=${META_OAUTH_REDIRECT_URI}
+      - META_AD_ACCOUNT_ID=${META_AD_ACCOUNT_ID}
+
+      # Salesforce OAuth
+      - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID}
+      - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET}
+      - SALESFORCE_OAUTH_REDIRECT_URI=${SALESFORCE_OAUTH_REDIRECT_URI}
+
+      # Website Builder APIs
+      - FREEPIK_API_KEY=${FREEPIK_API_KEY}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - VERCEL_TOKEN=${VERCEL_TOKEN}
+      - UNSPLASH_ACCESS_KEY=${UNSPLASH_ACCESS_KEY}
+
+      # Google Sheets API
+      - GOOGLE_SHEETS_API_KEY=${GOOGLE_SHEETS_API_KEY}
+
+      # B.E.N. - Default Facility Info
+      - DEFAULT_FACILITY_NPI=${DEFAULT_FACILITY_NPI}
+      - DEFAULT_FACILITY_NAME=${DEFAULT_FACILITY_NAME}
+      - DEFAULT_FACILITY_TAXONOMY=${DEFAULT_FACILITY_TAXONOMY}
+      - DEFAULT_FACILITY_EIN=${DEFAULT_FACILITY_EIN}
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models
+<<<<<<< HEAD
       - ./app:/app/app  # ISS-005: Live code updates during development
+=======
+      - ./app:/app/app  # Mount local code for live updates (dev mode)
+>>>>>>> main
     depends_on:
       redis:
         condition: service_healthy
@@ -153,6 +208,16 @@ services:
       # Fireflies API (for Tasks/Meeting Transcripts)
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
 
+      # Twilio API (for AutoDialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+
+      # ElevenLabs API (for Voice)
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 
@@ -164,6 +229,34 @@ services:
 
       # App Settings
       - ENVIRONMENT=${ENVIRONMENT:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+
+      # Google Places API (for Lead Prospector)
+      - GOOGLE_PLACES_API_KEY=${GOOGLE_PLACES_API_KEY}
+
+      # Meta Ads API
+      - META_ACCESS_TOKEN=${META_ACCESS_TOKEN}
+      - META_APP_ID=${META_APP_ID}
+      - META_APP_SECRET=${META_APP_SECRET}
+      - META_OAUTH_REDIRECT_URI=${META_OAUTH_REDIRECT_URI}
+      - META_AD_ACCOUNT_ID=${META_AD_ACCOUNT_ID}
+
+      # Salesforce OAuth
+      - SALESFORCE_CLIENT_ID=${SALESFORCE_CLIENT_ID}
+      - SALESFORCE_CLIENT_SECRET=${SALESFORCE_CLIENT_SECRET}
+      - SALESFORCE_OAUTH_REDIRECT_URI=${SALESFORCE_OAUTH_REDIRECT_URI}
+
+      # Website Builder APIs
+      - FREEPIK_API_KEY=${FREEPIK_API_KEY}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - VERCEL_TOKEN=${VERCEL_TOKEN}
+      - UNSPLASH_ACCESS_KEY=${UNSPLASH_ACCESS_KEY}
+
+      # B.E.N. - Default Facility Info
+      - DEFAULT_FACILITY_NPI=${DEFAULT_FACILITY_NPI}
+      - DEFAULT_FACILITY_NAME=${DEFAULT_FACILITY_NAME}
+      - DEFAULT_FACILITY_TAXONOMY=${DEFAULT_FACILITY_TAXONOMY}
+      - DEFAULT_FACILITY_EIN=${DEFAULT_FACILITY_EIN}
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models

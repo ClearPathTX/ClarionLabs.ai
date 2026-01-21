@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -34,16 +34,6 @@ export const Home = () => {
 
   // Check if user is a rep (they see limited modules)
   const isRep = authApi.isRep()
-
-  // Pre-compute particle positions to avoid re-renders
-  const particlePositions = useMemo(() =>
-    Array.from({ length: 6 }, (_, i) => ({
-      left: 20 + (i * 10) + 5,
-      top: 25 + (i * 8) + 3,
-      delay: i * 0.5,
-      duration: 3 + (i % 3)
-    })), []
-  )
 
   // Define all available modules organized by category
   const moduleCategories = {
@@ -112,6 +102,15 @@ export const Home = () => {
           gradient: 'from-green-500 to-emerald-600',
           requiresAdmin: false,
           repAccessible: true,
+        },
+        {
+          id: 'activity',
+          title: 'Activity',
+          description: 'User activity & security',
+          icon: Activity,
+          path: '/activity',
+          gradient: 'from-indigo-500 to-purple-600',
+          requiresAdmin: true,
         },
       ]
     },
@@ -273,7 +272,7 @@ export const Home = () => {
         }}
       >
         {/* Hexagon container */}
-        <div className="relative w-44 h-48">
+        <div className="relative w-44 h-48 transition-transform duration-300 group-hover:scale-105">
           {/* Outer glow on hover */}
           <div
             className={`absolute inset-0 bg-gradient-to-br ${module.gradient} opacity-0 group-hover:opacity-30 blur-xl transition-opacity duration-300`}
@@ -305,7 +304,7 @@ export const Home = () => {
               </h3>
 
               {/* Description */}
-              <p className="text-[10px] text-gray-500 group-hover:text-gray-400 transition-colors duration-300 leading-tight px-2">
+              <p className="text-xs text-gray-400 group-hover:text-gray-300 transition-colors duration-300 leading-tight px-2">
                 {module.description}
               </p>
             </div>
@@ -335,7 +334,7 @@ export const Home = () => {
         }}
       >
         {/* Large Hexagon container */}
-        <div className="relative w-72 h-80 mx-auto">
+        <div className="relative w-72 h-80 mx-auto transition-transform duration-300 group-hover:scale-105">
           {/* Subtle outer glow */}
           <div
             className="absolute inset-0 bg-gradient-to-br from-cyan-500 via-blue-500 to-purple-600 opacity-20 blur-2xl"
@@ -350,27 +349,6 @@ export const Home = () => {
             {/* Animated gradient background */}
             <div className="absolute inset-0 bg-gradient-to-br from-cyan-500/5 via-blue-500/5 to-purple-500/5 group-hover:from-cyan-500/10 group-hover:via-blue-500/10 group-hover:to-purple-500/10 transition-all duration-300" />
 
-            {/* Subtle scan line effect */}
-            <div className="absolute inset-0 overflow-hidden opacity-50">
-              <div className="absolute inset-0 bg-gradient-to-b from-transparent via-cyan-500/10 to-transparent h-1/4 animate-scan" />
-            </div>
-
-            {/* Particle effect dots - stable positions */}
-            <div className="absolute inset-0 overflow-hidden opacity-20">
-              {particlePositions.map((pos, i) => (
-                <div
-                  key={i}
-                  className="absolute w-1 h-1 bg-cyan-400 rounded-full animate-float"
-                  style={{
-                    left: `${pos.left}%`,
-                    top: `${pos.top}%`,
-                    animationDelay: `${pos.delay}s`,
-                    animationDuration: `${pos.duration}s`
-                  }}
-                />
-              ))}
-            </div>
-
             {/* Content */}
             <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
               {/* Icon with glow */}
@@ -379,11 +357,7 @@ export const Home = () => {
                 <div className="relative w-20 h-20 rounded-3xl bg-gradient-to-br from-cyan-500 via-blue-500 to-purple-600 flex items-center justify-center shadow-xl shadow-cyan-500/30 border border-white/10">
                   <Icon className="w-10 h-10 text-white" />
                 </div>
-                {/* Orbiting dot */}
-                <div className="absolute inset-0 animate-orbit">
-                  <div className="absolute -top-1 left-1/2 w-2 h-2 bg-cyan-400 rounded-full shadow-lg shadow-cyan-400/50" />
-                </div>
-              </div>
+                              </div>
 
               {/* Title */}
               <h3 className="text-xl font-black text-transparent bg-gradient-to-r from-cyan-300 via-blue-300 to-purple-300 bg-clip-text mb-2">
@@ -428,11 +402,11 @@ export const Home = () => {
           <div className="flex items-center gap-4">
             <div className="relative group">
               <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300" />
-              <img src="/clearpath-logo.png" alt="ClearPath Logo" className="relative h-11 w-11 object-contain" />
+              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
             </div>
             <div className="flex flex-col">
               <h1 className="text-2xl font-bold text-transparent bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text">
-                ClearPath Analytics
+                ClarionLabs.AI
               </h1>
               <p className="text-xs text-cyan-500/70 font-medium">Marketing Intelligence Platform</p>
             </div>
@@ -535,35 +509,6 @@ export const Home = () => {
         </div>
       </main>
 
-      {/* CSS for custom animations - reduced and stabilized */}
-      <style>{`
-        @keyframes scan {
-          0% { transform: translateY(-100%); }
-          100% { transform: translateY(400%); }
-        }
-
-        @keyframes float {
-          0%, 100% { transform: translateY(0); opacity: 0.3; }
-          50% { transform: translateY(-8px); opacity: 0.6; }
-        }
-
-        @keyframes orbit {
-          0% { transform: rotate(0deg); }
-          100% { transform: rotate(360deg); }
-        }
-
-        .animate-scan {
-          animation: scan 4s ease-in-out infinite;
-        }
-
-        .animate-float {
-          animation: float 4s ease-in-out infinite;
-        }
-
-        .animate-orbit {
-          animation: orbit 10s linear infinite;
-        }
-      `}</style>
-    </div>
+          </div>
   )
 }

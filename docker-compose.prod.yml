@@ -14,8 +14,16 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - ./nginx/logs:/var/log/nginx
     depends_on:
-      - backend
-      - frontend
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     networks:
       - clearpath-network
@@ -45,28 +53,78 @@ services:
     expose:
       - "8000"
     environment:
+      # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
+      # Database - Application Data
       - APP_DB_SERVER=${APP_DB_SERVER}
       - APP_DB_USER=${APP_DB_USER}
       - APP_DB_PASSWORD=${APP_DB_PASSWORD}
       - APP_DB_NAME=${APP_DB_NAME}
       - APP_DB_PORT=${APP_DB_PORT}
+      # Security
       - SECRET_KEY=${SECRET_KEY}
       - API_KEY=${API_KEY}
+      - ZAPIER_WEBHOOK_SECRET=${ZAPIER_WEBHOOK_SECRET}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}
+      # Redis
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+      # AI/ML APIs
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
+      - ANTHROPIC_MAX_TOKENS=${ANTHROPIC_MAX_TOKENS:-4096}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      # Google APIs
       - GOOGLE_PLACES_API_KEY=${GOOGLE_PLACES_API_KEY}
+      - GOOGLE_ADS_DEVELOPER_TOKEN=${GOOGLE_ADS_DEVELOPER_TOKEN}
+      - GOOGLE_ADS_CLIENT_ID=${GOOGLE_ADS_CLIENT_ID}
+      - GOOGLE_ADS_CLIENT_SECRET=${GOOGLE_ADS_CLIENT_SECRET}
+      - GOOGLE_ADS_REFRESH_TOKEN=${GOOGLE_ADS_REFRESH_TOKEN}
+      - GOOGLE_ADS_CUSTOMER_ID=${GOOGLE_ADS_CUSTOMER_ID}
+      - GOOGLE_ADS_LOGIN_CUSTOMER_ID=${GOOGLE_ADS_LOGIN_CUSTOMER_ID}
+      - GOOGLE_SHEETS_API_KEY=${GOOGLE_SHEETS_API_KEY}
+      # Twilio (Auto-Dialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      - WEBSOCKET_HOST=${WEBSOCKET_HOST}
+      # Third-party APIs
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
+      - FREEPIK_API_KEY=${FREEPIK_API_KEY}
+      - STEDI_API_KEY=${STEDI_API_KEY}
+      # Meta Ads
+      - META_ACCESS_TOKEN=${META_ACCESS_TOKEN}
+      - META_AD_ACCOUNT_ID=${META_AD_ACCOUNT_ID}
+      # AWS S3
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+      # GitHub/Vercel (Website Builder)
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - VERCEL_TOKEN=${VERCEL_TOKEN}
+      # B.E.N. Facility Settings
+      - DEFAULT_FACILITY_NPI=${DEFAULT_FACILITY_NPI}
+      - DEFAULT_FACILITY_NAME=${DEFAULT_FACILITY_NAME}
+      - DEFAULT_FACILITY_TAXONOMY=${DEFAULT_FACILITY_TAXONOMY}
+      - DEFAULT_FACILITY_EIN=${DEFAULT_FACILITY_EIN}
+      # Email/SMTP Settings
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - FROM_EMAIL=${FROM_EMAIL:-noreply@clarionlabs.ai}
+      - FROM_NAME=${FROM_NAME:-ClarionLabs.AI}
+      # Frontend URL (for password reset links) - hardcoded for production
+      - FRONTEND_URL=https://www.clarionlabs.ai
+      # App Settings
       - ENVIRONMENT=production
       - APP_VERSION=${APP_VERSION:-0.1.0}
     volumes:
@@ -92,31 +150,53 @@ services:
     networks:
       - clearpath-network
 
-  # Celery Worker
+  # Celery Worker (no container_name due to replicas: 2)
   celery:
     build:
       context: .
       dockerfile: Dockerfile.celery
     environment:
+      # Database - Marketing Data
       - POSTGRES_SERVER=${POSTGRES_SERVER}
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
+      # Database - Application Data
       - APP_DB_SERVER=${APP_DB_SERVER}
       - APP_DB_USER=${APP_DB_USER}
       - APP_DB_PASSWORD=${APP_DB_PASSWORD}
       - APP_DB_NAME=${APP_DB_NAME}
       - APP_DB_PORT=${APP_DB_PORT}
+      # Security
       - SECRET_KEY=${SECRET_KEY}
       - API_KEY=${API_KEY}
+      # Redis
       - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
       - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+      # AI/ML APIs
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
+      # Twilio (Auto-Dialer)
+      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
+      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
+      - TWILIO_WEBHOOK_BASE_URL=${TWILIO_WEBHOOK_BASE_URL}
+      # Third-party APIs
       - FIREFLIES_API_KEY=${FIREFLIES_API_KEY}
+      - STEDI_API_KEY=${STEDI_API_KEY}
+      # Meta Ads
+      - META_ACCESS_TOKEN=${META_ACCESS_TOKEN}
+      - META_AD_ACCOUNT_ID=${META_AD_ACCOUNT_ID}
+      # AWS S3
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION:-us-east-2}
+      - S3_META_ADS_BUCKET=${S3_META_ADS_BUCKET:-clarion-meta-ads-media}
+      # App Settings
       - ENVIRONMENT=production
     deploy:
       resources:
@@ -150,7 +230,7 @@ services:
           cpus: '0.5'
           memory: 512M
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1/health"]
       interval: 30s
       timeout: 3s
       retries: 3
