@@ -29,13 +29,16 @@ export interface LoginResponse {
 }
 
 export interface User {
-  id: number
+  id: number | string
   email: string
   full_name: string
   is_active: boolean
   role?: string
   allowed_campaign_ids?: number[]
   allowed_customer_ids?: string[]
+  company_name?: string
+  subscription_tier?: string
+  subscription_status?: string
 }
 
 class AuthApiService {

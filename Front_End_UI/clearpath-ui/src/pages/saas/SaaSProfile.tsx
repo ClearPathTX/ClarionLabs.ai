@@ -138,7 +138,7 @@ export const SaaSProfile = () => {
                 <p className="text-xl font-semibold text-white capitalize">{user?.subscription_tier}</p>
               </div>
               <Badge
-                variant={user?.subscription_status === 'active' ? 'success' : 'secondary'}
+                variant={user?.subscription_status === 'active' ? 'success' : 'default'}
                 className="text-sm"
               >
                 {user?.subscription_status}
@@ -189,7 +189,7 @@ export const SaaSProfile = () => {
                 <p className="text-white font-medium">Two-Factor Authentication</p>
                 <p className="text-sm text-gray-400">Add an extra layer of security</p>
               </div>
-              <Badge variant="secondary">Coming Soon</Badge>
+              <Badge variant="default">Coming Soon</Badge>
             </div>
           </div>
         </Card>

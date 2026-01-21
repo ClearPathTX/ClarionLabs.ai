@@ -166,7 +166,7 @@ export const MetaAccountPicker = () => {
                     </div>
 
                     <div className="flex items-center gap-2">
-                      <Badge variant={account.status === 'active' ? 'success' : 'secondary'}>
+                      <Badge variant={account.status === 'active' ? 'success' : 'default'}>
                         {account.status}
                       </Badge>
                     </div>

@@ -7,7 +7,6 @@ import { saasApi } from '../../services/saasApi'
 import type { ConnectionStatus, ServiceConnection } from '../../services/saasApi'
 import {
   CheckCircle2,
-  XCircle,
   ExternalLink,
   Trash2,
   RefreshCw,
@@ -209,7 +208,7 @@ export const SaaSConnections = () => {
 
   const getStatusBadge = (conn: ServiceConnection) => {
     if (!conn.connected) {
-      return <Badge variant="secondary">Not Connected</Badge>
+      return <Badge variant="default">Not Connected</Badge>
     }
     if (conn.healthy) {
       return <Badge variant="success">Connected</Badge>

@@ -1,8 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  LineChart,
-  Line,
   BarChart,
   Bar,
   XAxis,
@@ -34,18 +32,11 @@ import {
   Timer,
   UserCog,
   X,
-  Mail,
   Building,
-  Phone,
-  MapPin,
-  Key,
-  Calendar,
   Zap,
   Eye,
   Lock,
   MessageSquare,
-  ArrowUp,
-  ArrowDown,
   ChevronUp,
   ChevronDown,
   Bell,
