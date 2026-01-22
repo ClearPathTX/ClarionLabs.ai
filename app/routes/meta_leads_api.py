@@ -49,6 +49,73 @@ META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 
 
 # =============================================================================
+# Facility Name Normalization
+# =============================================================================
+# Maps form name keywords to canonical facility names.
+# This ensures all variations (e.g., "Wellness Haven Recovery", "wellness haven")
+# map to a single canonical name for consistent reporting and transfer routing.
+
+FACILITY_NAME_NORMALIZATION = {
+    # Wellness Haven variations
+    "wellness haven": "Wellness Haven",
+    "wellness-": "Wellness Haven",
+
+    # Spark To Recovery variations
+    "spark": "Spark To Recovery",
+
+    # New Beginnings variations
+    "new beginnings": "New Beginnings",
+
+    # Flagler variations
+    "flagler": "Flagler Health",
+
+    # Forward Recovery variations - longer match first!
+    "forward recovery la": "Forward Recovery LA",
+    "forward recovery los angeles": "Forward Recovery LA",
+    "forward recovery": "Forward Recovery",
+
+    # Quest variations
+    "quest behavioral": "Quest Behavioral Health",
+    "qbh": "Quest Behavioral Health",
+    "quest 2": "Quest 2 Recovery",
+    "quest2": "Quest 2 Recovery",
+    "q2r": "Quest 2 Recovery",
+
+    # Others (single canonical name)
+    "bright mission": "Bright Mission",
+    "cliffside": "Cliffside",
+    "crossroads": "Crossroads",
+    "garden springs": "Cliffside",  # Garden Springs = Cliffside
+    "golden road": "Golden Road Recovery",
+    "maple moon": "Maple Moon",
+    "peak path": "Peak Path Health",
+    "peak of possibility": "Peak Path Health",
+    "stone river": "Stone River",
+    "willow ridge": "Willow Ridge Recovery",
+}
+
+# Page ID to canonical facility mapping
+PAGE_FACILITY_MAP = {
+    "932705379919326": "New Beginnings",
+    "873002495896531": "Willow Ridge Recovery",
+    "862333710300947": "Flagler Health",
+    "763724586834822": "Forward Recovery LA",
+    "780044985194966": "Peak Path Health",
+    "754565661066580": "Crossroads",
+    "555200297678937": "Wellness Haven",
+    "476046102268813": "New Beginnings",
+    "441858022355018": "Cliffside",
+    "450239244830624": "Stone River",
+    "345648565309794": "Maple Moon",
+    "102789292775972": "Bright Mission",
+    "105901802325067": "Quest Behavioral Health",
+    "110072224455805": "Spark To Recovery",
+    "304108763852140": "Golden Road Recovery",
+    "1714446985239159": "Quest 2 Recovery",
+}
+
+
+# =============================================================================
 # Pydantic Models
 # =============================================================================
 
@@ -261,6 +328,9 @@ async def receive_webhook(
                     form_name = lead_data.get("form_name", "")
                     facility_name = determine_facility_from_form(form_name, page_id)
 
+                    # Look up transfer number from Facility table
+                    transfer_number = get_facility_transfer_number(facility_name)
+
                     # Extract standard fields
                     full_name = field_data.get("full_name") or ""
                     if not full_name:
@@ -296,6 +366,7 @@ async def receive_webhook(
                         is_organic=lead_data.get("is_organic", False),
                         sheet_name=f"meta_webhook_{form_name[:50]}" if form_name else "meta_webhook",
                         facility_name=facility_name,
+                        facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
                         form_responses=form_responses if form_responses else None,
@@ -582,6 +653,9 @@ async def bulk_sync_all_leads(
             # Determine facility from form/page
             facility_name = determine_facility_from_form(form_name, page_id)
 
+            # Look up transfer number from Facility table
+            transfer_number = get_facility_transfer_number(facility_name)
+
             # Fetch leads from this form
             leads = await fetch_form_leads(form_id, request.days_back, page_token)
 
@@ -651,6 +725,7 @@ async def bulk_sync_all_leads(
                         is_organic=lead_data.get("is_organic", False),
                         sheet_name=f"meta_bulk_sync_{facility_name[:30]}",
                         facility_name=facility_name,
+                        facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
                         form_responses=form_responses if form_responses else None,
@@ -1033,74 +1108,27 @@ def parse_iso_datetime(dt_str: Optional[str]) -> Optional[datetime]:
 
 def determine_facility_from_form(form_name: str, page_id: str) -> str:
     """
-    Determine facility name from form name or page.
+    Determine canonical facility name from form name or page ID.
 
-    This mapping is based on the Facebook Pages discovered:
-    - New Beginnings Detox and Recovery (ID: 932705379919326)
-    - Willow Ridge Recovery (ID: 873002495896531)
-    - Flagler Health & Wellness (ID: 862333710300947)
-    - Forward Recovery Los Angeles (ID: 763724586834822)
-    - Peak Path Health (ID: 780044985194966)
-    - Crossroads Healing Center (ID: 754565661066580)
-    - Wellness Haven (ID: 555200297678937)
-    - New Beginnings Detox & Recovery (ID: 476046102268813)
-    - Garden Springs Wellness Center (ID: 441858022355018)
-    - Stone River Behavioral Health (ID: 450239244830624)
-    - Maple Moon Recovery (ID: 345648565309794)
-    - Bright Mission Recovery (ID: 102789292775972)
-    - Quest Behavioral Health (ID: 105901802325067)
-    - Spark To Recovery Inc (ID: 110072224455805)
-    - Golden Road Recovery (ID: 304108763852140)
-    - Quest 2 Recovery (ID: 1714446985239159)
+    Uses FACILITY_NAME_NORMALIZATION (defined at module level) to ensure
+    all variations map to a single canonical name for consistent reporting
+    and transfer number routing.
+
+    Priority:
+    1. Match form name against FACILITY_NAME_NORMALIZATION keywords
+    2. Match page ID against PAGE_FACILITY_MAP
+    3. Default: clean up form name as facility name
     """
     form_name_lower = (form_name or "").lower()
 
-    # Page ID to Facility name mapping
-    PAGE_FACILITY_MAP = {
-        "932705379919326": "New Beginnings Detox",
-        "873002495896531": "Willow Ridge Recovery",
-        "862333710300947": "Flagler Health",
-        "763724586834822": "Forward Recovery LA",
-        "780044985194966": "Peak Path Health",
-        "754565661066580": "Crossroads",
-        "555200297678937": "Wellness Haven",
-        "476046102268813": "New Beginnings Detox",
-        "441858022355018": "Cliffside",  # Garden Springs = Cliffside
-        "450239244830624": "Stone River",
-        "345648565309794": "Maple Moon",
-        "102789292775972": "Bright Mission",
-        "105901802325067": "Quest Behavioral Health",
-        "110072224455805": "Spark To Recovery",
-        "304108763852140": "Golden Road Recovery",
-        "1714446985239159": "Quest 2 Recovery",
-    }
-
-    # Form name keyword to Facility mapping (takes precedence over page)
-    FORM_KEYWORD_MAP = {
-        "flagler": "Flagler Health",
-        "forward recovery": "Forward Recovery",
-        "stone river": "Stone River",
-        "crossroads": "Crossroads",
-        "wellness haven": "Wellness Haven",
-        "wellness-": "Wellness Haven",
-        "new beginnings": "New Beginnings Detox",
-        "maple moon": "Maple Moon",
-        "bright mission": "Bright Mission",
-        "quest behavioral": "Quest Behavioral Health",
-        "qbh": "Quest Behavioral Health",
-        "spark": "Spark To Recovery",
-        "golden road": "Golden Road Recovery",
-        "q2r": "Quest 2 Recovery",
-        "quest 2": "Quest 2 Recovery",
-        "cliffside": "Cliffside",
-        "willow ridge": "Willow Ridge Recovery",
-        "peak path": "Peak Path Health",
-    }
+    # Sort by key length descending so longer matches take precedence
+    # e.g., "forward recovery la" matches before "forward recovery"
+    sorted_keywords = sorted(FACILITY_NAME_NORMALIZATION.keys(), key=len, reverse=True)
 
     # First try to match form name keywords
-    for keyword, facility in FORM_KEYWORD_MAP.items():
+    for keyword in sorted_keywords:
         if keyword in form_name_lower:
-            return facility
+            return FACILITY_NAME_NORMALIZATION[keyword]
 
     # Fall back to page ID mapping
     if page_id and page_id in PAGE_FACILITY_MAP:
@@ -1108,13 +1136,42 @@ def determine_facility_from_form(form_name: str, page_id: str) -> str:
 
     # Default: clean up form name for use as facility
     if form_name:
-        # Clean up form name for use as facility
         facility = form_name.replace("_", " ").replace("-", " ").strip()
-        # Capitalize words
         facility = " ".join(word.capitalize() for word in facility.split())
-        return facility[:100]  # Limit length
+        return facility[:100]
 
     return f"Meta Page {page_id[:20]}" if page_id else "Unknown Facility"
+
+
+def get_facility_transfer_number(facility_name: str) -> Optional[str]:
+    """
+    Look up transfer number from facilities table.
+
+    This allows the auto-dialer to route calls to the correct facility
+    without needing per-lead transfer numbers from Zapier.
+
+    Args:
+        facility_name: The canonical facility name
+
+    Returns:
+        Transfer number string if found, None otherwise
+    """
+    if not facility_name:
+        return None
+
+    try:
+        with AppSessionLocal() as app_db:
+            facility = app_db.query(Facility).filter(
+                Facility.name == facility_name,
+                Facility.is_active == True
+            ).first()
+
+            if facility and facility.transfer_number:
+                return facility.transfer_number
+    except Exception as e:
+        logger.warning(f"Could not look up transfer number for {facility_name}: {e}")
+
+    return None
 
 
 def ensure_facility_exists(facility_name: str) -> None:
