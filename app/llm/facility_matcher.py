@@ -67,6 +67,9 @@ class FacilityMatcher:
         """
         Match facility names to campaign IDs and names.
 
+        Returns ALL matching campaigns above the confidence threshold,
+        not just the best match.
+
         Args:
             facility_names: List of facility names from query
 
@@ -80,12 +83,17 @@ class FacilityMatcher:
         campaigns = self._get_all_campaigns()
 
         matched_campaigns = []
+        seen_campaign_ids = set()
 
         for facility_name in facility_names:
-            best_match = self._find_best_match(facility_name, campaigns)
+            # Find ALL matches, not just the best one
+            all_matches = self._find_all_matches(facility_name, campaigns)
 
-            if best_match:
-                matched_campaigns.append(best_match)
+            for match in all_matches:
+                # Avoid duplicate campaign IDs
+                if match['campaign_id'] not in seen_campaign_ids:
+                    matched_campaigns.append(match)
+                    seen_campaign_ids.add(match['campaign_id'])
 
         return matched_campaigns
 
@@ -102,6 +110,7 @@ class FacilityMatcher:
 
         # Start with known campaigns (using actual IDs from database)
         # Priority order matters - more specific matches first
+        # Note: Campaigns with placeholder IDs (0) will be looked up dynamically from DB
         known_campaigns = [
             {'campaign_id': 23224330689, 'campaign_name': 'Flagler_CPTS | Search | 2025'},
             {'campaign_id': 23027192055, 'campaign_name': 'ForwardRecovery|CPTS | Search Campaign'},
@@ -109,6 +118,8 @@ class FacilityMatcher:
             {'campaign_id': 23027192055, 'campaign_name': 'Forward Recovery'},  # Another alias
             {'campaign_id': 20941867162, 'campaign_name': 'Golden Road Recovery | CPTS'},
             {'campaign_id': 22113903976, 'campaign_name': 'Golden Road Recovery Pmax | CPTS'},
+            # Kratom NB - customer_id 3330954191 (Magnified/VP/SA account)
+            # campaign_id will be dynamically found from database
         ]
 
         try:
@@ -198,6 +209,26 @@ class FacilityMatcher:
                     'match_type': 'exact'
                 }
 
+        # Special handling for Kratom NB campaign
+        # Campaign is under customer_id 3330954191 (Magnified/VP/SA account)
+        # Use fuzzy matching to find the actual campaign since it's in the DB
+        if 'kratom' in facility_lower:
+            logger.info(f"Special handling for Kratom variant: '{facility_name}'")
+            # Find the actual Kratom campaign from database
+            for campaign in campaigns:
+                if 'kratom' in campaign['campaign_name'].lower():
+                    logger.info(f"Found Kratom campaign: {campaign}")
+                    return {
+                        'campaign_id': campaign['campaign_id'],
+                        'campaign_name': campaign['campaign_name'],
+                        'matched_name': facility_name,
+                        'confidence': 1.0,
+                        'match_type': 'exact'
+                    }
+            # If not found in cache, return None and let customer_id filter handle it
+            logger.warning(f"Kratom campaign not found in cache, will rely on customer_id filter")
+            return None
+
         best_match = None
         best_score = 0.0
         threshold = 0.6  # Minimum confidence threshold
@@ -230,6 +261,66 @@ class FacilityMatcher:
             f"(best score: {best_score:.2f})"
         )
         return None
+
+    def _find_all_matches(
+        self,
+        facility_name: str,
+        campaigns: List[Dict],
+        threshold: float = 0.6
+    ) -> List[Dict]:
+        """
+        Find ALL matching campaigns for a facility name above threshold.
+
+        This is the key method for ISS-007 fix - returns ALL campaigns
+        that match the search term, not just the single best match.
+
+        Args:
+            facility_name: Facility name from query
+            campaigns: List of campaign dictionaries
+            threshold: Minimum confidence threshold (default 0.6)
+
+        Returns:
+            List of all matches above threshold, sorted by confidence
+        """
+        if not campaigns:
+            return []
+
+        facility_lower = facility_name.lower().strip()
+        matches = []
+        seen_campaign_ids = set()
+
+        for campaign in campaigns:
+            campaign_name = campaign['campaign_name']
+            campaign_id = campaign['campaign_id']
+
+            # Skip if we've already matched this campaign_id
+            if campaign_id in seen_campaign_ids:
+                continue
+
+            # Calculate similarity score
+            score = self._calculate_similarity(facility_name, campaign_name)
+
+            if score >= threshold:
+                matches.append({
+                    **campaign,
+                    'matched_name': facility_name,
+                    'confidence': round(score, 2),
+                    'match_type': self._determine_match_type(score)
+                })
+                seen_campaign_ids.add(campaign_id)
+
+        # Sort by confidence descending
+        matches.sort(key=lambda x: x['confidence'], reverse=True)
+
+        if matches:
+            logger.info(
+                f"Found {len(matches)} campaigns matching '{facility_name}': "
+                f"{[m['campaign_name'] for m in matches]}"
+            )
+        else:
+            logger.warning(f"No matches found for '{facility_name}' above threshold {threshold}")
+
+        return matches
 
     def _calculate_similarity(self, query: str, target: str) -> float:
         """
