@@ -1,7 +1,11 @@
 """
 Media Generator API Routes
 
-FastAPI endpoints for AI-powered media generation using Anthropic (reasoning) and OpenAI Sora (generation).
+FastAPI endpoints for AI-powered media generation using:
+- Anthropic Claude for prompt optimization
+- OpenAI GPT Image 1.5 for image generation
+- Google Veo (via Vertex AI) for video generation
+
 Includes image compositing for text overlays and logos.
 """
 
@@ -30,6 +34,7 @@ from app.services.job_status_service import JobStatusService, JobStatus
 from app.services.visual_patterns_service import visual_patterns_service
 from app.services.prompt_recommendation_service import prompt_recommendation_service
 from app.services.copy_learning_service import copy_learning_service
+from app.services.google_veo_service import google_veo_service
 from app.db.session import AppSessionLocal, get_app_db
 from sqlalchemy.orm import Session
 
@@ -122,6 +127,8 @@ class LogoSettings(BaseModel):
         "bottom-left", "bottom-center", "bottom-right"
     ] = Field("top-right", description="Logo position on 9-point grid")
     max_height: int = Field(120, ge=40, le=200, description="Maximum logo height in pixels (40-200)")
+    scale: Optional[float] = Field(0.15, ge=0.05, le=0.5, description="Logo scale relative to video width (0.05-0.5)")
+    opacity: Optional[float] = Field(1.0, ge=0.2, le=1.0, description="Logo opacity (0.2-1.0)")
 
 
 class GenerateMediaRequest(BaseModel):
@@ -130,6 +137,7 @@ class GenerateMediaRequest(BaseModel):
     prompt: str = Field(..., description="Creative description/prompt")
     account_id: Optional[str] = Field(None, description="Meta account ID for account-specific visual pattern learning")
     video_length: Optional[int] = Field(None, description="Video length in seconds (5, 10, 15, or 20)")
+    include_audio: Optional[bool] = Field(False, description="Whether to include AI-generated audio (may include speech)")
     overlay_text: Optional[str] = Field(None, description="Text overlay/headline")
     cta_text: Optional[str] = Field(None, description="Call to action text")
     has_logo: Optional[bool] = Field(False, description="Whether a logo should be included")
@@ -769,18 +777,18 @@ async def generate_with_runway_ml(
     raise Exception(f"Runway ML generation failed after {max_retries + 1} attempts: {last_error}")
 
 
-async def generate_with_sora(prompt: str, media_type: str, video_length: Optional[int] = None, job_id: Optional[str] = None, image_size: str = "1024x1024") -> Dict:
+async def generate_media_with_ai(prompt: str, media_type: str, video_length: Optional[int] = None, job_id: Optional[str] = None, image_size: str = "1024x1024", include_audio: bool = False) -> Dict:
     """
     Generate media using available APIs.
 
     Supports:
     - GPT Image 1.5 for images
-    - Runway ML for videos
+    - Google Veo 3 for videos (via Vertex AI)
 
     Args:
         prompt: Generation prompt
         media_type: 'image' or 'video'
-        video_length: Duration for videos
+        video_length: Duration for videos (5-8 seconds for Veo)
         job_id: Optional job ID for status tracking
         image_size: Image dimensions (1024x1024, 1536x1024, 1024x1536, 1792x1024, 1024x1792)
     """
@@ -830,10 +838,30 @@ async def generate_with_sora(prompt: str, media_type: str, video_length: Optiona
                 "revised_prompt": image_data.revised_prompt
             }
         else:
-            # For video, use Runway ML
+            # For video, use Google Veo
             logger.info(f"Video generation requested: {prompt[:100]}...")
-            result = await generate_with_runway_ml(prompt, video_length, job_id=job_id)
-            logger.info(f"✅ Runway ML video generated: {result.get('url')[:60]}...")
+
+            # Check if Veo is available
+            if not google_veo_service.is_available():
+                raise Exception("Google Veo service not configured. Please check GOOGLE_VEO_CREDENTIALS environment variable.")
+
+            # Map video length to Veo duration (5-8 seconds)
+            duration = video_length or 5
+            if duration <= 5:
+                duration = 5
+            elif duration <= 8:
+                duration = 8
+            else:
+                duration = 8  # Cap at 8 seconds
+
+            result = await google_veo_service.generate_video(
+                prompt=prompt,
+                duration_seconds=duration,
+                aspect_ratio="16:9",  # Default landscape for ads
+                job_id=job_id,
+                include_audio=include_audio,  # AI-generated audio (may include speech)
+            )
+            logger.info(f"Google Veo video generated: {result.get('url', '')[:60]}...")
             return result
 
     except openai.BadRequestError as e:
@@ -880,10 +908,23 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
 
     # Debug logging for logo
     logo_len = len(request.logo_base64) if request.logo_base64 else 0
+    logger.info(f"")
+    logger.info(f"{'='*60}")
     logger.info(f"=== MEDIA GENERATION REQUEST ===")
-    logger.info(f"job_id={job_id}, type={request.media_type}, style={request.style_preset}, mood={request.mood_tone}, image_size={request.image_size}")
-    logger.info(f"Overlay text: '{request.overlay_text}', CTA: '{request.cta_text}', has_logo: {request.has_logo}, logo_base64_length: {logo_len}")
-    logger.info(f"apply_overlays: {request.apply_overlays}")
+    logger.info(f"{'='*60}")
+    logger.info(f"job_id={job_id}, type={request.media_type}")
+    logger.info(f"")
+    logger.info(f">>> LOGO CHECK <<<")
+    logger.info(f"    has_logo flag: {request.has_logo}")
+    logger.info(f"    logo_base64 is truthy: {bool(request.logo_base64)}")
+    logger.info(f"    logo_base64 length: {logo_len} chars")
+    if logo_len > 0:
+        logger.info(f"    logo_base64 prefix: {request.logo_base64[:50]}...")
+    logger.info(f"")
+    logger.info(f">>> OVERLAY CHECK <<<")
+    logger.info(f"    overlay_text: '{request.overlay_text}'")
+    logger.info(f"    cta_text: '{request.cta_text}'")
+    logger.info(f"    apply_overlays: {request.apply_overlays}")
     if request.text_overlay_settings:
         ts = request.text_overlay_settings
         logger.info(f"TEXT OVERLAY SETTINGS RECEIVED:")
@@ -955,14 +996,15 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
         logger.info(f"Truncating prompt from {len(enhanced_prompt)} to 1000 chars for Runway ML")
         enhanced_prompt = enhanced_prompt[:1000]
 
-    # Generate with Sora/DALL-E (pass job_id for status tracking)
+    # Generate with GPT Image 1.5 / Google Veo 3 (pass job_id for status tracking)
     try:
-        result = await generate_with_sora(
+        result = await generate_media_with_ai(
             enhanced_prompt,
             request.media_type,
             request.video_length,
             job_id=job_id,
-            image_size=request.image_size or "1024x1024"
+            image_size=request.image_size or "1024x1024",
+            include_audio=request.include_audio or False
         )
     except openai.BadRequestError as e:
         error_msg = f"Invalid request: {str(e)}"
@@ -1011,10 +1053,21 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
         (request.overlay_text or request.cta_text or request.logo_base64)
     )
 
-    logger.info(f"=== OVERLAY CHECK ===")
-    logger.info(f"apply_overlays={request.apply_overlays}, media_type={request.media_type}, has_url={bool(final_url)}")
-    logger.info(f"has_overlay_text={bool(request.overlay_text)}, has_cta={bool(request.cta_text)}, has_logo={bool(request.logo_base64)}")
-    logger.info(f"should_apply_image_overlays = {should_apply_image_overlays}, should_apply_video_overlays = {should_apply_video_overlays}")
+    logger.info(f"")
+    logger.info(f"{'='*60}")
+    logger.info(f"=== OVERLAY DECISION POINT ===")
+    logger.info(f"{'='*60}")
+    logger.info(f"Conditions for video overlay:")
+    logger.info(f"  1. apply_overlays = {request.apply_overlays}")
+    logger.info(f"  2. media_type == 'video' = {request.media_type == 'video'}")
+    logger.info(f"  3. final_url exists = {bool(final_url)}")
+    logger.info(f"  4. has content (text/cta/logo) = {bool(request.overlay_text or request.cta_text or request.logo_base64)}")
+    logger.info(f"     - overlay_text: {bool(request.overlay_text)}")
+    logger.info(f"     - cta_text: {bool(request.cta_text)}")
+    logger.info(f"     - logo_base64: {bool(request.logo_base64)} (len={len(request.logo_base64) if request.logo_base64 else 0})")
+    logger.info(f"")
+    logger.info(f">>> RESULT: should_apply_video_overlays = {should_apply_video_overlays} <<<")
+    logger.info(f"{'='*60}")
 
     if should_apply_image_overlays:
         try:
@@ -1138,6 +1191,8 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
                 cta_bg_color = "#06b6d4"
                 logo_position = "top-right"
                 logo_max_height = 80
+                logo_scale = 0.15
+                logo_opacity = 1.0
 
                 if request.text_overlay_settings:
                     text_position = request.text_overlay_settings.position
@@ -1155,8 +1210,14 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
                 if request.logo_settings:
                     logo_position = request.logo_settings.position
                     logo_max_height = min(request.logo_settings.max_height, 100)  # Cap for video
+                    logo_scale = request.logo_settings.scale or 0.15
+                    logo_opacity = request.logo_settings.opacity or 1.0
 
-                logger.info(f"Applying video overlays: headline={request.overlay_text}, cta={request.cta_text}, has_logo={bool(request.logo_base64)}")
+                logger.info(f"")
+                logger.info(f">>> CALLING VIDEO COMPOSITOR <<<")
+                logger.info(f"    video_url (input): {final_url}")
+                logger.info(f"    logo_base64 length: {len(request.logo_base64) if request.logo_base64 else 0}")
+                logger.info(f"    logo_position: {logo_position}, logo_scale: {logo_scale}, logo_opacity: {logo_opacity}")
 
                 composited_video_path = await video_compositor.composite_video(
                     video_url=final_url,
@@ -1176,15 +1237,18 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
                     cta_bg_color=cta_bg_color,
                     logo_position=logo_position,
                     logo_max_height=logo_max_height,
+                    logo_scale=logo_scale,
+                    logo_opacity=logo_opacity,
                 )
 
+                logger.info(f">>> COMPOSITOR RETURNED: {composited_video_path} <<<")
                 if composited_video_path:
                     # Update final_url to point to the composited video file
                     # We'll serve this via the media file endpoint
                     final_url = composited_video_path
-                    logger.info(f"Successfully applied overlays to video: {composited_video_path}")
+                    logger.info(f"SUCCESS! Video with logo saved to: {composited_video_path}")
                 else:
-                    logger.warning("Video compositing returned None - using original video")
+                    logger.error("FAILED! Video compositing returned None - using original video WITHOUT logo")
 
         except Exception as e:
             logger.error(f"Failed to apply video overlays: {e}")
@@ -1201,15 +1265,22 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
     local_path = final_url
     file_size = None
     original_url = result.get("url", "")  # Keep original URL for metadata
+    logger.info(f"Processing media storage: final_url={final_url}, is_file={os.path.isfile(final_url) if final_url else False}")
     try:
-        # Handle composited video files (local path from FFmpeg)
+        # Handle local video files (from Veo base64 or FFmpeg compositing)
         if final_url and os.path.isfile(final_url):
             ensure_storage_directory()
-            # Move composited video to storage directory
+            # Copy local file to storage directory (copy instead of move for cross-filesystem support)
             ext = ".mp4" if request.media_type == "video" else ".png"
             dest_path = os.path.join(MEDIA_STORAGE_DIR, f"{media_id}{ext}")
             import shutil
-            shutil.move(final_url, dest_path)
+            logger.info(f"Copying {final_url} to {dest_path}")
+            shutil.copy2(final_url, dest_path)  # copy2 preserves metadata
+            # Clean up original temp file
+            try:
+                os.remove(final_url)
+            except Exception:
+                pass  # Temp file cleanup is non-critical
             file_size = os.path.getsize(dest_path)
             local_path = dest_path
             logger.info(f"Moved composited video to storage: {dest_path} ({file_size} bytes)")
@@ -1296,7 +1367,7 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
 
 
 @router.post("/chat", response_model=MediaChatResponse)
-async def chat_with_assistant(request: MediaChatRequest):
+async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(get_app_db)):
     """
     Chat with the creative assistant for guided media generation.
 
@@ -1369,11 +1440,12 @@ async def chat_with_assistant(request: MediaChatRequest):
                             enhanced_prompt = base_prompt
 
                         # Generate the image/video
-                        result = await generate_with_sora(
+                        result = await generate_media_with_ai(
                             enhanced_prompt,
                             media_type,
                             video_length if media_type == "video" else None,
-                            image_size=image_size
+                            image_size=image_size,
+                            include_audio=False  # Default to no audio in chat mode
                         )
 
                         final_url = result.get("url", "")
@@ -1435,6 +1507,70 @@ async def chat_with_assistant(request: MediaChatRequest):
                             "image_size": generation_request.get("image_size"),
                             "placement": generation_request.get("placement")
                         }
+
+                        # Save generated media to database
+                        try:
+                            local_path = None
+                            file_size = 0
+
+                            # Handle local video files (from Veo base64)
+                            if final_url and os.path.isfile(final_url):
+                                ensure_storage_directory()
+                                ext = ".mp4" if media_type == "video" else ".png"
+                                dest_path = os.path.join(MEDIA_STORAGE_DIR, f"{media_id}{ext}")
+                                import shutil
+                                shutil.copy2(final_url, dest_path)
+                                try:
+                                    os.remove(final_url)
+                                except Exception:
+                                    pass
+                                file_size = os.path.getsize(dest_path)
+                                local_path = dest_path
+                                logger.info(f"Chat: Saved local file to storage: {dest_path}")
+
+                            # Handle HTTP URLs (download)
+                            elif final_url and final_url.startswith("http"):
+                                ensure_storage_directory()
+                                local_path, file_size = await download_media(final_url, media_id, media_type)
+                                logger.info(f"Chat: Downloaded media to: {local_path}")
+
+                            # Handle base64 data URLs (images with overlays)
+                            elif final_url and final_url.startswith("data:"):
+                                ensure_storage_directory()
+                                # Extract base64 data
+                                base64_data = final_url.split(",")[1] if "," in final_url else final_url
+                                image_bytes = base64.b64decode(base64_data)
+                                ext = ".png"
+                                dest_path = os.path.join(MEDIA_STORAGE_DIR, f"{media_id}{ext}")
+                                with open(dest_path, "wb") as f:
+                                    f.write(image_bytes)
+                                file_size = len(image_bytes)
+                                local_path = dest_path
+                                logger.info(f"Chat: Saved base64 image to: {dest_path}")
+
+                            # Save metadata to database
+                            if local_path:
+                                save_media_metadata(
+                                    db=db,
+                                    media_id=media_id,
+                                    media_type=media_type,
+                                    filename=os.path.basename(local_path),
+                                    local_path=local_path,
+                                    external_url=final_url if final_url.startswith("http") else None,
+                                    prompt=enhanced_prompt,
+                                    original_prompt=base_prompt,
+                                    file_size_bytes=file_size,
+                                    style_preset=generation_request.get("style_preset"),
+                                    mood_tone=generation_request.get("mood_tone"),
+                                    video_length=video_length if media_type == "video" else None,
+                                )
+                                # Update URL to serve from local storage
+                                final_url = get_local_media_url(media_id)
+                                generated_media.url = final_url
+                                logger.info(f"Chat: Saved media metadata to database: {media_id}")
+
+                        except Exception as e:
+                            logger.error(f"Chat: Failed to save media to database: {e}")
 
                         # Clean the JSON block from the message
                         assistant_message = re.sub(r'```json\s*.*?\s*```', '', assistant_message, flags=re.DOTALL).strip()
@@ -1620,3 +1756,140 @@ async def delete_media(media_id: str):
         )
     finally:
         db.close()
+
+
+class VideoEditRequest(BaseModel):
+    """Request model for video editing"""
+    media_id: str = Field(..., description="ID of the media to edit")
+    media_url: str = Field(..., description="URL of the video to edit")
+    trim_start: Optional[float] = Field(None, ge=0, description="Trim start time in seconds")
+    trim_end: Optional[float] = Field(None, ge=0, description="Trim end time in seconds")
+    logo_base64: Optional[str] = Field(None, description="Base64-encoded logo image")
+    logo_position: Optional[str] = Field("bottom-right", description="Logo position")
+    logo_scale: Optional[float] = Field(0.15, ge=0.05, le=0.5, description="Logo scale (0.05-0.5)")
+    logo_opacity: Optional[float] = Field(1.0, ge=0.2, le=1.0, description="Logo opacity (0.2-1.0)")
+
+
+@router.post("/edit-video")
+async def edit_video(request: VideoEditRequest, db: Session = Depends(get_app_db)):
+    """
+    Edit a video with trimming and logo overlay.
+
+    Supports:
+    - Trimming video to a specific segment
+    - Adding logo overlay with custom position, scale, and opacity
+    """
+    from app.services.video_compositor import video_compositor
+    import shutil
+
+    if not video_compositor.is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="FFmpeg not available for video editing"
+        )
+
+    logger.info(f"Video edit request: media_id={request.media_id}, trim={request.trim_start}-{request.trim_end}")
+
+    try:
+        # Resolve the video path
+        video_path = request.media_url
+
+        # If it's a relative URL, resolve to local path
+        if video_path.startswith("/media/file/"):
+            media_id = video_path.split("/")[-1]
+            from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
+            media = db.query(GeneratedMediaModel).filter(
+                GeneratedMediaModel.id == media_id
+            ).first()
+            if media:
+                video_path = media.local_path
+
+        if not os.path.exists(video_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Video file not found"
+            )
+
+        current_path = video_path
+        edited_path = None
+
+        # Step 1: Trim video if requested
+        if request.trim_start is not None or request.trim_end is not None:
+            trimmed_path = await video_compositor.trim_video(
+                video_path=current_path,
+                start_seconds=request.trim_start or 0,
+                end_seconds=request.trim_end
+            )
+            if trimmed_path:
+                current_path = trimmed_path
+                edited_path = trimmed_path
+                logger.info(f"Video trimmed: {trimmed_path}")
+
+        # Step 2: Add logo if provided
+        if request.logo_base64:
+            logo_path = await video_compositor.add_logo_only(
+                video_path=current_path,
+                logo_base64=request.logo_base64,
+                logo_position=request.logo_position or "bottom-right",
+                logo_scale=request.logo_scale or 0.15,
+                logo_opacity=request.logo_opacity or 1.0
+            )
+            if logo_path:
+                # Clean up intermediate file if we trimmed
+                if edited_path and edited_path != video_path and os.path.exists(edited_path):
+                    try:
+                        os.remove(edited_path)
+                    except:
+                        pass
+                current_path = logo_path
+                edited_path = logo_path
+                logger.info(f"Logo added: {logo_path}")
+
+        if not edited_path:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No edits were applied"
+            )
+
+        # Move to permanent storage
+        ensure_storage_directory()
+        new_media_id = str(uuid.uuid4())
+        final_path = os.path.join(MEDIA_STORAGE_DIR, f"{new_media_id}.mp4")
+        shutil.move(edited_path, final_path)
+
+        file_size = os.path.getsize(final_path)
+        logger.info(f"Edited video saved: {final_path} ({file_size} bytes)")
+
+        # Save to database
+        try:
+            from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
+            media_record = GeneratedMediaModel(
+                id=new_media_id,
+                media_type="video",
+                filename=os.path.basename(final_path),
+                local_path=final_path,
+                external_url="",
+                prompt=f"Edited from {request.media_id}",
+                original_prompt="",
+                file_size_bytes=file_size,
+            )
+            db.add(media_record)
+            db.commit()
+        except Exception as e:
+            logger.warning(f"Failed to save edited media to database: {e}")
+
+        return {
+            "id": new_media_id,
+            "url": get_local_media_url(new_media_id),
+            "status": "complete",
+            "message": "Video edited successfully"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Video editing failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Video editing failed: {str(e)}"
+        )

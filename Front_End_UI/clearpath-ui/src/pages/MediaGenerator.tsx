@@ -7,7 +7,8 @@ import {
   Wand2, Film, Palette, LayoutTemplate, Zap,
   Move, AlignLeft, AlignCenter, AlignRight,
   Sun, Moon, Heart, Flame, Leaf,
-  Brain, TrendingUp, Building2, Lightbulb
+  Brain, TrendingUp, Building2, Lightbulb,
+  Scissors, Check
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
@@ -168,6 +169,7 @@ export const MediaGenerator = () => {
   // Guided mode state
   const [mediaType, setMediaType] = useState<MediaType>('video')
   const [videoLength, setVideoLength] = useState<VideoLength>('15')
+  const [includeAudio, setIncludeAudio] = useState<boolean>(false)  // AI-generated audio (can include speech)
   const [promptText, setPromptText] = useState('')
   const [overlayText, setOverlayText] = useState('')
   const [ctaText, setCtaText] = useState('')
@@ -196,10 +198,19 @@ export const MediaGenerator = () => {
   const [textShadow, setTextShadow] = useState<boolean>(true)
   const [textOutline, setTextOutline] = useState<boolean>(false)
   const [textOutlineColor, setTextOutlineColor] = useState<string>('#000000')
-  // New logo positioning
+  // New logo positioning and styling
   const [logoPosition, setLogoPosition] = useState<LogoPosition>('top-right')
+  const [logoScale, setLogoScale] = useState<number>(15) // 15% of video width
+  const [logoOpacity, setLogoOpacity] = useState<number>(100) // 100% opacity
   // Image size/aspect ratio
   const [imageSize, setImageSize] = useState<ImageSize>('1024x1024')
+
+  // Video editing state
+  const [editingMedia, setEditingMedia] = useState<GeneratedMedia | null>(null)
+  const [trimStart, setTrimStart] = useState<number>(0)
+  const [trimEnd, setTrimEnd] = useState<number>(8)
+  const [videoDuration, setVideoDuration] = useState<number>(8)
+  const [isApplyingEdits, setIsApplyingEdits] = useState(false)
 
   // AI Learning state - for visual pattern recommendations
   const [selectedAccount, setSelectedAccount] = useState<string | null>(null)
@@ -443,6 +454,7 @@ export const MediaGenerator = () => {
           prompt: promptText,
           account_id: selectedAccount || null,  // Pass account for AI learning
           video_length: mediaType === 'video' ? parseInt(videoLength) : null,
+          include_audio: mediaType === 'video' ? includeAudio : null,  // AI-generated audio for videos
           image_size: mediaType === 'image' ? imageSize : null,
           overlay_text: overlayText || null,
           cta_text: ctaText || null,
@@ -478,6 +490,8 @@ export const MediaGenerator = () => {
           logo_settings: logoPreview ? {
             position: logoPosition,
             max_height: 120,
+            scale: logoScale / 100,
+            opacity: logoOpacity / 100,
           } : null,
           apply_overlays: true  // Enable overlay compositing
         })
@@ -517,10 +531,18 @@ export const MediaGenerator = () => {
     }
   }
 
+  // Helper to resolve media URLs (prepend API_URL for relative paths)
+  const resolveMediaUrl = (url: string) => {
+    if (!url) return url
+    return url.startsWith('/') ? `${API_URL}${url}` : url
+  }
+
   // Download media
   const handleDownload = async (media: GeneratedMedia) => {
     try {
-      const response = await fetch(media.url)
+      // Prepend API_URL for relative paths (e.g., /media/file/{id})
+      const downloadUrl = resolveMediaUrl(media.url)
+      const response = await fetch(downloadUrl)
       const blob = await response.blob()
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -532,7 +554,7 @@ export const MediaGenerator = () => {
       document.body.removeChild(a)
     } catch (err) {
       // Fallback: open in new tab
-      window.open(media.url, '_blank')
+      window.open(resolveMediaUrl(media.url), '_blank')
     }
   }
 
@@ -645,7 +667,7 @@ export const MediaGenerator = () => {
                   Media Generator
                 </h1>
                 <p className="text-xs text-rose-400/70 font-medium flex items-center gap-2">
-                  <Badge variant="success" className="text-xs bg-gradient-to-r from-rose-500/20 to-pink-500/20 border-rose-500/30">Claude + Sora</Badge>
+                  <Badge variant="success" className="text-xs bg-gradient-to-r from-rose-500/20 to-pink-500/20 border-rose-500/30">Claude + Veo 3</Badge>
                 </p>
               </div>
             </div>
@@ -842,7 +864,7 @@ export const MediaGenerator = () => {
                           <div className={`absolute inset-0 rounded-xl bg-gradient-to-br from-rose-500/20 to-pink-500/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 ${mediaType === 'video' ? 'opacity-100' : ''}`}></div>
                           <Film className={`w-10 h-10 mx-auto mb-3 transition-colors ${mediaType === 'video' ? 'text-rose-400' : 'text-gray-400 group-hover:text-rose-400'}`} />
                           <p className={`text-sm font-bold ${mediaType === 'video' ? 'text-white' : 'text-gray-300'}`}>Video</p>
-                          <p className="text-xs text-gray-500 mt-1">Sora powered</p>
+                          <p className="text-xs text-gray-500 mt-1">Google Veo 3</p>
                         </button>
                       </div>
                     </div>
@@ -875,8 +897,27 @@ export const MediaGenerator = () => {
                           ))}
                         </div>
                         <p className="text-xs text-gray-500 mt-2 text-center">
-                          Powered by Runway ML (Veo 3.1)
+                          Powered by Google Veo 3
                         </p>
+
+                        {/* Audio Toggle */}
+                        <div className="mt-4 p-3 bg-navy-700/30 rounded-xl border border-navy-600/50">
+                          <label className="flex items-center justify-between cursor-pointer">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-medium text-gray-300">AI-Generated Audio</span>
+                              <span className="text-xs text-gray-500">(may include speech)</span>
+                            </div>
+                            <div className="relative">
+                              <input
+                                type="checkbox"
+                                checked={includeAudio}
+                                onChange={(e) => setIncludeAudio(e.target.checked)}
+                                className="sr-only peer"
+                              />
+                              <div className="w-11 h-6 bg-navy-600 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-rose-500"></div>
+                            </div>
+                          </label>
+                        </div>
                       </div>
                     )}
 
@@ -1395,6 +1436,38 @@ export const MediaGenerator = () => {
                               ))}
                             </div>
                             <span className="text-xs text-gray-500 capitalize">{logoPosition.replace('-', ' ')}</span>
+
+                            {/* Logo Size Slider */}
+                            <div className="mt-3">
+                              <label className="text-xs text-gray-400 flex justify-between">
+                                <span>Size</span>
+                                <span className="text-gray-500">{logoScale}%</span>
+                              </label>
+                              <input
+                                type="range"
+                                min="5"
+                                max="40"
+                                value={logoScale}
+                                onChange={(e) => setLogoScale(Number(e.target.value))}
+                                className="w-full h-1.5 mt-1 bg-navy-700 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                              />
+                            </div>
+
+                            {/* Logo Opacity Slider */}
+                            <div className="mt-2">
+                              <label className="text-xs text-gray-400 flex justify-between">
+                                <span>Opacity</span>
+                                <span className="text-gray-500">{logoOpacity}%</span>
+                              </label>
+                              <input
+                                type="range"
+                                min="20"
+                                max="100"
+                                value={logoOpacity}
+                                onChange={(e) => setLogoOpacity(Number(e.target.value))}
+                                className="w-full h-1.5 mt-1 bg-navy-700 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -1526,9 +1599,9 @@ export const MediaGenerator = () => {
                             {/* Generated Image/Video */}
                             <div className="rounded-xl overflow-hidden border border-rose-500/30 shadow-lg">
                               {message.media.type === 'image' ? (
-                                <img src={message.media.url} alt="Generated" className="w-full" />
+                                <img src={resolveMediaUrl(message.media.url)} alt="Generated" className="w-full" />
                               ) : (
-                                <video src={message.media.url} controls className="w-full" />
+                                <video src={resolveMediaUrl(message.media.url)} controls className="w-full" />
                               )}
                             </div>
 
@@ -1732,9 +1805,9 @@ export const MediaGenerator = () => {
                         </div>
                       </div>
                     ) : media.type === 'image' ? (
-                      <img src={media.url} alt="Generated" className="w-full aspect-video object-cover" />
+                      <img src={resolveMediaUrl(media.url)} alt="Generated" className="w-full aspect-video object-cover" />
                     ) : (
-                      <video src={media.url} controls className="w-full aspect-video" />
+                      <video src={resolveMediaUrl(media.url)} controls className="w-full aspect-video" />
                     )}
 
                     {media.status === 'complete' && (
@@ -1743,14 +1816,32 @@ export const MediaGenerator = () => {
                           <span className="text-xs text-gray-300 truncate flex-1 mr-2 font-medium">
                             {media.prompt.substring(0, 40)}...
                           </span>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="text-white hover:bg-white/20 rounded-lg"
-                            onClick={() => handleDownload(media)}
-                          >
-                            <Download className="w-4 h-4" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            {/* Edit button - only for videos */}
+                            {media.type === 'video' && (
+                              <Button
+                                size="sm"
+                                variant="tertiary"
+                                className="text-white hover:bg-white/20 rounded-lg"
+                                onClick={() => {
+                                  setEditingMedia(media)
+                                  setTrimStart(0)
+                                  setTrimEnd(8)
+                                }}
+                                title="Edit video"
+                              >
+                                <Scissors className="w-4 h-4" />
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="tertiary"
+                              className="text-white hover:bg-white/20 rounded-lg"
+                              onClick={() => handleDownload(media)}
+                            >
+                              <Download className="w-4 h-4" />
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1761,6 +1852,248 @@ export const MediaGenerator = () => {
           </div>
         </div>
       </main>
+
+      {/* Video Editing Modal */}
+      {editingMedia && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-navy-900 border border-navy-700 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b border-navy-700">
+              <div className="flex items-center gap-3">
+                <Scissors className="w-5 h-5 text-rose-400" />
+                <h3 className="text-lg font-semibold text-white">Edit Video</h3>
+              </div>
+              <button
+                onClick={() => setEditingMedia(null)}
+                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Video Preview */}
+            <div className="p-4">
+              <video
+                src={resolveMediaUrl(editingMedia.url)}
+                controls
+                className="w-full rounded-xl bg-black"
+                onLoadedMetadata={(e) => {
+                  const video = e.target as HTMLVideoElement
+                  setVideoDuration(video.duration)
+                  setTrimEnd(video.duration)
+                }}
+              />
+            </div>
+
+            {/* Trim Controls */}
+            <div className="px-4 pb-4 space-y-4">
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                <label className="text-sm font-medium text-gray-300 mb-3 block">Trim Video</label>
+
+                {/* Timeline visualization */}
+                <div className="relative h-8 bg-navy-700 rounded-lg mb-4 overflow-hidden">
+                  {/* Selected range highlight */}
+                  <div
+                    className="absolute h-full bg-rose-500/30 border-x-2 border-rose-500"
+                    style={{
+                      left: `${(trimStart / videoDuration) * 100}%`,
+                      width: `${((trimEnd - trimStart) / videoDuration) * 100}%`
+                    }}
+                  />
+                  {/* Time markers */}
+                  <div className="absolute inset-0 flex items-center justify-between px-2 text-xs text-gray-500">
+                    <span>0s</span>
+                    <span>{videoDuration.toFixed(1)}s</span>
+                  </div>
+                </div>
+
+                {/* Dual range sliders */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs text-gray-400 flex justify-between mb-1">
+                      <span>Start</span>
+                      <span className="text-rose-400">{trimStart.toFixed(1)}s</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max={videoDuration}
+                      step="0.1"
+                      value={trimStart}
+                      onChange={(e) => {
+                        const val = Number(e.target.value)
+                        if (val < trimEnd - 0.5) setTrimStart(val)
+                      }}
+                      className="w-full h-2 bg-navy-600 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 flex justify-between mb-1">
+                      <span>End</span>
+                      <span className="text-rose-400">{trimEnd.toFixed(1)}s</span>
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max={videoDuration}
+                      step="0.1"
+                      value={trimEnd}
+                      onChange={(e) => {
+                        const val = Number(e.target.value)
+                        if (val > trimStart + 0.5) setTrimEnd(val)
+                      }}
+                      className="w-full h-2 bg-navy-600 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-xs text-gray-500 mt-2">
+                  Duration: {(trimEnd - trimStart).toFixed(1)}s
+                </p>
+              </div>
+
+              {/* Logo Options */}
+              <div className="bg-navy-800/50 rounded-xl p-4 border border-navy-700/50">
+                <label className="text-sm font-medium text-gray-300 mb-3 block">Add Logo</label>
+
+                {logoPreview ? (
+                  <>
+                    {/* Logo preview */}
+                    <div className="flex items-center gap-3 mb-4 p-2 bg-navy-700/50 rounded-lg">
+                      <img src={logoPreview} alt="Logo" className="w-12 h-12 object-contain rounded" />
+                      <span className="text-sm text-gray-300 flex-1">Logo uploaded</span>
+                      <button
+                        onClick={() => {
+                          setLogoFile(null)
+                          setLogoPreview(null)
+                        }}
+                        className="p-1 hover:bg-navy-600 rounded text-gray-400 hover:text-red-400 transition-colors"
+                        title="Remove logo"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {/* Logo controls */}
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-xs text-gray-400 flex justify-between mb-1">
+                          <span>Position</span>
+                        </label>
+                        <select
+                          value={logoPosition}
+                          onChange={(e) => setLogoPosition(e.target.value as LogoPosition)}
+                          className="w-full px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm"
+                        >
+                          {LOGO_POSITIONS.map((pos) => (
+                            <option key={pos} value={pos}>
+                              {pos.replace('-', ' ').replace(/\b\w/g, c => c.toUpperCase())}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs text-gray-400 flex justify-between mb-1">
+                          <span>Size</span>
+                          <span>{logoScale}%</span>
+                        </label>
+                        <input
+                          type="range"
+                          min="5"
+                          max="40"
+                          value={logoScale}
+                          onChange={(e) => setLogoScale(Number(e.target.value))}
+                          className="w-full h-2 bg-navy-600 rounded-lg appearance-none cursor-pointer accent-rose-500"
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  /* Upload logo prompt */
+                  <div className="flex flex-col items-center justify-center py-4 border-2 border-dashed border-navy-600 rounded-lg hover:border-rose-500/50 transition-colors">
+                    <Upload className="w-8 h-8 text-gray-500 mb-2" />
+                    <p className="text-sm text-gray-400 mb-2">No logo uploaded</p>
+                    <label className="cursor-pointer px-4 py-2 bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 rounded-lg text-sm font-medium transition-colors">
+                      Upload Logo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleLogoUpload}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-end gap-3 p-4 border-t border-navy-700 bg-navy-800/50">
+              <Button
+                variant="secondary"
+                onClick={() => setEditingMedia(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="glow"
+                className="!bg-gradient-to-r !from-rose-500 !to-pink-600"
+                onClick={async () => {
+                  if (!editingMedia) return
+                  setIsApplyingEdits(true)
+
+                  try {
+                    const response = await fetch(`${API_URL}/media/edit-video`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        media_id: editingMedia.id,
+                        media_url: editingMedia.url,
+                        trim_start: trimStart,
+                        trim_end: trimEnd,
+                        logo_base64: logoPreview,
+                        logo_position: logoPosition,
+                        logo_scale: logoScale / 100,
+                        logo_opacity: logoOpacity / 100
+                      })
+                    })
+
+                    if (!response.ok) throw new Error('Failed to edit video')
+
+                    const result = await response.json()
+
+                    // Update the media in state with new URL
+                    setGeneratedMedia(prev => prev.map(m =>
+                      m.id === editingMedia.id
+                        ? { ...m, url: result.url }
+                        : m
+                    ))
+
+                    setEditingMedia(null)
+                  } catch (err) {
+                    console.error('Video editing failed:', err)
+                  } finally {
+                    setIsApplyingEdits(false)
+                  }
+                }}
+                disabled={isApplyingEdits}
+              >
+                {isApplyingEdits ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Applying...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4 mr-2" />
+                    Apply Changes
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

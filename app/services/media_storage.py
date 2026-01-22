@@ -13,15 +13,42 @@ from sqlalchemy.orm import Session
 from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
 
-# Default storage directory
-MEDIA_STORAGE_DIR = "/app/generated_media"
+# Storage directory - use environment variable, or detect Docker vs local
+def _get_media_storage_dir():
+    """Get appropriate storage directory for current environment."""
+    # Allow override via environment variable
+    if os.getenv("MEDIA_STORAGE_DIR"):
+        return os.getenv("MEDIA_STORAGE_DIR")
+
+    # Check if running in Docker (Docker containers have /app as working dir)
+    if os.path.exists("/app") and os.getcwd().startswith("/app"):
+        return "/app/generated_media"
+
+    # Local development - use project directory
+    # Find project root by looking for app/ directory
+    current_file = os.path.abspath(__file__)
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(current_file)))
+    return os.path.join(project_root, "generated_media")
+
+MEDIA_STORAGE_DIR = _get_media_storage_dir()
 MAX_DOWNLOAD_SIZE = 500 * 1024 * 1024  # 500 MB limit
 
 
 def ensure_storage_directory():
     """Create media storage directory if it doesn't exist."""
-    Path(MEDIA_STORAGE_DIR).mkdir(parents=True, exist_ok=True)
-    logger.info(f"Media storage directory ready: {MEDIA_STORAGE_DIR}")
+    try:
+        Path(MEDIA_STORAGE_DIR).mkdir(parents=True, exist_ok=True)
+        logger.info(f"Media storage directory ready: {MEDIA_STORAGE_DIR}")
+    except PermissionError as e:
+        logger.error(f"Permission denied creating storage directory {MEDIA_STORAGE_DIR}: {e}")
+        raise Exception(f"Cannot create media storage directory: {MEDIA_STORAGE_DIR}")
+    except Exception as e:
+        logger.error(f"Failed to create storage directory {MEDIA_STORAGE_DIR}: {e}")
+        raise
+
+
+# Log the storage directory on module load
+logger.info(f"Media storage configured: {MEDIA_STORAGE_DIR}")
 
 
 async def download_media(url: str, media_id: str, media_type: str) -> tuple[str, int]:

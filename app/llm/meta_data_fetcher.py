@@ -80,6 +80,18 @@ class MetaDataFetcher:
             "demographics": demographics
         })
 
+        # Get data freshness info
+        data_freshness = self._get_data_freshness(account_ids, start_date, end_date)
+
+        # Check for truncation warnings
+        data_warnings = []
+        if len(ad_sets) >= 500:
+            data_warnings.append("Ad sets limited to top 500 by spend. Some ad sets may not be shown.")
+        if len(ads) >= 1000:
+            data_warnings.append("Ads limited to top 1000 by spend. Some ads may not be shown.")
+        if creatives and len(creatives) >= 500:
+            data_warnings.append("Creatives limited to top 500 by spend. Some creatives may not be shown.")
+
         result = {
             "accounts": accounts,
             "campaigns": campaigns,
@@ -90,6 +102,8 @@ class MetaDataFetcher:
             "creatives": creatives or [],
             "date_range": {"start": start_date.isoformat(), "end": end_date.isoformat()},
             "summary": summary,
+            "data_freshness": data_freshness,
+            "data_warnings": data_warnings if data_warnings else None,
             "data_sources": self._get_available_sources(
                 accounts, campaigns, ad_sets, ads, daily_trends, demographics, creatives
             )
@@ -126,6 +140,80 @@ class MetaDataFetcher:
             logger.error(f"Error fetching account summary: {e}")
             return []
 
+    def _batch_fetch_leads_by_campaign(
+        self,
+        account_ids: Optional[List[str]],
+        campaign_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime
+    ) -> Dict[str, int]:
+        """
+        Batch fetch leads for all campaigns in ONE query (fixes N+1 problem).
+        Performance: O(N) queries → O(1) query
+        """
+        try:
+            query = self.db.query(
+                MetaAdsAd.campaign_id,
+                MetaAdsInsightsDaily.actions
+            ).join(
+                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date()
+                )
+            )
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+            if campaign_ids:
+                query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
+
+            campaign_leads: Dict[str, int] = {}
+            for row in query.all():
+                leads = self._extract_leads_from_actions(row.actions)
+                campaign_leads[row.campaign_id] = campaign_leads.get(row.campaign_id, 0) + leads
+            return campaign_leads
+        except Exception as e:
+            logger.error(f"Error batch fetching campaign leads: {e}")
+            return {}
+
+    def _batch_fetch_leads_by_ad(
+        self,
+        account_ids: Optional[List[str]],
+        campaign_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime
+    ) -> Dict[str, int]:
+        """
+        Batch fetch leads for all ads in ONE query (fixes N+1 problem).
+        Performance: O(N) queries → O(1) query
+        """
+        try:
+            query = self.db.query(
+                MetaAdsInsightsDaily.ad_id,
+                MetaAdsInsightsDaily.actions
+            ).join(
+                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date()
+                )
+            )
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+            if campaign_ids:
+                query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
+
+            ad_leads: Dict[str, int] = {}
+            for row in query.all():
+                leads = self._extract_leads_from_actions(row.actions)
+                ad_leads[row.ad_id] = ad_leads.get(row.ad_id, 0) + leads
+            return ad_leads
+        except Exception as e:
+            logger.error(f"Error batch fetching ad leads: {e}")
+            return {}
+
     def _fetch_campaign_performance(
         self,
         account_ids: Optional[List[str]],
@@ -135,6 +223,11 @@ class MetaDataFetcher:
     ) -> List[Dict]:
         """Fetch campaign-level performance metrics."""
         try:
+            # OPTIMIZATION: Batch fetch all leads in ONE query (fixes N+1)
+            campaign_leads_map = self._batch_fetch_leads_by_campaign(
+                account_ids, campaign_ids, start_date, end_date
+            )
+
             # Join campaigns with daily insights
             query = self.db.query(
                 MetaAdsCampaign.campaign_id,
@@ -180,8 +273,8 @@ class MetaDataFetcher:
                 clicks = int(row.clicks or 0)
                 reach = int(row.reach or 0)
 
-                # Calculate leads from a separate query (actions JSONB)
-                leads = self._get_campaign_leads(row.campaign_id, start_date, end_date)
+                # Use pre-fetched leads map (O(1) lookup instead of N+1 queries)
+                leads = campaign_leads_map.get(row.campaign_id, 0)
 
                 campaigns.append({
                     "campaign_id": row.campaign_id,
@@ -318,6 +411,11 @@ class MetaDataFetcher:
     ) -> List[Dict]:
         """Fetch individual ad performance."""
         try:
+            # OPTIMIZATION: Batch fetch all leads in ONE query (fixes N+1)
+            ad_leads_map = self._batch_fetch_leads_by_ad(
+                account_ids, campaign_ids, start_date, end_date
+            )
+
             query = self.db.query(
                 MetaAdsAd.ad_id,
                 MetaAdsAd.name,
@@ -366,8 +464,8 @@ class MetaDataFetcher:
                 impressions = int(row.impressions or 0)
                 clicks = int(row.clicks or 0)
 
-                # Get leads for this ad
-                leads = self._get_ad_leads(row.ad_id, start_date, end_date)
+                # Use pre-fetched leads map (O(1) lookup instead of N+1 queries)
+                leads = ad_leads_map.get(row.ad_id, 0)
 
                 ads.append({
                     "ad_id": row.ad_id,
@@ -674,31 +772,91 @@ class MetaDataFetcher:
             return 0
 
     def _extract_leads_from_actions(self, actions_json: Optional[Any]) -> int:
-        """Extract lead count from JSONB actions field."""
+        """
+        Extract lead count from JSONB actions field.
+
+        IMPORTANT: Meta reports the same lead under multiple action types
+        (lead, onsite_conversion.lead_grouped, offsite_*_add_meta_leads, etc.)
+        We ONLY use the FIRST match from priority list to avoid double-counting.
+
+        Priority order (first match wins):
+        1. lead - Meta's canonical lead action (most common)
+        2. onsite_conversion.lead_grouped - Grouped lead conversions
+        3. onsite_web_lead - Web-based lead form submissions
+        4. offsite_conversion.fb_pixel_lead - Pixel-tracked leads
+        5. offline_conversion.lead - Offline/CRM imported leads
+        6. omni_complete_registration - Some accounts use this for leads
+        """
         if not actions_json:
             return 0
 
+        # Priority order - use FIRST one found (they represent the same leads)
+        # DO NOT sum multiple types - they are duplicates!
         lead_action_types = [
-            "lead", "leadgen", "onsite_conversion.lead_grouped",
-            "offsite_conversion.fb_pixel_lead", "lead_grouped"
+            "lead",                                # Primary canonical lead action
+            "onsite_conversion.lead_grouped",      # Grouped lead conversions
+            "onsite_web_lead",                     # Web-based lead forms
+            "offsite_conversion.fb_pixel_lead",    # Pixel-tracked leads
+            "offline_conversion.lead",             # Offline/CRM imported leads
+            "omni_complete_registration",          # Registration-based leads
+            "complete_registration",               # Legacy registration action
         ]
 
-        total_leads = 0
         try:
             if isinstance(actions_json, list):
-                for action in actions_json:
-                    if isinstance(action, dict):
-                        action_type = action.get("action_type", "")
-                        if action_type in lead_action_types:
-                            total_leads += int(action.get("value", 0))
+                # Check each lead type in priority order
+                for lead_type in lead_action_types:
+                    for action in actions_json:
+                        if isinstance(action, dict):
+                            if action.get("action_type") == lead_type:
+                                return int(action.get("value", 0))
             elif isinstance(actions_json, dict):
-                for action_type in lead_action_types:
-                    if action_type in actions_json:
-                        total_leads += int(actions_json[action_type])
+                # Check each lead type in priority order
+                for lead_type in lead_action_types:
+                    if lead_type in actions_json:
+                        return int(actions_json[lead_type])
         except (TypeError, ValueError) as e:
             logger.warning(f"Error extracting leads from actions: {e}")
 
-        return total_leads
+        return 0
+
+    def get_action_type_summary(
+        self,
+        account_ids: Optional[List[str]] = None,
+        limit: int = 100
+    ) -> Dict[str, int]:
+        """
+        Debug method: Get all action types present in the database.
+
+        Useful for verifying lead extraction is using the correct action types.
+
+        Returns:
+            Dict mapping action_type to count of occurrences
+        """
+        try:
+            query = self.db.query(MetaAdsInsightsDaily.actions).join(
+                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+            ).filter(MetaAdsInsightsDaily.actions.isnot(None))
+
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+
+            query = query.limit(limit)
+            rows = query.all()
+
+            action_counts: Dict[str, int] = {}
+            for row in rows:
+                actions = row.actions
+                if isinstance(actions, list):
+                    for action in actions:
+                        if isinstance(action, dict):
+                            action_type = action.get("action_type", "unknown")
+                            action_counts[action_type] = action_counts.get(action_type, 0) + 1
+
+            return dict(sorted(action_counts.items(), key=lambda x: x[1], reverse=True))
+        except Exception as e:
+            logger.error(f"Error getting action type summary: {e}")
+            return {}
 
     def _summarize_targeting(self, targeting: Optional[Dict]) -> str:
         """Create human-readable targeting summary from JSONB."""
@@ -766,6 +924,66 @@ class MetaDataFetcher:
             "demographic_segments": len(demographics) if demographics else 0
         }
 
+    def _get_data_freshness(
+        self,
+        account_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime
+    ) -> Dict[str, Any]:
+        """
+        Get data freshness information for transparency.
+
+        Returns:
+            Dict with sync timestamps and data coverage info
+        """
+        try:
+            # Get the most recent data date and sync time
+            query = self.db.query(
+                func.max(MetaAdsInsightsDaily.date).label("latest_data_date"),
+                func.max(MetaAdsInsightsDaily.created_at).label("latest_sync_time"),
+                func.min(MetaAdsInsightsDaily.date).label("earliest_data_date")
+            ).join(
+                MetaAdsAd, MetaAdsAd.ad_id == MetaAdsInsightsDaily.ad_id
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date()
+                )
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+
+            result = query.first()
+
+            if result and result.latest_sync_time:
+                # Calculate data age
+                from datetime import timezone
+                sync_time = result.latest_sync_time
+                if sync_time.tzinfo is None:
+                    sync_time = sync_time.replace(tzinfo=timezone.utc)
+                now = datetime.now(timezone.utc)
+                hours_old = (now - sync_time).total_seconds() / 3600
+
+                return {
+                    "latest_data_date": result.latest_data_date.isoformat() if result.latest_data_date else None,
+                    "earliest_data_date": result.earliest_data_date.isoformat() if result.earliest_data_date else None,
+                    "last_synced_at": result.latest_sync_time.isoformat() if result.latest_sync_time else None,
+                    "data_age_hours": round(hours_old, 1),
+                    "freshness_status": "fresh" if hours_old < 24 else ("stale" if hours_old < 72 else "very_stale"),
+                    "freshness_warning": None if hours_old < 24 else f"Data is {round(hours_old / 24, 1)} days old"
+                }
+        except Exception as e:
+            logger.warning(f"Error getting data freshness: {e}")
+
+        return {
+            "latest_data_date": None,
+            "last_synced_at": None,
+            "data_age_hours": None,
+            "freshness_status": "unknown",
+            "freshness_warning": "Unable to determine data freshness"
+        }
+
     def _get_available_sources(self, *args) -> List[str]:
         """Determine which data sources returned data."""
         source_names = [
@@ -780,3 +998,234 @@ class MetaDataFetcher:
                     sources.append(source_names[i])
 
         return sources
+
+    # =========================================================================
+    # SEARCH METHODS - Find entities by name across accounts
+    # =========================================================================
+
+    def search_creative_by_name(
+        self,
+        creative_name: str,
+        account_ids: Optional[List[str]] = None
+    ) -> List[Dict]:
+        """
+        Search for creatives by name across accounts.
+
+        Args:
+            creative_name: Name or partial name to search for
+            account_ids: Optional filter by account IDs (None = search all)
+
+        Returns:
+            List of matches with account_id, account_name, creative_id, creative_name
+        """
+        try:
+            query = self.db.query(
+                MetaAdsCreative.creative_id,
+                MetaAdsCreative.name,
+                MetaAdsCreative.account_id,
+                MetaAdsCreative.headline,
+                MetaAdsCreative.body,
+                MetaAdsAccount.name.label("account_name")
+            ).join(
+                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsCreative.account_id
+            ).filter(
+                MetaAdsCreative.name.ilike(f"%{creative_name}%")
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
+
+            rows = query.limit(50).all()
+
+            return [
+                {
+                    "creative_id": row.creative_id,
+                    "creative_name": row.name,
+                    "account_id": row.account_id,
+                    "facility_name": row.account_name,
+                    "headline": row.headline,
+                    "body": row.body[:100] + "..." if row.body and len(row.body) > 100 else row.body
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error searching creatives by name: {e}")
+            return []
+
+    def search_campaign_by_name(
+        self,
+        campaign_name: str,
+        account_ids: Optional[List[str]] = None
+    ) -> List[Dict]:
+        """
+        Search for campaigns by name across accounts.
+
+        Args:
+            campaign_name: Name or partial name to search for
+            account_ids: Optional filter by account IDs (None = search all)
+
+        Returns:
+            List of matches with campaign info and account details
+        """
+        try:
+            query = self.db.query(
+                MetaAdsCampaign.campaign_id,
+                MetaAdsCampaign.name,
+                MetaAdsCampaign.account_id,
+                MetaAdsCampaign.objective,
+                MetaAdsCampaign.status,
+                MetaAdsAccount.name.label("account_name")
+            ).join(
+                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsCampaign.account_id
+            ).filter(
+                MetaAdsCampaign.name.ilike(f"%{campaign_name}%")
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsCampaign.account_id.in_(account_ids))
+
+            rows = query.limit(50).all()
+
+            return [
+                {
+                    "campaign_id": row.campaign_id,
+                    "campaign_name": row.name,
+                    "account_id": row.account_id,
+                    "facility_name": row.account_name,
+                    "objective": row.objective,
+                    "status": row.status
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error searching campaigns by name: {e}")
+            return []
+
+    def search_ad_by_name(
+        self,
+        ad_name: str,
+        account_ids: Optional[List[str]] = None
+    ) -> List[Dict]:
+        """
+        Search for ads by name across accounts.
+
+        Args:
+            ad_name: Name or partial name to search for
+            account_ids: Optional filter by account IDs (None = search all)
+
+        Returns:
+            List of matches with ad info and account details
+        """
+        try:
+            query = self.db.query(
+                MetaAdsAd.ad_id,
+                MetaAdsAd.name,
+                MetaAdsAd.account_id,
+                MetaAdsAd.campaign_id,
+                MetaAdsAd.status,
+                MetaAdsAccount.name.label("account_name")
+            ).join(
+                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsAd.account_id
+            ).filter(
+                MetaAdsAd.name.ilike(f"%{ad_name}%")
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsAd.account_id.in_(account_ids))
+
+            rows = query.limit(50).all()
+
+            return [
+                {
+                    "ad_id": row.ad_id,
+                    "ad_name": row.name,
+                    "account_id": row.account_id,
+                    "facility_name": row.account_name,
+                    "campaign_id": row.campaign_id,
+                    "status": row.status
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error searching ads by name: {e}")
+            return []
+
+    def search_adset_by_name(
+        self,
+        adset_name: str,
+        account_ids: Optional[List[str]] = None
+    ) -> List[Dict]:
+        """
+        Search for ad sets by name across accounts.
+
+        Args:
+            adset_name: Name or partial name to search for
+            account_ids: Optional filter by account IDs (None = search all)
+
+        Returns:
+            List of matches with ad set info and account details
+        """
+        try:
+            query = self.db.query(
+                MetaAdsAdSet.adset_id,
+                MetaAdsAdSet.name,
+                MetaAdsAdSet.account_id,
+                MetaAdsAdSet.campaign_id,
+                MetaAdsAdSet.status,
+                MetaAdsAccount.name.label("account_name")
+            ).join(
+                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsAdSet.account_id
+            ).filter(
+                MetaAdsAdSet.name.ilike(f"%{adset_name}%")
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsAdSet.account_id.in_(account_ids))
+
+            rows = query.limit(50).all()
+
+            return [
+                {
+                    "adset_id": row.adset_id,
+                    "adset_name": row.name,
+                    "account_id": row.account_id,
+                    "facility_name": row.account_name,
+                    "campaign_id": row.campaign_id,
+                    "status": row.status
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error searching ad sets by name: {e}")
+            return []
+
+    def search_by_name(
+        self,
+        search_term: str,
+        search_type: str,
+        account_ids: Optional[List[str]] = None
+    ) -> List[Dict]:
+        """
+        Generic search method that dispatches to the appropriate search function.
+
+        Args:
+            search_term: Name or partial name to search for
+            search_type: "creative", "campaign", "ad", or "adset"
+            account_ids: Optional filter by account IDs (None = search all)
+
+        Returns:
+            List of search results
+        """
+        search_functions = {
+            "creative": self.search_creative_by_name,
+            "campaign": self.search_campaign_by_name,
+            "ad": self.search_ad_by_name,
+            "adset": self.search_adset_by_name,
+        }
+
+        search_func = search_functions.get(search_type)
+        if search_func:
+            return search_func(search_term, account_ids)
+        else:
+            logger.warning(f"Unknown search type: {search_type}")
+            return []
