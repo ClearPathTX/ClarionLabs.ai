@@ -143,11 +143,7 @@ services:
     volumes:
       - ./logs:/app/logs
       - ./models:/app/models
-<<<<<<< HEAD
-      - ./app:/app/app  # ISS-005: Live code updates during development
-=======
       - ./app:/app/app  # Mount local code for live updates (dev mode)
->>>>>>> main
     depends_on:
       redis:
         condition: service_healthy

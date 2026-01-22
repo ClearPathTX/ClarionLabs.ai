@@ -1,19 +1,20 @@
 """
-Meta (Facebook/Instagram) Lead Ads API Routes.
+Meta (Facebook/Instagram) Lead Ads Webhook API.
 
-Provides endpoints for:
-1. Webhook verification (GET) - Facebook verifies our webhook URL
-2. Webhook receiver (POST) - Real-time lead notifications from Facebook
-3. Lead management - CRUD operations for meta_leads table
-4. Lead sync - Pull historical leads from Meta API
-5. Auto-dialer integration - Convert Meta leads to dialer queue
+Provides endpoints for receiving leads directly from Meta Lead Ads,
+eliminating the need for Google Sheets + Zapier automation.
+
+Flow: Meta Lead Form → Facebook Webhook → power_dialer_leads → Auto-Dialer
 
 Setup Requirements:
 1. Create a Facebook App at developers.facebook.com
 2. Add "Webhooks" product to your app
 3. Subscribe to "leadgen" webhook for your Page(s)
-4. Configure webhook URL: https://yourdomain.com/api/v1/meta-leads/webhook
+4. Configure webhook URL: https://api.clarionlabs.ai/api/v1/meta-leads/webhook
 5. Set verify token in .env: META_WEBHOOK_VERIFY_TOKEN
+
+The webhook receives lead notifications in real-time and inserts them
+directly into the power_dialer_leads table for immediate dialing.
 """
 
 import hashlib
@@ -22,20 +23,18 @@ import os
 import httpx
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
-from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db, get_app_db
-from app.models.sqlalchemy_models import MetaLead, MetaAdsCampaign, MetaAdsAccount
-from app.models.auto_dialer_schemas import DialerLead, LeadStatus
+from app.db.session import get_marketing_db, AppSessionLocal
+from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
 
 
-router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads"])
+router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
 
 
 # =============================================================================
@@ -53,71 +52,8 @@ META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 # Pydantic Models
 # =============================================================================
 
-class MetaLeadResponse(BaseModel):
-    """Response model for a single Meta lead"""
-    id: int
-    lead_id: str
-    ad_account_id: str
-    campaign_id: Optional[str] = None
-    campaign_name: Optional[str] = None
-    ad_id: Optional[str] = None
-    form_id: Optional[str] = None
-    full_name: Optional[str] = None
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    email: Optional[str] = None
-    phone: Optional[str] = None
-    city: Optional[str] = None
-    state: Optional[str] = None
-    zip_code: Optional[str] = None
-    platform: Optional[str] = None
-    status: str
-    vob_verified: bool
-    admitted: bool
-    dialer_status: Optional[str] = None
-    custom_fields: Optional[Dict[str, Any]] = None
-    created_time: datetime
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
-class MetaLeadListResponse(BaseModel):
-    """Paginated list of Meta leads"""
-    leads: List[MetaLeadResponse]
-    total: int
-    page: int
-    page_size: int
-    total_pages: int
-
-
-class UpdateLeadStatusRequest(BaseModel):
-    """Request to update lead status"""
-    status: Optional[str] = None
-    vob_verified: Optional[bool] = None
-    admitted: Optional[bool] = None
-    notes: Optional[str] = None
-    dialer_status: Optional[str] = None
-
-
-class SyncLeadsRequest(BaseModel):
-    """Request to sync leads from Meta API"""
-    ad_account_id: Optional[str] = None  # Specific account, or all if None
-    form_id: Optional[str] = None  # Specific form, or all if None
-    days_back: int = Field(default=7, ge=1, le=90)  # How far back to sync
-
-
-class SyncLeadsResponse(BaseModel):
-    """Response from leads sync"""
-    synced: int
-    duplicates_skipped: int
-    errors: int
-    accounts_processed: List[str]
-
-
-class WebhookTestResponse(BaseModel):
-    """Response for webhook test endpoint"""
+class WebhookStatusResponse(BaseModel):
+    """Response for webhook status check"""
     status: str
     webhook_url: str
     verify_token_configured: bool
@@ -125,21 +61,67 @@ class WebhookTestResponse(BaseModel):
     access_token_configured: bool
 
 
-class ConvertToDialerRequest(BaseModel):
-    """Request to convert Meta leads to dialer queue"""
-    lead_ids: Optional[List[int]] = None  # Specific leads, or filter-based if None
-    status_filter: Optional[str] = "new"  # Only convert leads with this status
-    account_id: Optional[str] = None  # For DialerLead account assignment
-    account_name: Optional[str] = None
-    max_leads: int = Field(default=100, ge=1, le=1000)
+class SyncLeadsRequest(BaseModel):
+    """Request to sync leads from Meta API"""
+    form_id: Optional[str] = None  # Specific form, or all if None
+    facility_name: str = Field(..., description="Facility name to assign to synced leads")
+    days_back: int = Field(default=7, ge=1, le=90)
 
 
-class ConvertToDialerResponse(BaseModel):
-    """Response from converting leads to dialer"""
-    converted: int
-    skipped_no_phone: int
-    skipped_already_queued: int
-    leads: List[DialerLead]
+class SyncLeadsResponse(BaseModel):
+    """Response from leads sync"""
+    synced: int
+    duplicates_skipped: int
+    errors: int
+    forms_processed: List[str]
+
+
+class BulkSyncRequest(BaseModel):
+    """Request to sync all leads from all accessible forms"""
+    days_back: int = Field(default=30, ge=1, le=90, description="How many days back to fetch leads")
+    page_ids: Optional[List[str]] = Field(None, description="Specific page IDs to sync (default: all accessible)")
+    dry_run: bool = Field(default=False, description="If true, just report what would be synced without inserting")
+
+
+class FormSyncResult(BaseModel):
+    """Result of syncing a single form"""
+    form_id: str
+    form_name: str
+    page_id: str
+    page_name: str
+    facility_name: str
+    leads_found: int
+    synced: int
+    duplicates_skipped: int
+    errors: int
+
+
+class BulkSyncResponse(BaseModel):
+    """Response from bulk sync operation"""
+    total_pages: int
+    total_forms: int
+    total_leads_found: int
+    total_synced: int
+    total_duplicates_skipped: int
+    total_errors: int
+    dry_run: bool
+    forms: List[FormSyncResult]
+
+
+class LeadFormInfo(BaseModel):
+    """Info about a Meta lead form"""
+    id: str
+    name: str
+    status: Optional[str] = None
+    leads_count: Optional[int] = None
+    page_id: Optional[str] = None
+    page_name: Optional[str] = None
+
+
+class LeadFormsResponse(BaseModel):
+    """Response listing available lead forms"""
+    forms: List[LeadFormInfo]
+    total: int
 
 
 # =============================================================================
@@ -147,9 +129,7 @@ class ConvertToDialerResponse(BaseModel):
 # =============================================================================
 
 @router.get("/webhook")
-async def verify_webhook(
-    request: Request,
-):
+async def verify_webhook(request: Request):
     """
     Facebook Webhook Verification Endpoint.
 
@@ -178,15 +158,17 @@ async def verify_webhook(
 @router.post("/webhook")
 async def receive_webhook(
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_marketing_db)
 ):
     """
     Facebook Webhook Receiver for Lead Notifications.
 
     When a user submits a lead form on Facebook/Instagram, Meta sends
-    a POST request here with the lead data.
+    a POST request here with the lead notification. We then fetch the
+    full lead data from the Meta API and insert it into power_dialer_leads.
 
-    Payload structure:
+    Webhook payload structure:
     {
         "object": "page",
         "entry": [{
@@ -224,7 +206,7 @@ async def receive_webhook(
 
     try:
         payload = await request.json()
-        logger.info(f"Received webhook payload: {payload}")
+        logger.info(f"Received Meta Lead webhook: {payload}")
 
         if payload.get("object") != "page":
             logger.warning(f"Unexpected webhook object type: {payload.get('object')}")
@@ -241,62 +223,99 @@ async def receive_webhook(
                     continue
 
                 value = change.get("value", {})
-                lead_id = value.get("leadgen_id")
+                leadgen_id = value.get("leadgen_id")
 
-                if not lead_id:
+                if not leadgen_id:
                     continue
 
-                # Check if we already have this lead
-                existing = db.query(MetaLead).filter(MetaLead.lead_id == lead_id).first()
+                # Check if we already have this lead (by meta_lead_id)
+                existing = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.meta_lead_id == leadgen_id
+                ).first()
+
                 if existing:
-                    logger.info(f"Lead {lead_id} already exists, skipping")
+                    logger.info(f"Lead {leadgen_id} already exists (id={existing.id}), skipping")
                     continue
 
                 try:
                     # Fetch full lead data from Meta API
-                    lead_data = await fetch_lead_details(lead_id)
+                    lead_data = await fetch_lead_details(leadgen_id)
 
-                    if lead_data:
-                        # Parse form fields
-                        field_data = parse_lead_fields(lead_data.get("field_data", []))
+                    if not lead_data:
+                        logger.warning(f"Could not fetch lead details for {leadgen_id}")
+                        errors.append({"lead_id": leadgen_id, "error": "Failed to fetch lead details"})
+                        continue
 
-                        # Create lead record
-                        new_lead = MetaLead(
-                            lead_id=lead_id,
-                            ad_account_id=value.get("ad_account_id", ""),
-                            campaign_id=lead_data.get("campaign_id"),
-                            adset_id=value.get("adgroup_id"),
-                            ad_id=value.get("ad_id"),
-                            form_id=value.get("form_id"),
-                            page_id=page_id,
-                            full_name=field_data.get("full_name"),
-                            first_name=field_data.get("first_name"),
-                            last_name=field_data.get("last_name"),
-                            email=field_data.get("email"),
-                            phone=normalize_phone(field_data.get("phone_number") or field_data.get("phone")),
-                            city=field_data.get("city"),
-                            state=field_data.get("state"),
-                            zip_code=field_data.get("zip") or field_data.get("zip_code"),
-                            country=field_data.get("country"),
-                            platform=lead_data.get("platform"),
-                            custom_fields={k: v for k, v in field_data.items()
-                                         if k not in ["full_name", "first_name", "last_name", "email",
-                                                      "phone_number", "phone", "city", "state", "zip",
-                                                      "zip_code", "country"]},
-                            status="new",
-                            created_time=datetime.fromtimestamp(value.get("created_time", 0))
-                                        if value.get("created_time") else datetime.utcnow()
-                        )
+                    # Parse form fields
+                    field_data = parse_lead_fields(lead_data.get("field_data", []))
 
-                        db.add(new_lead)
-                        db.commit()
-                        leads_processed += 1
+                    # Normalize phone number
+                    phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
+                    if not phone:
+                        logger.warning(f"Lead {leadgen_id} has no valid phone number")
+                        errors.append({"lead_id": leadgen_id, "error": "No valid phone number"})
+                        continue
 
-                        logger.info(f"Stored new lead: {lead_id}, phone: {new_lead.phone}")
+                    # Determine facility name from form name or page
+                    # This maps the Meta form to a facility in the system
+                    form_name = lead_data.get("form_name", "")
+                    facility_name = determine_facility_from_form(form_name, page_id)
+
+                    # Extract standard fields
+                    full_name = field_data.get("full_name") or ""
+                    if not full_name:
+                        first = field_data.get("first_name", "")
+                        last = field_data.get("last_name", "")
+                        full_name = f"{first} {last}".strip()
+
+                    # Build form_responses from non-standard fields
+                    standard_fields = {"full_name", "first_name", "last_name", "email",
+                                      "phone_number", "phone", "city", "state", "zip",
+                                      "zip_code", "country", "street_address"}
+                    form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
+
+                    # Create lead record
+                    new_lead = PowerDialerLead(
+                        meta_lead_id=leadgen_id,
+                        form_id=value.get("form_id") or lead_data.get("form_id"),
+                        ad_id=value.get("ad_id") or lead_data.get("ad_id"),
+                        adset_id=value.get("adgroup_id") or lead_data.get("adset_id"),
+                        campaign_id=lead_data.get("campaign_id"),
+                        ad_name=lead_data.get("ad_name"),
+                        adset_name=lead_data.get("adset_name"),
+                        campaign_name=lead_data.get("campaign_name"),
+                        form_name=form_name,
+                        full_name=full_name or None,
+                        phone_number=phone,
+                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                        state=normalize_state(field_data.get("state")),
+                        created_time=datetime.fromtimestamp(value.get("created_time", 0))
+                                    if value.get("created_time")
+                                    else parse_iso_datetime(lead_data.get("created_time")),
+                        platform=lead_data.get("platform", "fb"),
+                        is_organic=lead_data.get("is_organic", False),
+                        sheet_name=f"meta_webhook_{form_name[:50]}" if form_name else "meta_webhook",
+                        facility_name=facility_name,
+                        meta_lead_status="CREATED",
+                        dialer_status="new",
+                        form_responses=form_responses if form_responses else None,
+                        is_duplicate=False,
+                    )
+
+                    db.add(new_lead)
+                    db.commit()
+                    db.refresh(new_lead)
+
+                    # Ensure facility exists
+                    background_tasks.add_task(ensure_facility_exists, facility_name)
+
+                    leads_processed += 1
+                    logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
 
                 except Exception as e:
-                    logger.error(f"Error processing lead {lead_id}: {e}")
-                    errors.append({"lead_id": lead_id, "error": str(e)})
+                    logger.error(f"Error processing lead {leadgen_id}: {e}")
+                    errors.append({"lead_id": leadgen_id, "error": str(e)})
+                    db.rollback()
 
         return {
             "status": "ok",
@@ -310,466 +329,15 @@ async def receive_webhook(
 
 
 # =============================================================================
-# Lead Management Endpoints
+# Status & Configuration Endpoints
 # =============================================================================
 
-@router.get("/leads", response_model=MetaLeadListResponse)
-async def get_leads(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
-    status: Optional[str] = Query(None),
-    ad_account_id: Optional[str] = Query(None),
-    campaign_id: Optional[str] = Query(None),
-    search: Optional[str] = Query(None, description="Search by name, email, or phone"),
-    dialer_status: Optional[str] = Query(None),
-    days: int = Query(30, ge=1, le=365),
-    db: Session = Depends(get_marketing_db)
-):
-    """Get paginated list of Meta leads with optional filters"""
-    try:
-        # Build query
-        query = db.query(MetaLead)
-
-        # Date filter
-        start_date = datetime.utcnow() - timedelta(days=days)
-        query = query.filter(MetaLead.created_time >= start_date)
-
-        # Status filters
-        if status:
-            query = query.filter(MetaLead.status == status)
-        if dialer_status:
-            query = query.filter(MetaLead.dialer_status == dialer_status)
-
-        # Account/campaign filters
-        if ad_account_id:
-            query = query.filter(MetaLead.ad_account_id == ad_account_id)
-        if campaign_id:
-            query = query.filter(MetaLead.campaign_id == campaign_id)
-
-        # Search
-        if search:
-            search_term = f"%{search}%"
-            query = query.filter(
-                or_(
-                    MetaLead.full_name.ilike(search_term),
-                    MetaLead.first_name.ilike(search_term),
-                    MetaLead.last_name.ilike(search_term),
-                    MetaLead.email.ilike(search_term),
-                    MetaLead.phone.ilike(search_term)
-                )
-            )
-
-        # Get total count
-        total = query.count()
-
-        # Paginate
-        leads = query.order_by(desc(MetaLead.created_time)).offset(
-            (page - 1) * page_size
-        ).limit(page_size).all()
-
-        # Get campaign names for response
-        campaign_ids = [l.campaign_id for l in leads if l.campaign_id]
-        campaign_names = {}
-        if campaign_ids:
-            campaigns = db.query(MetaAdsCampaign.campaign_id, MetaAdsCampaign.name).filter(
-                MetaAdsCampaign.campaign_id.in_(campaign_ids)
-            ).all()
-            campaign_names = {c.campaign_id: c.name for c in campaigns}
-
-        # Build response
-        lead_responses = []
-        for lead in leads:
-            resp = MetaLeadResponse(
-                id=lead.id,
-                lead_id=lead.lead_id,
-                ad_account_id=lead.ad_account_id,
-                campaign_id=lead.campaign_id,
-                campaign_name=campaign_names.get(lead.campaign_id),
-                ad_id=lead.ad_id,
-                form_id=lead.form_id,
-                full_name=lead.full_name,
-                first_name=lead.first_name,
-                last_name=lead.last_name,
-                email=lead.email,
-                phone=lead.phone,
-                city=lead.city,
-                state=lead.state,
-                zip_code=lead.zip_code,
-                platform=lead.platform,
-                status=lead.status,
-                vob_verified=lead.vob_verified,
-                admitted=lead.admitted,
-                dialer_status=lead.dialer_status,
-                custom_fields=lead.custom_fields,
-                created_time=lead.created_time,
-                created_at=lead.created_at
-            )
-            lead_responses.append(resp)
-
-        return MetaLeadListResponse(
-            leads=lead_responses,
-            total=total,
-            page=page,
-            page_size=page_size,
-            total_pages=(total + page_size - 1) // page_size
-        )
-
-    except Exception as e:
-        logger.error(f"Error getting leads: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/leads/{lead_id}", response_model=MetaLeadResponse)
-async def get_lead(
-    lead_id: int,
-    db: Session = Depends(get_marketing_db)
-):
-    """Get a single Meta lead by database ID"""
-    lead = db.query(MetaLead).filter(MetaLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
-
-    # Get campaign name
-    campaign_name = None
-    if lead.campaign_id:
-        campaign = db.query(MetaAdsCampaign).filter(
-            MetaAdsCampaign.campaign_id == lead.campaign_id
-        ).first()
-        if campaign:
-            campaign_name = campaign.name
-
-    return MetaLeadResponse(
-        id=lead.id,
-        lead_id=lead.lead_id,
-        ad_account_id=lead.ad_account_id,
-        campaign_id=lead.campaign_id,
-        campaign_name=campaign_name,
-        ad_id=lead.ad_id,
-        form_id=lead.form_id,
-        full_name=lead.full_name,
-        first_name=lead.first_name,
-        last_name=lead.last_name,
-        email=lead.email,
-        phone=lead.phone,
-        city=lead.city,
-        state=lead.state,
-        zip_code=lead.zip_code,
-        platform=lead.platform,
-        status=lead.status,
-        vob_verified=lead.vob_verified,
-        admitted=lead.admitted,
-        dialer_status=lead.dialer_status,
-        custom_fields=lead.custom_fields,
-        created_time=lead.created_time,
-        created_at=lead.created_at
-    )
-
-
-@router.patch("/leads/{lead_id}", response_model=MetaLeadResponse)
-async def update_lead(
-    lead_id: int,
-    update: UpdateLeadStatusRequest,
-    db: Session = Depends(get_marketing_db)
-):
-    """Update a Meta lead's status"""
-    lead = db.query(MetaLead).filter(MetaLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
-
-    if update.status is not None:
-        lead.status = update.status
-    if update.vob_verified is not None:
-        lead.vob_verified = update.vob_verified
-    if update.admitted is not None:
-        lead.admitted = update.admitted
-    if update.notes is not None:
-        lead.notes = update.notes
-    if update.dialer_status is not None:
-        lead.dialer_status = update.dialer_status
-
-    lead.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(lead)
-
-    return await get_lead(lead_id, db)
-
-
-# =============================================================================
-# Lead Sync Endpoints (Pull from Meta API)
-# =============================================================================
-
-@router.post("/sync", response_model=SyncLeadsResponse)
-async def sync_leads(
-    request: SyncLeadsRequest,
-    db: Session = Depends(get_marketing_db)
-):
-    """
-    Sync leads from Meta Lead Ads API.
-
-    Pulls leads from the specified ad account(s) and form(s).
-    This is a backup/catch-up mechanism - webhooks provide real-time delivery.
-    """
-    if not META_ACCESS_TOKEN:
-        raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
-
-    try:
-        synced = 0
-        duplicates = 0
-        errors = 0
-        accounts_processed = []
-
-        # Get accounts to sync
-        if request.ad_account_id:
-            account_ids = [request.ad_account_id]
-        else:
-            # Get all accounts from database
-            accounts = db.query(MetaAdsAccount.account_id).all()
-            account_ids = [a.account_id for a in accounts]
-
-        for account_id in account_ids:
-            try:
-                # Get lead forms for this account
-                forms = await fetch_lead_forms(account_id)
-
-                for form in forms:
-                    form_id = form.get("id")
-
-                    if request.form_id and form_id != request.form_id:
-                        continue
-
-                    # Fetch leads from this form
-                    leads = await fetch_form_leads(form_id, request.days_back)
-
-                    for lead_data in leads:
-                        lead_id = lead_data.get("id")
-
-                        # Check for duplicate
-                        existing = db.query(MetaLead).filter(MetaLead.lead_id == lead_id).first()
-                        if existing:
-                            duplicates += 1
-                            continue
-
-                        try:
-                            # Parse form fields
-                            field_data = parse_lead_fields(lead_data.get("field_data", []))
-
-                            # Create lead
-                            new_lead = MetaLead(
-                                lead_id=lead_id,
-                                ad_account_id=account_id.replace("act_", ""),
-                                campaign_id=lead_data.get("campaign_id"),
-                                ad_id=lead_data.get("ad_id"),
-                                form_id=form_id,
-                                full_name=field_data.get("full_name"),
-                                first_name=field_data.get("first_name"),
-                                last_name=field_data.get("last_name"),
-                                email=field_data.get("email"),
-                                phone=normalize_phone(field_data.get("phone_number") or field_data.get("phone")),
-                                city=field_data.get("city"),
-                                state=field_data.get("state"),
-                                zip_code=field_data.get("zip") or field_data.get("zip_code"),
-                                country=field_data.get("country"),
-                                platform=lead_data.get("platform"),
-                                custom_fields={k: v for k, v in field_data.items()
-                                             if k not in ["full_name", "first_name", "last_name", "email",
-                                                          "phone_number", "phone", "city", "state", "zip",
-                                                          "zip_code", "country"]},
-                                status="new",
-                                created_time=datetime.fromisoformat(
-                                    lead_data.get("created_time", "").replace("Z", "+00:00")
-                                ) if lead_data.get("created_time") else datetime.utcnow()
-                            )
-
-                            db.add(new_lead)
-                            synced += 1
-
-                        except Exception as e:
-                            logger.error(f"Error creating lead {lead_id}: {e}")
-                            errors += 1
-
-                accounts_processed.append(account_id)
-
-            except Exception as e:
-                logger.error(f"Error syncing account {account_id}: {e}")
-                errors += 1
-
-        db.commit()
-
-        return SyncLeadsResponse(
-            synced=synced,
-            duplicates_skipped=duplicates,
-            errors=errors,
-            accounts_processed=accounts_processed
-        )
-
-    except Exception as e:
-        logger.error(f"Error syncing leads: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# =============================================================================
-# Auto-Dialer Integration
-# =============================================================================
-
-@router.post("/convert-to-dialer", response_model=ConvertToDialerResponse)
-async def convert_to_dialer(
-    request: ConvertToDialerRequest,
-    db: Session = Depends(get_marketing_db)
-):
-    """
-    Convert Meta leads to DialerLead format for the auto-dialer queue.
-
-    This creates DialerLead objects that can be added to the auto-dialer
-    service's queue for outbound calling.
-    """
-    try:
-        # Build query
-        query = db.query(MetaLead)
-
-        if request.lead_ids:
-            query = query.filter(MetaLead.id.in_(request.lead_ids))
-        else:
-            if request.status_filter:
-                query = query.filter(MetaLead.status == request.status_filter)
-            # Exclude leads already queued for dialer
-            query = query.filter(
-                or_(
-                    MetaLead.dialer_status.is_(None),
-                    MetaLead.dialer_status == ""
-                )
-            )
-
-        leads = query.order_by(MetaLead.created_time.desc()).limit(request.max_leads).all()
-
-        converted = []
-        skipped_no_phone = 0
-        skipped_already_queued = 0
-
-        for lead in leads:
-            # Skip if no phone
-            if not lead.phone:
-                skipped_no_phone += 1
-                continue
-
-            # Skip if already queued
-            if lead.dialer_status in ["queued", "called"]:
-                skipped_already_queued += 1
-                continue
-
-            # Create DialerLead
-            dialer_lead = DialerLead(
-                id=f"meta_{lead.id}",
-                phone_number=lead.phone,
-                name=lead.full_name or f"{lead.first_name or ''} {lead.last_name or ''}".strip() or None,
-                area_code=lead.phone[:3] if lead.phone and len(lead.phone) >= 10 else None,
-                state=lead.state,
-                source="meta_lead_ads",
-                account_id=request.account_id or lead.ad_account_id,
-                account_name=request.account_name,
-                custom_data={
-                    "meta_lead_id": lead.id,
-                    "lead_id": lead.lead_id,
-                    "email": lead.email,
-                    "campaign_id": lead.campaign_id,
-                    "ad_id": lead.ad_id,
-                    "form_id": lead.form_id,
-                    "platform": lead.platform,
-                    "custom_fields": lead.custom_fields
-                },
-                status=LeadStatus.PENDING
-            )
-
-            converted.append(dialer_lead)
-
-            # Update lead status
-            lead.dialer_status = "queued"
-            lead.updated_at = datetime.utcnow()
-
-        db.commit()
-
-        return ConvertToDialerResponse(
-            converted=len(converted),
-            skipped_no_phone=skipped_no_phone,
-            skipped_already_queued=skipped_already_queued,
-            leads=converted
-        )
-
-    except Exception as e:
-        logger.error(f"Error converting leads: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# =============================================================================
-# Stats & Diagnostics
-# =============================================================================
-
-@router.get("/stats")
-async def get_lead_stats(
-    days: int = Query(30, ge=1, le=365),
-    ad_account_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
-):
-    """Get lead statistics"""
-    try:
-        start_date = datetime.utcnow() - timedelta(days=days)
-
-        query = db.query(MetaLead).filter(MetaLead.created_time >= start_date)
-        if ad_account_id:
-            query = query.filter(MetaLead.ad_account_id == ad_account_id)
-
-        total = query.count()
-
-        # Status breakdown
-        status_counts = db.query(
-            MetaLead.status,
-            func.count(MetaLead.id)
-        ).filter(
-            MetaLead.created_time >= start_date
-        )
-        if ad_account_id:
-            status_counts = status_counts.filter(MetaLead.ad_account_id == ad_account_id)
-        status_counts = dict(status_counts.group_by(MetaLead.status).all())
-
-        # By account
-        by_account = db.query(
-            MetaLead.ad_account_id,
-            func.count(MetaLead.id)
-        ).filter(
-            MetaLead.created_time >= start_date
-        ).group_by(MetaLead.ad_account_id).all()
-
-        # By day
-        daily = db.query(
-            func.date(MetaLead.created_time).label('date'),
-            func.count(MetaLead.id).label('count')
-        ).filter(
-            MetaLead.created_time >= start_date
-        )
-        if ad_account_id:
-            daily = daily.filter(MetaLead.ad_account_id == ad_account_id)
-        daily = daily.group_by(func.date(MetaLead.created_time)).order_by('date').all()
-
-        return {
-            "total_leads": total,
-            "date_range": {"start": start_date.isoformat(), "days": days},
-            "by_status": status_counts,
-            "by_account": {a: c for a, c in by_account},
-            "daily_trend": [{"date": str(d.date), "count": d.count} for d in daily],
-            "vob_verified": query.filter(MetaLead.vob_verified == True).count(),
-            "admitted": query.filter(MetaLead.admitted == True).count()
-        }
-
-    except Exception as e:
-        logger.error(f"Error getting stats: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/webhook-status", response_model=WebhookTestResponse)
+@router.get("/webhook-status", response_model=WebhookStatusResponse)
 async def check_webhook_status(request: Request):
     """Check webhook configuration status"""
     base_url = str(request.base_url).rstrip("/")
 
-    return WebhookTestResponse(
+    return WebhookStatusResponse(
         status="configured" if META_WEBHOOK_VERIFY_TOKEN else "not_configured",
         webhook_url=f"{base_url}/api/v1/meta-leads/webhook",
         verify_token_configured=bool(META_WEBHOOK_VERIFY_TOKEN),
@@ -778,34 +346,441 @@ async def check_webhook_status(request: Request):
     )
 
 
-@router.get("/forms")
+@router.get("/forms", response_model=LeadFormsResponse)
 async def get_lead_forms(
-    ad_account_id: Optional[str] = Query(None),
+    page_id: Optional[str] = Query(None, description="Facebook Page ID to get forms from"),
     db: Session = Depends(get_marketing_db)
 ):
-    """Get lead forms from Meta API"""
+    """
+    Get available lead forms from Meta API.
+
+    Lead forms are associated with Facebook Pages, not ad accounts.
+    You need the Page ID to fetch forms.
+    """
     if not META_ACCESS_TOKEN:
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
     try:
         all_forms = []
 
-        if ad_account_id:
-            account_ids = [ad_account_id]
+        if page_id:
+            page_ids = [page_id]
         else:
-            accounts = db.query(MetaAdsAccount.account_id).all()
-            account_ids = [a.account_id for a in accounts]
+            # Try to get pages from known forms in database
+            # Or return empty if no page_id provided
+            logger.warning("No page_id provided for forms lookup")
+            return LeadFormsResponse(forms=[], total=0)
 
-        for account_id in account_ids:
-            forms = await fetch_lead_forms(account_id)
-            for form in forms:
-                form["account_id"] = account_id
+        for pid in page_ids:
+            forms = await fetch_page_lead_forms(pid)
             all_forms.extend(forms)
 
-        return {"forms": all_forms, "total": len(all_forms)}
+        form_infos = [
+            LeadFormInfo(
+                id=f.get("id", ""),
+                name=f.get("name", ""),
+                status=f.get("status"),
+                leads_count=f.get("leads_count"),
+                page_id=f.get("page_id"),
+                page_name=f.get("page_name")
+            )
+            for f in all_forms
+        ]
+
+        return LeadFormsResponse(forms=form_infos, total=len(form_infos))
 
     except Exception as e:
         logger.error(f"Error getting forms: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# =============================================================================
+# Manual Sync Endpoint (Backup for missed webhooks)
+# =============================================================================
+
+@router.post("/sync", response_model=SyncLeadsResponse)
+async def sync_leads_from_form(
+    request: SyncLeadsRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_marketing_db)
+):
+    """
+    Manually sync leads from a Meta lead form.
+
+    Use this to catch up on leads that may have been missed by webhooks,
+    or to import historical leads from a form.
+
+    Requires form_id and facility_name to properly route the leads.
+    """
+    if not META_ACCESS_TOKEN:
+        raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
+
+    if not request.form_id:
+        raise HTTPException(status_code=400, detail="form_id is required for manual sync")
+
+    try:
+        synced = 0
+        duplicates = 0
+        errors = 0
+        forms_processed = []
+
+        # Fetch leads from the form
+        leads = await fetch_form_leads(request.form_id, request.days_back)
+        forms_processed.append(request.form_id)
+
+        for lead_data in leads:
+            lead_id = lead_data.get("id")
+
+            # Check for duplicate
+            existing = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id == lead_id
+            ).first()
+
+            if existing:
+                duplicates += 1
+                continue
+
+            try:
+                # Parse form fields
+                field_data = parse_lead_fields(lead_data.get("field_data", []))
+
+                # Normalize phone
+                phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
+                if not phone:
+                    errors += 1
+                    continue
+
+                # Build full name
+                full_name = field_data.get("full_name") or ""
+                if not full_name:
+                    first = field_data.get("first_name", "")
+                    last = field_data.get("last_name", "")
+                    full_name = f"{first} {last}".strip()
+
+                # Build form_responses
+                standard_fields = {"full_name", "first_name", "last_name", "email",
+                                  "phone_number", "phone", "city", "state", "zip",
+                                  "zip_code", "country", "street_address"}
+                form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
+
+                # Create lead
+                new_lead = PowerDialerLead(
+                    meta_lead_id=lead_id,
+                    form_id=request.form_id,
+                    ad_id=lead_data.get("ad_id"),
+                    campaign_id=lead_data.get("campaign_id"),
+                    ad_name=lead_data.get("ad_name"),
+                    campaign_name=lead_data.get("campaign_name"),
+                    form_name=lead_data.get("form_name", ""),
+                    full_name=full_name or None,
+                    phone_number=phone,
+                    phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                    state=normalize_state(field_data.get("state")),
+                    created_time=parse_iso_datetime(lead_data.get("created_time")),
+                    platform=lead_data.get("platform", "fb"),
+                    is_organic=lead_data.get("is_organic", False),
+                    sheet_name=f"meta_sync_{request.facility_name[:30]}",
+                    facility_name=request.facility_name,
+                    meta_lead_status="CREATED",
+                    dialer_status="new",
+                    form_responses=form_responses if form_responses else None,
+                    is_duplicate=False,
+                )
+
+                db.add(new_lead)
+                synced += 1
+
+            except Exception as e:
+                logger.error(f"Error creating lead {lead_id}: {e}")
+                errors += 1
+
+        db.commit()
+
+        # Ensure facility exists
+        background_tasks.add_task(ensure_facility_exists, request.facility_name)
+
+        return SyncLeadsResponse(
+            synced=synced,
+            duplicates_skipped=duplicates,
+            errors=errors,
+            forms_processed=forms_processed
+        )
+
+    except Exception as e:
+        logger.error(f"Error syncing leads: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/sync-all", response_model=BulkSyncResponse)
+async def bulk_sync_all_leads(
+    request: BulkSyncRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_marketing_db)
+):
+    """
+    Bulk sync leads from ALL accessible forms across all pages.
+
+    This endpoint:
+    1. Discovers all Facebook Pages accessible with the token
+    2. Gets all lead forms from each page
+    3. Fetches leads from each form (with date filtering)
+    4. Inserts new leads with duplicate detection
+
+    Use this for initial backfill or to catch up on missed leads.
+
+    The dry_run option lets you preview what would be synced without inserting.
+    """
+    if not META_ACCESS_TOKEN:
+        raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
+
+    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}")
+
+    # Track results
+    form_results: List[FormSyncResult] = []
+    total_synced = 0
+    total_duplicates = 0
+    total_errors = 0
+    total_leads_found = 0
+    facilities_to_create = set()
+
+    try:
+        # Step 1: Get all accessible pages
+        pages = await fetch_accessible_pages()
+
+        if not pages:
+            raise HTTPException(status_code=400, detail="No accessible Facebook Pages found. Check your access token permissions.")
+
+        # Filter to specific pages if requested
+        if request.page_ids:
+            pages = [p for p in pages if p.get("id") in request.page_ids]
+            if not pages:
+                raise HTTPException(status_code=400, detail=f"None of the specified page_ids are accessible")
+
+        logger.info(f"Processing {len(pages)} Facebook Pages")
+
+        # Step 2: Get all forms from all pages
+        all_forms = []
+        for page in pages:
+            page_id = page.get("id")
+            page_name = page.get("name", f"Page {page_id}")
+            page_token = page.get("access_token")
+
+            forms = await fetch_page_lead_forms(page_id, page_token, page_name)
+            all_forms.extend(forms)
+            logger.info(f"Found {len(forms)} forms for page '{page_name}'")
+
+        logger.info(f"Total forms to process: {len(all_forms)}")
+
+        # Step 3: Process each form
+        for form in all_forms:
+            form_id = form.get("id")
+            form_name = form.get("name", "Unknown Form")
+            page_id = form.get("page_id", "")
+            page_name = form.get("page_name", "Unknown Page")
+            page_token = form.get("page_token")
+
+            # Determine facility from form/page
+            facility_name = determine_facility_from_form(form_name, page_id)
+
+            # Fetch leads from this form
+            leads = await fetch_form_leads(form_id, request.days_back, page_token)
+
+            form_synced = 0
+            form_duplicates = 0
+            form_errors = 0
+            leads_found = len(leads)
+            total_leads_found += leads_found
+
+            logger.info(f"Processing form '{form_name}' ({form_id}): {leads_found} leads")
+
+            for lead_data in leads:
+                lead_id = lead_data.get("id")
+
+                # Check for duplicate
+                existing = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.meta_lead_id == lead_id
+                ).first()
+
+                if existing:
+                    form_duplicates += 1
+                    continue
+
+                if request.dry_run:
+                    # In dry run, just count what would be synced
+                    form_synced += 1
+                    continue
+
+                try:
+                    # Parse form fields
+                    field_data = parse_lead_fields(lead_data.get("field_data", []))
+
+                    # Normalize phone
+                    phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
+                    if not phone:
+                        form_errors += 1
+                        continue
+
+                    # Build full name
+                    full_name = field_data.get("full_name") or ""
+                    if not full_name:
+                        first = field_data.get("first_name", "")
+                        last = field_data.get("last_name", "")
+                        full_name = f"{first} {last}".strip()
+
+                    # Build form_responses from non-standard fields
+                    standard_fields = {"full_name", "first_name", "last_name", "email",
+                                      "phone_number", "phone", "city", "state", "zip",
+                                      "zip_code", "country", "street_address"}
+                    form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
+
+                    # Create lead
+                    new_lead = PowerDialerLead(
+                        meta_lead_id=lead_id,
+                        form_id=form_id,
+                        ad_id=lead_data.get("ad_id"),
+                        campaign_id=lead_data.get("campaign_id"),
+                        ad_name=lead_data.get("ad_name"),
+                        campaign_name=lead_data.get("campaign_name"),
+                        form_name=form_name,
+                        full_name=full_name or None,
+                        phone_number=phone,
+                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                        state=normalize_state(field_data.get("state")),
+                        created_time=parse_iso_datetime(lead_data.get("created_time")),
+                        platform=lead_data.get("platform", "fb"),
+                        is_organic=lead_data.get("is_organic", False),
+                        sheet_name=f"meta_bulk_sync_{facility_name[:30]}",
+                        facility_name=facility_name,
+                        meta_lead_status="CREATED",
+                        dialer_status="new",
+                        form_responses=form_responses if form_responses else None,
+                        is_duplicate=False,
+                    )
+
+                    db.add(new_lead)
+                    form_synced += 1
+                    facilities_to_create.add(facility_name)
+
+                except Exception as e:
+                    logger.error(f"Error creating lead {lead_id}: {e}")
+                    form_errors += 1
+
+            # Commit after each form to avoid huge transactions
+            if not request.dry_run and form_synced > 0:
+                db.commit()
+
+            # Record form result
+            form_results.append(FormSyncResult(
+                form_id=form_id,
+                form_name=form_name,
+                page_id=page_id,
+                page_name=page_name,
+                facility_name=facility_name,
+                leads_found=leads_found,
+                synced=form_synced,
+                duplicates_skipped=form_duplicates,
+                errors=form_errors
+            ))
+
+            total_synced += form_synced
+            total_duplicates += form_duplicates
+            total_errors += form_errors
+
+        # Ensure facilities exist (background task)
+        if not request.dry_run:
+            for facility_name in facilities_to_create:
+                background_tasks.add_task(ensure_facility_exists, facility_name)
+
+        logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
+
+        return BulkSyncResponse(
+            total_pages=len(pages),
+            total_forms=len(all_forms),
+            total_leads_found=total_leads_found,
+            total_synced=total_synced,
+            total_duplicates_skipped=total_duplicates,
+            total_errors=total_errors,
+            dry_run=request.dry_run,
+            forms=form_results
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in bulk sync: {e}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# =============================================================================
+# Stats Endpoint
+# =============================================================================
+
+@router.get("/stats")
+async def get_webhook_stats(
+    days: int = Query(30, ge=1, le=365),
+    facility_name: Optional[str] = Query(None),
+    db: Session = Depends(get_marketing_db)
+):
+    """Get statistics for leads received via Meta webhook"""
+    try:
+        start_date = datetime.utcnow() - timedelta(days=days)
+
+        # Base query for webhook leads (identified by sheet_name starting with meta_)
+        base_query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.created_at >= start_date,
+            PowerDialerLead.sheet_name.like("meta_%")
+        )
+
+        if facility_name:
+            base_query = base_query.filter(PowerDialerLead.facility_name == facility_name)
+
+        total = base_query.count()
+
+        # By facility
+        by_facility = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id)
+        ).filter(
+            PowerDialerLead.created_at >= start_date,
+            PowerDialerLead.sheet_name.like("meta_%")
+        ).group_by(PowerDialerLead.facility_name).all()
+
+        # By status
+        by_status = db.query(
+            PowerDialerLead.dialer_status,
+            func.count(PowerDialerLead.id)
+        ).filter(
+            PowerDialerLead.created_at >= start_date,
+            PowerDialerLead.sheet_name.like("meta_%")
+        )
+        if facility_name:
+            by_status = by_status.filter(PowerDialerLead.facility_name == facility_name)
+        by_status = dict(by_status.group_by(PowerDialerLead.dialer_status).all())
+
+        # Daily trend
+        daily = db.query(
+            func.date(PowerDialerLead.created_at).label('date'),
+            func.count(PowerDialerLead.id).label('count')
+        ).filter(
+            PowerDialerLead.created_at >= start_date,
+            PowerDialerLead.sheet_name.like("meta_%")
+        )
+        if facility_name:
+            daily = daily.filter(PowerDialerLead.facility_name == facility_name)
+        daily = daily.group_by(func.date(PowerDialerLead.created_at)).order_by('date').all()
+
+        return {
+            "source": "meta_webhook",
+            "total_leads": total,
+            "date_range": {"start": start_date.isoformat(), "days": days},
+            "by_facility": {f or "Unknown": c for f, c in by_facility},
+            "by_status": by_status,
+            "daily_trend": [{"date": str(d.date), "count": d.count} for d in daily]
+        }
+
+    except Exception as e:
+        logger.error(f"Error getting stats: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -816,17 +791,17 @@ async def get_lead_forms(
 async def fetch_lead_details(lead_id: str) -> Optional[Dict[str, Any]]:
     """Fetch full lead details from Meta Graph API"""
     if not META_ACCESS_TOKEN:
-        logger.warning("META_ACCESS_TOKEN not configured, cannot fetch lead details")
+        logger.warning("META_ACCESS_TOKEN not configured")
         return None
 
     try:
         url = f"{META_GRAPH_API_BASE}/{lead_id}"
         params = {
             "access_token": META_ACCESS_TOKEN,
-            "fields": "id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,is_organic,platform,field_data"
+            "fields": "id,created_time,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,form_name,is_organic,platform,field_data"
         }
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(url, params=params)
 
             if response.status_code == 200:
@@ -840,41 +815,116 @@ async def fetch_lead_details(lead_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-async def fetch_lead_forms(ad_account_id: str) -> List[Dict[str, Any]]:
-    """Fetch lead forms for an ad account"""
-    try:
-        # Ensure account ID has act_ prefix
-        if not ad_account_id.startswith("act_"):
-            ad_account_id = f"act_{ad_account_id}"
+async def fetch_accessible_pages() -> List[Dict[str, Any]]:
+    """
+    Fetch all Facebook Pages accessible with the current access token.
 
-        url = f"{META_GRAPH_API_BASE}/{ad_account_id}/leadgen_forms"
+    Returns list of pages with id, name, and access_token for each.
+    """
+    if not META_ACCESS_TOKEN:
+        logger.warning("META_ACCESS_TOKEN not configured")
+        return []
+
+    try:
+        url = f"{META_GRAPH_API_BASE}/me/accounts"
         params = {
             "access_token": META_ACCESS_TOKEN,
-            "fields": "id,name,status,leads_count,created_time"
+            "fields": "id,name,access_token",
+            "limit": 100  # Get up to 100 pages
         }
 
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params=params)
+        all_pages = []
 
-            if response.status_code == 200:
-                data = response.json()
-                return data.get("data", [])
-            else:
-                logger.error(f"Failed to fetch forms for {ad_account_id}: {response.status_code}")
-                return []
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while url:
+                response = await client.get(url, params=params)
+
+                if response.status_code == 200:
+                    data = response.json()
+                    all_pages.extend(data.get("data", []))
+
+                    # Handle pagination
+                    paging = data.get("paging", {})
+                    url = paging.get("next")
+                    params = {}  # Next URL includes params
+                else:
+                    logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
+                    break
+
+        logger.info(f"Found {len(all_pages)} accessible Facebook Pages")
+        return all_pages
 
     except Exception as e:
-        logger.error(f"Error fetching forms for {ad_account_id}: {e}")
+        logger.error(f"Error fetching pages: {e}")
         return []
 
 
-async def fetch_form_leads(form_id: str, days_back: int = 7) -> List[Dict[str, Any]]:
-    """Fetch leads from a specific form"""
+async def fetch_page_lead_forms(page_id: str, page_token: Optional[str] = None, page_name: Optional[str] = None) -> List[Dict[str, Any]]:
+    """
+    Fetch lead forms for a Facebook Page.
+
+    Args:
+        page_id: The Facebook Page ID
+        page_token: Page-specific access token (required for leadgen_forms endpoint)
+        page_name: Page name for logging/reference
+    """
+    # Use page token if provided, otherwise fall back to system token
+    access_token = page_token or META_ACCESS_TOKEN
+
+    try:
+        url = f"{META_GRAPH_API_BASE}/{page_id}/leadgen_forms"
+        params = {
+            "access_token": access_token,
+            "fields": "id,name,status,leads_count"
+        }
+
+        all_forms = []
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            while url:
+                response = await client.get(url, params=params)
+
+                if response.status_code == 200:
+                    data = response.json()
+                    forms = data.get("data", [])
+                    # Add page info to each form
+                    for form in forms:
+                        form["page_id"] = page_id
+                        form["page_name"] = page_name or f"Page {page_id}"
+                        form["page_token"] = access_token  # Store for lead fetching
+                    all_forms.extend(forms)
+
+                    # Handle pagination
+                    paging = data.get("paging", {})
+                    url = paging.get("next")
+                    params = {}
+                else:
+                    logger.error(f"Failed to fetch forms for page {page_id}: {response.status_code} - {response.text}")
+                    break
+
+        return all_forms
+
+    except Exception as e:
+        logger.error(f"Error fetching forms for page {page_id}: {e}")
+        return []
+
+
+async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optional[str] = None) -> List[Dict[str, Any]]:
+    """
+    Fetch leads from a specific form.
+
+    Args:
+        form_id: The lead form ID
+        days_back: How many days back to fetch
+        page_token: Page-specific access token (recommended for better access)
+    """
+    access_token = page_token or META_ACCESS_TOKEN
+
     try:
         url = f"{META_GRAPH_API_BASE}/{form_id}/leads"
         params = {
-            "access_token": META_ACCESS_TOKEN,
-            "fields": "id,created_time,ad_id,ad_name,campaign_id,campaign_name,platform,field_data"
+            "access_token": access_token,
+            "fields": "id,created_time,ad_id,ad_name,campaign_id,campaign_name,form_name,platform,is_organic,field_data"
         }
 
         # Filter by date
@@ -883,7 +933,7 @@ async def fetch_form_leads(form_id: str, days_back: int = 7) -> List[Dict[str, A
 
         all_leads = []
 
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             while url:
                 response = await client.get(url, params=params)
 
@@ -896,7 +946,7 @@ async def fetch_form_leads(form_id: str, days_back: int = 7) -> List[Dict[str, A
                     url = paging.get("next")
                     params = {}  # Next URL includes params
                 else:
-                    logger.error(f"Failed to fetch leads from form {form_id}: {response.status_code}")
+                    logger.error(f"Failed to fetch leads from form {form_id}: {response.status_code} - {response.text}")
                     break
 
         return all_leads
@@ -918,19 +968,183 @@ def parse_lead_fields(field_data: List[Dict[str, str]]) -> Dict[str, str]:
 
 
 def normalize_phone(phone: Optional[str]) -> Optional[str]:
-    """Normalize phone number to digits only, with country code handling"""
+    """Normalize phone number to 10 digits (US format)"""
     if not phone:
         return None
 
     # Remove all non-digit characters
     digits = ''.join(c for c in phone if c.isdigit())
 
-    # Handle US numbers
+    # Handle US numbers with country code
     if len(digits) == 11 and digits.startswith("1"):
-        digits = digits[1:]  # Remove leading 1
+        digits = digits[1:]
 
     # Validate length
     if len(digits) < 10:
         return None
 
-    return digits
+    # Return 10-digit number
+    return digits[:10] if len(digits) > 10 else digits
+
+
+def normalize_state(state: Optional[str]) -> Optional[str]:
+    """Normalize state to 2-letter code if possible"""
+    if not state:
+        return None
+
+    state = state.strip().upper()
+
+    # If already 2 letters, return as-is
+    if len(state) == 2:
+        return state
+
+    # State name to code mapping
+    state_map = {
+        "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR",
+        "CALIFORNIA": "CA", "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE",
+        "FLORIDA": "FL", "GEORGIA": "GA", "HAWAII": "HI", "IDAHO": "ID",
+        "ILLINOIS": "IL", "INDIANA": "IN", "IOWA": "IA", "KANSAS": "KS",
+        "KENTUCKY": "KY", "LOUISIANA": "LA", "MAINE": "ME", "MARYLAND": "MD",
+        "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MINNESOTA": "MN", "MISSISSIPPI": "MS",
+        "MISSOURI": "MO", "MONTANA": "MT", "NEBRASKA": "NE", "NEVADA": "NV",
+        "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM", "NEW YORK": "NY",
+        "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH", "OKLAHOMA": "OK",
+        "OREGON": "OR", "PENNSYLVANIA": "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC",
+        "SOUTH DAKOTA": "SD", "TENNESSEE": "TN", "TEXAS": "TX", "UTAH": "UT",
+        "VERMONT": "VT", "VIRGINIA": "VA", "WASHINGTON": "WA", "WEST VIRGINIA": "WV",
+        "WISCONSIN": "WI", "WYOMING": "WY", "DISTRICT OF COLUMBIA": "DC"
+    }
+
+    return state_map.get(state, state[:2] if len(state) >= 2 else None)
+
+
+def parse_iso_datetime(dt_str: Optional[str]) -> Optional[datetime]:
+    """Parse ISO datetime string"""
+    if not dt_str:
+        return datetime.utcnow()
+
+    try:
+        # Handle various ISO formats
+        dt_str = dt_str.replace("Z", "+00:00")
+        return datetime.fromisoformat(dt_str)
+    except:
+        return datetime.utcnow()
+
+
+def determine_facility_from_form(form_name: str, page_id: str) -> str:
+    """
+    Determine facility name from form name or page.
+
+    This mapping is based on the Facebook Pages discovered:
+    - New Beginnings Detox and Recovery (ID: 932705379919326)
+    - Willow Ridge Recovery (ID: 873002495896531)
+    - Flagler Health & Wellness (ID: 862333710300947)
+    - Forward Recovery Los Angeles (ID: 763724586834822)
+    - Peak Path Health (ID: 780044985194966)
+    - Crossroads Healing Center (ID: 754565661066580)
+    - Wellness Haven (ID: 555200297678937)
+    - New Beginnings Detox & Recovery (ID: 476046102268813)
+    - Garden Springs Wellness Center (ID: 441858022355018)
+    - Stone River Behavioral Health (ID: 450239244830624)
+    - Maple Moon Recovery (ID: 345648565309794)
+    - Bright Mission Recovery (ID: 102789292775972)
+    - Quest Behavioral Health (ID: 105901802325067)
+    - Spark To Recovery Inc (ID: 110072224455805)
+    - Golden Road Recovery (ID: 304108763852140)
+    - Quest 2 Recovery (ID: 1714446985239159)
+    """
+    form_name_lower = (form_name or "").lower()
+
+    # Page ID to Facility name mapping
+    PAGE_FACILITY_MAP = {
+        "932705379919326": "New Beginnings Detox",
+        "873002495896531": "Willow Ridge Recovery",
+        "862333710300947": "Flagler Health",
+        "763724586834822": "Forward Recovery LA",
+        "780044985194966": "Peak Path Health",
+        "754565661066580": "Crossroads",
+        "555200297678937": "Wellness Haven",
+        "476046102268813": "New Beginnings Detox",
+        "441858022355018": "Cliffside",  # Garden Springs = Cliffside
+        "450239244830624": "Stone River",
+        "345648565309794": "Maple Moon",
+        "102789292775972": "Bright Mission",
+        "105901802325067": "Quest Behavioral Health",
+        "110072224455805": "Spark To Recovery",
+        "304108763852140": "Golden Road Recovery",
+        "1714446985239159": "Quest 2 Recovery",
+    }
+
+    # Form name keyword to Facility mapping (takes precedence over page)
+    FORM_KEYWORD_MAP = {
+        "flagler": "Flagler Health",
+        "forward recovery": "Forward Recovery",
+        "stone river": "Stone River",
+        "crossroads": "Crossroads",
+        "wellness haven": "Wellness Haven",
+        "wellness-": "Wellness Haven",
+        "new beginnings": "New Beginnings Detox",
+        "maple moon": "Maple Moon",
+        "bright mission": "Bright Mission",
+        "quest behavioral": "Quest Behavioral Health",
+        "qbh": "Quest Behavioral Health",
+        "spark": "Spark To Recovery",
+        "golden road": "Golden Road Recovery",
+        "q2r": "Quest 2 Recovery",
+        "quest 2": "Quest 2 Recovery",
+        "cliffside": "Cliffside",
+        "willow ridge": "Willow Ridge Recovery",
+        "peak path": "Peak Path Health",
+    }
+
+    # First try to match form name keywords
+    for keyword, facility in FORM_KEYWORD_MAP.items():
+        if keyword in form_name_lower:
+            return facility
+
+    # Fall back to page ID mapping
+    if page_id and page_id in PAGE_FACILITY_MAP:
+        return PAGE_FACILITY_MAP[page_id]
+
+    # Default: clean up form name for use as facility
+    if form_name:
+        # Clean up form name for use as facility
+        facility = form_name.replace("_", " ").replace("-", " ").strip()
+        # Capitalize words
+        facility = " ".join(word.capitalize() for word in facility.split())
+        return facility[:100]  # Limit length
+
+    return f"Meta Page {page_id[:20]}" if page_id else "Unknown Facility"
+
+
+def ensure_facility_exists(facility_name: str) -> None:
+    """
+    Ensure a facility exists in the facilities table.
+
+    Called after creating leads to keep facilities table in sync.
+    """
+    if not facility_name:
+        return
+
+    try:
+        import uuid
+        with AppSessionLocal() as app_db:
+            existing = app_db.query(Facility).filter(
+                Facility.name == facility_name
+            ).first()
+
+            if existing:
+                return
+
+            new_facility = Facility(
+                id=str(uuid.uuid4()),
+                name=facility_name,
+                is_active=True,
+                created_at=datetime.utcnow()
+            )
+            app_db.add(new_facility)
+            app_db.commit()
+            logger.info(f"Auto-created facility '{facility_name}' from Meta webhook lead")
+
+    except Exception as e:
+        logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")

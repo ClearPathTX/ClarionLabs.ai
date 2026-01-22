@@ -560,7 +560,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 500
+        limit: int = 10000
     ) -> List[Dict]:
         """Fetch keyword performance data aggregated by keyword text.
 
@@ -678,7 +678,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 500,
+        limit: int = 10000,
         filters: Optional[Dict] = None,
         aggregation: str = 'average',
         dimensions: List[str] = None,
@@ -1179,15 +1179,37 @@ class EnhancedDataFetcher:
         customer_ids: Optional[List[int]] = None,
         limit: int = 2000
     ) -> List[Dict]:
-        """Fetch comprehensive campaign performance data."""
+        """
+        Fetch comprehensive campaign performance data AGGREGATED BY CAMPAIGN.
+
+        Returns one row per campaign with totals for the date range, including
+        calculated conversion_rate for filtering.
+        """
         try:
             logger.info("=" * 80)
-            logger.info("FETCHING CAMPAIGN_PERFORMANCE")
+            logger.info("FETCHING CAMPAIGN_PERFORMANCE (AGGREGATED)")
             logger.info(f"  Campaign IDs: {campaign_ids}")
             logger.info(f"  Customer IDs (Accounts): {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date}")
 
-            query = self.db.query(CampaignPerformance).filter(
+            # Use aggregation query to get totals per campaign
+            query = self.db.query(
+                CampaignPerformance.customer_id,
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name,
+                func.max(CampaignPerformance.campaign_status).label('campaign_status'),
+                func.max(CampaignPerformance.campaign_type).label('campaign_type'),
+                func.max(CampaignPerformance.campaign_budget_amount).label('budget_amount'),
+                func.max(CampaignPerformance.campaign_budget_type).label('budget_type'),
+                func.max(CampaignPerformance.bidding_strategy_type).label('bid_strategy_type'),
+                func.sum(CampaignPerformance.impressions).label('total_impressions'),
+                func.sum(CampaignPerformance.clicks).label('total_clicks'),
+                func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
+                func.sum(CampaignPerformance.conversions).label('total_conversions'),
+                func.sum(CampaignPerformance.conversion_value).label('total_conversion_value'),
+                func.avg(CampaignPerformance.search_impression_share).label('avg_search_impression_share'),
+                func.avg(CampaignPerformance.optimization_score).label('avg_optimization_score'),
+            ).filter(
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date
             )
@@ -1200,39 +1222,59 @@ class EnhancedDataFetcher:
             if campaign_ids:
                 query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
 
-            campaigns = query.order_by(CampaignPerformance.date.desc()).limit(limit).all()
+            # Group by campaign
+            query = query.group_by(
+                CampaignPerformance.customer_id,
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name
+            ).order_by(func.sum(CampaignPerformance.cost_micros).desc()).limit(limit)
 
-            logger.info(f"  ✅ Retrieved {len(campaigns)} rows from campaign_performance")
+            results = query.all()
+
+            logger.info(f"  ✅ Retrieved {len(results)} unique campaigns (aggregated)")
             logger.info("=" * 80)
 
-            return [
-                {
-                    'campaign_id': c.campaign_id,
-                    'campaign_name': c.campaign_name,
-                    'campaign_status': c.campaign_status,
-                    'campaign_type': c.campaign_type,
-                    'date': c.date.isoformat() if c.date else None,
-                    'budget_amount': float(c.campaign_budget_amount) if c.campaign_budget_amount else 0,
-                    'budget_type': c.campaign_budget_type,
-                    'bid_strategy_type': c.bidding_strategy_type,
-                    'impressions': c.impressions or 0,
-                    'clicks': c.clicks or 0,
-                    'cost': float(c.cost_micros / 1_000_000) if c.cost_micros else 0,
-                    'conversions': float(c.conversions) if c.conversions else 0,
-                    'conversion_value': float(c.conversion_value) if c.conversion_value else 0,
-                    'ctr': float(c.click_through_rate) if c.click_through_rate else 0,
-                    'cpa': float(c.cost_per_conversion) if c.cost_per_conversion else 0,
-                    'roas': float(c.roas) if c.roas else 0,
-                    # Complete impression share metrics (all 5)
-                    'search_impression_share': float(c.search_impression_share) if c.search_impression_share else 0,
-                    'search_top_impression_share': float(c.search_top_impression_share) if c.search_top_impression_share else 0,
-                    'search_absolute_top_impression_share': float(c.search_absolute_top_impression_share) if c.search_absolute_top_impression_share else 0,
-                    'top_impression_percentage': float(c.top_impression_percentage) if c.top_impression_percentage else 0,
-                    'absolute_top_impression_percentage': float(c.absolute_top_impression_percentage) if c.absolute_top_impression_percentage else 0,
-                    'optimization_score': float(c.optimization_score) if c.optimization_score else 0,
-                }
-                for c in campaigns
-            ]
+            campaigns = []
+            for r in results:
+                total_clicks = int(r.total_clicks) if r.total_clicks else 0
+                total_conversions = float(r.total_conversions) if r.total_conversions else 0.0
+                total_cost = float(r.total_cost_micros) / 1_000_000 if r.total_cost_micros else 0.0
+                total_impressions = int(r.total_impressions) if r.total_impressions else 0
+
+                # Calculate conversion rate (conversions / clicks * 100)
+                conversion_rate = (total_conversions / float(total_clicks) * 100) if total_clicks > 0 else 0.0
+                # Calculate CTR
+                ctr = (float(total_clicks) / float(total_impressions) * 100) if total_impressions > 0 else 0.0
+                # Calculate CPA
+                cpa = (total_cost / total_conversions) if total_conversions > 0 else 0.0
+
+                campaigns.append({
+                    'customer_id': r.customer_id,
+                    'campaign_id': r.campaign_id,
+                    'campaign_name': r.campaign_name,
+                    'campaign_status': r.campaign_status,
+                    'campaign_type': r.campaign_type,
+                    'budget_amount': float(r.budget_amount) if r.budget_amount else 0,
+                    'budget_type': r.budget_type,
+                    'bid_strategy_type': r.bid_strategy_type,
+                    'impressions': total_impressions,
+                    'clicks': total_clicks,
+                    'cost': total_cost,
+                    'conversions': total_conversions,
+                    'conversion_value': float(r.total_conversion_value) if r.total_conversion_value else 0,
+                    'conversion_rate': round(conversion_rate, 3),  # As percentage (e.g., 0.21 means 0.21%)
+                    'ctr': round(ctr, 2),
+                    'cpa': round(cpa, 2),
+                    'search_impression_share': float(r.avg_search_impression_share) if r.avg_search_impression_share else 0,
+                    'optimization_score': float(r.avg_optimization_score) if r.avg_optimization_score else 0,
+                })
+
+            # Log top campaigns by spend for debugging
+            logger.info("Top 5 campaigns by spend:")
+            for c in campaigns[:5]:
+                logger.info(f"  - {c['campaign_name']}: ${c['cost']:,.2f} spend, {c['conversions']:.1f} conv, {c['conversion_rate']:.3f}% conv rate")
+
+            return campaigns
 
         except Exception as e:
             logger.error(f"Error fetching campaign performance: {str(e)}")
@@ -1244,7 +1286,7 @@ class EnhancedDataFetcher:
         campaign_ids: Optional[List[int]],
         start_date: date_type,
         end_date: date_type,
-        limit: int = 2000
+        limit: int = 10000
     ) -> List[Dict]:
         """
         Fetch search term performance data aggregated by unique search term.
