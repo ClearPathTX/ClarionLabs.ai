@@ -230,7 +230,18 @@ class InsightsGenerator:
 
             # If no campaigns detected, try to extract from conversation history
             # This enables follow-up questions like "what about those 5 keywords?"
-            if not campaign_ids and conversation_history:
+            # BUT: Don't inherit if user explicitly wants "all campaigns" or "all" data
+            user_wants_all = any(phrase in user_message.lower() for phrase in [
+                'all campaigns', 'all campaign', 'every campaign', 'all accounts',
+                'all facilities', 'entire account', 'whole account', 'everything'
+            ])
+
+            # ISS-010 FIX: When user explicitly asks for "all campaigns", ensure no campaign filter is applied
+            if user_wants_all:
+                campaign_ids = None  # Explicitly set to None to fetch ALL campaigns
+                matched_campaigns = []  # Clear any matched campaigns
+                logger.info("User explicitly wants ALL campaigns - setting campaign_ids=None to fetch all data")
+            elif not campaign_ids and conversation_history:
                 logger.info("No campaigns detected, checking conversation history for context")
                 for i, msg in enumerate(reversed(conversation_history)):
                     logger.info(f"  Checking history[{i}]: role={msg.get('role')}, content preview: {msg.get('content', '')[:80]}...")
@@ -350,6 +361,8 @@ class InsightsGenerator:
                 data_sources.append("Call Tracking (call duration, outcomes, demographics)")
             if 'crm_data' in comprehensive_data:
                 data_sources.append("CRM Data (leads, VOB verification, admissions)")
+            if 'day_of_week_performance' in comprehensive_data and comprehensive_data['day_of_week_performance']:
+                data_sources.append("Day-of-Week Performance (aggregate metrics for each weekday: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday)")
 
             # Determine campaign context for the prompt
             # Use parsed facilities if available, otherwise use inherited matched_campaigns
@@ -403,6 +416,16 @@ The data provided includes FULL campaign attribution. DO NOT claim you cannot ve
 - **Record counts**: The number of records in each data source is shown - use these as verified counts
 
 IMPORTANT: If the data is provided, it IS verified. Do not claim limitations that don't exist. The data comes directly from the database.
+
+## ⚠️ DAY-OF-WEEK DATA INTERPRETATION (CRITICAL):
+If day_of_week_performance data is provided, understand that:
+- This is **DAY OF WEEK** data (Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday)
+- Each record represents **aggregate performance for that specific weekday** across the ENTIRE date range
+- The "day" field contains weekday names like "Monday", "Tuesday", etc.
+- This is **NOT weekly data** (Week 1, Week 2, Week 3, etc.)
+- Example: A record with "day": "Monday" shows the SUM of all Mondays in the date range
+- Present this data as "Performance by Day of Week" showing which weekdays perform best
+- Use the actual day names (Monday, Tuesday, etc.) in your response, NOT week numbers
 
 ## ⚠️ CRITICAL INSTRUCTIONS FOR THIS RESPONSE:
 1. You will receive data with EXACT values from the database - USE THESE NUMBERS
@@ -1697,8 +1720,15 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 logger.info(f"Matched {len(matched_meta)} Meta accounts, {len(matched_google)} Google campaigns")
 
             # Use explicit IDs if provided, otherwise use matched
-            final_meta_ids = meta_account_ids or [m["account_id"] for m in matched_meta]
-            final_google_ids = google_campaign_ids or [c["campaign_id"] for c in matched_google]
+            # If no facilities specified and no explicit IDs, set to None to fetch ALL data
+            final_meta_ids = meta_account_ids or ([m["account_id"] for m in matched_meta] if matched_meta else None)
+            final_google_ids = google_campaign_ids or ([c["campaign_id"] for c in matched_google] if matched_google else None)
+
+            # Log whether we're fetching all data or filtered data
+            if final_google_ids is None:
+                logger.info("No specific campaigns requested - will fetch ALL Google Ads campaigns")
+            if final_meta_ids is None:
+                logger.info("No specific Meta accounts requested - will fetch ALL Meta accounts")
 
             # 3. Calculate date range
             end_date = datetime.utcnow()
@@ -1708,8 +1738,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
             meta_data = None
             google_data = None
 
-            # Fetch Meta data if we have account IDs
-            if final_meta_ids:
+            # Fetch Meta data (None means fetch all accounts)
+            if final_meta_ids is not None or not facilities:  # Fetch if we have IDs OR if no facilities specified (fetch all)
                 meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
                     account_ids=final_meta_ids,
                     start_date=start_date,
@@ -1721,16 +1751,14 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
             else:
                 logger.warning("No Meta account IDs available for comparison")
 
-            # Fetch Google data if we have campaign IDs
-            if final_google_ids:
-                google_data = await self.data_fetcher.fetch_comprehensive_data(
-                    campaign_ids=final_google_ids,
-                    start_date=start_date.date(),
-                    end_date=end_date.date()
-                )
-                logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
-            else:
-                logger.warning("No Google campaign IDs available for comparison")
+            # Fetch Google data (None means fetch all campaigns)
+            # Always fetch Google data - either specific campaigns or all campaigns
+            google_data = await self.data_fetcher.fetch_comprehensive_data(
+                campaign_ids=final_google_ids,  # None = fetch all
+                start_date=start_date.date(),
+                end_date=end_date.date()
+            )
+            logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
 
             # 5. Build unified comparison context
             comparison_summary = self._build_cross_platform_comparison(
@@ -1770,8 +1798,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
 ## Current Query Context:
 - Facilities analyzed: {', '.join(facilities) if facilities else 'All available'}
 - Date range: Last {days} days ({start_date.date()} to {end_date.date()})
-- Meta accounts: {len(final_meta_ids)} accounts
-- Google campaigns: {len(final_google_ids)} campaigns
+- Meta accounts: {len(final_meta_ids) if final_meta_ids else 'All'} accounts
+- Google campaigns: {len(final_google_ids) if final_google_ids else 'All'} campaigns
 
 ## Data Available:
 - Meta Ads: {'✅ Available' if meta_data else '❌ Not available'}
@@ -1803,14 +1831,14 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 "platforms_compared": {
                     "meta": {
                         "available": meta_data is not None,
-                        "accounts": len(final_meta_ids),
+                        "accounts": len(final_meta_ids) if final_meta_ids else "All",
                         "campaigns": len(meta_data.get("campaigns", [])) if meta_data else 0,
                         "total_spend": meta_data.get("summary", {}).get("total_spend", 0) if meta_data else 0,
                         "total_leads": meta_data.get("summary", {}).get("total_leads", 0) if meta_data else 0
                     },
                     "google": {
                         "available": google_data is not None,
-                        "campaigns": len(final_google_ids),
+                        "campaigns": len(final_google_ids) if final_google_ids else "All",
                         "total_spend": google_data.get("summary", {}).get("total_cost", 0) if google_data else 0,
                         "total_conversions": google_data.get("summary", {}).get("total_conversions", 0) if google_data else 0
                     }

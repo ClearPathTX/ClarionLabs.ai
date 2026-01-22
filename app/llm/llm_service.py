@@ -226,8 +226,42 @@ class ClaudeService:
             context_parts.append("⚠️ IMPORTANT: Use these EXACT values in your response.\n")
             context_parts.append("=" * 80 + "\n\n")
 
-        # Check for Google Ads summary (existing behavior)
-        elif "summary" in context_data:
+        # Check for Google Ads data in cross-platform context (google_data key)
+        if "google_data" in context_data and context_data["google_data"]:
+            google_data = context_data["google_data"]
+            summary = google_data.get("summary", {})
+            campaigns = google_data.get("campaign_performance", [])
+
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 GOOGLE ADS METRICS - USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+            context_parts.append("**OVERALL GOOGLE ADS PERFORMANCE:**\n")
+            context_parts.append(f"- Total Spend: ${summary.get('total_cost', 0):,.2f}\n")
+            context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0):,.1f}\n")
+            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+            context_parts.append(f"- Cost Per Conversion (CPA): ${summary.get('overall_cpa', 0):,.2f}\n")
+            context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
+            context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
+            context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
+
+            # Add campaign breakdown
+            if campaigns:
+                context_parts.append("**GOOGLE ADS CAMPAIGN BREAKDOWN:**\n")
+                for c in campaigns[:10]:
+                    context_parts.append(f"- {c.get('campaign_name', 'Unknown')}: ")
+                    context_parts.append(f"${c.get('cost', 0):,.2f} spend, ")
+                    context_parts.append(f"{c.get('conversions', 0):.1f} conv, ")
+                    context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}\n")
+                context_parts.append("\n")
+
+            context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+        # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
+        elif "summary" in context_data and "meta_data" not in context_data:
             summary = context_data["summary"]
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 KEY METRICS - USE THESE EXACT VALUES IN YOUR RESPONSE\n")
