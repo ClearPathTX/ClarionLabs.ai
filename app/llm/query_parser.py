@@ -281,10 +281,14 @@ class QueryParser:
                 # Database/metrics terms
                 'Claims', 'Metrics', 'Clicks', 'Conversions', 'Calls', 'Leads',
                 'Impressions', 'Cost', 'Spend', 'Budget', 'Rate', 'Volume',
+                # Platform names (not facility names)
+                'Google', 'Ads', 'Meta', 'Facebook', 'Instagram', 'Search', 'Display',
             ]
 
             # Also skip if the match is too short (less than 4 chars) - likely not a facility name
-            if match not in exclude_words and len(match) >= 4:
+            # Also skip if the match starts with an exclude word (e.g., "Show Google Ads")
+            first_word = match.split()[0] if ' ' in match else match
+            if match not in exclude_words and first_word not in exclude_words and len(match) >= 4:
                 facilities.append(match)
 
         # Also look for PascalCase campaign names (e.g., ForwardRecovery, WellnessHaven)

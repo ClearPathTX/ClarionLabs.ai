@@ -110,6 +110,7 @@ class FacilityMatcher:
 
         # Start with known campaigns (using actual IDs from database)
         # Priority order matters - more specific matches first
+        # Note: Campaigns with placeholder IDs (0) will be looked up dynamically from DB
         known_campaigns = [
             {'campaign_id': 23224330689, 'campaign_name': 'Flagler_CPTS | Search | 2025'},
             {'campaign_id': 23027192055, 'campaign_name': 'ForwardRecovery|CPTS | Search Campaign'},
@@ -117,6 +118,8 @@ class FacilityMatcher:
             {'campaign_id': 23027192055, 'campaign_name': 'Forward Recovery'},  # Another alias
             {'campaign_id': 20941867162, 'campaign_name': 'Golden Road Recovery | CPTS'},
             {'campaign_id': 22113903976, 'campaign_name': 'Golden Road Recovery Pmax | CPTS'},
+            # Kratom NB - customer_id 3330954191 (Magnified/VP/SA account)
+            # campaign_id will be dynamically found from database
         ]
 
         try:
@@ -205,6 +208,26 @@ class FacilityMatcher:
                     'confidence': 1.0,
                     'match_type': 'exact'
                 }
+
+        # Special handling for Kratom NB campaign
+        # Campaign is under customer_id 3330954191 (Magnified/VP/SA account)
+        # Use fuzzy matching to find the actual campaign since it's in the DB
+        if 'kratom' in facility_lower:
+            logger.info(f"Special handling for Kratom variant: '{facility_name}'")
+            # Find the actual Kratom campaign from database
+            for campaign in campaigns:
+                if 'kratom' in campaign['campaign_name'].lower():
+                    logger.info(f"Found Kratom campaign: {campaign}")
+                    return {
+                        'campaign_id': campaign['campaign_id'],
+                        'campaign_name': campaign['campaign_name'],
+                        'matched_name': facility_name,
+                        'confidence': 1.0,
+                        'match_type': 'exact'
+                    }
+            # If not found in cache, return None and let customer_id filter handle it
+            logger.warning(f"Kratom campaign not found in cache, will rely on customer_id filter")
+            return None
 
         best_match = None
         best_score = 0.0
