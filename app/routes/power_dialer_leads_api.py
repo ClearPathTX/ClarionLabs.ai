@@ -206,6 +206,7 @@ async def ingest_lead_webhook(
             is_organic=mapped_data.get('is_organic', False),
             sheet_name=mapped_data['sheet_name'],
             facility_name=mapped_data.get('facility_name'),
+            facility_transfer_number=mapped_data.get('facility_transfer_number'),
             meta_lead_status=mapped_data.get('meta_lead_status'),
             dialer_status='new',
             form_responses=mapped_data.get('form_responses'),  # Custom form questions
@@ -313,6 +314,7 @@ async def ingest_leads_bulk(
                 is_organic=mapped_data.get('is_organic', False),
                 sheet_name=mapped_data['sheet_name'],
                 facility_name=mapped_data.get('facility_name'),
+                facility_transfer_number=mapped_data.get('facility_transfer_number'),
                 meta_lead_status=mapped_data.get('meta_lead_status'),
                 dialer_status='new',
                 form_responses=mapped_data.get('form_responses'),  # Custom form questions
