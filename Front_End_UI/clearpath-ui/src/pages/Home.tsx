@@ -35,6 +35,9 @@ export const Home = () => {
   // Check if user is a rep (they see limited modules)
   const isRep = authApi.isRep()
 
+  // Check if user is media_generator (only sees Media Generator and Meta Dashboard)
+  const isMediaGenerator = authApi.isMediaGenerator()
+
   // Define all available modules organized by category
   const moduleCategories = {
     ai: {
@@ -207,6 +210,10 @@ export const Home = () => {
   const isClient = authApi.isClient()
   const filteredCategories = Object.entries(moduleCategories).reduce<Record<string, typeof moduleCategories.ai>>((acc, [key, category]) => {
     const filteredModules = category.modules.filter(m => {
+      // Media Generator users can only see Media Generator, Meta Dashboard, and AI Analyst (Meta-only)
+      if (isMediaGenerator) {
+        return m.id === 'media-generator' || m.id === 'meta-dashboard' || m.id === 'analyst'
+      }
       // Reps can only see modules marked as repAccessible
       if (isRep) {
         return 'repAccessible' in m && m.repAccessible === true

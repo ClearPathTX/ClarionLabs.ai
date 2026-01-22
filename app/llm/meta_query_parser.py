@@ -1,11 +1,14 @@
 """
 Meta-specific query parsing extensions.
 Integrates with existing QueryParser to detect Meta-related queries.
+Enhanced with better NLP patterns for facility names, metrics, and query intent.
 """
 
-from typing import Dict, List, Optional, Set
+import re
+from typing import Dict, List, Optional, Set, Tuple
 from dataclasses import dataclass
 from enum import Enum
+from difflib import SequenceMatcher
 
 
 class Platform(Enum):
@@ -106,6 +109,100 @@ GENDER_PATTERNS: Dict[str, List[str]] = {
     "male": ["male", "men", "man", "guys"],
     "female": ["female", "women", "woman", "ladies"],
     "all": ["all genders", "both", "everyone"]
+}
+
+# Query intent classification patterns
+QUERY_INTENT_PATTERNS: Dict[str, List[str]] = {
+    "performance_analysis": [
+        "how is", "how are", "how's", "performance", "doing", "performing",
+        "stats", "statistics", "metrics", "results", "report"
+    ],
+    "comparison": [
+        "compare", "vs", "versus", "better", "worse", "difference",
+        "which one", "which is", "between"
+    ],
+    "troubleshooting": [
+        "why is", "why are", "problem", "issue", "wrong", "not working",
+        "dropping", "declining", "decreased", "low", "high cost", "expensive"
+    ],
+    "recommendation": [
+        "recommend", "suggest", "should i", "what should", "advice",
+        "improve", "optimize", "help me"
+    ],
+    "cost_analysis": [
+        "cost", "spend", "spending", "budget", "cpl", "cpa", "cpc", "cpm",
+        "expensive", "cheap", "affordable"
+    ],
+    "lead_analysis": [
+        "lead", "leads", "conversions", "form submissions", "lead gen",
+        "lead form", "submissions"
+    ],
+    "creative_analysis": [
+        "ad", "ads", "creative", "creatives", "copy", "image", "video",
+        "headline", "design", "content"
+    ],
+    "audience_analysis": [
+        "audience", "targeting", "demographics", "who is", "age", "gender",
+        "interest", "behavior", "lookalike"
+    ]
+}
+
+# Metric synonyms for better matching
+METRIC_SYNONYMS: Dict[str, List[str]] = {
+    "cpl": ["cost per lead", "lead cost", "price per lead", "lead price"],
+    "cpc": ["cost per click", "click cost", "price per click"],
+    "cpm": ["cost per thousand", "cost per mille", "impression cost"],
+    "ctr": ["click through rate", "click-through rate", "click rate", "clickthrough"],
+    "reach": ["unique users", "people reached", "audience size"],
+    "frequency": ["average views", "times shown", "ad frequency"],
+    "leads": ["conversions", "form submissions", "lead count", "form fills"],
+    "spend": ["cost", "spending", "budget used", "money spent", "ad spend"],
+    "impressions": ["views", "times shown", "ad views", "displays"],
+    "clicks": ["link clicks", "ad clicks", "click count"]
+}
+
+# Common facility name variations (for fuzzy matching)
+FACILITY_NAME_VARIATIONS: Dict[str, List[str]] = {
+    "forward_recovery": [
+        "forward recovery", "forwardrecovery", "forward-recovery",
+        "forward reovery", "fwd recovery", "fr"
+    ],
+    "flagler": [
+        "flagler", "flaggler", "flager", "flaglar", "fhw",
+        "flagler health", "flagler wellness"
+    ],
+    "golden_road": [
+        "golden road", "goldenroad", "golden-road", "gr recovery",
+        "golden road recovery"
+    ],
+    "maple_moon": [
+        "maple moon", "maplemoon", "maple-moon", "mm recovery"
+    ],
+    "spark_to_recovery": [
+        "spark to recovery", "sparktorecovery", "spark recovery",
+        "s2r", "spark"
+    ],
+    "stone_river": [
+        "stone river", "stoneriver", "stone-river", "sr recovery"
+    ],
+    "crossroads": [
+        "crossroads", "cross roads", "cross-roads", "crossroad"
+    ],
+    "new_beginnings": [
+        "new beginnings", "newbeginnings", "new-beginnings", "nb recovery"
+    ],
+    "quest": [
+        "quest", "quest behavioral", "quest health"
+    ],
+    "la_wellness": [
+        "la wellness", "lawellness", "la wellness haven", "wellness haven la"
+    ],
+    "cliffside": [
+        "cliffside", "cliff side", "cliff-side", "cliffside ad"
+    ],
+    "better_health": [
+        "better health", "betterhealth", "better-health", "bhc"
+    ]
 }
 
 
@@ -278,3 +375,165 @@ class MetaQueryParser:
             "25%", "50%", "75%", "100%", "watched"
         ]
         return any(kw in query for kw in video_keywords)
+
+    def extract_facility_names(self, query: str) -> List[Dict[str, any]]:
+        """
+        Extract facility names from query using fuzzy matching.
+
+        Returns:
+            List of dicts with 'canonical_name', 'matched_term', 'confidence'
+        """
+        query_lower = query.lower()
+        facilities = []
+
+        for canonical, variations in FACILITY_NAME_VARIATIONS.items():
+            for variation in variations:
+                # Check for word boundary match
+                pattern = r'\b' + re.escape(variation) + r'\b'
+                if re.search(pattern, query_lower):
+                    facilities.append({
+                        "canonical_name": canonical,
+                        "matched_term": variation,
+                        "confidence": 1.0
+                    })
+                    break
+            else:
+                # Try fuzzy matching for potential typos
+                words = query_lower.split()
+                for word in words:
+                    if len(word) >= 4:  # Only check words 4+ chars
+                        for variation in variations:
+                            ratio = SequenceMatcher(None, word, variation).ratio()
+                            if ratio >= 0.8:  # 80% similarity threshold
+                                facilities.append({
+                                    "canonical_name": canonical,
+                                    "matched_term": word,
+                                    "confidence": ratio
+                                })
+                                break
+
+        # Deduplicate by canonical name, keeping highest confidence
+        seen = {}
+        for f in facilities:
+            name = f["canonical_name"]
+            if name not in seen or f["confidence"] > seen[name]["confidence"]:
+                seen[name] = f
+
+        return list(seen.values())
+
+    def detect_query_intent(self, query: str) -> List[str]:
+        """
+        Detect the intent(s) of the query.
+
+        Returns:
+            List of intent types (e.g., ['performance_analysis', 'cost_analysis'])
+        """
+        query_lower = query.lower()
+        intents = []
+
+        for intent, patterns in QUERY_INTENT_PATTERNS.items():
+            for pattern in patterns:
+                # Use word boundary for multi-word patterns
+                if ' ' in pattern:
+                    if pattern in query_lower:
+                        intents.append(intent)
+                        break
+                else:
+                    # Single word - use regex for word boundary
+                    if re.search(r'\b' + re.escape(pattern) + r'\b', query_lower):
+                        intents.append(intent)
+                        break
+
+        # Default to performance_analysis if no intent detected
+        if not intents:
+            intents = ["performance_analysis"]
+
+        return intents
+
+    def extract_metrics_with_synonyms(self, query: str) -> List[str]:
+        """
+        Extract metrics from query, including synonyms.
+
+        Returns:
+            List of canonical metric names
+        """
+        query_lower = query.lower()
+        metrics = []
+
+        for canonical, synonyms in METRIC_SYNONYMS.items():
+            # Check canonical name
+            if re.search(r'\b' + re.escape(canonical) + r'\b', query_lower):
+                metrics.append(canonical)
+                continue
+
+            # Check synonyms
+            for synonym in synonyms:
+                if synonym in query_lower:
+                    metrics.append(canonical)
+                    break
+
+        return list(set(metrics))  # Remove duplicates
+
+    def extract_time_comparison(self, query: str) -> Optional[Dict]:
+        """
+        Detect if query is asking for time-based comparison.
+
+        Examples:
+        - "compare this week vs last week"
+        - "month over month performance"
+        - "how did we do compared to last month"
+
+        Returns:
+            Dict with comparison_type and periods, or None
+        """
+        query_lower = query.lower()
+
+        # Week over week
+        if re.search(r'week\s+(over|vs|versus|compared to)\s+week', query_lower):
+            return {"comparison_type": "wow", "periods": ["this_week", "last_week"]}
+
+        # Month over month
+        if re.search(r'month\s+(over|vs|versus|compared to)\s+month', query_lower):
+            return {"comparison_type": "mom", "periods": ["this_month", "last_month"]}
+
+        # This vs last patterns
+        this_last = re.search(
+            r'(this|current)\s+(week|month)\s+(vs|versus|compared to|against)\s+(last|previous)\s+(week|month)',
+            query_lower
+        )
+        if this_last:
+            period = this_last.group(2)
+            return {
+                "comparison_type": f"this_vs_last_{period}",
+                "periods": [f"this_{period}", f"last_{period}"]
+            }
+
+        return None
+
+    def get_full_context(self, query: str) -> Dict:
+        """
+        Extract comprehensive context from the query for AI analysis.
+
+        Returns:
+            Dict with all extracted information
+        """
+        query_lower = query.lower()
+
+        meta_context = self.extract_meta_context(query)
+
+        return {
+            "platform": meta_context.platform.value,
+            "intents": self.detect_query_intent(query),
+            "facilities": self.extract_facility_names(query),
+            "metrics": self.extract_metrics_with_synonyms(query),
+            "ad_types": [at.value for at in meta_context.ad_types],
+            "placements": [p.value for p in meta_context.placements],
+            "wants_creative_analysis": meta_context.creative_analysis_requested,
+            "wants_demographics": meta_context.demographic_breakdown_requested,
+            "age_ranges": meta_context.age_ranges,
+            "genders": meta_context.genders,
+            "time_comparison": self.extract_time_comparison(query),
+            "wants_video_metrics": meta_context.video_metrics_requested,
+            "compare_creatives": meta_context.compare_creatives,
+            "raw_query": query
+        }

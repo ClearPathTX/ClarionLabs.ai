@@ -169,3 +169,5 @@ lerna-debug.log*
 *.swp
 *~
 .claude.md
+google_veo_credentials.json
+generated_media/

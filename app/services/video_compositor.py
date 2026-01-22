@@ -126,8 +126,16 @@ class VideoCompositor:
         return "0xFFFFFF"
 
     async def download_video(self, url: str, output_path: str) -> bool:
-        """Download video from URL to local path."""
+        """Download video from URL to local path, or copy if it's already a local file."""
         try:
+            # Check if it's a local file path (from Veo base64 save)
+            if url and os.path.isfile(url):
+                logger.info(f"Copying local video file: {url} -> {output_path}")
+                shutil.copy2(url, output_path)
+                logger.info(f"Copied video to {output_path} ({os.path.getsize(output_path)} bytes)")
+                return True
+
+            # Download from HTTP URL
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.get(url)
                 response.raise_for_status()
@@ -142,18 +150,29 @@ class VideoCompositor:
     def _save_logo_to_temp(self, logo_base64: str) -> Optional[str]:
         """Save base64 logo to temporary file."""
         try:
+            # Detect file type from data URL prefix
+            extension = '.png'  # default
+            if logo_base64.startswith('data:'):
+                if 'image/jpeg' in logo_base64 or 'image/jpg' in logo_base64:
+                    extension = '.jpg'
+                elif 'image/webp' in logo_base64:
+                    extension = '.webp'
+                elif 'image/gif' in logo_base64:
+                    extension = '.gif'
+                # else keep .png
+
             # Remove data URL prefix if present
             if ',' in logo_base64:
                 logo_base64 = logo_base64.split(',')[1]
 
             logo_data = base64.b64decode(logo_base64)
 
-            # Create temp file
-            fd, temp_path = tempfile.mkstemp(suffix='.png')
+            # Create temp file with correct extension
+            fd, temp_path = tempfile.mkstemp(suffix=extension)
             with os.fdopen(fd, 'wb') as f:
                 f.write(logo_data)
 
-            logger.info(f"Saved logo to temp file: {temp_path}")
+            logger.info(f"Saved logo to temp file: {temp_path} (detected type: {extension})")
             return temp_path
         except Exception as e:
             logger.error(f"Failed to save logo: {e}")
@@ -298,6 +317,8 @@ class VideoCompositor:
         cta_bg_color: str = "#06b6d4",
         logo_position: str = "top-right",
         logo_max_height: int = 80,
+        logo_scale: float = 0.15,
+        logo_opacity: float = 1.0,
     ) -> Optional[str]:
         """
         Composite text overlays and logo onto a video.
@@ -336,9 +357,16 @@ class VideoCompositor:
 
         try:
             # Download source video
+            logger.info(f"=== COMPOSITE VIDEO START ===")
+            logger.info(f"video_url: {video_url}")
+            logger.info(f"has_headline: {bool(headline_text)}, has_cta: {bool(cta_text)}, has_logo: {bool(logo_base64)}")
+            logger.info(f"logo_position: {logo_position}, logo_max_height: {logo_max_height}")
+
             logger.info(f"Downloading video from: {video_url[:80]}...")
             if not await self.download_video(video_url, input_video):
                 raise Exception("Failed to download source video")
+
+            logger.info(f"Video downloaded successfully to: {input_video}")
 
             # Build filter chain
             filters = []
@@ -374,10 +402,14 @@ class VideoCompositor:
                 filters.append(cta_filter)
 
             # Prepare logo for overlay (will be added as second input to FFmpeg)
+            logger.info(f"Logo base64 length: {len(logo_base64) if logo_base64 else 0}")
             if logo_base64:
                 logo_path = self._save_logo_to_temp(logo_base64)
                 if logo_path:
+                    logger.info(f"Logo saved to temp file: {logo_path}, exists: {os.path.exists(logo_path)}")
                     logger.info(f"Logo prepared for overlay at position: {logo_position}")
+                else:
+                    logger.error("Failed to save logo to temp file!")
 
             # Build FFmpeg command
             filter_complex = ",".join(filters) if filters else None
@@ -392,20 +424,44 @@ class VideoCompositor:
                 cmd.extend(["-i", logo_path])
 
             # Build filter complex
+            logger.info(f"Building filter complex: logo_path={logo_path}, filter_complex={bool(filter_complex)}")
             if logo_path and os.path.exists(logo_path):
+                # Get video width for scale calculation
+                video_width = await self._get_video_width(input_video)
+                if not video_width:
+                    video_width = 1920  # Default fallback
+
+                # Calculate target logo width as percentage of video width
+                target_logo_width = int(video_width * logo_scale)
+                logger.info(f"Video width: {video_width}, Logo scale: {logo_scale}, Target logo width: {target_logo_width}px")
+
                 # Scale logo and overlay, then apply text filters
                 logo_pos = self.LOGO_POSITIONS.get(logo_position, self.LOGO_POSITIONS["top-right"])[0]
-                logo_filter = f"[1:v]scale=-1:{logo_max_height}[logo];[0:v][logo]{logo_pos}[with_logo]"
+
+                # Build logo scale filter with opacity support
+                logo_scale_filter = f"[1:v]scale={target_logo_width}:-1"
+                if logo_opacity < 1.0:
+                    logo_scale_filter += f",format=rgba,colorchannelmixer=aa={logo_opacity}"
+                logo_scale_filter += "[logo]"
+
+                logo_filter = f"{logo_scale_filter};[0:v][logo]{logo_pos}[with_logo]"
+                logger.info(f"Logo filter: {logo_filter}")
 
                 if filter_complex:
                     # Chain text filters after logo overlay
                     # Text filters use simple filter syntax, so we apply them to [with_logo] stream
-                    full_filter = f"{logo_filter};[with_logo]{filter_complex}"
-                    cmd.extend(["-filter_complex", full_filter, "-map", "0:a?"])
+                    # Give the final output a label so we can map it properly
+                    full_filter = f"{logo_filter};[with_logo]{filter_complex}[final]"
+                    cmd.extend(["-filter_complex", full_filter, "-map", "[final]", "-map", "0:a?"])
+                    logger.info("Applied logo + text filters")
                 else:
                     cmd.extend(["-filter_complex", logo_filter, "-map", "[with_logo]", "-map", "0:a?"])
+                    logger.info("Applied logo-only filter")
             elif filter_complex:
                 cmd.extend(["-vf", filter_complex])
+                logger.info("Applied text-only filters")
+            else:
+                logger.warning("No filters to apply - video will be passed through unchanged")
 
             # Output settings
             cmd.extend([
@@ -432,11 +488,13 @@ class VideoCompositor:
                 raise Exception(f"FFmpeg processing failed: {stderr.decode()[:500]}")
 
             logger.info(f"Video composited successfully: {output_video}")
+            logger.info(f"Output file size: {os.path.getsize(output_video)} bytes")
 
             # Move output to a persistent location
             final_output = tempfile.mktemp(suffix=".mp4", prefix="composited_")
             shutil.move(output_video, final_output)
 
+            logger.info(f"=== COMPOSITE VIDEO COMPLETE: {final_output} ===")
             return final_output
 
         except Exception as e:
@@ -455,6 +513,232 @@ class VideoCompositor:
                     shutil.rmtree(temp_dir)
                 except:
                     pass
+
+    async def trim_video(
+        self,
+        video_path: str,
+        start_seconds: float = 0,
+        end_seconds: float = None,
+        duration_seconds: float = None,
+    ) -> Optional[str]:
+        """
+        Trim video to a specific segment.
+
+        Args:
+            video_path: Path to input video (local file)
+            start_seconds: Start time in seconds
+            end_seconds: End time in seconds (optional, use duration_seconds instead)
+            duration_seconds: Duration from start (optional, use end_seconds instead)
+
+        Returns:
+            Path to trimmed video, or None if failed
+        """
+        if not self.ffmpeg_path:
+            logger.warning("FFmpeg not available - cannot trim video")
+            return None
+
+        output_path = tempfile.mktemp(suffix=".mp4", prefix="trimmed_")
+
+        cmd = [self.ffmpeg_path, "-y", "-i", video_path]
+
+        # Start time
+        if start_seconds > 0:
+            cmd.extend(["-ss", str(start_seconds)])
+
+        # End time or duration
+        if duration_seconds:
+            cmd.extend(["-t", str(duration_seconds)])
+        elif end_seconds:
+            cmd.extend(["-to", str(end_seconds - start_seconds)])
+
+        # Use copy for speed (no re-encoding)
+        cmd.extend(["-c", "copy", output_path])
+
+        try:
+            logger.info(f"Trimming video: start={start_seconds}s, duration={duration_seconds or end_seconds}s")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode != 0:
+                logger.error(f"FFmpeg trim failed: {stderr.decode()}")
+                return None
+
+            logger.info(f"Video trimmed successfully: {output_path}")
+            return output_path
+
+        except Exception as e:
+            logger.error(f"Video trimming failed: {e}")
+            return None
+
+    async def add_logo_only(
+        self,
+        video_path: str,
+        logo_base64: str,
+        logo_position: str = "bottom-right",
+        logo_scale: float = 0.15,
+        logo_opacity: float = 1.0,
+        margin: int = 30,
+    ) -> Optional[str]:
+        """
+        Add logo to video without any text overlays.
+
+        Args:
+            video_path: Path to input video (local file)
+            logo_base64: Base64-encoded logo image
+            logo_position: Position (top-left, top-center, top-right,
+                          middle-left, middle-center, middle-right,
+                          bottom-left, bottom-center, bottom-right)
+            logo_scale: Scale relative to video width (0.1 = 10% of video width)
+            logo_opacity: Logo opacity (0.0 to 1.0)
+            margin: Margin from edges in pixels
+
+        Returns:
+            Path to video with logo, or None if failed
+        """
+        if not self.ffmpeg_path:
+            logger.warning("FFmpeg not available - cannot add logo")
+            return None
+
+        logo_path = self._save_logo_to_temp(logo_base64)
+        if not logo_path:
+            return None
+
+        output_path = tempfile.mktemp(suffix=".mp4", prefix="logo_")
+
+        # Position calculations with custom margin
+        position_map = {
+            "top-left": f"overlay={margin}:{margin}",
+            "top-center": f"overlay=(W-w)/2:{margin}",
+            "top-right": f"overlay=W-w-{margin}:{margin}",
+            "middle-left": f"overlay={margin}:(H-h)/2",
+            "middle-center": f"overlay=(W-w)/2:(H-h)/2",
+            "middle-right": f"overlay=W-w-{margin}:(H-h)/2",
+            "bottom-left": f"overlay={margin}:H-h-{margin}",
+            "bottom-center": f"overlay=(W-w)/2:H-h-{margin}",
+            "bottom-right": f"overlay=W-w-{margin}:H-h-{margin}",
+        }
+
+        overlay_pos = position_map.get(logo_position, position_map["bottom-right"])
+
+        # Get video dimensions to calculate logo size relative to video width
+        video_width = await self._get_video_width(video_path)
+        if not video_width:
+            video_width = 1920  # Default fallback
+
+        # Calculate target logo width as percentage of video width
+        target_logo_width = int(video_width * logo_scale)
+        logger.info(f"Video width: {video_width}, Logo scale: {logo_scale}, Target logo width: {target_logo_width}px")
+
+        # Build filter: scale logo to calculated width (maintaining aspect ratio with -1)
+        scale_filter = f"[1:v]scale={target_logo_width}:-1"
+
+        if logo_opacity < 1.0:
+            scale_filter += f",format=rgba,colorchannelmixer=aa={logo_opacity}"
+
+        scale_filter += "[logo]"
+
+        filter_complex = f"{scale_filter};[0:v][logo]{overlay_pos}"
+
+        cmd = [
+            self.ffmpeg_path, "-y",
+            "-i", video_path,
+            "-i", logo_path,
+            "-filter_complex", filter_complex,
+            "-c:a", "copy",
+            output_path
+        ]
+
+        try:
+            logger.info(f"Adding logo at {logo_position} with scale={logo_scale}, opacity={logo_opacity}")
+
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode != 0:
+                logger.error(f"FFmpeg logo overlay failed: {stderr.decode()}")
+                return None
+
+            logger.info(f"Logo added successfully: {output_path}")
+            return output_path
+
+        except Exception as e:
+            logger.error(f"Logo overlay failed: {e}")
+            return None
+
+        finally:
+            if logo_path and os.path.exists(logo_path):
+                try:
+                    os.remove(logo_path)
+                except:
+                    pass
+
+    async def _get_video_width(self, video_path: str) -> Optional[int]:
+        """Get video width in pixels using ffprobe."""
+        if not self.ffmpeg_path:
+            return None
+
+        ffprobe = self.ffmpeg_path.replace("ffmpeg", "ffprobe")
+        cmd = [
+            ffprobe, "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            video_path
+        ]
+
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode == 0:
+                width = int(stdout.decode().strip())
+                logger.info(f"Detected video width: {width}px")
+                return width
+        except Exception as e:
+            logger.error(f"Failed to get video width: {e}")
+
+        return None
+
+    async def get_video_duration(self, video_path: str) -> Optional[float]:
+        """Get video duration in seconds."""
+        if not self.ffmpeg_path:
+            return None
+
+        ffprobe = self.ffmpeg_path.replace("ffmpeg", "ffprobe")
+        cmd = [
+            ffprobe, "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            video_path
+        ]
+
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE
+            )
+            stdout, stderr = await process.communicate()
+
+            if process.returncode == 0:
+                return float(stdout.decode().strip())
+        except Exception as e:
+            logger.error(f"Failed to get video duration: {e}")
+
+        return None
 
     def is_available(self) -> bool:
         """Check if video compositing is available (FFmpeg installed)."""

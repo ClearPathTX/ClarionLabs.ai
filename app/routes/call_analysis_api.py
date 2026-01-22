@@ -321,6 +321,13 @@ async def chat_analysis(
     - "Which keywords generate the most calls?"
     """
     try:
+        # Block media_generator users from call analysis
+        if current_user.role == "media_generator":
+            raise HTTPException(
+                status_code=403,
+                detail="Your account can only access Meta Ads data. Call analysis is not available for your account type."
+            )
+
         # Try to load ML model, but fall back to LLM-only mode if not trained
         model = None
         engine = None

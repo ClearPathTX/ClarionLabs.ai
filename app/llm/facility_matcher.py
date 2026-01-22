@@ -3,17 +3,40 @@ Facility/Campaign Name Matcher
 
 Intelligently matches user-provided facility names to actual campaign names
 in the database using fuzzy matching and aliases.
+
+NOTE: This module now uses FacilityRegistry as the single source of truth
+for facility mappings. The legacy META_ACCOUNT_MAPPINGS is kept for
+backward compatibility but will be phased out.
 """
 
+import warnings
 from typing import List, Dict, Optional, Tuple
 from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
+from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount
 
 
-# Meta Ad Account mappings (from .env META_AD_ACCOUNT_ID comments)
+def _get_legacy_meta_mappings() -> Dict:
+    """
+    Get legacy META_ACCOUNT_MAPPINGS with deprecation warning.
+
+    DEPRECATED: Use FacilityRegistry instead for all new code.
+    This function exists only for backward compatibility.
+    """
+    warnings.warn(
+        "META_ACCOUNT_MAPPINGS is deprecated. Use FacilityRegistry.find_facility_smart() instead. "
+        "This will be removed in a future version.",
+        DeprecationWarning,
+        stacklevel=2
+    )
+    return META_ACCOUNT_MAPPINGS
+
+
+# Legacy hardcoded Meta Ad Account mappings (fallback if database unavailable)
+# DEPRECATED: Use FacilityRegistry instead. This is kept for backward compatibility only.
+# All new code should use: from app.llm.facility_registry import FacilityRegistry, ABBREVIATION_PRIORITY
 META_ACCOUNT_MAPPINGS = {
     "forward recovery": {"account_id": "1364220978822205", "name": "Forward Recovery (CP)"},
     "forward recovery cp": {"account_id": "1364220978822205", "name": "Forward Recovery (CP)"},
@@ -50,6 +73,9 @@ class FacilityMatcher:
     - Fuzzy matching (typos, partial names)
     - Common aliases
     - Case-insensitive matching
+
+    NOTE: This class now uses FacilityRegistry internally as the single source
+    of truth. Legacy methods are kept for backward compatibility.
     """
 
     def __init__(self, db: Session):
@@ -61,7 +87,73 @@ class FacilityMatcher:
         """
         self.db = db
         self._campaign_cache = None
+        self._meta_account_cache = None
+        self._registry = None  # Lazy-loaded FacilityRegistry
         logger.info("FacilityMatcher initialized")
+
+    @property
+    def registry(self):
+        """Get or create FacilityRegistry instance."""
+        if self._registry is None:
+            from app.llm.facility_registry import FacilityRegistry
+            self._registry = FacilityRegistry.get_instance(self.db)
+        return self._registry
+
+    def _get_meta_accounts_from_db(self) -> Dict[str, Dict]:
+        """
+        Load Meta accounts from database with caching.
+
+        Returns:
+            Dict mapping lowercase name variations to account info.
+            Falls back to hardcoded META_ACCOUNT_MAPPINGS on error.
+        """
+        if self._meta_account_cache is not None:
+            return self._meta_account_cache
+
+        try:
+            accounts = self.db.query(MetaAdsAccount).all()
+
+            if not accounts:
+                logger.warning("No Meta accounts found in database, using hardcoded fallback")
+                self._meta_account_cache = META_ACCOUNT_MAPPINGS
+                return self._meta_account_cache
+
+            # Build mapping with multiple name variations for fuzzy matching
+            mapping = {}
+            for acc in accounts:
+                account_data = {
+                    "account_id": acc.account_id,
+                    "name": acc.name
+                }
+
+                # Add exact name (lowercase)
+                name_lower = acc.name.lower()
+                mapping[name_lower] = account_data
+
+                # Add normalized version (no spaces/special chars)
+                normalized = name_lower.replace(" ", "").replace("-", "").replace("_", "")
+                mapping[normalized] = account_data
+
+                # Add common short versions (first two words)
+                words = name_lower.split()
+                if len(words) >= 2:
+                    mapping[" ".join(words[:2])] = account_data
+                if len(words) >= 1:
+                    mapping[words[0]] = account_data
+
+            # Merge with hardcoded for any manual aliases not in DB
+            for key, value in META_ACCOUNT_MAPPINGS.items():
+                if key not in mapping:
+                    mapping[key] = value
+
+            self._meta_account_cache = mapping
+            logger.info(f"Loaded {len(accounts)} Meta accounts from database ({len(mapping)} name variations)")
+            return self._meta_account_cache
+
+        except Exception as e:
+            logger.error(f"Error loading Meta accounts from DB: {e}, using hardcoded fallback")
+            self._meta_account_cache = META_ACCOUNT_MAPPINGS
+            return self._meta_account_cache
 
     def match_facilities(self, facility_names: List[str]) -> List[Dict]:
         """
@@ -169,34 +261,46 @@ class FacilityMatcher:
         if not campaigns:
             return None
 
-        # Special handling for known campaign names
+        # Use FacilityRegistry for smart facility lookup (preferred over hardcoded handling)
         facility_lower = facility_name.lower().strip()
 
-        # Direct mapping for known variations - HIGHEST PRIORITY
-        if facility_lower in ['forwardrecovery', 'forward recovery', 'forward-recovery', 'forward_recovery']:
-            # Always return the correct ForwardRecovery campaign
-            logger.info(f"Special handling for ForwardRecovery variant: '{facility_name}'")
-            return {
-                'campaign_id': 23027192055,
-                'campaign_name': 'ForwardRecovery|CPTS | Search Campaign',
-                'matched_name': facility_name,
-                'confidence': 1.0,
-                'match_type': 'exact'
-            }
+        # Try registry-based smart lookup first (includes abbreviation priority)
+        try:
+            from app.llm.facility_registry import FacilityRegistry, Platform, ABBREVIATION_PRIORITY
 
-        # Special handling for Flagler_CPTS variants (including typos like "flaggler")
-        # When user says "flagler" or "flaggler", default to Flagler_CPTS | Search | 2025
-        if 'flagler' in facility_lower or 'flaggler' in facility_lower or 'flaglar' in facility_lower:
-            # Only if they're NOT explicitly asking for a different Flagler campaign (Mental Health, etc)
-            if 'mental' not in facility_lower and 'health' not in facility_lower:
-                logger.info(f"Special handling for Flagler_CPTS variant: '{facility_name}'")
-                return {
-                    'campaign_id': 23224330689,
-                    'campaign_name': 'Flagler_CPTS | Search | 2025',
-                    'matched_name': facility_name,
-                    'confidence': 1.0,
-                    'match_type': 'exact'
-                }
+            # Check if this is a known abbreviation
+            if facility_lower in ABBREVIATION_PRIORITY:
+                canonical = ABBREVIATION_PRIORITY[facility_lower]
+                registry = self.registry
+                facility_mapping = registry.find_facility(canonical)
+
+                if facility_mapping:
+                    mapping, confidence = facility_mapping
+                    # Get the first campaign ID for this facility
+                    if mapping.google_campaign_ids:
+                        return {
+                            'campaign_id': mapping.google_campaign_ids[0],
+                            'campaign_name': f'{mapping.canonical_name} | Primary Campaign',
+                            'matched_name': facility_name,
+                            'confidence': 1.0,
+                            'match_type': 'registry_abbreviation'
+                        }
+
+            # Try smart facility lookup
+            result = self.registry.find_facility_smart(facility_name, Platform.GOOGLE)
+            if result:
+                facility_mapping, confidence = result
+                if facility_mapping.google_campaign_ids:
+                    logger.info(f"Registry match for '{facility_name}' → '{facility_mapping.canonical_name}'")
+                    return {
+                        'campaign_id': facility_mapping.google_campaign_ids[0],
+                        'campaign_name': f'{facility_mapping.canonical_name} | Primary Campaign',
+                        'matched_name': facility_name,
+                        'confidence': confidence,
+                        'match_type': 'registry'
+                    }
+        except Exception as e:
+            logger.debug(f"Registry lookup failed for '{facility_name}': {e}, falling back to fuzzy matching")
 
         best_match = None
         best_score = 0.0
@@ -372,6 +476,8 @@ class FacilityMatcher:
         """
         Match facility names to Meta ad account IDs.
 
+        Now uses database-driven mappings with hardcoded fallback.
+
         Args:
             facility_names: List of facility names from query
 
@@ -381,27 +487,30 @@ class FacilityMatcher:
         if not facility_names:
             return []
 
+        # Get accounts from database (with caching)
+        account_mappings = self._get_meta_accounts_from_db()
+
         matched_accounts = []
 
         for name in facility_names:
             name_lower = name.lower().strip()
 
-            # Direct match in META_ACCOUNT_MAPPINGS
-            if name_lower in META_ACCOUNT_MAPPINGS:
+            # Direct match in account mappings
+            if name_lower in account_mappings:
                 matched_accounts.append({
-                    **META_ACCOUNT_MAPPINGS[name_lower],
+                    **account_mappings[name_lower],
                     "matched_name": name,
                     "confidence": 1.0,
                     "match_type": "exact"
                 })
-                logger.info(f"Exact Meta match for '{name}': {META_ACCOUNT_MAPPINGS[name_lower]['name']}")
+                logger.info(f"Exact Meta match for '{name}': {account_mappings[name_lower]['name']}")
                 continue
 
             # Fuzzy match against all known Meta account names
             best_match = None
             best_score = 0.0
 
-            for key, value in META_ACCOUNT_MAPPINGS.items():
+            for key, value in account_mappings.items():
                 score = self._calculate_similarity(name_lower, key)
                 if score > best_score:
                     best_score = score
@@ -428,10 +537,33 @@ class FacilityMatcher:
         """
         Get list of all known Meta ad accounts.
 
+        Uses FacilityRegistry as the primary source, with database fallback.
+
         Returns:
             List of Meta account dictionaries
         """
-        # Deduplicate by account_id
+        try:
+            # Use FacilityRegistry as primary source
+            from app.llm.facility_registry import Platform
+            return self.registry.get_available_accounts_for_parser(Platform.META)
+        except Exception as e:
+            logger.warning(f"Error getting Meta accounts from registry: {e}")
+
+        # Fallback: Try database
+        try:
+            accounts = self.db.query(MetaAdsAccount).all()
+            if accounts:
+                return [
+                    {
+                        "account_id": acc.account_id,
+                        "name": acc.name
+                    }
+                    for acc in accounts
+                ]
+        except Exception as e:
+            logger.warning(f"Error fetching Meta accounts from DB: {e}")
+
+        # Final fallback to legacy hardcoded mappings
         seen_ids = set()
         accounts = []
         for name, data in META_ACCOUNT_MAPPINGS.items():

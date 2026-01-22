@@ -1,0 +1,604 @@
+"""
+Unified Facility Registry - Single source of truth for all facility/account mappings.
+
+Consolidates:
+- Meta Ad Account mappings (from facility_matcher.py META_ACCOUNT_MAPPINGS)
+- Google Campaign/Account mappings (from query_parser.py KNOWN_CAMPAIGNS, KNOWN_ACCOUNTS)
+- Facility name variations for fuzzy matching (from meta_query_parser.py FACILITY_NAME_VARIATIONS)
+
+Usage:
+    registry = FacilityRegistry.get_instance(db_session)
+    facility = registry.find_facility("forward recovery")
+    meta_ids = registry.get_meta_account_ids("Forward Recovery")
+    google_ids = registry.get_google_campaign_ids("Forward Recovery")
+"""
+
+import threading
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple, Set
+from enum import Enum
+from difflib import SequenceMatcher
+from sqlalchemy.orm import Session
+from loguru import logger
+
+
+class Platform(Enum):
+    """Advertising platform types."""
+    GOOGLE = "google"
+    META = "meta"
+    BOTH = "both"
+
+
+@dataclass
+class FacilityMapping:
+    """Complete mapping for a single facility across all platforms."""
+    canonical_name: str  # e.g., "Forward Recovery"
+    variations: List[str] = field(default_factory=list)  # e.g., ["forward recovery", "fr", "fwd recovery"]
+
+    # Google Ads identifiers
+    google_customer_ids: List[str] = field(default_factory=list)  # Account-level IDs
+    google_campaign_ids: List[int] = field(default_factory=list)  # Campaign-level IDs
+
+    # Meta Ads identifiers
+    meta_account_ids: List[str] = field(default_factory=list)  # e.g., ["1364220978822205"]
+
+    # Optional metadata
+    is_active: bool = True
+    notes: Optional[str] = None
+
+    def has_google_data(self) -> bool:
+        """Check if this facility has Google Ads data."""
+        return bool(self.google_campaign_ids or self.google_customer_ids)
+
+    def has_meta_data(self) -> bool:
+        """Check if this facility has Meta Ads data."""
+        return bool(self.meta_account_ids)
+
+
+# =============================================================================
+# CONSOLIDATED FACILITY DATA
+# =============================================================================
+# This is the single source of truth for all facility mappings.
+# Data consolidated from:
+# - facility_matcher.py META_ACCOUNT_MAPPINGS
+# - query_parser.py KNOWN_CAMPAIGNS, KNOWN_ACCOUNTS
+# - meta_query_parser.py FACILITY_NAME_VARIATIONS
+
+FACILITY_REGISTRY_DATA: List[FacilityMapping] = [
+    FacilityMapping(
+        canonical_name="Forward Recovery",
+        variations=[
+            "forward recovery", "forwardrecovery", "forward-recovery",
+            "forward_recovery", "fwd recovery", "fr", "forward reovery",
+            "forward recovery cp", "forward recovery main"
+        ],
+        google_customer_ids=["4505060346"],
+        google_campaign_ids=[23027192055, 17389923009, 17389923006, 17389923003, 17810381443],  # CPTS + legacy S|FR campaigns
+        meta_account_ids=["1364220978822205", "2910650329120616"],
+    ),
+    FacilityMapping(
+        canonical_name="Flagler",
+        variations=[
+            "flagler", "flaggler", "flager", "flaglar", "fhw",
+            "flagler health", "flagler wellness", "flagler health and wellness",
+            "flagler_cpts", "flagler cpts"
+        ],
+        google_customer_ids=["5700925913", "9149218445"],
+        google_campaign_ids=[22481697740, 23224330689, 22433802200, 22557113227, 23079167941],  # Main Flagler + CPTS + NonBranded + Mental Health
+        meta_account_ids=["2015927855912915", "1843906386490440", "620119587830992"],
+    ),
+    FacilityMapping(
+        canonical_name="Golden Road Recovery",
+        variations=[
+            "golden road", "goldenroad", "golden-road", "gr recovery",
+            "golden road recovery", "golden_road"
+        ],
+        google_customer_ids=["4777502421"],
+        google_campaign_ids=[20941867162, 22734031656, 22729992654, 22733863878, 22739979973, 22735582955],  # CPTS + Search campaigns
+        meta_account_ids=["1467483301334573"],
+    ),
+    FacilityMapping(
+        canonical_name="Wellness Haven",
+        variations=[
+            "wellness haven", "wellnesshaven", "wellness-haven",
+            "la wellness haven", "la wellness", "lawellness",
+            "wellness haven la"
+        ],
+        google_customer_ids=["3362544966"],
+        google_campaign_ids=[22396777377, 22687149356, 23388542847],  # Leads-Search CPTS, Target Audience, Competitor
+        meta_account_ids=["823482156921775"],
+    ),
+    FacilityMapping(
+        canonical_name="Maple Moon",
+        variations=[
+            "maple moon", "maplemoon", "maple-moon", "mm recovery",
+            "maple moon recovery"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["884809327029900"],
+    ),
+    FacilityMapping(
+        canonical_name="Spark to Recovery",
+        variations=[
+            "spark to recovery", "sparktorecovery", "spark recovery",
+            "s2r", "spark"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["1284034163491080"],
+    ),
+    FacilityMapping(
+        canonical_name="Stone River",
+        variations=[
+            "stone river", "stoneriver", "stone-river", "sr recovery"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["1353055653031891"],
+    ),
+    FacilityMapping(
+        canonical_name="Crossroads",
+        variations=[
+            "crossroads", "cross roads", "cross-roads", "crossroad"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["1541014343887377"],
+    ),
+    FacilityMapping(
+        canonical_name="Cliffside",
+        variations=[
+            "cliffside", "cliff side", "cliff-side", "cliffside ad"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["837172225683276"],
+    ),
+    FacilityMapping(
+        canonical_name="New Beginnings",
+        variations=[
+            "new beginnings", "newbeginnings", "new-beginnings", "nb recovery"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["1331164431785692"],
+    ),
+    FacilityMapping(
+        canonical_name="Quest Behavioral Health",
+        variations=[
+            "quest", "quest behavioral", "quest health",
+            "quest behavioral health"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["595271280243691"],
+    ),
+    FacilityMapping(
+        canonical_name="Better Health Consulting",
+        variations=[
+            "better health", "betterhealth", "better-health", "bhc",
+            "better health consulting"
+        ],
+        google_customer_ids=[],
+        google_campaign_ids=[],
+        meta_account_ids=["1250649376619953"],
+    ),
+    # Google-only accounts (from query_parser.py KNOWN_ACCOUNTS)
+    FacilityMapping(
+        canonical_name="Magnified",
+        variations=[
+            "magnified", "vp account", "sa account", "kratom"
+        ],
+        google_customer_ids=["3330954191"],
+        google_campaign_ids=[],
+        meta_account_ids=[],
+    ),
+    FacilityMapping(
+        canonical_name="CPTS Search",
+        variations=[
+            "cpts search", "cpts search account", "cpts"
+        ],
+        google_customer_ids=["7525788799"],
+        google_campaign_ids=[],
+        meta_account_ids=[],
+    ),
+]
+
+
+# =============================================================================
+# ABBREVIATION PRIORITY MAPPINGS
+# =============================================================================
+# Short abbreviations (2-4 chars) that should have priority matching.
+# These override fuzzy matching to prevent false positives from short strings.
+# Order of matching: abbreviation priority → variation index → fuzzy matching
+
+ABBREVIATION_PRIORITY: Dict[str, str] = {
+    # Two-letter abbreviations (highest priority - must be exact)
+    "fr": "Forward Recovery",
+    "gr": "Golden Road Recovery",
+    "mm": "Maple Moon",
+    "sr": "Stone River",
+    "nb": "New Beginnings",
+    "wh": "Wellness Haven",
+
+    # Three-letter abbreviations
+    "fwd": "Forward Recovery",
+    "bhc": "Better Health Consulting",
+    "fhw": "Flagler",
+    "s2r": "Spark to Recovery",
+
+    # Common short variations that need exact matching
+    "spark": "Spark to Recovery",
+    "golden": "Golden Road Recovery",
+    "quest": "Quest Behavioral Health",
+    "maple": "Maple Moon",
+    "stone": "Stone River",
+    "wellness": "Wellness Haven",
+    "cliffside": "Cliffside",
+    "crossroads": "Crossroads",
+    "flagler": "Flagler",
+    "forward": "Forward Recovery",
+}
+
+
+class FacilityRegistry:
+    """
+    Singleton registry for all facility mappings.
+
+    Provides:
+    - Facility lookup with fuzzy matching
+    - Platform-specific ID retrieval
+    - Account list generation for query parsers
+    """
+
+    _instance: Optional['FacilityRegistry'] = None
+    _lock: threading.Lock = threading.Lock()  # Thread safety for singleton
+
+    @classmethod
+    def get_instance(cls, db: Optional[Session] = None) -> 'FacilityRegistry':
+        """Get singleton instance of FacilityRegistry (thread-safe)."""
+        # Double-checked locking pattern for thread safety
+        if cls._instance is None:
+            with cls._lock:
+                # Check again inside lock to prevent race condition
+                if cls._instance is None:
+                    cls._instance = cls(db)
+        elif db is not None:
+            # Update db session if provided
+            cls._instance.db = db
+        return cls._instance
+
+    @classmethod
+    def reset_instance(cls) -> None:
+        """Reset singleton instance (useful for testing)."""
+        with cls._lock:
+            cls._instance = None
+
+    def __init__(self, db: Optional[Session] = None):
+        """
+        Initialize the FacilityRegistry.
+
+        Args:
+            db: Optional SQLAlchemy database session for loading dynamic data
+        """
+        self.db = db
+        self._facilities: Dict[str, FacilityMapping] = {}
+        self._variation_index: Dict[str, str] = {}  # variation -> canonical_name
+        self._load_facilities()
+        logger.info(f"FacilityRegistry initialized with {len(self._facilities)} facilities")
+
+    def _load_facilities(self) -> None:
+        """Load facilities from hardcoded data and optionally merge with database."""
+        # Load hardcoded facility data
+        for facility in FACILITY_REGISTRY_DATA:
+            canonical_lower = facility.canonical_name.lower()
+            self._facilities[canonical_lower] = facility
+
+            # Index all variations for fast lookup
+            for variation in facility.variations:
+                variation_lower = variation.lower().strip()
+                self._variation_index[variation_lower] = canonical_lower
+
+                # Also index normalized version (no spaces/dashes)
+                normalized = variation_lower.replace(" ", "").replace("-", "").replace("_", "")
+                self._variation_index[normalized] = canonical_lower
+
+        # Optionally load from database to get dynamic data
+        # (keeping hardcoded as fallback)
+        if self.db:
+            self._merge_database_data()
+
+    def _merge_database_data(self) -> None:
+        """Merge facility data from database with hardcoded data."""
+        try:
+            from app.models.sqlalchemy_models import MetaAdsAccount, CampaignPerformance
+
+            # Load Meta accounts from database
+            meta_accounts = self.db.query(MetaAdsAccount).all()
+            for acc in meta_accounts:
+                # Try to match to existing facility
+                acc_name_lower = acc.name.lower()
+                matched = False
+
+                for canonical_lower, facility in self._facilities.items():
+                    if acc.account_id in facility.meta_account_ids:
+                        matched = True
+                        break
+                    # Check if account name matches any variation
+                    for variation in facility.variations:
+                        if self._calculate_similarity(acc_name_lower, variation) > 0.8:
+                            if acc.account_id not in facility.meta_account_ids:
+                                facility.meta_account_ids.append(acc.account_id)
+                            matched = True
+                            break
+                    if matched:
+                        break
+
+                if not matched:
+                    logger.debug(f"Meta account '{acc.name}' not matched to any facility")
+
+            logger.info(f"Merged database data with {len(meta_accounts)} Meta accounts")
+
+        except Exception as e:
+            logger.warning(f"Could not merge database data: {e}")
+
+    def find_facility(
+        self,
+        query: str,
+        platform: Optional[Platform] = None,
+        min_confidence: float = 0.6
+    ) -> Optional[Tuple[FacilityMapping, float]]:
+        """
+        Find facility by name with fuzzy matching.
+
+        Args:
+            query: Facility name to search for
+            platform: Optional platform filter (only return facilities with data for this platform)
+            min_confidence: Minimum confidence score (0.0-1.0)
+
+        Returns:
+            Tuple of (FacilityMapping, confidence_score) or None
+        """
+        query_lower = query.lower().strip()
+        query_normalized = query_lower.replace(" ", "").replace("-", "").replace("_", "")
+
+        # 1. Exact match in variation index
+        if query_lower in self._variation_index:
+            canonical = self._variation_index[query_lower]
+            facility = self._facilities[canonical]
+            if self._matches_platform(facility, platform):
+                return (facility, 1.0)
+
+        # 2. Normalized exact match
+        if query_normalized in self._variation_index:
+            canonical = self._variation_index[query_normalized]
+            facility = self._facilities[canonical]
+            if self._matches_platform(facility, platform):
+                return (facility, 0.95)
+
+        # 3. Fuzzy matching
+        best_match = None
+        best_score = 0.0
+
+        for canonical_lower, facility in self._facilities.items():
+            if not self._matches_platform(facility, platform):
+                continue
+
+            # Check canonical name
+            score = self._calculate_similarity(query_lower, canonical_lower)
+            if score > best_score:
+                best_score = score
+                best_match = facility
+
+            # Check all variations
+            for variation in facility.variations:
+                variation_lower = variation.lower()
+                score = self._calculate_similarity(query_lower, variation_lower)
+                if score > best_score:
+                    best_score = score
+                    best_match = facility
+
+        if best_match and best_score >= min_confidence:
+            return (best_match, best_score)
+
+        return None
+
+    def find_facility_by_abbreviation(self, query: str) -> Optional[FacilityMapping]:
+        """
+        Fast lookup for known abbreviations before fuzzy matching.
+
+        Args:
+            query: Potential abbreviation (e.g., "GR", "FR", "s2r")
+
+        Returns:
+            FacilityMapping if abbreviation matches, None otherwise
+        """
+        query_lower = query.lower().strip()
+
+        # Check priority abbreviations first
+        if query_lower in ABBREVIATION_PRIORITY:
+            canonical_name = ABBREVIATION_PRIORITY[query_lower]
+            canonical_lower = canonical_name.lower()
+            if canonical_lower in self._facilities:
+                return self._facilities[canonical_lower]
+
+        return None
+
+    def find_facility_smart(
+        self,
+        query: str,
+        platform: Optional[Platform] = None,
+        min_confidence: float = 0.6
+    ) -> Optional[Tuple[FacilityMapping, float]]:
+        """
+        Smart facility lookup with abbreviation priority.
+
+        Order of matching:
+        1. Abbreviation priority lookup (exact) - returns 1.0 confidence
+        2. Variation index (exact) - returns 1.0 confidence
+        3. Fuzzy matching (fallback) - returns calculated confidence
+
+        Args:
+            query: Facility name or abbreviation to search for
+            platform: Optional platform filter
+            min_confidence: Minimum confidence for fuzzy matching
+
+        Returns:
+            Tuple of (FacilityMapping, confidence_score) or None
+        """
+        # 1. Try abbreviation priority first (highest priority)
+        abbrev_match = self.find_facility_by_abbreviation(query)
+        if abbrev_match and self._matches_platform(abbrev_match, platform):
+            logger.debug(f"Abbreviation match: '{query}' → '{abbrev_match.canonical_name}'")
+            return (abbrev_match, 1.0)  # Perfect confidence for abbreviation match
+
+        # 2. Fall back to standard find_facility logic
+        return self.find_facility(query, platform, min_confidence)
+
+    def _matches_platform(self, facility: FacilityMapping, platform: Optional[Platform]) -> bool:
+        """Check if facility has data for the specified platform."""
+        if platform is None:
+            return True
+        if platform == Platform.GOOGLE:
+            return facility.has_google_data()
+        if platform == Platform.META:
+            return facility.has_meta_data()
+        if platform == Platform.BOTH:
+            return facility.has_google_data() and facility.has_meta_data()
+        return True
+
+    def _calculate_similarity(self, query: str, target: str) -> float:
+        """Calculate similarity score between two strings."""
+        query_lower = query.lower().strip()
+        target_lower = target.lower().strip()
+
+        # Exact match
+        if query_lower == target_lower:
+            return 1.0
+
+        # Normalized exact match
+        query_norm = query_lower.replace(" ", "").replace("-", "").replace("_", "")
+        target_norm = target_lower.replace(" ", "").replace("-", "").replace("_", "")
+        if query_norm == target_norm:
+            return 0.95
+
+        # Contains match
+        if query_norm in target_norm or target_norm in query_norm:
+            return 0.85
+
+        # Fuzzy match
+        return SequenceMatcher(None, query_norm, target_norm).ratio()
+
+    def get_meta_account_ids(self, canonical_name: str) -> List[str]:
+        """Get Meta account IDs for a facility."""
+        canonical_lower = canonical_name.lower()
+        if canonical_lower in self._facilities:
+            return self._facilities[canonical_lower].meta_account_ids
+
+        # Try to find by variation
+        if canonical_lower in self._variation_index:
+            actual_canonical = self._variation_index[canonical_lower]
+            return self._facilities[actual_canonical].meta_account_ids
+
+        return []
+
+    def get_google_campaign_ids(self, canonical_name: str) -> List[int]:
+        """Get Google campaign IDs for a facility."""
+        canonical_lower = canonical_name.lower()
+        if canonical_lower in self._facilities:
+            return self._facilities[canonical_lower].google_campaign_ids
+
+        # Try to find by variation
+        if canonical_lower in self._variation_index:
+            actual_canonical = self._variation_index[canonical_lower]
+            return self._facilities[actual_canonical].google_campaign_ids
+
+        return []
+
+    def get_google_customer_ids(self, canonical_name: str) -> List[str]:
+        """Get Google customer IDs for a facility."""
+        canonical_lower = canonical_name.lower()
+        if canonical_lower in self._facilities:
+            return self._facilities[canonical_lower].google_customer_ids
+
+        # Try to find by variation
+        if canonical_lower in self._variation_index:
+            actual_canonical = self._variation_index[canonical_lower]
+            return self._facilities[actual_canonical].google_customer_ids
+
+        return []
+
+    def get_all_facilities(self, platform: Optional[Platform] = None) -> List[FacilityMapping]:
+        """Get all facilities, optionally filtered by platform."""
+        facilities = list(self._facilities.values())
+
+        if platform is not None:
+            facilities = [f for f in facilities if self._matches_platform(f, platform)]
+
+        return facilities
+
+    def get_available_accounts_for_parser(self, platform: Platform) -> List[Dict[str, str]]:
+        """
+        Get accounts formatted for SmartQueryParser.
+
+        Args:
+            platform: Platform to get accounts for (GOOGLE or META)
+
+        Returns:
+            List of {"name": "...", "account_id": "..."} for the specified platform
+        """
+        accounts = []
+        seen_ids: Set[str] = set()
+
+        for facility in self._facilities.values():
+            if platform == Platform.META:
+                for account_id in facility.meta_account_ids:
+                    if account_id not in seen_ids:
+                        seen_ids.add(account_id)
+                        accounts.append({
+                            "name": facility.canonical_name,
+                            "account_id": account_id
+                        })
+            elif platform == Platform.GOOGLE:
+                # For Google, use customer IDs as account IDs
+                for customer_id in facility.google_customer_ids:
+                    if customer_id not in seen_ids:
+                        seen_ids.add(customer_id)
+                        accounts.append({
+                            "name": facility.canonical_name,
+                            "account_id": customer_id
+                        })
+                # Also include campaign IDs as a separate entry if no customer ID
+                if not facility.google_customer_ids:
+                    for campaign_id in facility.google_campaign_ids:
+                        campaign_id_str = str(campaign_id)
+                        if campaign_id_str not in seen_ids:
+                            seen_ids.add(campaign_id_str)
+                            accounts.append({
+                                "name": facility.canonical_name,
+                                "account_id": campaign_id_str
+                            })
+
+        return accounts
+
+    def get_facility_by_meta_account_id(self, account_id: str) -> Optional[FacilityMapping]:
+        """Find facility by Meta account ID."""
+        for facility in self._facilities.values():
+            if account_id in facility.meta_account_ids:
+                return facility
+        return None
+
+    def get_facility_by_google_campaign_id(self, campaign_id: int) -> Optional[FacilityMapping]:
+        """Find facility by Google campaign ID."""
+        for facility in self._facilities.values():
+            if campaign_id in facility.google_campaign_ids:
+                return facility
+        return None
+
+    def get_facility_by_google_customer_id(self, customer_id: str) -> Optional[FacilityMapping]:
+        """Find facility by Google customer ID."""
+        for facility in self._facilities.values():
+            if customer_id in facility.google_customer_ids:
+                return facility
+        return None
