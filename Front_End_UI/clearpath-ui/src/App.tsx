@@ -29,6 +29,7 @@ import { MetaDashboard } from './pages/MetaDashboard'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
+import { MessengerDialer } from './pages/MessengerDialer'
 import { authApi } from './services/authApi'
 
 // SaaS Platform imports
@@ -107,6 +108,9 @@ function App() {
 
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
         <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Messenger Dialer - SendBlue auto-messaging for Meta leads */}
+        <Route path="/messenger-dialer" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><MessengerDialer /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Activity Dashboard - admin only */}
         <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />

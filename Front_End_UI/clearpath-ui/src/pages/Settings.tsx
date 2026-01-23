@@ -521,7 +521,7 @@ export const Settings = () => {
   ]
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         {/* Subtle top glow line */}

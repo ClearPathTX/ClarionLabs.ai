@@ -1,17 +1,22 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone } from 'lucide-react'
 import { Button } from '../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { Badge } from '../components/ui/Badge'
 import { Input } from '../components/ui/Input'
 import { ProfileButton } from '../components/ProfileButton'
 import { crmApi } from '../services/crmApi'
-import { formatNumber, formatPercent, getStatusBadgeVariant, getStatusColor } from '../lib/utils'
+import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
+import { formatNumber, formatPercent } from '../lib/utils'
 import type { LeadListItem, CRMAnalytics } from '../services/crmApi'
+import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 
 export const CRM = () => {
   const navigate = useNavigate()
+
+  // Tab state
+  const [activeTab, setActiveTab] = useState<'google' | 'meta'>('google')
+
+  // Google Ads Leads state
   const [leads, setLeads] = useState<LeadListItem[]>([])
   const [analytics, setAnalytics] = useState<CRMAnalytics | null>(null)
   const [campaigns, setCampaigns] = useState<{ campaign_id: number; campaign_name: string }[]>([])
@@ -29,9 +34,24 @@ export const CRM = () => {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Meta Ads Leads state
+  const [metaLeads, setMetaLeads] = useState<MetaLead[]>([])
+  const [metaStats, setMetaStats] = useState<MetaLeadsStats | null>(null)
+  const [metaSearchQuery, setMetaSearchQuery] = useState('')
+  const [debouncedMetaSearchQuery, setDebouncedMetaSearchQuery] = useState('')
+  const [metaStatusFilter, setMetaStatusFilter] = useState<string>('')
+  const [metaStateFilter, setMetaStateFilter] = useState<string>('')
+  const [metaCampaignFilter, setMetaCampaignFilter] = useState<string>('')
+  const [metaDateRange, setMetaDateRange] = useState<number>(0)
+  const [metaCurrentPage, setMetaCurrentPage] = useState(1)
+  const [metaTotalPages, setMetaTotalPages] = useState(1)
+  const [metaTotalLeads, setMetaTotalLeads] = useState(0)
+  const [isMetaLoading, setIsMetaLoading] = useState(false)
+  const [metaError, setMetaError] = useState<string | null>(null)
+
   const pageSize = 50
 
-  // Debounce search query
+  // Debounce search query for Google Ads
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearchQuery(searchQuery)
@@ -40,10 +60,28 @@ export const CRM = () => {
     return () => clearTimeout(timer)
   }, [searchQuery])
 
+  // Debounce search query for Meta Ads
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedMetaSearchQuery(metaSearchQuery)
+      setMetaCurrentPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [metaSearchQuery])
+
   // Load data on mount and when filters change
   useEffect(() => {
-    loadData()
-  }, [currentPage, debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, sourceFilter, dateRange])
+    if (activeTab === 'google') {
+      loadData()
+    }
+  }, [activeTab, currentPage, debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, sourceFilter, dateRange])
+
+  // Load Meta leads when tab is active or filters change
+  useEffect(() => {
+    if (activeTab === 'meta') {
+      loadMetaData()
+    }
+  }, [activeTab, metaCurrentPage, debouncedMetaSearchQuery, metaStatusFilter, metaStateFilter, metaCampaignFilter, metaDateRange])
 
   // Load campaigns on mount
   useEffect(() => {
@@ -107,7 +145,48 @@ export const CRM = () => {
     }
   }
 
-  // Calculate active filters count
+  const loadMetaData = async () => {
+    setIsMetaLoading(true)
+    setMetaError(null)
+
+    try {
+      // Calculate date filters (0 = All Time, no filter)
+      let dateFrom: string | undefined
+      let dateTo: string | undefined
+
+      if (metaDateRange > 0) {
+        dateTo = new Date().toISOString()
+        dateFrom = new Date(Date.now() - metaDateRange * 24 * 60 * 60 * 1000).toISOString()
+      }
+
+      // Load stats and leads in parallel
+      const [statsData, leadsData] = await Promise.all([
+        powerDialerLeadsApi.getStats().catch(() => null),
+        powerDialerLeadsApi.getLeads({
+          page: metaCurrentPage,
+          page_size: pageSize,
+          search: debouncedMetaSearchQuery || undefined,
+          dialer_status: metaStatusFilter || undefined,
+          state: metaStateFilter || undefined,
+          campaign_id: metaCampaignFilter || undefined,
+          date_from: dateFrom,
+          date_to: dateTo,
+        })
+      ])
+
+      setMetaStats(statsData)
+      setMetaLeads(leadsData.leads)
+      setMetaTotalPages(leadsData.total_pages)
+      setMetaTotalLeads(leadsData.total)
+    } catch (err) {
+      console.error('Error loading Meta leads data:', err)
+      setMetaError('Failed to load Meta Ads leads')
+    } finally {
+      setIsMetaLoading(false)
+    }
+  }
+
+  // Calculate active filters count for Google Ads
   const activeFiltersCount = useMemo(() => {
     let count = 0
     if (debouncedSearchQuery) count++
@@ -119,7 +198,18 @@ export const CRM = () => {
     return count
   }, [debouncedSearchQuery, statusFilter, campaignFilter, vobFilter, admittedFilter, dateRange])
 
-  // Clear all filters
+  // Calculate active filters count for Meta Ads
+  const metaActiveFiltersCount = useMemo(() => {
+    let count = 0
+    if (debouncedMetaSearchQuery) count++
+    if (metaStatusFilter) count++
+    if (metaStateFilter) count++
+    if (metaCampaignFilter) count++
+    if (metaDateRange !== 0) count++
+    return count
+  }, [debouncedMetaSearchQuery, metaStatusFilter, metaStateFilter, metaCampaignFilter, metaDateRange])
+
+  // Clear all filters for Google Ads
   const clearAllFilters = useCallback(() => {
     setSearchQuery('')
     setDebouncedSearchQuery('')
@@ -129,6 +219,17 @@ export const CRM = () => {
     setAdmittedFilter(undefined)
     setDateRange(0) // Reset to All Time
     setCurrentPage(1)
+  }, [])
+
+  // Clear all filters for Meta Ads
+  const clearAllMetaFilters = useCallback(() => {
+    setMetaSearchQuery('')
+    setDebouncedMetaSearchQuery('')
+    setMetaStatusFilter('')
+    setMetaStateFilter('')
+    setMetaCampaignFilter('')
+    setMetaDateRange(0)
+    setMetaCurrentPage(1)
   }, [])
 
   return (
@@ -173,376 +274,939 @@ export const CRM = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* Tab Selector */}
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-2 mb-6 shadow-lg">
+          <div className="flex gap-2">
+            <button
+              onClick={() => setActiveTab('google')}
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
+                activeTab === 'google'
+                  ? 'bg-gradient-to-r from-blue-500/30 to-cyan-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
+              }`}
+            >
+              <Globe className="w-5 h-5" />
+              Google Ads Leads
+              {analytics && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-medium border border-cyan-500/30">
+                  {formatNumber(analytics.total_leads)}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setActiveTab('meta')}
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
+                activeTab === 'meta'
+                  ? 'bg-gradient-to-r from-purple-500/30 to-pink-500/30 text-purple-300 border-2 border-purple-500/40 shadow-lg shadow-purple-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
+              }`}
+            >
+              <Megaphone className="w-5 h-5" />
+              Meta Ads Leads
+              {metaStats && (
+                <span className="ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-xs font-medium border border-purple-500/30">
+                  {formatNumber(metaStats.total_leads)}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Google Ads Content */}
+        {activeTab === 'google' && (
+          <>
         {/* Analytics KPI Cards */}
         {analytics && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <Card className="hover:shadow-glow transition-shadow">
-              <CardHeader>
-                <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                  <Users className="w-4 h-4" />
-                  Total Leads
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-white">{formatNumber(analytics.total_leads)}</div>
-                <p className="text-xs text-gray-500 mt-1">All time</p>
-              </CardContent>
-            </Card>
+            {/* Total Leads Card */}
+            <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50 hover:shadow-cyan-500/20">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                  <Users className="w-5 h-5 text-cyan-400" />
+                </div>
+                <span className="text-sm font-medium text-cyan-300/80">Total Leads</span>
+              </div>
+              <div className="text-3xl font-bold text-white mb-1">{formatNumber(analytics.total_leads)}</div>
+              <p className="text-xs text-cyan-400/60">All time</p>
+            </div>
 
-            <Card className="hover:shadow-glow transition-shadow">
-              <CardHeader>
-                <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                  <CheckCircle className="w-4 h-4" />
-                  VOB Rate
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-cyan-400">{formatPercent(analytics.vob_rate)}</div>
-                <p className="text-xs text-gray-500 mt-1">{formatNumber(analytics.vob_verified_count)} verified</p>
-              </CardContent>
-            </Card>
+            {/* VOB Rate Card */}
+            <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-navy-800/50 border-blue-500/30 shadow-lg shadow-blue-500/10 hover:border-blue-400/50 hover:shadow-blue-500/20">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                  <CheckCircle className="w-5 h-5 text-blue-400" />
+                </div>
+                <span className="text-sm font-medium text-blue-300/80">VOB Rate</span>
+              </div>
+              <div className="text-3xl font-bold text-blue-400 mb-1">{formatPercent(analytics.vob_rate)}</div>
+              <p className="text-xs text-blue-400/60">{formatNumber(analytics.vob_verified_count)} verified</p>
+            </div>
 
-            <Card className="hover:shadow-glow transition-shadow">
-              <CardHeader>
-                <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                  <CheckCircle className="w-4 h-4" />
-                  Admission Rate
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-green-400">{formatPercent(analytics.admission_rate)}</div>
-                <p className="text-xs text-gray-500 mt-1">{formatNumber(analytics.admitted_count)} admitted</p>
-              </CardContent>
-            </Card>
+            {/* Admission Rate Card */}
+            <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-navy-800/50 border-green-500/30 shadow-lg shadow-green-500/10 hover:border-green-400/50 hover:shadow-green-500/20">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-green-500/20 border border-green-500/30">
+                  <CheckCircle className="w-5 h-5 text-green-400" />
+                </div>
+                <span className="text-sm font-medium text-green-300/80">Admission Rate</span>
+              </div>
+              <div className="text-3xl font-bold text-green-400 mb-1">{formatPercent(analytics.admission_rate)}</div>
+              <p className="text-xs text-green-400/60">{formatNumber(analytics.admitted_count)} admitted</p>
+            </div>
 
-            <Card className="hover:shadow-glow transition-shadow">
-              <CardHeader>
-                <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                  <Phone className="w-4 h-4" />
-                  Conversion Rate
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-3xl font-bold text-purple-400">{formatPercent(analytics.conversion_rate)}</div>
-                <p className="text-xs text-gray-500 mt-1">Lead to admission</p>
-              </CardContent>
-            </Card>
+            {/* Conversion Rate Card */}
+            <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-purple-500/20 via-violet-500/10 to-navy-800/50 border-purple-500/30 shadow-lg shadow-purple-500/10 hover:border-purple-400/50 hover:shadow-purple-500/20">
+              <div className="flex items-center gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-purple-500/20 border border-purple-500/30">
+                  <Phone className="w-5 h-5 text-purple-400" />
+                </div>
+                <span className="text-sm font-medium text-purple-300/80">Conversion Rate</span>
+              </div>
+              <div className="text-3xl font-bold text-purple-400 mb-1">{formatPercent(analytics.conversion_rate)}</div>
+              <p className="text-xs text-purple-400/60">Lead to admission</p>
+            </div>
           </div>
         )}
 
         {/* Filters and Search */}
-        <Card className="mb-6">
-          <CardContent className="pt-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-4">
-              <div className="lg:col-span-2">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                  <Input
-                    placeholder="Search leads..."
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value)
-                    }}
-                    className="pl-10"
-                  />
-                </div>
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50"></div>
+
+          <div className="flex items-center gap-2 mb-4">
+            <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+              <Filter className="w-4 h-4 text-cyan-400" />
+            </div>
+            <span className="text-sm font-semibold text-white">Search & Filter</span>
+            {activeFiltersCount > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-medium border border-cyan-500/30">
+                {activeFiltersCount} active
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-4">
+            <div className="lg:col-span-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
+                <Input
+                  placeholder="Search leads by name, phone, or ID..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value)
+                  }}
+                  className="pl-10 bg-navy-900/50 border-navy-500/50 focus:border-cyan-500/50 focus:ring-cyan-500/20"
+                />
               </div>
-
-              <select
-                value={campaignFilter || ''}
-                onChange={(e) => {
-                  setCampaignFilter(e.target.value ? parseInt(e.target.value) : undefined)
-                  setCurrentPage(1)
-                }}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              >
-                <option value="">All Campaigns</option>
-                {campaigns.map((campaign) => (
-                  <option key={campaign.campaign_id} value={campaign.campaign_id}>
-                    {campaign.campaign_name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value)
-                  setCurrentPage(1)
-                }}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              >
-                <option value="">All Statuses</option>
-                <option value="new">New</option>
-                <option value="contacted">Contacted</option>
-                <option value="vob">VOB</option>
-                <option value="qualified">Qualified</option>
-                <option value="admitted">Admitted</option>
-                <option value="lost">Lost</option>
-              </select>
-
-              <select
-                value={vobFilter === undefined ? '' : vobFilter.toString()}
-                onChange={(e) => {
-                  setVobFilter(e.target.value === '' ? undefined : e.target.value === 'true')
-                  setCurrentPage(1)
-                }}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              >
-                <option value="">All VOB</option>
-                <option value="true">VOB Verified</option>
-                <option value="false">Not Verified</option>
-              </select>
-
-              <select
-                value={admittedFilter === undefined ? '' : admittedFilter.toString()}
-                onChange={(e) => {
-                  setAdmittedFilter(e.target.value === '' ? undefined : e.target.value === 'true')
-                  setCurrentPage(1)
-                }}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              >
-                <option value="">All Admission</option>
-                <option value="true">Admitted</option>
-                <option value="false">Not Admitted</option>
-              </select>
-
-              <select
-                value={dateRange}
-                onChange={(e) => {
-                  setDateRange(Number(e.target.value))
-                  setCurrentPage(1)
-                }}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              >
-                <option value={0}>All Time</option>
-                <option value={7}>Last 7 days</option>
-                <option value={30}>Last 30 days</option>
-                <option value={90}>Last 90 days</option>
-                <option value={365}>Last year</option>
-              </select>
             </div>
 
-            {/* Active Filters & Results */}
-            {activeFiltersCount > 0 && (
-              <div className="flex items-center justify-between pt-4 border-t border-navy-500/30">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs text-gray-400 flex items-center gap-1">
-                    <Filter className="w-3 h-3" />
-                    Active filters:
+            <select
+              value={campaignFilter || ''}
+              onChange={(e) => {
+                setCampaignFilter(e.target.value ? parseInt(e.target.value) : undefined)
+                setCurrentPage(1)
+              }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
+            >
+              <option value="">All Campaigns</option>
+              {campaigns.map((campaign) => (
+                <option key={campaign.campaign_id} value={campaign.campaign_id}>
+                  {campaign.campaign_name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value)
+                setCurrentPage(1)
+              }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
+            >
+              <option value="">All Statuses</option>
+              <option value="new">New</option>
+              <option value="contacted">Contacted</option>
+              <option value="vob">VOB</option>
+              <option value="qualified">Qualified</option>
+              <option value="admitted">Admitted</option>
+              <option value="lost">Lost</option>
+            </select>
+
+            <select
+              value={vobFilter === undefined ? '' : vobFilter.toString()}
+              onChange={(e) => {
+                setVobFilter(e.target.value === '' ? undefined : e.target.value === 'true')
+                setCurrentPage(1)
+              }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
+            >
+              <option value="">All VOB</option>
+              <option value="true">VOB Verified</option>
+              <option value="false">Not Verified</option>
+            </select>
+
+            <select
+              value={admittedFilter === undefined ? '' : admittedFilter.toString()}
+              onChange={(e) => {
+                setAdmittedFilter(e.target.value === '' ? undefined : e.target.value === 'true')
+                setCurrentPage(1)
+              }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
+            >
+              <option value="">All Admission</option>
+              <option value="true">Admitted</option>
+              <option value="false">Not Admitted</option>
+            </select>
+
+            <select
+              value={dateRange}
+              onChange={(e) => {
+                setDateRange(Number(e.target.value))
+                setCurrentPage(1)
+              }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
+            >
+              <option value={0}>All Time</option>
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={365}>Last year</option>
+            </select>
+          </div>
+
+          {/* Active Filters & Results */}
+          {activeFiltersCount > 0 && (
+            <div className="flex items-center justify-between pt-4 border-t border-navy-500/30">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs text-gray-400 flex items-center gap-1">
+                  <Filter className="w-3 h-3" />
+                  Active filters:
+                </span>
+                {debouncedSearchQuery && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 text-xs font-medium border border-cyan-500/30">
+                    Search: "{debouncedSearchQuery.substring(0, 20)}{debouncedSearchQuery.length > 20 ? '...' : ''}"
+                    <button
+                      onClick={() => {
+                        setSearchQuery('')
+                        setDebouncedSearchQuery('')
+                      }}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
                   </span>
-                  {debouncedSearchQuery && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      Search: "{debouncedSearchQuery.substring(0, 20)}{debouncedSearchQuery.length > 20 ? '...' : ''}"
-                      <button
-                        onClick={() => {
-                          setSearchQuery('')
-                          setDebouncedSearchQuery('')
-                        }}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                  {campaignFilter && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      Campaign: {campaigns.find(c => c.campaign_id === campaignFilter)?.campaign_name}
-                      <button
-                        onClick={() => setCampaignFilter(undefined)}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                  {statusFilter && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      Status: {statusFilter}
-                      <button
-                        onClick={() => setStatusFilter('')}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                  {vobFilter !== undefined && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      VOB: {vobFilter ? 'Verified' : 'Not Verified'}
-                      <button
-                        onClick={() => setVobFilter(undefined)}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                  {admittedFilter !== undefined && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      Admission: {admittedFilter ? 'Admitted' : 'Not Admitted'}
-                      <button
-                        onClick={() => setAdmittedFilter(undefined)}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                  {dateRange !== 0 && (
-                    <Badge variant="default" className="flex items-center gap-1">
-                      <Calendar className="w-3 h-3" />
-                      Last {dateRange} days
-                      <button
-                        onClick={() => setDateRange(0)}
-                        className="ml-1 hover:text-red-400"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </Badge>
-                  )}
-                </div>
-                <Button
-                  variant="tertiary"
-                  size="sm"
-                  onClick={clearAllFilters}
-                  className="ml-4"
-                >
-                  Clear All
-                </Button>
+                )}
+                {campaignFilter && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/20 text-blue-300 text-xs font-medium border border-blue-500/30">
+                    Campaign: {campaigns.find(c => c.campaign_id === campaignFilter)?.campaign_name}
+                    <button
+                      onClick={() => setCampaignFilter(undefined)}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {statusFilter && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 text-xs font-medium border border-purple-500/30">
+                    Status: {statusFilter}
+                    <button
+                      onClick={() => setStatusFilter('')}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {vobFilter !== undefined && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-green-500/20 text-green-300 text-xs font-medium border border-green-500/30">
+                    VOB: {vobFilter ? 'Verified' : 'Not Verified'}
+                    <button
+                      onClick={() => setVobFilter(undefined)}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {admittedFilter !== undefined && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-medium border border-emerald-500/30">
+                    Admission: {admittedFilter ? 'Admitted' : 'Not Admitted'}
+                    <button
+                      onClick={() => setAdmittedFilter(undefined)}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+                {dateRange !== 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-medium border border-amber-500/30">
+                    <Calendar className="w-3 h-3" />
+                    Last {dateRange} days
+                    <button
+                      onClick={() => setDateRange(0)}
+                      className="ml-1 hover:text-red-400 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
               </div>
-            )}
-          </CardContent>
-        </Card>
+              <button
+                onClick={clearAllFilters}
+                className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-xs font-medium border border-red-500/30 hover:bg-red-500/30 transition-all"
+              >
+                Clear All
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* Error State */}
         {error && (
-          <Card className="mb-6 border-red-500/50 bg-red-500/10">
-            <CardContent className="pt-6">
-              <p className="text-red-400">{error}</p>
-            </CardContent>
-          </Card>
+          <div className="mb-6 rounded-2xl border-2 border-red-500/40 bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 p-6 shadow-lg shadow-red-500/10">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-red-500/20 border border-red-500/30">
+                <XCircle className="w-5 h-5 text-red-400" />
+              </div>
+              <div>
+                <p className="text-red-400 font-medium">Error loading data</p>
+                <p className="text-red-400/70 text-sm">{error}</p>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Loading State */}
         {isLoading && (
-          <Card className="mb-6">
-            <CardContent className="py-12 text-center">
-              <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-              <p className="text-gray-400">Loading leads...</p>
-            </CardContent>
-          </Card>
+          <div className="mb-6 rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-cyan-500/10 via-blue-500/5 to-navy-900/80 p-12 shadow-lg shadow-cyan-500/10">
+            <div className="text-center">
+              <div className="relative inline-block mb-4">
+                <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+                <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-blue-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+              </div>
+              <p className="text-cyan-300 font-medium">Loading leads...</p>
+              <p className="text-cyan-400/50 text-sm mt-1">Please wait while we fetch your data</p>
+            </div>
+          </div>
         )}
 
         {/* Leads Table */}
         {!isLoading && leads.length > 0 && (
-          <Card>
-            <CardHeader>
+          <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg overflow-hidden">
+            {/* Table Header */}
+            <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50">
               <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle>Leads</CardTitle>
-                  <p className="text-xs text-gray-400 mt-1">
-                    Showing {formatNumber((currentPage - 1) * pageSize + 1)}-{formatNumber(Math.min(currentPage * pageSize, totalLeads))} of {formatNumber(totalLeads)} leads
-                  </p>
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                    <Users className="w-4 h-4 text-cyan-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">Leads</h3>
+                    <p className="text-xs text-cyan-400/70">
+                      Showing {formatNumber((currentPage - 1) * pageSize + 1)}-{formatNumber(Math.min(currentPage * pageSize, totalLeads))} of {formatNumber(totalLeads)} leads
+                    </p>
+                  </div>
                 </div>
-                <p className="text-sm text-gray-400">
-                  Page {currentPage} of {totalPages}
-                </p>
+                <div className="px-3 py-1.5 rounded-lg bg-navy-700/50 border border-navy-500/40">
+                  <span className="text-sm text-gray-300">
+                    Page <span className="text-cyan-400 font-medium">{currentPage}</span> of <span className="text-cyan-400 font-medium">{totalPages}</span>
+                  </span>
+                </div>
               </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-navy-700/50 border-b border-navy-500/50">
-                    <tr>
-                      <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">Lead ID</th>
-                      <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">Campaign</th>
-                      <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">Status</th>
-                      <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">Source</th>
-                      <th className="px-6 py-4 text-center text-xs font-semibold text-cyan-400 uppercase tracking-wider">VOB</th>
-                      <th className="px-6 py-4 text-center text-xs font-semibold text-cyan-400 uppercase tracking-wider">Admitted</th>
-                      <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">Created</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-navy-500/30">
-                    {leads.map((lead) => (
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
+                  <tr>
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Lead ID</th>
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Campaign</th>
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Source</th>
+                    <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">VOB</th>
+                    <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Admitted</th>
+                    <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Created</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-navy-500/20">
+                  {leads.map((lead, index) => {
+                    const statusColors: Record<string, { bg: string; text: string; border: string }> = {
+                      new: { bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/30' },
+                      contacted: { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/30' },
+                      vob: { bg: 'bg-purple-500/20', text: 'text-purple-300', border: 'border-purple-500/30' },
+                      qualified: { bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/30' },
+                      admitted: { bg: 'bg-green-500/20', text: 'text-green-300', border: 'border-green-500/30' },
+                      lost: { bg: 'bg-red-500/20', text: 'text-red-300', border: 'border-red-500/30' },
+                    }
+                    const statusStyle = statusColors[lead.status?.toLowerCase() || ''] || { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' }
+
+                    return (
                       <tr
                         key={lead.id}
                         onClick={() => navigate(`/crm/leads/${lead.id}`)}
-                        className="hover:bg-navy-700/30 cursor-pointer transition-colors border-l-4 border-transparent hover:border-cyan-500/50 relative"
+                        className={`
+                          cursor-pointer transition-all duration-200
+                          ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                          hover:bg-gradient-to-r hover:from-cyan-500/10 hover:to-blue-500/10
+                          border-l-4 border-transparent hover:border-cyan-500/70
+                          group
+                        `}
                       >
-                          <td className="px-6 py-4 text-sm font-medium text-white">{lead.lead_id}</td>
-                          <td className="px-6 py-4 text-sm text-gray-300">{lead.campaign_name || '-'}</td>
-                          <td className="px-6 py-4">
-                            <Badge variant={getStatusBadgeVariant(lead.status)}>
-                              <span className={getStatusColor(lead.status)}>{lead.status || 'Unknown'}</span>
-                            </Badge>
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">{lead.lead_source || '-'}</td>
-                          <td className="px-6 py-4 text-center">
-                            {lead.vob_verified ? (
-                              <CheckCircle className="w-5 h-5 text-green-400 mx-auto" />
-                            ) : (
-                              <XCircle className="w-5 h-5 text-gray-600 mx-auto" />
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-center">
-                            {lead.admitted ? (
-                              <CheckCircle className="w-5 h-5 text-green-400 mx-auto" />
-                            ) : (
-                              <XCircle className="w-5 h-5 text-gray-600 mx-auto" />
-                            )}
-                          </td>
-                          <td className="px-6 py-4 text-sm text-gray-300">
+                        <td className="px-6 py-4">
+                          <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
+                            {lead.lead_id}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-sm text-gray-300">{lead.campaign_name || '-'}</span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
+                            {lead.status || 'Unknown'}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-sm text-gray-300">{lead.lead_source || '-'}</span>
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          {lead.vob_verified ? (
+                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
+                              <CheckCircle className="w-4 h-4 text-green-400" />
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
+                              <XCircle className="w-4 h-4 text-gray-600" />
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4 text-center">
+                          {lead.admitted ? (
+                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
+                              <CheckCircle className="w-4 h-4 text-green-400" />
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-gray-500/10 border border-gray-500/20">
+                              <XCircle className="w-4 h-4 text-gray-600" />
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          <span className="text-sm text-gray-400">
                             {lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleDateString() : '-'}
-                          </td>
-                        </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
 
-              {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="px-6 py-4 border-t border-navy-500/30 flex items-center justify-between">
-                  <Button
-                    variant="tertiary"
-                    size="sm"
-                    onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
-                    disabled={currentPage === 1 || isLoading}
-                  >
-                    Previous
-                  </Button>
-                  <span className="text-sm text-gray-400">
-                    Page {currentPage} of {totalPages}
-                  </span>
-                  <Button
-                    variant="tertiary"
-                    size="sm"
-                    onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
-                    disabled={currentPage === totalPages || isLoading}
-                  >
-                    Next
-                  </Button>
+            {/* Pagination */}
+            {totalPages > 1 && (
+              <div className="px-6 py-4 border-t border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50 flex items-center justify-between">
+                <button
+                  onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
+                  disabled={currentPage === 1 || isLoading}
+                  className={`
+                    px-4 py-2 rounded-xl text-sm font-medium transition-all
+                    ${currentPage === 1 || isLoading
+                      ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                      : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/50 hover:shadow-lg hover:shadow-cyan-500/10'
+                    }
+                  `}
+                >
+                  ← Previous
+                </button>
+                <div className="flex items-center gap-2">
+                  {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                    let pageNum
+                    if (totalPages <= 5) {
+                      pageNum = i + 1
+                    } else if (currentPage <= 3) {
+                      pageNum = i + 1
+                    } else if (currentPage >= totalPages - 2) {
+                      pageNum = totalPages - 4 + i
+                    } else {
+                      pageNum = currentPage - 2 + i
+                    }
+                    return (
+                      <button
+                        key={pageNum}
+                        onClick={() => setCurrentPage(pageNum)}
+                        disabled={isLoading}
+                        className={`
+                          w-10 h-10 rounded-xl text-sm font-medium transition-all
+                          ${currentPage === pageNum
+                            ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/20'
+                            : 'bg-navy-700/30 text-gray-400 border border-navy-500/30 hover:border-cyan-500/30 hover:text-cyan-300'
+                          }
+                        `}
+                      >
+                        {pageNum}
+                      </button>
+                    )
+                  })}
                 </div>
-              )}
-            </CardContent>
-          </Card>
+                <button
+                  onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
+                  disabled={currentPage === totalPages || isLoading}
+                  className={`
+                    px-4 py-2 rounded-xl text-sm font-medium transition-all
+                    ${currentPage === totalPages || isLoading
+                      ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                      : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/50 hover:shadow-lg hover:shadow-cyan-500/10'
+                    }
+                  `}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Empty State */}
         {!isLoading && leads.length === 0 && (
-          <Card>
-            <CardContent className="py-12 text-center">
-              <Users className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-              <p className="text-gray-400">No leads found</p>
-              <p className="text-gray-500 text-sm mt-1">
+          <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-12 shadow-lg">
+            <div className="text-center">
+              <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border-2 border-cyan-500/30 mb-4">
+                <Users className="w-8 h-8 text-cyan-400" />
+              </div>
+              <p className="text-white text-lg font-medium mb-1">No leads found</p>
+              <p className="text-gray-400 text-sm">
                 {searchQuery || statusFilter || vobFilter !== undefined || admittedFilter !== undefined
-                  ? 'Try adjusting your filters'
+                  ? 'Try adjusting your filters to see more results'
                   : 'Leads will appear here once they are created'}
               </p>
-            </CardContent>
-          </Card>
+              {activeFiltersCount > 0 && (
+                <button
+                  onClick={clearAllFilters}
+                  className="mt-4 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 text-sm font-medium border border-cyan-500/30 hover:border-cyan-400/50 transition-all"
+                >
+                  Clear all filters
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+          </>
+        )}
+
+        {/* Meta Ads Content */}
+        {activeTab === 'meta' && (
+          <>
+            {/* Meta Stats KPI Cards */}
+            {metaStats && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                {/* Total Meta Leads */}
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-purple-500/20 via-pink-500/10 to-navy-800/50 border-purple-500/30 shadow-lg shadow-purple-500/10 hover:border-purple-400/50 hover:shadow-purple-500/20">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="p-2.5 rounded-xl bg-purple-500/20 border border-purple-500/30">
+                      <Users className="w-5 h-5 text-purple-400" />
+                    </div>
+                    <span className="text-sm font-medium text-purple-300/80">Total Meta Leads</span>
+                  </div>
+                  <div className="text-3xl font-bold text-white mb-1">{formatNumber(metaStats.total_leads)}</div>
+                  <p className="text-xs text-purple-400/60">From Meta Ads</p>
+                </div>
+
+                {/* New Leads */}
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-navy-800/50 border-blue-500/30 shadow-lg shadow-blue-500/10 hover:border-blue-400/50 hover:shadow-blue-500/20">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                      <Phone className="w-5 h-5 text-blue-400" />
+                    </div>
+                    <span className="text-sm font-medium text-blue-300/80">New Leads</span>
+                  </div>
+                  <div className="text-3xl font-bold text-blue-400 mb-1">{formatNumber(metaStats.leads_by_status?.new || 0)}</div>
+                  <p className="text-xs text-blue-400/60">Pending contact</p>
+                </div>
+
+                {/* Connected */}
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-navy-800/50 border-green-500/30 shadow-lg shadow-green-500/10 hover:border-green-400/50 hover:shadow-green-500/20">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="p-2.5 rounded-xl bg-green-500/20 border border-green-500/30">
+                      <CheckCircle className="w-5 h-5 text-green-400" />
+                    </div>
+                    <span className="text-sm font-medium text-green-300/80">Connected</span>
+                  </div>
+                  <div className="text-3xl font-bold text-green-400 mb-1">{formatNumber(metaStats.leads_by_status?.connected || 0)}</div>
+                  <p className="text-xs text-green-400/60">Successfully reached</p>
+                </div>
+
+                {/* Qualified */}
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-teal-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50 hover:shadow-cyan-500/20">
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                      <BarChart3 className="w-5 h-5 text-cyan-400" />
+                    </div>
+                    <span className="text-sm font-medium text-cyan-300/80">Qualified</span>
+                  </div>
+                  <div className="text-3xl font-bold text-cyan-400 mb-1">{formatNumber(metaStats.leads_by_status?.qualified || 0)}</div>
+                  <p className="text-xs text-cyan-400/60">Ready to convert</p>
+                </div>
+              </div>
+            )}
+
+            {/* Meta Filters */}
+            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-purple-500/50 via-pink-500/50 to-fuchsia-500/50"></div>
+
+              <div className="flex items-center gap-2 mb-4">
+                <div className="p-2 rounded-lg bg-purple-500/20 border border-purple-500/30">
+                  <Filter className="w-4 h-4 text-purple-400" />
+                </div>
+                <span className="text-sm font-semibold text-white">Search & Filter</span>
+                {metaActiveFiltersCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-xs font-medium border border-purple-500/30">
+                    {metaActiveFiltersCount} active
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
+                <div className="lg:col-span-2">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-purple-400" />
+                    <Input
+                      placeholder="Search by name or phone..."
+                      value={metaSearchQuery}
+                      onChange={(e) => setMetaSearchQuery(e.target.value)}
+                      className="pl-10 bg-navy-900/50 border-navy-500/50 focus:border-purple-500/50 focus:ring-purple-500/20"
+                    />
+                  </div>
+                </div>
+
+                <select
+                  value={metaStatusFilter}
+                  onChange={(e) => {
+                    setMetaStatusFilter(e.target.value)
+                    setMetaCurrentPage(1)
+                  }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="new">New</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="attempted">Attempted</option>
+                  <option value="connected">Connected</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="not_qualified">Not Qualified</option>
+                  <option value="callback">Callback</option>
+                  <option value="do_not_call">Do Not Call</option>
+                </select>
+
+                <select
+                  value={metaStateFilter}
+                  onChange={(e) => {
+                    setMetaStateFilter(e.target.value)
+                    setMetaCurrentPage(1)
+                  }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
+                >
+                  <option value="">All States</option>
+                  {metaStats?.leads_by_state && Object.keys(metaStats.leads_by_state).map((state) => (
+                    <option key={state} value={state}>
+                      {state}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={metaDateRange}
+                  onChange={(e) => {
+                    setMetaDateRange(Number(e.target.value))
+                    setMetaCurrentPage(1)
+                  }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
+                >
+                  <option value={0}>All Time</option>
+                  <option value={7}>Last 7 days</option>
+                  <option value={30}>Last 30 days</option>
+                  <option value={90}>Last 90 days</option>
+                </select>
+              </div>
+
+              {metaActiveFiltersCount > 0 && (
+                <div className="flex items-center justify-between pt-4 border-t border-navy-500/30">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-gray-400 flex items-center gap-1">
+                      <Filter className="w-3 h-3" />
+                      Active filters:
+                    </span>
+                    {debouncedMetaSearchQuery && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-500/20 text-purple-300 text-xs font-medium border border-purple-500/30">
+                        Search: "{debouncedMetaSearchQuery.substring(0, 20)}{debouncedMetaSearchQuery.length > 20 ? '...' : ''}"
+                        <button
+                          onClick={() => {
+                            setMetaSearchQuery('')
+                            setDebouncedMetaSearchQuery('')
+                          }}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {metaStatusFilter && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-500/20 text-pink-300 text-xs font-medium border border-pink-500/30">
+                        Status: {metaStatusFilter}
+                        <button
+                          onClick={() => setMetaStatusFilter('')}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {metaStateFilter && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 text-xs font-medium border border-fuchsia-500/30">
+                        State: {metaStateFilter}
+                        <button
+                          onClick={() => setMetaStateFilter('')}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {metaDateRange !== 0 && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-medium border border-amber-500/30">
+                        <Calendar className="w-3 h-3" />
+                        Last {metaDateRange} days
+                        <button
+                          onClick={() => setMetaDateRange(0)}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={clearAllMetaFilters}
+                    className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-xs font-medium border border-red-500/30 hover:bg-red-500/30 transition-all"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Meta Error State */}
+            {metaError && (
+              <div className="mb-6 rounded-2xl border-2 border-red-500/40 bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 p-6 shadow-lg shadow-red-500/10">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-red-500/20 border border-red-500/30">
+                    <XCircle className="w-5 h-5 text-red-400" />
+                  </div>
+                  <div>
+                    <p className="text-red-400 font-medium">Error loading data</p>
+                    <p className="text-red-400/70 text-sm">{metaError}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Meta Loading State */}
+            {isMetaLoading && (
+              <div className="mb-6 rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-purple-500/10 via-pink-500/5 to-navy-900/80 p-12 shadow-lg shadow-purple-500/10">
+                <div className="text-center">
+                  <div className="relative inline-block mb-4">
+                    <div className="w-12 h-12 rounded-full border-4 border-purple-500/30 border-t-purple-400 animate-spin"></div>
+                    <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-pink-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+                  </div>
+                  <p className="text-purple-300 font-medium">Loading Meta leads...</p>
+                  <p className="text-purple-400/50 text-sm mt-1">Please wait while we fetch your data</p>
+                </div>
+              </div>
+            )}
+
+            {/* Meta Leads Table */}
+            {!isMetaLoading && metaLeads.length > 0 && (
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg overflow-hidden">
+                {/* Table Header */}
+                <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-purple-500/20 border border-purple-500/30">
+                        <Megaphone className="w-4 h-4 text-purple-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-semibold text-white">Meta Ads Leads</h3>
+                        <p className="text-xs text-purple-400/70">
+                          Showing {formatNumber((metaCurrentPage - 1) * pageSize + 1)}-{formatNumber(Math.min(metaCurrentPage * pageSize, metaTotalLeads))} of {formatNumber(metaTotalLeads)} leads
+                        </p>
+                      </div>
+                    </div>
+                    <div className="px-3 py-1.5 rounded-lg bg-navy-700/50 border border-navy-500/40">
+                      <span className="text-sm text-gray-300">
+                        Page <span className="text-purple-400 font-medium">{metaCurrentPage}</span> of <span className="text-purple-400 font-medium">{metaTotalPages}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
+                      <tr>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Name</th>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Phone</th>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Campaign</th>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Status</th>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">State</th>
+                        <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Created</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navy-500/20">
+                      {metaLeads.map((lead, index) => {
+                        const statusColors: Record<string, { bg: string; text: string; border: string }> = {
+                          new: { bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/30' },
+                          in_progress: { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/30' },
+                          attempted: { bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/30' },
+                          connected: { bg: 'bg-green-500/20', text: 'text-green-300', border: 'border-green-500/30' },
+                          qualified: { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/30' },
+                          not_qualified: { bg: 'bg-red-500/20', text: 'text-red-300', border: 'border-red-500/30' },
+                          callback: { bg: 'bg-purple-500/20', text: 'text-purple-300', border: 'border-purple-500/30' },
+                          do_not_call: { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' },
+                        }
+                        const statusStyle = statusColors[lead.dialer_status?.toLowerCase() || ''] || { bg: 'bg-gray-500/20', text: 'text-gray-300', border: 'border-gray-500/30' }
+
+                        return (
+                          <tr
+                            key={lead.id}
+                            className={`
+                              transition-all duration-200
+                              ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                              hover:bg-gradient-to-r hover:from-purple-500/10 hover:to-pink-500/10
+                              border-l-4 border-transparent hover:border-purple-500/70
+                              group
+                            `}
+                          >
+                            <td className="px-6 py-4">
+                              <span className="text-sm font-semibold text-white group-hover:text-purple-300 transition-colors">
+                                {lead.full_name || 'Unknown'}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="text-sm text-gray-300 font-mono">{lead.phone_number}</span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="text-sm text-gray-300">{lead.campaign_name || lead.form_name || '-'}</span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
+                                {lead.dialer_status?.replace(/_/g, ' ') || 'Unknown'}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="text-sm text-gray-300">{lead.state || '-'}</span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className="text-sm text-gray-400">
+                                {lead.created_time ? new Date(lead.created_time).toLocaleDateString() : '-'}
+                              </span>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Meta Pagination */}
+                {metaTotalPages > 1 && (
+                  <div className="px-6 py-4 border-t border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50 flex items-center justify-between">
+                    <button
+                      onClick={() => setMetaCurrentPage(Math.max(1, metaCurrentPage - 1))}
+                      disabled={metaCurrentPage === 1 || isMetaLoading}
+                      className={`
+                        px-4 py-2 rounded-xl text-sm font-medium transition-all
+                        ${metaCurrentPage === 1 || isMetaLoading
+                          ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                          : 'bg-gradient-to-r from-purple-500/20 to-pink-500/20 text-purple-300 border border-purple-500/30 hover:border-purple-400/50 hover:shadow-lg hover:shadow-purple-500/10'
+                        }
+                      `}
+                    >
+                      ← Previous
+                    </button>
+                    <div className="flex items-center gap-2">
+                      {Array.from({ length: Math.min(5, metaTotalPages) }, (_, i) => {
+                        let pageNum
+                        if (metaTotalPages <= 5) {
+                          pageNum = i + 1
+                        } else if (metaCurrentPage <= 3) {
+                          pageNum = i + 1
+                        } else if (metaCurrentPage >= metaTotalPages - 2) {
+                          pageNum = metaTotalPages - 4 + i
+                        } else {
+                          pageNum = metaCurrentPage - 2 + i
+                        }
+                        return (
+                          <button
+                            key={pageNum}
+                            onClick={() => setMetaCurrentPage(pageNum)}
+                            disabled={isMetaLoading}
+                            className={`
+                              w-10 h-10 rounded-xl text-sm font-medium transition-all
+                              ${metaCurrentPage === pageNum
+                                ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white shadow-lg shadow-purple-500/20'
+                                : 'bg-navy-700/30 text-gray-400 border border-navy-500/30 hover:border-purple-500/30 hover:text-purple-300'
+                              }
+                            `}
+                          >
+                            {pageNum}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
+                      onClick={() => setMetaCurrentPage(Math.min(metaTotalPages, metaCurrentPage + 1))}
+                      disabled={metaCurrentPage === metaTotalPages || isMetaLoading}
+                      className={`
+                        px-4 py-2 rounded-xl text-sm font-medium transition-all
+                        ${metaCurrentPage === metaTotalPages || isMetaLoading
+                          ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                          : 'bg-gradient-to-r from-purple-500/20 to-pink-500/20 text-purple-300 border border-purple-500/30 hover:border-purple-400/50 hover:shadow-lg hover:shadow-purple-500/10'
+                        }
+                      `}
+                    >
+                      Next →
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Meta Empty State */}
+            {!isMetaLoading && metaLeads.length === 0 && (
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-12 shadow-lg">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 border-2 border-purple-500/30 mb-4">
+                    <Megaphone className="w-8 h-8 text-purple-400" />
+                  </div>
+                  <p className="text-white text-lg font-medium mb-1">No Meta leads found</p>
+                  <p className="text-gray-400 text-sm">
+                    {metaSearchQuery || metaStatusFilter || metaStateFilter
+                      ? 'Try adjusting your filters to see more results'
+                      : 'Meta Ads leads will appear here once received via Zapier'}
+                  </p>
+                  {metaActiveFiltersCount > 0 && (
+                    <button
+                      onClick={clearAllMetaFilters}
+                      className="mt-4 px-4 py-2 rounded-xl bg-gradient-to-r from-purple-500/20 to-pink-500/20 text-purple-300 text-sm font-medium border border-purple-500/30 hover:border-purple-400/50 transition-all"
+                    >
+                      Clear all filters
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>

@@ -1,10 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Phone, Clock, MapPin } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { Badge } from '../components/ui/Badge'
 import { ProfileButton } from '../components/ProfileButton'
 import { crmApi } from '../services/crmApi'
 import {
@@ -87,11 +85,14 @@ export const CRMDashboard = () => {
           </div>
 
           {/* Date Range Filter */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+              <Calendar className="w-4 h-4 text-cyan-400" />
+            </div>
             <select
               value={dateRange}
               onChange={(e) => setDateRange(Number(e.target.value))}
-              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
               disabled={isLoading}
             >
               <option value={7}>Last 7 days</option>
@@ -107,29 +108,29 @@ export const CRMDashboard = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
-        {/* Tabs */}
-        <div className="border-b border-navy-500/30 mb-6">
-          <div className="flex gap-6">
+        {/* Modern Tabs */}
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-2 mb-6 shadow-lg">
+          <div className="flex gap-2">
             <button
               onClick={() => setActiveTab('call-analytics')}
-              className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
                 activeTab === 'call-analytics'
-                  ? 'text-blue-400 border-blue-400'
-                  : 'text-gray-400 border-transparent hover:text-gray-300'
+                  ? 'bg-gradient-to-r from-blue-500/30 to-cyan-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
               }`}
             >
-              <Clock className="w-4 h-4 inline mr-2" />
+              <BarChart3 className="w-5 h-5" />
               Call Analytics
             </button>
             <button
               onClick={() => setActiveTab('geographic')}
-              className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
+              className={`flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold transition-all ${
                 activeTab === 'geographic'
-                  ? 'text-blue-400 border-blue-400'
-                  : 'text-gray-400 border-transparent hover:text-gray-300'
+                  ? 'bg-gradient-to-r from-purple-500/30 to-pink-500/30 text-purple-300 border-2 border-purple-500/40 shadow-lg shadow-purple-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
               }`}
             >
-              <MapPin className="w-4 h-4 inline mr-2" />
+              <Globe className="w-5 h-5" />
               Geographic Analytics
             </button>
           </div>
@@ -137,21 +138,31 @@ export const CRMDashboard = () => {
 
         {/* Error State */}
         {error && (
-          <Card className="mb-6 border-red-500/50 bg-red-500/10">
-            <CardContent className="pt-6">
-              <p className="text-red-400">{error}</p>
-            </CardContent>
-          </Card>
+          <div className="mb-6 rounded-2xl border-2 border-red-500/40 bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 p-6 shadow-lg shadow-red-500/10">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-red-500/20 border border-red-500/30">
+                <XCircle className="w-5 h-5 text-red-400" />
+              </div>
+              <div>
+                <p className="text-red-400 font-medium">Error loading data</p>
+                <p className="text-red-400/70 text-sm">{error}</p>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Loading State */}
         {isLoading && !callAnalytics && !geoAnalytics && (
-          <Card className="mb-6">
-            <CardContent className="py-12 text-center">
-              <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-              <p className="text-gray-400">Loading dashboard data...</p>
-            </CardContent>
-          </Card>
+          <div className="mb-6 rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-cyan-500/10 via-blue-500/5 to-navy-900/80 p-12 shadow-lg shadow-cyan-500/10">
+            <div className="text-center">
+              <div className="relative inline-block mb-4">
+                <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+                <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-blue-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+              </div>
+              <p className="text-cyan-300 font-medium">Loading dashboard data...</p>
+              <p className="text-cyan-400/50 text-sm mt-1">Analyzing your performance metrics</p>
+            </div>
+          </div>
         )}
 
         {/* Call Analytics Tab */}
@@ -160,11 +171,16 @@ export const CRMDashboard = () => {
             {callAnalytics && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
                 {/* Chart 1: Average Call Duration by Campaign */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Average Call Duration by Campaign</CardTitle>
-                  </CardHeader>
-                  <CardContent>
+                <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden">
+                  <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                        <Clock className="w-4 h-4 text-cyan-400" />
+                      </div>
+                      <h3 className="text-lg font-semibold text-white">Average Call Duration by Campaign</h3>
+                    </div>
+                  </div>
+                  <div className="p-6">
                     {callAnalytics.duration_by_campaign.length > 0 ? (
                       <ResponsiveContainer width="100%" height={300}>
                         <BarChart data={callAnalytics.duration_by_campaign}>
@@ -183,27 +199,37 @@ export const CRMDashboard = () => {
                           <Tooltip
                             contentStyle={{
                               backgroundColor: '#1a2332',
-                              border: '1px solid #2d4a6f',
-                              borderRadius: '8px'
+                              border: '1px solid #06b6d4',
+                              borderRadius: '12px'
                             }}
                             formatter={(value: number) => [formatDuration(value), 'Avg Duration']}
                           />
                           <Legend />
-                          <Bar dataKey="avg_duration_seconds" fill="#06b6d4" name="Avg Duration" />
+                          <Bar dataKey="avg_duration_seconds" fill="#06b6d4" name="Avg Duration" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     ) : (
-                      <p className="text-center text-gray-400 py-12">No call duration data available</p>
+                      <div className="text-center py-12">
+                        <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-navy-700/50 border border-navy-500/30 mb-3">
+                          <Clock className="w-6 h-6 text-gray-500" />
+                        </div>
+                        <p className="text-gray-400">No call duration data available</p>
+                      </div>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
                 {/* Chart 2: Call Answer Rate by Hour */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Call Answer Rate by Hour</CardTitle>
-                  </CardHeader>
-                  <CardContent>
+                <div className="rounded-2xl border-2 border-blue-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-blue-500/10 overflow-hidden">
+                  <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-blue-500/10 to-indigo-500/10">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-blue-500/20 border border-blue-500/30">
+                        <TrendingUp className="w-4 h-4 text-blue-400" />
+                      </div>
+                      <h3 className="text-lg font-semibold text-white">Call Answer Rate by Hour</h3>
+                    </div>
+                  </div>
+                  <div className="p-6">
                     {callAnalytics.answer_rate_by_hour.length > 0 ? (
                       <ResponsiveContainer width="100%" height={300}>
                         <LineChart data={callAnalytics.answer_rate_by_hour}>
@@ -220,8 +246,8 @@ export const CRMDashboard = () => {
                           <Tooltip
                             contentStyle={{
                               backgroundColor: '#1a2332',
-                              border: '1px solid #2d4a6f',
-                              borderRadius: '8px'
+                              border: '1px solid #3b82f6',
+                              borderRadius: '12px'
                             }}
                             formatter={(value: number) => [formatPercent(value), 'Answer Rate']}
                           />
@@ -229,27 +255,38 @@ export const CRMDashboard = () => {
                           <Line
                             type="monotone"
                             dataKey="answer_rate"
-                            stroke="#06b6d4"
-                            strokeWidth={2}
+                            stroke="#3b82f6"
+                            strokeWidth={3}
                             name="Answer Rate"
+                            dot={{ fill: '#3b82f6', strokeWidth: 2 }}
                           />
                         </LineChart>
                       </ResponsiveContainer>
                     ) : (
-                      <p className="text-center text-gray-400 py-12">No answer rate data available</p>
+                      <div className="text-center py-12">
+                        <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-navy-700/50 border border-navy-500/30 mb-3">
+                          <TrendingUp className="w-6 h-6 text-gray-500" />
+                        </div>
+                        <p className="text-gray-400">No answer rate data available</p>
+                      </div>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               </div>
             )}
 
             {/* Chart 3: Call Duration vs Admission Rate - Full Width */}
             {callAnalytics && callAnalytics.duration_admission_correlation.length > 0 && (
-              <Card className="mb-6">
-                <CardHeader>
-                  <CardTitle>Call Duration vs Admission Rate</CardTitle>
-                </CardHeader>
-                <CardContent>
+              <div className="rounded-2xl border-2 border-green-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-green-500/10 overflow-hidden mb-6">
+                <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-green-500/10 to-emerald-500/10">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-green-500/20 border border-green-500/30">
+                      <CheckCircle className="w-4 h-4 text-green-400" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Call Duration vs Admission Rate</h3>
+                  </div>
+                </div>
+                <div className="p-6">
                   <ResponsiveContainer width="100%" height={300}>
                     <BarChart data={callAnalytics.duration_admission_correlation}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
@@ -261,27 +298,30 @@ export const CRMDashboard = () => {
                       <Tooltip
                         contentStyle={{
                           backgroundColor: '#1a2332',
-                          border: '1px solid #2d4a6f',
-                          borderRadius: '8px'
+                          border: '1px solid #22c55e',
+                          borderRadius: '12px'
                         }}
                         formatter={(value: number) => [formatPercent(value), 'Admission Rate']}
                       />
                       <Legend />
-                      <Bar dataKey="admission_rate" fill="#06b6d4" name="Admission Rate" />
+                      <Bar dataKey="admission_rate" fill="#22c55e" name="Admission Rate" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             )}
 
             {/* Empty State */}
             {!isLoading && !callAnalytics && (
-              <Card>
-                <CardContent className="py-12 text-center">
-                  <p className="text-gray-400">No call analytics data available</p>
-                  <p className="text-gray-500 text-sm mt-1">Try selecting a different date range</p>
-                </CardContent>
-              </Card>
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-12 shadow-lg">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border-2 border-cyan-500/30 mb-4">
+                    <BarChart3 className="w-8 h-8 text-cyan-400" />
+                  </div>
+                  <p className="text-white text-lg font-medium mb-1">No call analytics data available</p>
+                  <p className="text-gray-400 text-sm">Try selecting a different date range</p>
+                </div>
+              </div>
             )}
           </>
         )}
@@ -293,170 +333,198 @@ export const CRMDashboard = () => {
               <>
                 {/* Summary Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                  <Card className="hover:shadow-glow transition-shadow">
-                    <CardHeader>
-                      <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                        <MapPin className="w-4 h-4" />
-                        States with Calls
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="text-3xl font-bold text-white">{geoAnalytics.total_states}</div>
-                      <p className="text-xs text-gray-500 mt-1">Geographic reach</p>
-                    </CardContent>
-                  </Card>
-
-                  <Card className="hover:shadow-glow transition-shadow">
-                    <CardHeader>
-                      <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                        <MapPin className="w-4 h-4" />
-                        Cities with Calls
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="text-3xl font-bold text-cyan-400">{geoAnalytics.total_cities}</div>
-                      <p className="text-xs text-gray-500 mt-1">Total cities</p>
-                    </CardContent>
-                  </Card>
-
-                  <Card className="hover:shadow-glow transition-shadow">
-                    <CardHeader>
-                      <CardTitle className="text-sm font-medium text-gray-400 flex items-center gap-2">
-                        <Phone className="w-4 h-4" />
-                        Top State
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="text-3xl font-bold text-green-400">
-                        {geoAnalytics.states[0]?.state || 'N/A'}
+                  {/* States Card */}
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-purple-500/20 via-violet-500/10 to-navy-800/50 border-purple-500/30 shadow-lg shadow-purple-500/10 hover:border-purple-400/50 hover:shadow-purple-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-purple-500/20 border border-purple-500/30">
+                        <MapPin className="w-5 h-5 text-purple-400" />
                       </div>
-                      <p className="text-xs text-gray-500 mt-1">
-                        {geoAnalytics.states[0]?.total_calls || 0} calls
-                      </p>
-                    </CardContent>
-                  </Card>
+                      <span className="text-sm font-medium text-purple-300/80">States with Calls</span>
+                    </div>
+                    <div className="text-3xl font-bold text-white mb-1">{geoAnalytics.total_states}</div>
+                    <p className="text-xs text-purple-400/60">Geographic reach</p>
+                  </div>
+
+                  {/* Cities Card */}
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50 hover:shadow-cyan-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                        <Building className="w-5 h-5 text-cyan-400" />
+                      </div>
+                      <span className="text-sm font-medium text-cyan-300/80">Cities with Calls</span>
+                    </div>
+                    <div className="text-3xl font-bold text-cyan-400 mb-1">{geoAnalytics.total_cities}</div>
+                    <p className="text-xs text-cyan-400/60">Total cities</p>
+                  </div>
+
+                  {/* Top State Card */}
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-navy-800/50 border-green-500/30 shadow-lg shadow-green-500/10 hover:border-green-400/50 hover:shadow-green-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-green-500/20 border border-green-500/30">
+                        <TrendingUp className="w-5 h-5 text-green-400" />
+                      </div>
+                      <span className="text-sm font-medium text-green-300/80">Top State</span>
+                    </div>
+                    <div className="text-3xl font-bold text-green-400 mb-1">
+                      {geoAnalytics.states[0]?.state || 'N/A'}
+                    </div>
+                    <p className="text-xs text-green-400/60">
+                      {formatNumber(geoAnalytics.states[0]?.total_calls || 0)} calls
+                    </p>
+                  </div>
                 </div>
 
                 {/* States Table */}
-                <Card className="mb-6">
-                  <CardHeader>
-                    <CardTitle>Call & Lead Metrics by State</CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-0">
+                <div className="rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-purple-500/10 overflow-hidden mb-6">
+                  <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-purple-500/20 border border-purple-500/30">
+                        <MapPin className="w-4 h-4 text-purple-400" />
+                      </div>
+                      <h3 className="text-lg font-semibold text-white">Call & Lead Metrics by State</h3>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full">
+                      <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
+                        <tr>
+                          <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">State</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-purple-400 uppercase tracking-wider">Total Calls</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-purple-400 uppercase tracking-wider">Answered</th>
+                          <th className="px-6 py-4 text-center text-xs font-bold text-purple-400 uppercase tracking-wider">Answer Rate</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-purple-400 uppercase tracking-wider">Avg Duration</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-purple-400 uppercase tracking-wider">Total Leads</th>
+                          <th className="px-6 py-4 text-right text-xs font-bold text-purple-400 uppercase tracking-wider">Admitted</th>
+                          <th className="px-6 py-4 text-center text-xs font-bold text-purple-400 uppercase tracking-wider">Admission Rate</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-navy-500/20">
+                        {geoAnalytics.states.slice(0, 20).map((state, index) => (
+                          <tr
+                            key={state.state}
+                            className={`
+                              transition-all duration-200
+                              ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                              hover:bg-gradient-to-r hover:from-purple-500/10 hover:to-pink-500/10
+                              border-l-4 border-transparent hover:border-purple-500/70
+                            `}
+                          >
+                            <td className="px-6 py-4 text-sm font-semibold text-white">
+                              {state.state_name} ({state.state})
+                            </td>
+                            <td className="px-6 py-4 text-sm text-right text-gray-300">
+                              {formatNumber(state.total_calls)}
+                            </td>
+                            <td className="px-6 py-4 text-sm text-right text-gray-300">
+                              {formatNumber(state.answered_calls)}
+                            </td>
+                            <td className="px-6 py-4 text-center">
+                              <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                                state.answer_rate >= 0.5
+                                  ? 'bg-green-500/20 text-green-300 border-green-500/30'
+                                  : state.answer_rate >= 0.3
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                  : 'bg-gray-500/20 text-gray-300 border-gray-500/30'
+                              }`}>
+                                {formatPercent(state.answer_rate)}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 text-sm text-right text-gray-300">
+                              {formatDuration(state.avg_duration_seconds)}
+                            </td>
+                            <td className="px-6 py-4 text-sm text-right text-gray-300">
+                              {formatNumber(state.total_leads)}
+                            </td>
+                            <td className="px-6 py-4 text-sm text-right text-gray-300">
+                              {formatNumber(state.admitted_count)}
+                            </td>
+                            <td className="px-6 py-4 text-center">
+                              <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                                state.admission_rate >= 0.3
+                                  ? 'bg-green-500/20 text-green-300 border-green-500/30'
+                                  : state.admission_rate >= 0.15
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                                  : 'bg-gray-500/20 text-gray-300 border-gray-500/30'
+                              }`}>
+                                {formatPercent(state.admission_rate)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Top Cities Table */}
+                {geoAnalytics.top_cities.length > 0 && (
+                  <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                          <Building className="w-4 h-4 text-cyan-400" />
+                        </div>
+                        <h3 className="text-lg font-semibold text-white">Top 20 Cities by Call Volume</h3>
+                      </div>
+                    </div>
                     <div className="overflow-x-auto">
                       <table className="w-full">
-                        <thead className="bg-navy-700/50 border-b border-navy-500/50">
+                        <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
                           <tr>
-                            <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">State</th>
-                            <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Total Calls</th>
-                            <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Answered</th>
-                            <th className="px-6 py-4 text-center text-xs font-semibold text-cyan-400 uppercase tracking-wider">Answer Rate</th>
-                            <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Avg Duration</th>
-                            <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Total Leads</th>
-                            <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Admitted</th>
-                            <th className="px-6 py-4 text-center text-xs font-semibold text-cyan-400 uppercase tracking-wider">Admission Rate</th>
+                            <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">City</th>
+                            <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">State</th>
+                            <th className="px-6 py-4 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">Total Calls</th>
+                            <th className="px-6 py-4 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">Answered</th>
+                            <th className="px-6 py-4 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">Avg Duration</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-navy-500/30">
-                          {geoAnalytics.states.slice(0, 20).map((state) => (
+                        <tbody className="divide-y divide-navy-500/20">
+                          {geoAnalytics.top_cities.map((city, index) => (
                             <tr
-                              key={state.state}
-                              className="hover:bg-navy-700/30 transition-colors"
+                              key={`${city.state}-${city.city}`}
+                              className={`
+                                transition-all duration-200
+                                ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                                hover:bg-gradient-to-r hover:from-cyan-500/10 hover:to-blue-500/10
+                                border-l-4 border-transparent hover:border-cyan-500/70
+                              `}
                             >
-                              <td className="px-6 py-4 text-sm font-medium text-white">
-                                {state.state_name} ({state.state})
+                              <td className="px-6 py-4 text-sm font-semibold text-white">
+                                {city.city}
+                              </td>
+                              <td className="px-6 py-4 text-sm text-gray-300">
+                                {city.state}
                               </td>
                               <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                {formatNumber(state.total_calls)}
+                                {formatNumber(city.total_calls)}
                               </td>
                               <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                {formatNumber(state.answered_calls)}
-                              </td>
-                              <td className="px-6 py-4 text-center">
-                                <Badge variant={state.answer_rate >= 0.5 ? 'success' : state.answer_rate >= 0.3 ? 'warning' : 'default'}>
-                                  {formatPercent(state.answer_rate)}
-                                </Badge>
+                                {formatNumber(city.answered_calls)}
                               </td>
                               <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                {formatDuration(state.avg_duration_seconds)}
-                              </td>
-                              <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                {formatNumber(state.total_leads)}
-                              </td>
-                              <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                {formatNumber(state.admitted_count)}
-                              </td>
-                              <td className="px-6 py-4 text-center">
-                                <Badge variant={state.admission_rate >= 0.3 ? 'success' : state.admission_rate >= 0.15 ? 'warning' : 'default'}>
-                                  {formatPercent(state.admission_rate)}
-                                </Badge>
+                                {formatDuration(city.avg_duration_seconds)}
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                  </CardContent>
-                </Card>
-
-                {/* Top Cities Table */}
-                {geoAnalytics.top_cities.length > 0 && (
-                  <Card>
-                    <CardHeader>
-                      <CardTitle>Top 20 Cities by Call Volume</CardTitle>
-                    </CardHeader>
-                    <CardContent className="p-0">
-                      <div className="overflow-x-auto">
-                        <table className="w-full">
-                          <thead className="bg-navy-700/50 border-b border-navy-500/50">
-                            <tr>
-                              <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">City</th>
-                              <th className="px-6 py-4 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider">State</th>
-                              <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Total Calls</th>
-                              <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Answered</th>
-                              <th className="px-6 py-4 text-right text-xs font-semibold text-cyan-400 uppercase tracking-wider">Avg Duration</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-navy-500/30">
-                            {geoAnalytics.top_cities.map((city) => (
-                              <tr
-                                key={`${city.state}-${city.city}`}
-                                className="hover:bg-navy-700/30 transition-colors"
-                              >
-                                <td className="px-6 py-4 text-sm font-medium text-white">
-                                  {city.city}
-                                </td>
-                                <td className="px-6 py-4 text-sm text-gray-300">
-                                  {city.state}
-                                </td>
-                                <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                  {formatNumber(city.total_calls)}
-                                </td>
-                                <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                  {formatNumber(city.answered_calls)}
-                                </td>
-                                <td className="px-6 py-4 text-sm text-right text-gray-300">
-                                  {formatDuration(city.avg_duration_seconds)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </CardContent>
-                  </Card>
+                  </div>
                 )}
               </>
             )}
 
             {/* Empty State */}
             {!isLoading && !geoAnalytics && (
-              <Card>
-                <CardContent className="py-12 text-center">
-                  <p className="text-gray-400">No geographic data available</p>
-                  <p className="text-gray-500 text-sm mt-1">Try selecting a different date range</p>
-                </CardContent>
-              </Card>
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-12 shadow-lg">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 border-2 border-purple-500/30 mb-4">
+                    <Globe className="w-8 h-8 text-purple-400" />
+                  </div>
+                  <p className="text-white text-lg font-medium mb-1">No geographic data available</p>
+                  <p className="text-gray-400 text-sm">Try selecting a different date range</p>
+                </div>
+              </div>
             )}
           </>
         )}

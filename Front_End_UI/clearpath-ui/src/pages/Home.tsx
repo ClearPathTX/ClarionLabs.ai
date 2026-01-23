@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -61,7 +61,7 @@ export const Home = () => {
       modules: [
         {
           id: 'dashboard',
-          title: 'Dashboard',
+          title: 'Google Analytics',
           description: 'Real-time KPIs & metrics',
           icon: BarChart3,
           path: '/dashboard',
@@ -201,6 +201,15 @@ export const Home = () => {
           gradient: 'from-orange-500 to-red-600',
           requiresAdmin: false,
           repAccessible: true, // Reps can only see this module
+        },
+        {
+          id: 'messenger-dialer',
+          title: 'Messenger',
+          description: 'Auto-SMS for Meta leads',
+          icon: Send,
+          path: '/messenger-dialer',
+          gradient: 'from-green-500 to-emerald-600',
+          requiresAdmin: true,
         },
       ]
     }
