@@ -265,28 +265,44 @@ async def webhook_call_status(
 
 
 @router.post("/webhook/queue-wait")
-async def webhook_queue_wait(request: Request):
+async def webhook_queue_wait(request: Request, facility: str = ""):
     """
     Twilio webhook: Called while caller waits in queue.
 
-    Returns TwiML with hold message and music.
-    """
-    # Get any active session for queue wait TwiML (it's the same across sessions)
-    manager = RepDialerSessionManager.get_instance_sync()
-    sessions = manager.get_all_sessions()
+    Plays the facility message IMMEDIATELY (parallel with rep being called).
+    The message plays while the rep's phone is ringing - this is the key to
+    the parallel transfer experience.
 
-    if sessions:
-        session = list(sessions.values())[0]
-        twiml = session.get_queue_wait_twiml()
+    Args:
+        facility: URL-encoded facility name for personalized message
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    import urllib.parse
+
+    # Decode facility name from URL parameter
+    facility_name = urllib.parse.unquote(facility) if facility else None
+
+    response = VoiceResponse()
+
+    # Play facility-specific message IMMEDIATELY
+    # This message plays while the rep's phone is ringing in parallel
+    if facility_name:
+        response.say(
+            f"This is {facility_name}. Please hold while we connect you to a representative.",
+            voice="Polly.Joanna"
+        )
     else:
-        # Fallback TwiML if no sessions
-        from twilio.twiml.voice_response import VoiceResponse
-        twiml = VoiceResponse()
-        twiml.say("Please hold while we connect you.", voice="Polly.Matthew")
-        twiml.play(url="http://com.twilio.sounds.music.s3.amazonaws.com/MARKOVICHAMP-B9.mp3")
+        response.say(
+            "Please hold while we connect you to a representative.",
+            voice="Polly.Joanna"
+        )
+
+    # Play hold music (will be interrupted when rep connects)
+    # Using a calming hold music track
+    response.play(url="http://com.twilio.sounds.music.s3.amazonaws.com/MARKOVICHAMP-B9.mp3")
 
     return Response(
-        content=str(twiml),
+        content=str(response),
         media_type="application/xml"
     )
 
@@ -389,6 +405,114 @@ async def webhook_inbound_status(
         content=str(response),
         media_type="application/xml"
     )
+
+
+# =============================================================================
+# Parallel Transfer Webhooks (Enqueue-based transfer system)
+# =============================================================================
+
+@router.post("/webhook/rep-dequeue")
+async def webhook_rep_dequeue(request: Request, queue: str = ""):
+    """
+    Twilio webhook: Called when rep/CTM answers their phone.
+
+    Connects them to the lead waiting in the specified queue.
+    This is part of the parallel transfer system - the rep answers
+    and is immediately connected to the queued lead.
+    """
+    from twilio.twiml.voice_response import VoiceResponse, Dial
+    import urllib.parse
+    import sys
+
+    queue_name = urllib.parse.unquote(queue) if queue else ""
+
+    sys.stderr.write(f"[REP-DEQUEUE] Rep answered, connecting to queue: {queue_name}\n")
+    sys.stderr.flush()
+    logger.info(f"Rep answered, connecting to queue: {queue_name}")
+
+    response = VoiceResponse()
+
+    # Connect rep to the queue - this bridges them with the waiting lead
+    # The dial.queue() method connects the rep to the named queue where the lead is waiting
+    dial = Dial()
+    dial.queue(queue_name)
+    response.append(dial)
+
+    return Response(
+        content=str(response),
+        media_type="application/xml"
+    )
+
+
+@router.post("/webhook/rep-dial-status")
+async def webhook_rep_dial_status(
+    request: Request,
+    original_sid: str = "",
+    CallSid: str = Form(None),
+    CallStatus: str = Form(None),
+    CallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Status updates for the rep dial leg.
+
+    Tracks if rep answered, busy, no-answer, etc.
+    If rep didn't answer, we may need to handle the queued lead
+    (they'll eventually timeout from the queue).
+    """
+    import sys
+
+    sys.stderr.write(f"[REP-DIAL-STATUS] Rep call {CallSid} -> {CallStatus} "
+                     f"(original lead call: {original_sid}, duration: {CallDuration})\n")
+    sys.stderr.flush()
+    logger.info(f"Rep dial status: {CallStatus} for rep call {CallSid}, original call {original_sid}")
+
+    # If rep didn't answer (no-answer, busy, failed), the lead is still in queue
+    # They'll hear hold music until the queue times out
+    # We could optionally hang up the queued lead here, but letting queue timeout
+    # is simpler and the lead can hang up if they don't want to wait
+    if CallStatus in ["no-answer", "busy", "failed"]:
+        logger.warning(f"Rep did not answer ({CallStatus}) for original call {original_sid}")
+        # TODO: Could optionally end the queued lead's call here
+        # For now, let the queue wait timeout handle it
+
+    return Response(content="", media_type="application/xml")
+
+
+@router.post("/webhook/enqueue-status")
+async def webhook_enqueue_status(
+    request: Request,
+    call_sid: str = "",
+    QueueResult: str = Form(None),
+    QueueSid: str = Form(None),
+    QueueTime: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the Enqueue action completes.
+
+    QueueResult values:
+    - 'bridged': Lead was connected to rep (success!)
+    - 'queue-full': Queue was full
+    - 'hangup': Lead hung up while waiting
+    - 'leave': Lead left via <Leave> or timeout
+    - 'error': System error
+    """
+    import sys
+
+    sys.stderr.write(f"[ENQUEUE-STATUS] Call {call_sid} enqueue result: {QueueResult} "
+                     f"(queue: {QueueSid}, wait time: {QueueTime}s)\n")
+    sys.stderr.flush()
+    logger.info(f"Enqueue status: call {call_sid} result={QueueResult}, wait_time={QueueTime}s")
+
+    if QueueResult == "bridged":
+        logger.info(f"Lead call {call_sid} successfully bridged to rep after {QueueTime}s wait")
+    elif QueueResult == "hangup":
+        logger.info(f"Lead call {call_sid} hung up while waiting in queue (waited {QueueTime}s)")
+    elif QueueResult == "leave":
+        logger.info(f"Lead call {call_sid} left queue (timeout or leave) after {QueueTime}s")
+    else:
+        logger.warning(f"Lead call {call_sid} enqueue failed: {QueueResult}")
+
+    return Response(content="", media_type="application/xml")
 
 
 # =============================================================================

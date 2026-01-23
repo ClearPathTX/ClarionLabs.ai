@@ -25,7 +25,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func, case, update
 
 from twilio.rest import Client
-from twilio.twiml.voice_response import VoiceResponse, Dial
+from twilio.twiml.voice_response import VoiceResponse, Dial, Enqueue
+import urllib.parse
 
 from app.core.config import settings
 from app.models.auto_dialer_schemas import (
@@ -2309,21 +2310,32 @@ class AutoDialerService:
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - INSTANT TRANSFER (no message)\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - PARALLEL TRANSFER (message + dial simultaneously)\n")
         sys.stderr.flush()
 
-        # Dial the rep IMMEDIATELY - no message, no pause for fastest transfer
-        # answerOnBridge=true means the moment the rep picks up, they're connected (no delay)
-        # action callback tells us when the dial completes (so we know if rep actually answered)
+        # PARALLEL TRANSFER: Use Enqueue with waitUrl for simultaneous message + transfer
+        # The lead hears the waitUrl message IMMEDIATELY while we dial the rep in parallel
+        # When the rep answers, they're connected instantly and the waitUrl audio stops
         webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
-        dial = Dial(
-            caller_id=from_number,
-            answer_on_bridge=True,
-            timeout=30,
-            action=f"{webhook_base}/auto-dialer/webhook/dial-status"
+
+        # Create unique queue name for this call (isolates each call)
+        queue_name = f"dialer-{self._rep_id}-{call_sid[-8:]}"
+
+        # Build wait URL with facility name for the hold message
+        facility_encoded = urllib.parse.quote(facility_name or "")
+
+        # Enqueue the lead - they'll hear the waitUrl message IMMEDIATELY
+        enqueue = Enqueue(
+            queue_name,
+            wait_url=f"{webhook_base}/auto-dialer/webhook/queue-wait?facility={facility_encoded}",
+            wait_url_method="POST",
+            action=f"{webhook_base}/auto-dialer/webhook/enqueue-status?call_sid={call_sid}"
         )
-        dial.number(rep_number)
-        response.append(dial)
+        response.append(enqueue)
+
+        # SIMULTANEOUSLY: Call the rep/CTM to connect them to this queue
+        # This happens in parallel with the waitUrl playing to the lead
+        self._dial_rep_for_queue(rep_number, queue_name, call_sid, lead, call_record)
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
@@ -2377,8 +2389,97 @@ class AutoDialerService:
         except Exception as e:
             logger.warning(f"Failed to broadcast call_transferred: {e}")
 
-        logger.info(f"Call {call_sid} answered (human) - playing message and dialing rep {rep_number}")
+        logger.info(f"Call {call_sid} answered (human) - enqueued with parallel rep dial to {rep_number}")
         return response
+
+    def _dial_rep_for_queue(
+        self,
+        rep_number: str,
+        queue_name: str,
+        original_call_sid: str,
+        lead: Optional[DialerLead] = None,
+        call_record: Optional[DialerCall] = None
+    ):
+        """
+        Dial rep/CTM to connect them to a queued lead.
+
+        Called in parallel with enqueue - the lead hears the hold message
+        while this dials the rep. When rep answers, they connect to the queue.
+
+        Key feature: Uses lead's phone number as caller ID so CTM displays
+        the patient's actual number instead of the Twilio number.
+        """
+        webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
+
+        # Get lead's phone number - this is what CTM should display
+        lead_phone = None
+        if lead and hasattr(lead, 'phone_number') and lead.phone_number:
+            lead_phone = lead.phone_number
+        elif call_record and hasattr(call_record, 'to_number') and call_record.to_number:
+            lead_phone = call_record.to_number
+
+        # Get lead's name for logging
+        lead_name = None
+        if lead and hasattr(lead, 'name') and lead.name:
+            lead_name = lead.name
+        elif call_record and hasattr(call_record, 'lead_name') and call_record.lead_name:
+            lead_name = call_record.lead_name
+
+        # Fallback caller ID (Twilio number) in case lead phone doesn't work
+        fallback_caller_id = self._config.default_from_number
+        if lead:
+            fallback_caller_id = self._select_from_number(lead)
+
+        # PRIMARY: Use lead's phone number as caller ID so CTM sees the patient's number
+        # This allows CTM to display the actual patient phone number
+        # If Twilio rejects it, we'll fall back to the Twilio number
+        caller_id = lead_phone if lead_phone else fallback_caller_id
+
+        try:
+            # Encode queue name for URL
+            queue_encoded = urllib.parse.quote(queue_name)
+
+            # Call the rep/CTM - when they answer, connect them to the queue
+            # Using lead's phone as caller ID so CTM displays patient's number
+            call = self._twilio_client.calls.create(
+                to=rep_number,
+                from_=caller_id,
+                url=f"{webhook_base}/auto-dialer/webhook/rep-dequeue?queue={queue_encoded}",
+                status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={original_call_sid}",
+                status_callback_event=["initiated", "ringing", "answered", "completed"],
+                timeout=30
+            )
+
+            sys.stderr.write(f"[PARALLEL] Dialed rep {rep_number} with caller_id={caller_id} "
+                           f"(lead: {lead_name}, phone: {lead_phone}) for queue {queue_name}\n")
+            sys.stderr.flush()
+            logger.info(f"Dialed rep {rep_number} for queue {queue_name}, "
+                       f"caller_id={caller_id}, lead_name={lead_name}, lead_phone={lead_phone}")
+
+        except Exception as e:
+            # If using lead's phone failed (Twilio rejected it), retry with Twilio number
+            if lead_phone and caller_id == lead_phone and "from" in str(e).lower():
+                sys.stderr.write(f"[PARALLEL] Lead phone rejected as caller ID, retrying with Twilio number\n")
+                sys.stderr.flush()
+                logger.warning(f"Lead phone {lead_phone} rejected as caller ID, retrying with {fallback_caller_id}")
+                try:
+                    call = self._twilio_client.calls.create(
+                        to=rep_number,
+                        from_=fallback_caller_id,
+                        url=f"{webhook_base}/auto-dialer/webhook/rep-dequeue?queue={urllib.parse.quote(queue_name)}",
+                        status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={original_call_sid}",
+                        status_callback_event=["initiated", "ringing", "answered", "completed"],
+                        timeout=30
+                    )
+                    sys.stderr.write(f"[PARALLEL] Retry succeeded with Twilio number {fallback_caller_id}\n")
+                    sys.stderr.flush()
+                    return
+                except Exception as retry_e:
+                    logger.error(f"Retry also failed: {retry_e}")
+
+            sys.stderr.write(f"[PARALLEL] ERROR dialing rep: {e}\n")
+            sys.stderr.flush()
+            logger.error(f"Failed to dial rep for queue: {e}")
 
     async def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""
