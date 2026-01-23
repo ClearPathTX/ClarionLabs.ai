@@ -1864,12 +1864,13 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Place the call with AMD enabled for instant human/machine detection
-            # When human detected: INSTANT transfer to rep (no message, no delay)
-            # When machine detected: Hang up and schedule retry
+            # Place the call with SYNC AMD with SHORT timeout for fast human detection
+            # SYNC AMD with 2.5s timeout: Quick detection, then immediate transfer
+            # Trade-off: May occasionally transfer voicemails, but much faster for humans
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
+                # answered webhook fires after AMD completes (with short 2.5s timeout)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
@@ -1878,20 +1879,24 @@ class AutoDialerService:
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # AMD (Answering Machine Detection) - detects human vs voicemail during ring
+                # SYNC AMD with SHORT timeout - detects machines quickly, transfers humans fast
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 5,
+                "machine_detection_timeout": 2500,  # 2.5 seconds max (default is 5s)
+                "machine_detection_speech_threshold": 1500,  # 1.5s of speech = human
+                "machine_detection_speech_end_threshold": 500,  # 0.5s silence after speech = done
+                "machine_detection_silence_timeout": 2500,  # 2.5s silence = machine/voicemail
             }
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured:\n")
-            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):\n")
+            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
-            logger.info(f"[PLACE_CALL] Webhook URLs configured:")
-            logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered")
+            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):")
+            logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - timeout: 20 seconds (app cancels at 15s for retry)")
+            logger.info(f"  - AMD timeout: 2.5 seconds (fast detection)")
+            logger.info(f"  - call timeout: 20 seconds (app cancels at 15s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
             sys.stderr.flush()
