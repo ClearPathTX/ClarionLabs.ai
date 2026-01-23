@@ -44,10 +44,10 @@ BLOCKED_IP_PREFIX = "blocked_ip:"
 
 # TTL settings
 FAILED_LOGIN_TTL = 900  # 15 minutes
-BLOCKED_IP_TTL = 3600  # 1 hour
+BLOCKED_IP_TTL = 900  # 15 minutes (reduced from 1 hour for faster recovery)
 
 # Rate limits
-MAX_FAILED_LOGINS = 5  # Block after 5 failed attempts
+MAX_FAILED_LOGINS = 10  # Block after 10 failed attempts (supports shared office IPs)
 LOGIN_RATE_LIMIT_WINDOW = 900  # 15 minute window
 
 
