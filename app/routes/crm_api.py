@@ -68,6 +68,7 @@ class LeadListItem(BaseModel):
     rate: Optional[float]
     gclid: Optional[str]
     campaign_id: Optional[int]
+    notes: Optional[str]
 
     class Config:
         from_attributes = True
@@ -90,6 +91,7 @@ class LeadDetail(BaseModel):
     vob_status: Optional[str]
     lead_source: Optional[str]
     created_at: Optional[datetime]
+    notes: Optional[str]
 
     class Config:
         from_attributes = True
@@ -143,6 +145,7 @@ class LeadUpdateRequest(BaseModel):
     admitted: Optional[bool] = None
     vob_status: Optional[str] = None
     rate: Optional[float] = None
+    notes: Optional[str] = None
 
 
 class LeadsListResponse(BaseModel):
@@ -399,6 +402,8 @@ async def update_lead_status(
             lead.vob_status = update_data.vob_status
         if update_data.rate is not None:
             lead.rate = update_data.rate
+        if update_data.notes is not None:
+            lead.notes = update_data.notes
 
         db.commit()
         db.refresh(lead)
@@ -413,7 +418,7 @@ async def update_lead_status(
         raise HTTPException(status_code=500, detail=f"Error updating lead: {str(e)}")
 
 
-@router.get("/leads/{lead_id}/calls", response_model=List[CallListItem])
+@router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_marketing_db),
@@ -421,6 +426,7 @@ async def get_lead_calls(
 ):
     """
     Get all calls associated with a lead (matched by GCLID)
+    Returns full call details including transcript, keyword, and landing page
     """
     try:
         # First get the lead to find its GCLID
@@ -437,7 +443,7 @@ async def get_lead_calls(
             CallLevelData.gclid == lead.gclid
         ).order_by(CallLevelData.call_datetime.desc()).all()
 
-        return [CallListItem.model_validate(call) for call in calls]
+        return [CallDetail.model_validate(call) for call in calls]
 
     except HTTPException:
         raise

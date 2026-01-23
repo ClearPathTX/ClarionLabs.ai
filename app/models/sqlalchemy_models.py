@@ -105,6 +105,7 @@ class CRMEnhancement(Base):
     rate = Column(Float)
     vob_status = Column(String)
     lead_source = Column(String)
+    notes = Column(Text)  # Notes field for lead tracking
 
 
 class GoogleAdsData(Base):
@@ -1589,6 +1590,12 @@ class PowerDialerLead(Base):
     keep_in_dialer = Column(Boolean, default=True, index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
+    # SendBlue welcome message tracking
+    welcome_message_id = Column(String(100), nullable=True)  # SendBlue message_handle
+    welcome_message_sent_at = Column(DateTime(timezone=True), nullable=True)
+    welcome_message_status = Column(String(50), nullable=True)  # sent, delivered, failed
+    welcome_message_error = Column(Text, nullable=True)  # Error message if failed
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -1602,6 +1609,108 @@ class PowerDialerLead(Base):
         Index('ix_power_dialer_lead_sheet_status', 'sheet_name', 'dialer_status'),
         Index('ix_power_dialer_lead_assigned_rep', 'assigned_rep_id', 'dialer_status'),
         Index('ix_power_dialer_lead_keep_age', 'keep_in_dialer', 'created_at', 'dialer_status'),
+    )
+
+
+# =============================================================================
+# MESSAGE TEMPLATES (SENDBLUE AUTO-MESSAGING)
+# =============================================================================
+
+class MessageTemplate(Base):
+    """
+    Message templates for SendBlue auto-messaging when leads arrive.
+
+    Templates are matched to incoming leads by facility_name and/or form_id.
+    The template with the highest priority and most specific match is used.
+
+    Matching priority (highest to lowest):
+    1. Exact match: form_id + facility_name
+    2. Form match: form_id only (facility_name is NULL)
+    3. Facility match: facility_name only (form_id is NULL)
+    4. Default: Both NULL (fallback template)
+
+    Stored in clarion_postgres (marketing database).
+    """
+    __tablename__ = "message_templates"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Template identification
+    name = Column(String(100), nullable=False)  # e.g., "Forward Recovery Welcome"
+
+    # Matching criteria (NULL = match any)
+    facility_name = Column(String(255), nullable=True, index=True)  # Match leads by facility
+    form_id = Column(String(100), nullable=True, index=True)        # Match leads by Meta form ID
+    campaign_id = Column(String(100), nullable=True, index=True)    # Match leads by campaign
+
+    # Message content
+    content = Column(Text, nullable=False)  # Message with {{placeholders}}
+    media_url = Column(String(500), nullable=True)  # Optional image/video URL
+
+    # Template settings
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    priority = Column(Integer, default=0, nullable=False)  # Higher = matched first
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_by = Column(Integer, nullable=True)  # User ID (no FK - cross-db)
+
+    __table_args__ = (
+        Index('ix_message_template_facility_form', 'facility_name', 'form_id'),
+        Index('ix_message_template_active_priority', 'is_active', 'priority'),
+    )
+
+
+class LeadMessage(Base):
+    """
+    Two-way message history for lead conversations via SendBlue.
+
+    Stores both outbound messages (sent to leads) and inbound messages
+    (replies from leads) to enable rep conversations.
+    """
+    __tablename__ = "lead_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Link to the lead
+    lead_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+
+    # Message direction
+    direction = Column(String(10), nullable=False, index=True)  # 'inbound' or 'outbound'
+
+    # Message content
+    content = Column(Text, nullable=False)
+    media_url = Column(String(500), nullable=True)
+
+    # SendBlue tracking
+    sendblue_message_id = Column(String(100), nullable=True, index=True)  # message_handle from SendBlue
+    status = Column(String(50), default='pending', nullable=False, index=True)  # pending, sent, delivered, failed, received
+    error_message = Column(Text, nullable=True)
+
+    # For inbound messages, store the sender phone
+    from_phone = Column(String(50), nullable=True)
+    to_phone = Column(String(50), nullable=True)
+
+    # Who sent the outbound message (NULL for auto-welcome, NULL for inbound)
+    sent_by_user_id = Column(Integer, nullable=True, index=True)
+
+    # Read status for inbound messages
+    is_read = Column(Boolean, default=False, nullable=False, index=True)
+    read_at = Column(DateTime(timezone=True), nullable=True)
+    read_by_user_id = Column(Integer, nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    sent_at = Column(DateTime(timezone=True), nullable=True)  # When actually sent/delivered
+
+    # Relationship
+    lead = relationship("PowerDialerLead", backref="messages")
+
+    __table_args__ = (
+        Index('ix_lead_message_lead_created', 'lead_id', 'created_at'),
+        Index('ix_lead_message_direction_status', 'direction', 'status'),
+        Index('ix_lead_message_unread', 'is_read', 'direction'),  # For finding unread inbound
     )
 
 

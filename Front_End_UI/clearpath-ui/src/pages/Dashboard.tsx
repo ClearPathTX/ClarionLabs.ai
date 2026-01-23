@@ -3,8 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Download, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Button } from '../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { Badge } from '../components/ui/Badge'
 import { ProfileButton } from '../components/ProfileButton'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
@@ -178,7 +176,7 @@ export const Dashboard = () => {
   }
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         {/* Subtle top glow line */}
@@ -196,19 +194,27 @@ export const Dashboard = () => {
               </div>
               <div className="flex flex-col">
                 <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-                  Analytics Dashboard
+                  Google Analytics
                 </h1>
-                <p className="text-xs text-cyan-500/70 font-medium">Real-time Campaign Performance</p>
+                <p className="text-xs text-cyan-500/70 font-medium">Real-time KPIs & metrics</p>
               </div>
             </div>
-            <ProfileButton />
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => navigate('/home')}
+                className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20"
+              >
+                ← Back to Home
+              </button>
+              <ProfileButton />
+            </div>
           </div>
 
           <div className="flex items-center gap-4 flex-wrap" key="date-picker-v2">
             <select
               value={isCustomDateRange ? 'custom' : dateRange}
               onChange={(e) => handleDateRangeChange(e.target.value)}
-              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+              className="px-4 py-2.5 bg-navy-900/80 border-2 border-cyan-500/30 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all shadow-lg shadow-cyan-500/5 hover:border-cyan-500/40"
               disabled={isLoading}
             >
               <option value={7}>Last 7 days</option>
@@ -223,7 +229,7 @@ export const Dashboard = () => {
               <div className="flex items-center gap-3 flex-wrap">
                 {/* Start Date Selectors */}
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs text-gray-400">Start Date</label>
+                  <label className="text-xs text-cyan-400/70 font-medium">Start Date</label>
                   <div className="flex gap-2">
                     <select
                       value={customStartDate ? customStartDate.split('-')[1] : '01'}
@@ -231,7 +237,7 @@ export const Dashboard = () => {
                         const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${year}-${e.target.value}-${day}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       <option value="01">January</option>
@@ -253,7 +259,7 @@ export const Dashboard = () => {
                         const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
                         setCustomStartDate(`${year}-${month}-${e.target.value}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       {Array.from({length: 31}, (_, i) => i + 1).map(day => (
@@ -266,7 +272,7 @@ export const Dashboard = () => {
                         const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${e.target.value}-${month}-${day}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
@@ -276,11 +282,13 @@ export const Dashboard = () => {
                   </div>
                 </div>
 
-                <span className="text-gray-400 mt-5">→</span>
+                <div className="mt-5 px-2 py-1 bg-cyan-500/10 rounded-lg border border-cyan-500/20">
+                  <span className="text-cyan-400">→</span>
+                </div>
 
                 {/* End Date Selectors */}
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs text-gray-400">End Date</label>
+                  <label className="text-xs text-cyan-400/70 font-medium">End Date</label>
                   <div className="flex gap-2">
                     <select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
@@ -288,7 +296,7 @@ export const Dashboard = () => {
                         const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${year}-${e.target.value}-${day}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       <option value="01">January</option>
@@ -310,7 +318,7 @@ export const Dashboard = () => {
                         const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
                         setCustomEndDate(`${year}-${month}-${e.target.value}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       {Array.from({length: 31}, (_, i) => i + 1).map(day => (
@@ -323,7 +331,7 @@ export const Dashboard = () => {
                         const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${e.target.value}-${month}-${day}`)
                       }}
-                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
+                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
                       {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
@@ -333,20 +341,19 @@ export const Dashboard = () => {
                   </div>
                 </div>
 
-                <Button
-                  variant="primary"
-                  size="sm"
+                <button
                   onClick={applyCustomDateRange}
                   disabled={isLoading || !customStartDate || !customEndDate}
-                  className="mt-5"
+                  className="mt-5 px-5 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Apply
-                </Button>
+                </button>
               </div>
             )}
 
-            <div className="text-xs text-gray-400">
-              {campaigns.length} campaign{campaigns.length !== 1 ? 's' : ''}
+            <div className="px-3 py-1.5 bg-navy-800/50 border border-cyan-500/20 rounded-xl">
+              <span className="text-xs text-cyan-400 font-medium">{campaigns.length}</span>
+              <span className="text-xs text-gray-400 ml-1">campaign{campaigns.length !== 1 ? 's' : ''}</span>
             </div>
           </div>
         </div>
@@ -359,23 +366,34 @@ export const Dashboard = () => {
       <main className="max-w-app mx-auto px-6 py-6">
         {/* Error State */}
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-4 mb-6 flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-            <div>
-              <p className="text-red-400 font-medium">Error Loading Data</p>
-              <p className="text-red-300 text-sm mt-1">{error}</p>
-              <Button variant="tertiary" size="sm" onClick={loadDashboardData} className="mt-2">
-                Try Again
-              </Button>
+          <div className="bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 backdrop-blur-xl rounded-2xl border-2 border-red-500/40 p-6 mb-6 shadow-lg shadow-red-500/10">
+            <div className="flex items-start gap-4">
+              <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/30">
+                <AlertCircle className="w-6 h-6 text-red-400" />
+              </div>
+              <div className="flex-1">
+                <p className="text-red-400 font-semibold text-lg">Error Loading Data</p>
+                <p className="text-red-300/80 text-sm mt-1">{error}</p>
+                <button
+                  onClick={loadDashboardData}
+                  className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 text-sm font-medium rounded-xl border border-red-500/30 hover:border-red-500/50 transition-all"
+                >
+                  Try Again
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {/* Loading State */}
         {isLoading && !kpis && (
-          <div className="bg-surface rounded-brand-lg shadow-glow p-12 border border-navy-500/30 text-center mb-6">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-            <p className="text-gray-400">Loading dashboard data...</p>
+          <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 p-12 shadow-lg shadow-cyan-500/10 text-center mb-6">
+            <div className="relative inline-block mb-4">
+              <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+              <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-blue-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+            </div>
+            <p className="text-cyan-100 font-medium">Loading dashboard data...</p>
+            <p className="text-cyan-500/50 text-sm mt-1">Please wait while we fetch your analytics</p>
           </div>
         )}
 
@@ -388,31 +406,27 @@ export const Dashboard = () => {
               const isNegative = data.delta < 0
 
               return (
-                <Card key={key} className="hover:shadow-glow transition-shadow">
-                  <CardHeader>
-                    <CardTitle className="text-sm font-medium text-gray-400">{label}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="text-3xl font-bold text-white mb-2">
-                      {format(data.value)}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {isPositive && <TrendingUp className="w-4 h-4 text-green-400" />}
-                      {isNegative && <TrendingDown className="w-4 h-4 text-red-400" />}
-                      <span className={`text-sm font-medium ${isPositive ? 'text-green-400' : isNegative ? 'text-red-400' : 'text-gray-400'}`}>
-                        {Math.abs(data.delta * 100).toFixed(1)}%
-                      </span>
-                    </div>
-                    {/* Mini sparkline */}
-                    <div className="mt-3 h-8">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={data.trend.map((v) => ({ v }))}>
-                          <Line type="monotone" dataKey="v" stroke="#0080ff" strokeWidth={2} dot={false} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </CardContent>
-                </Card>
+                <div key={key} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 p-5 shadow-lg shadow-cyan-500/5 hover:shadow-cyan-500/10 transition-all">
+                  <div className="text-sm font-medium text-gray-400 mb-3">{label}</div>
+                  <div className="text-3xl font-bold text-white mb-2">
+                    {format(data.value)}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isPositive && <TrendingUp className="w-4 h-4 text-green-400" />}
+                    {isNegative && <TrendingDown className="w-4 h-4 text-red-400" />}
+                    <span className={`text-sm font-medium ${isPositive ? 'text-green-400' : isNegative ? 'text-red-400' : 'text-gray-400'}`}>
+                      {Math.abs(data.delta * 100).toFixed(1)}%
+                    </span>
+                  </div>
+                  {/* Mini sparkline */}
+                  <div className="mt-3 h-8 min-w-0">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                      <LineChart data={data.trend.map((v) => ({ v }))}>
+                        <Line type="monotone" dataKey="v" stroke="#06b6d4" strokeWidth={2} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
               )
             })}
           </div>
@@ -420,13 +434,13 @@ export const Dashboard = () => {
 
         {/* Campaigns Table */}
         {campaigns.length > 0 && (
-          <Card className="mb-6 shadow-xl">
-            <CardHeader className="border-b border-navy-500/30 pb-4">
+          <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 mb-6 overflow-hidden">
+            <div className="px-6 py-4 border-b border-cyan-500/20">
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle className="text-2xl font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent">
+                  <h3 className="text-2xl font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent">
                     Campaign Performance
-                  </CardTitle>
+                  </h3>
                   <p className="text-sm text-gray-400 mt-1">Click any campaign to view detailed analytics</p>
                 </div>
                 <Button variant="secondary" size="sm" onClick={handleExport} disabled={isLoading} className="shadow-lg hover:shadow-cyan-500/20">
@@ -434,10 +448,10 @@ export const Dashboard = () => {
                   Export
                 </Button>
               </div>
-            </CardHeader>
-            <CardContent className="relative p-0">
+            </div>
+            <div className="relative">
               {isLoading && (
-                <div className="absolute inset-0 bg-background/80 backdrop-blur-sm flex items-center justify-center rounded-brand-lg z-10">
+                <div className="absolute inset-0 bg-navy-900/80 backdrop-blur-sm flex items-center justify-center z-10">
                   <div className="text-center">
                     <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-2"></div>
                     <p className="text-sm text-gray-400">Updating campaigns...</p>
@@ -447,7 +461,7 @@ export const Dashboard = () => {
               <div className="overflow-x-auto">
                 <table className="w-full">
                   <thead>
-                    <tr className="bg-gradient-to-r from-navy-700/80 to-navy-800/80 border-b border-cyan-500/20">
+                    <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/30">
                       <SortableHeader column="campaign_name" label="Campaign Name" align="left" />
                       <th className="px-6 py-4 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Status</th>
                       <SortableHeader column="impressions" label="Impressions" />
@@ -462,7 +476,7 @@ export const Dashboard = () => {
                     {sortedCampaigns.map((campaign, index) => (
                       <tr
                         key={campaign.campaign_id}
-                        className="group hover:bg-gradient-to-r hover:from-navy-700/40 hover:to-navy-600/40 cursor-pointer transition-all duration-200 border-b border-navy-500/10"
+                        className="group hover:bg-cyan-500/5 cursor-pointer transition-all duration-200"
                         onClick={() => navigate(`/dashboard/campaign/${campaign.campaign_id}`)}
                       >
                         <td className="px-6 py-5">
@@ -476,9 +490,13 @@ export const Dashboard = () => {
                           </div>
                         </td>
                         <td className="px-6 py-5 text-center">
-                          <Badge variant={campaign.status === 'Active' ? 'success' : 'default'} className="shadow-sm">
+                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                            campaign.status === 'Active'
+                              ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                              : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                          }`}>
                             {campaign.status}
-                          </Badge>
+                          </span>
                         </td>
                         <td className="px-6 py-5 text-sm text-right font-medium text-gray-300 group-hover:text-white transition-colors">
                           {formatNumber(campaign.impressions)}
@@ -505,18 +523,21 @@ export const Dashboard = () => {
                   </tbody>
                 </table>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         )}
 
         {/* Empty State */}
         {!isLoading && campaigns.length === 0 && kpis && (
-          <Card className="mb-6">
-            <CardContent className="py-12 text-center">
-              <p className="text-gray-400">No campaign data available for the selected period</p>
-              <p className="text-gray-500 text-sm mt-2">Try selecting a different date range</p>
-            </CardContent>
-          </Card>
+          <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 mb-6 p-12">
+            <div className="text-center">
+              <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border-2 border-cyan-500/30 mb-4">
+                <AlertCircle className="w-8 h-8 text-cyan-400" />
+              </div>
+              <p className="text-white text-lg font-medium mb-1">No campaign data available</p>
+              <p className="text-cyan-500/70 text-sm">Try selecting a different date range to see your campaigns</p>
+            </div>
+          </div>
         )}
       </main>
     </div>

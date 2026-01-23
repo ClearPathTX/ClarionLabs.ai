@@ -97,10 +97,14 @@ export const CampaignDetail = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen hexagon-bg flex items-center justify-center">
+      <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900 flex items-center justify-center">
         <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-500 mb-4"></div>
-          <p className="text-gray-400">Loading campaign details...</p>
+          <div className="relative inline-block mb-4">
+            <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+            <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-blue-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+          </div>
+          <p className="text-cyan-100 font-medium">Loading campaign details...</p>
+          <p className="text-cyan-500/50 text-sm mt-1">Please wait while we fetch your data</p>
         </div>
       </div>
     )
@@ -108,18 +112,29 @@ export const CampaignDetail = () => {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen hexagon-bg">
+      <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
         <div className="max-w-app mx-auto px-6 py-6">
-          <Button variant="tertiary" size="sm" onClick={() => navigate('/dashboard')}>
-            <ArrowLeft className="w-4 h-4 mr-2" />
+          <button
+            onClick={() => navigate('/dashboard')}
+            className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20 flex items-center gap-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
             Back to Dashboard
-          </Button>
-          <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-6 mt-6">
-            <div className="flex items-center gap-3">
-              <AlertCircle className="w-6 h-6 text-red-400" />
-              <div>
-                <p className="text-red-400 font-medium">Error Loading Campaign</p>
-                <p className="text-red-300 text-sm mt-1">{error || 'Campaign not found'}</p>
+          </button>
+          <div className="bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 backdrop-blur-xl rounded-2xl border-2 border-red-500/40 p-6 mt-6 shadow-lg shadow-red-500/10">
+            <div className="flex items-start gap-4">
+              <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/30">
+                <AlertCircle className="w-6 h-6 text-red-400" />
+              </div>
+              <div className="flex-1">
+                <p className="text-red-400 font-semibold text-lg">Error Loading Campaign</p>
+                <p className="text-red-300/80 text-sm mt-1">{error || 'Campaign not found'}</p>
+                <button
+                  onClick={() => navigate('/dashboard')}
+                  className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 text-sm font-medium rounded-xl border border-red-500/30 hover:border-red-500/50 transition-all"
+                >
+                  Return to Dashboard
+                </button>
               </div>
             </div>
           </div>
@@ -131,7 +146,7 @@ export const CampaignDetail = () => {
   const COLORS = ['#0080ff', '#00e6e6', '#ff6b9d', '#ffc233', '#a78bfa', '#34d399']
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         {/* Subtle top glow line */}
@@ -195,107 +210,81 @@ export const CampaignDetail = () => {
 
         {/* KPI Cards Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-6">
-          <Card className="hover:border-green-500/30 hover:shadow-xl hover:shadow-green-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">Total Spend</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{formatCurrency(data.kpis.total_spend)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-green-500/10 via-emerald-500/5 to-navy-900/50 border-2 border-green-500/20 hover:border-green-500/40 shadow-lg shadow-green-500/5 hover:shadow-green-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-green-400/80 mb-1">Total Spend</p>
+            <div className="text-xl font-bold text-white">{formatCurrency(data.kpis.total_spend)}</div>
+          </div>
 
-          <Card className="hover:border-cyan-500/30 hover:shadow-xl hover:shadow-cyan-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">Conversions</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{formatNumber(data.kpis.total_conversions)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-cyan-500/10 via-blue-500/5 to-navy-900/50 border-2 border-cyan-500/20 hover:border-cyan-500/40 shadow-lg shadow-cyan-500/5 hover:shadow-cyan-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-cyan-400/80 mb-1">Conversions</p>
+            <div className="text-xl font-bold text-white">{formatNumber(data.kpis.total_conversions)}</div>
+          </div>
 
-          <Card className="hover:border-blue-500/30 hover:shadow-xl hover:shadow-blue-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">Clicks</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{formatNumber(data.kpis.total_clicks)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-navy-900/50 border-2 border-blue-500/20 hover:border-blue-500/40 shadow-lg shadow-blue-500/5 hover:shadow-blue-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-blue-400/80 mb-1">Clicks</p>
+            <div className="text-xl font-bold text-white">{formatNumber(data.kpis.total_clicks)}</div>
+          </div>
 
-          <Card className="hover:border-purple-500/30 hover:shadow-xl hover:shadow-purple-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">CTR</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{formatPercent(data.kpis.avg_ctr)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-500/10 via-fuchsia-500/5 to-navy-900/50 border-2 border-purple-500/20 hover:border-purple-500/40 shadow-lg shadow-purple-500/5 hover:shadow-purple-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-purple-400/80 mb-1">CTR</p>
+            <div className="text-xl font-bold text-white">{formatPercent(data.kpis.avg_ctr)}</div>
+          </div>
 
-          <Card className="hover:border-yellow-500/30 hover:shadow-xl hover:shadow-yellow-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">Avg CPC</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{formatCurrency(data.kpis.avg_cpc)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-yellow-500/10 via-amber-500/5 to-navy-900/50 border-2 border-yellow-500/20 hover:border-yellow-500/40 shadow-lg shadow-yellow-500/5 hover:shadow-yellow-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-yellow-400/80 mb-1">Avg CPC</p>
+            <div className="text-xl font-bold text-white">{formatCurrency(data.kpis.avg_cpc)}</div>
+          </div>
 
-          <Card className="hover:border-indigo-500/30 hover:shadow-xl hover:shadow-indigo-400/20 transition-all duration-300">
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">Quality Score</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-white">{data.kpis.avg_quality_score.toFixed(1)}</div>
-            </CardContent>
-          </Card>
+          <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-500/10 via-violet-500/5 to-navy-900/50 border-2 border-indigo-500/20 hover:border-indigo-500/40 shadow-lg shadow-indigo-500/5 hover:shadow-indigo-500/10 transition-all duration-300">
+            <p className="text-xs font-medium text-indigo-400/80 mb-1">Quality Score</p>
+            <div className="text-xl font-bold text-white">{data.kpis.avg_quality_score.toFixed(1)}</div>
+          </div>
 
-          <Card className={`transition-all duration-300 ${data.kpis.roas >= 2 ? 'hover:border-green-500/30 hover:shadow-xl hover:shadow-green-400/30' : data.kpis.roas >= 1 ? 'hover:border-yellow-500/30 hover:shadow-xl hover:shadow-yellow-400/30' : 'hover:border-red-500/30 hover:shadow-xl hover:shadow-red-400/30'}`}>
-            <CardHeader>
-              <CardTitle className="text-xs font-medium text-gray-400">ROAS</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className={`text-xl font-bold ${data.kpis.roas >= 2 ? 'text-green-400' : data.kpis.roas >= 1 ? 'text-yellow-400' : 'text-red-400'}`}>
-                {data.kpis.roas.toFixed(2)}
-              </div>
-            </CardContent>
-          </Card>
+          <div className={`p-4 rounded-2xl transition-all duration-300 ${
+            data.kpis.roas >= 2
+              ? 'bg-gradient-to-br from-green-500/10 via-emerald-500/5 to-navy-900/50 border-2 border-green-500/20 hover:border-green-500/40 shadow-lg shadow-green-500/5 hover:shadow-green-500/10'
+              : data.kpis.roas >= 1
+              ? 'bg-gradient-to-br from-yellow-500/10 via-amber-500/5 to-navy-900/50 border-2 border-yellow-500/20 hover:border-yellow-500/40 shadow-lg shadow-yellow-500/5 hover:shadow-yellow-500/10'
+              : 'bg-gradient-to-br from-red-500/10 via-rose-500/5 to-navy-900/50 border-2 border-red-500/20 hover:border-red-500/40 shadow-lg shadow-red-500/5 hover:shadow-red-500/10'
+          }`}>
+            <p className="text-xs font-medium text-gray-400 mb-1">ROAS</p>
+            <div className={`text-xl font-bold ${data.kpis.roas >= 2 ? 'text-green-400' : data.kpis.roas >= 1 ? 'text-yellow-400' : 'text-red-400'}`}>
+              {data.kpis.roas.toFixed(2)}
+            </div>
+          </div>
         </div>
 
         {/* Lead Funnel */}
-        <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">
-          <CardHeader>
-            <CardTitle>Lead Funnel</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-              <div className="bg-navy-700/30 rounded-brand-lg p-4 border border-navy-500/30 text-center hover:border-cyan-500/40 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-300">
-                <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.impressions)}</div>
-                <div className="text-sm text-gray-400 mt-1">Impressions</div>
-                <div className="text-xs text-cyan-400 mt-2">100%</div>
-              </div>
-              <div className="bg-navy-700/30 rounded-brand-lg p-4 border border-navy-500/30 text-center hover:border-blue-500/40 hover:shadow-lg hover:shadow-blue-400/20 transition-all duration-300">
-                <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.clicks)}</div>
-                <div className="text-sm text-gray-400 mt-1">Clicks</div>
-                <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.impression_to_click_rate)}</div>
-              </div>
-              <div className="bg-navy-700/30 rounded-brand-lg p-4 border border-navy-500/30 text-center hover:border-purple-500/40 hover:shadow-lg hover:shadow-purple-400/20 transition-all duration-300">
-                <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.leads)}</div>
-                <div className="text-sm text-gray-400 mt-1">Leads</div>
-                <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.click_to_lead_rate)}</div>
-              </div>
-              <div className="bg-navy-700/30 rounded-brand-lg p-4 border border-navy-500/30 text-center hover:border-yellow-500/40 hover:shadow-lg hover:shadow-yellow-400/20 transition-all duration-300">
-                <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.vob_verified)}</div>
-                <div className="text-sm text-gray-400 mt-1">VOB Verified</div>
-                <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.lead_to_vob_rate)}</div>
-              </div>
-              <div className="bg-navy-700/30 rounded-brand-lg p-4 border border-navy-500/30 text-center hover:border-green-500/40 hover:shadow-lg hover:shadow-green-400/30 transition-all duration-300">
-                <div className="text-3xl font-bold text-green-400">{formatNumber(data.lead_funnel.admissions)}</div>
-                <div className="text-sm text-gray-400 mt-1">Admissions</div>
-                <div className="text-xs text-green-400 mt-2">{formatPercent(data.lead_funnel.vob_to_admission_rate)}</div>
-              </div>
+        <div className="mb-6 rounded-2xl bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 border-2 border-cyan-500/20 shadow-lg shadow-cyan-500/5 hover:border-cyan-500/30 hover:shadow-cyan-500/10 transition-all duration-300 p-6">
+          <h3 className="text-lg font-bold text-white mb-4">Lead Funnel</h3>
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+            <div className="bg-gradient-to-br from-cyan-500/10 to-navy-900/50 rounded-xl p-4 border-2 border-cyan-500/20 text-center hover:border-cyan-500/40 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-300">
+              <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.impressions)}</div>
+              <div className="text-sm text-gray-400 mt-1">Impressions</div>
+              <div className="text-xs text-cyan-400 mt-2">100%</div>
             </div>
-          </CardContent>
-        </Card>
+            <div className="bg-gradient-to-br from-blue-500/10 to-navy-900/50 rounded-xl p-4 border-2 border-blue-500/20 text-center hover:border-blue-500/40 hover:shadow-lg hover:shadow-blue-400/20 transition-all duration-300">
+              <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.clicks)}</div>
+              <div className="text-sm text-gray-400 mt-1">Clicks</div>
+              <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.impression_to_click_rate)}</div>
+            </div>
+            <div className="bg-gradient-to-br from-purple-500/10 to-navy-900/50 rounded-xl p-4 border-2 border-purple-500/20 text-center hover:border-purple-500/40 hover:shadow-lg hover:shadow-purple-400/20 transition-all duration-300">
+              <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.leads)}</div>
+              <div className="text-sm text-gray-400 mt-1">Leads</div>
+              <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.click_to_lead_rate)}</div>
+            </div>
+            <div className="bg-gradient-to-br from-yellow-500/10 to-navy-900/50 rounded-xl p-4 border-2 border-yellow-500/20 text-center hover:border-yellow-500/40 hover:shadow-lg hover:shadow-yellow-400/20 transition-all duration-300">
+              <div className="text-3xl font-bold text-white">{formatNumber(data.lead_funnel.vob_verified)}</div>
+              <div className="text-sm text-gray-400 mt-1">VOB Verified</div>
+              <div className="text-xs text-cyan-400 mt-2">{formatPercent(data.lead_funnel.lead_to_vob_rate)}</div>
+            </div>
+            <div className="bg-gradient-to-br from-green-500/10 to-navy-900/50 rounded-xl p-4 border-2 border-green-500/20 text-center hover:border-green-500/40 hover:shadow-lg hover:shadow-green-400/30 transition-all duration-300">
+              <div className="text-3xl font-bold text-green-400">{formatNumber(data.lead_funnel.admissions)}</div>
+              <div className="text-sm text-gray-400 mt-1">Admissions</div>
+              <div className="text-xs text-green-400 mt-2">{formatPercent(data.lead_funnel.vob_to_admission_rate)}</div>
+            </div>
+          </div>
+        </div>
 
         {/* Performance Time Series */}
         <Card className="mb-6 hover:border-cyan-500/30 hover:shadow-2xl hover:shadow-cyan-400/10 transition-all duration-300">

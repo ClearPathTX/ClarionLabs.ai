@@ -356,13 +356,13 @@ export const ActivityDashboard = () => {
   ]
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
         <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center justify-between">
             <div className="flex items-center gap-4">
               <div
                 className="relative group cursor-pointer"
@@ -378,7 +378,13 @@ export const ActivityDashboard = () => {
                 <p className="text-xs text-cyan-500/70 font-medium">Real-time User Presence & Security</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => navigate('/home')}
+                className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20"
+              >
+                ← Back to Home
+              </button>
               <Button
                 variant="secondary"
                 size="sm"
@@ -502,28 +508,42 @@ export const ActivityDashboard = () => {
               <ProfileButton />
             </div>
           </div>
+        </div>
 
-          {/* Tabs */}
-          <div className="flex items-center gap-2">
+        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* Modern Tab Selector */}
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-2 mb-6 shadow-lg">
+          <div className="grid grid-cols-4 gap-2">
             {tabs.map((tab) => {
               const Icon = tab.icon
+              const isActive = activeTab === tab.id
+              const colors = {
+                online: { active: 'from-green-500/30 to-emerald-500/30 text-green-300 border-green-500/40 shadow-green-500/10', badge: 'bg-green-500/20 text-green-400 border-green-500/30' },
+                users: { active: 'from-blue-500/30 to-cyan-500/30 text-cyan-300 border-cyan-500/40 shadow-cyan-500/10', badge: 'bg-cyan-500/20 text-cyan-400 border-cyan-500/30' },
+                analytics: { active: 'from-purple-500/30 to-pink-500/30 text-purple-300 border-purple-500/40 shadow-purple-500/10', badge: 'bg-purple-500/20 text-purple-400 border-purple-500/30' },
+                security: { active: 'from-red-500/30 to-orange-500/30 text-red-300 border-red-500/40 shadow-red-500/10', badge: 'bg-red-500/20 text-red-400 border-red-500/30' }
+              }
+              const colorSet = colors[tab.id]
+
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all ${
-                    activeTab === tab.id
-                      ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50'
-                      : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border border-transparent'
+                  className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                    isActive
+                      ? `bg-gradient-to-r ${colorSet.active} border-2 shadow-lg`
+                      : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  {tab.label}
+                  <Icon className="w-5 h-5" />
+                  <span className="hidden sm:inline">{tab.label}</span>
                   {tab.count !== undefined && tab.count > 0 && (
-                    <span className={`ml-1 px-2 py-0.5 rounded-full text-xs ${
-                      activeTab === tab.id
-                        ? 'bg-cyan-500/30 text-cyan-300'
-                        : 'bg-navy-600 text-gray-400'
+                    <span className={`ml-1 px-2 py-0.5 rounded-full text-xs font-medium border ${
+                      isActive ? colorSet.badge : 'bg-navy-600 text-gray-400 border-navy-500'
                     }`}>
                       {tab.count}
                     </span>
@@ -533,19 +553,23 @@ export const ActivityDashboard = () => {
             })}
           </div>
         </div>
-
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
-      </header>
-
-      {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-6">
         {/* Error State */}
         {error && (
-          <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-4 mb-6 flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0" />
-            <div>
-              <p className="text-red-400 font-medium">Error</p>
-              <p className="text-red-300 text-sm mt-1">{error}</p>
+          <div className="bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 backdrop-blur-xl rounded-2xl border-2 border-red-500/40 p-6 mb-6 shadow-lg shadow-red-500/10">
+            <div className="flex items-start gap-4">
+              <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/30">
+                <AlertTriangle className="w-6 h-6 text-red-400" />
+              </div>
+              <div className="flex-1">
+                <p className="text-red-400 font-semibold text-lg">Error Loading Data</p>
+                <p className="text-red-300/80 text-sm mt-1">{error}</p>
+                <button
+                  onClick={loadTabData}
+                  className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 text-sm font-medium rounded-xl border border-red-500/30 hover:border-red-500/50 transition-all"
+                >
+                  Try Again
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -555,66 +579,69 @@ export const ActivityDashboard = () => {
           <div className="space-y-6">
             {/* Stats Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <Card>
-                <CardContent className="flex items-center gap-4 py-4">
-                  <div className="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center">
-                    <Users className="w-6 h-6 text-green-400" />
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-navy-800/50 border-green-500/30 shadow-lg shadow-green-500/10 hover:border-green-400/50 hover:shadow-green-500/20">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-green-500/20 border border-green-500/30">
+                    <Users className="w-5 h-5 text-green-400" />
                   </div>
-                  <div>
-                    <p className="text-sm text-gray-400">Online Now</p>
-                    <p className="text-2xl font-bold text-white">{onlineCount}</p>
+                  <span className="text-sm font-medium text-green-300/80">Online Now</span>
+                </div>
+                <div className="text-3xl font-bold text-white mb-1">{onlineCount}</div>
+                <p className="text-xs text-green-400/60">Active users</p>
+              </div>
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50 hover:shadow-cyan-500/20">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                    <Activity className="w-5 h-5 text-cyan-400" />
                   </div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="flex items-center gap-4 py-4">
-                  <div className="w-12 h-12 rounded-xl bg-cyan-500/20 flex items-center justify-center">
-                    <Activity className="w-6 h-6 text-cyan-400" />
+                  <span className="text-sm font-medium text-cyan-300/80">Auto-Refresh</span>
+                </div>
+                <div className="text-3xl font-bold text-white mb-1">30s</div>
+                <p className="text-xs text-cyan-400/60">Update interval</p>
+              </div>
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-navy-800/50 border-blue-500/30 shadow-lg shadow-blue-500/10 hover:border-blue-400/50 hover:shadow-blue-500/20">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                    <Clock className="w-5 h-5 text-blue-400" />
                   </div>
-                  <div>
-                    <p className="text-sm text-gray-400">Auto-Refresh</p>
-                    <p className="text-lg font-bold text-white">Every 30s</p>
-                  </div>
-                </CardContent>
-              </Card>
-              <Card>
-                <CardContent className="flex items-center gap-4 py-4">
-                  <div className="w-12 h-12 rounded-xl bg-blue-500/20 flex items-center justify-center">
-                    <Clock className="w-6 h-6 text-blue-400" />
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-400">Session TTL</p>
-                    <p className="text-lg font-bold text-white">2 Minutes</p>
-                  </div>
-                </CardContent>
-              </Card>
+                  <span className="text-sm font-medium text-blue-300/80">Session TTL</span>
+                </div>
+                <div className="text-3xl font-bold text-white mb-1">2min</div>
+                <p className="text-xs text-blue-400/60">Timeout period</p>
+              </div>
             </div>
 
             {/* Online Users List */}
-            <Card>
-              <CardHeader className="border-b border-navy-500/30 pb-4">
-                <CardTitle className="flex items-center gap-2">
+            <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 overflow-hidden">
+              <div className="px-6 py-4 border-b border-cyan-500/20">
+                <h3 className="text-xl font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent flex items-center gap-2">
                   <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
                   Currently Online
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="p-0">
+                </h3>
+                <p className="text-sm text-gray-400 mt-1">Real-time user presence</p>
+              </div>
+              <div className="p-0">
                 {isLoading && onlineUsers.length === 0 ? (
                   <div className="py-12 text-center">
-                    <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-                    <p className="text-gray-400">Loading online users...</p>
+                    <div className="relative inline-block mb-4">
+                      <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+                    </div>
+                    <p className="text-cyan-100 font-medium">Loading online users...</p>
                   </div>
                 ) : onlineUsers.length === 0 ? (
                   <div className="py-12 text-center">
-                    <Users className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-                    <p className="text-gray-400">No users currently online</p>
+                    <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border-2 border-cyan-500/30 mb-4">
+                      <Users className="w-8 h-8 text-cyan-400" />
+                    </div>
+                    <p className="text-white text-lg font-medium mb-1">No users online</p>
+                    <p className="text-cyan-500/70 text-sm">Users will appear here when they log in</p>
                   </div>
                 ) : (
                   <div className="divide-y divide-navy-500/20">
                     {onlineUsers.map((user) => (
                       <div
                         key={user.user_id}
-                        className="flex items-center justify-between px-6 py-4 hover:bg-navy-700/30 transition-colors"
+                        className="flex items-center justify-between px-6 py-4 hover:bg-cyan-500/5 transition-colors"
                       >
                         <div className="flex items-center gap-4">
                           <div className="relative">
@@ -624,14 +651,14 @@ export const ActivityDashboard = () => {
                             <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-400 rounded-full border-2 border-navy-800"></div>
                           </div>
                           <div>
-                            <p className="font-medium text-white">{user.full_name || user.email || 'Unknown User'}</p>
+                            <p className="font-semibold text-white">{user.full_name || user.email || 'Unknown User'}</p>
                             <p className="text-sm text-gray-400">{user.email || ''}</p>
                           </div>
                         </div>
                         <div className="flex items-center gap-6 text-sm">
                           <div className="flex items-center gap-2 text-gray-400">
                             <Monitor className="w-4 h-4" />
-                            <span className="text-cyan-400">{user.current_page || '/'}</span>
+                            <span className="text-cyan-400 font-medium">{user.current_page || '/'}</span>
                           </div>
                           <div className="flex items-center gap-2 text-gray-400">
                             <Globe className="w-4 h-4" />
@@ -646,8 +673,8 @@ export const ActivityDashboard = () => {
                     ))}
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </div>
         )}
 
@@ -656,11 +683,11 @@ export const ActivityDashboard = () => {
           <div className="space-y-6">
             {/* Date Range Selector */}
             <div className="flex items-center gap-4">
-              <span className="text-gray-400 text-sm">Time Range:</span>
+              <span className="text-gray-400 text-sm font-medium">Time Range:</span>
               <select
                 value={analyticsDays}
                 onChange={(e) => setAnalyticsDays(Number(e.target.value))}
-                className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
+                className="px-4 py-2.5 bg-navy-900/80 border-2 border-purple-500/30 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all shadow-lg shadow-purple-500/5 hover:border-purple-500/40"
               >
                 <option value={7}>Last 7 days</option>
                 <option value={14}>Last 14 days</option>
@@ -673,44 +700,64 @@ export const ActivityDashboard = () => {
             {analytics && (
               <>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                  <Card>
-                    <CardContent className="py-4">
-                      <p className="text-sm text-gray-400 mb-1">Total Requests</p>
-                      <p className="text-3xl font-bold text-white">{analytics.total_requests.toLocaleString()}</p>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="py-4">
-                      <p className="text-sm text-gray-400 mb-1">Unique Users</p>
-                      <p className="text-3xl font-bold text-cyan-400">{analytics.unique_users}</p>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="py-4">
-                      <p className="text-sm text-gray-400 mb-1">Error Rate</p>
-                      <p className="text-3xl font-bold text-yellow-400">{analytics.error_rate_percent.toFixed(1)}%</p>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="py-4">
-                      <p className="text-sm text-gray-400 mb-1">Avg Response</p>
-                      <p className="text-3xl font-bold text-blue-400">{(analytics.avg_response_time_ms ?? 0).toFixed(0)}ms</p>
-                    </CardContent>
-                  </Card>
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-purple-500/20 via-fuchsia-500/10 to-navy-800/50 border-purple-500/30 shadow-lg shadow-purple-500/10 hover:border-purple-400/50 hover:shadow-purple-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-purple-500/20 border border-purple-500/30">
+                        <BarChart3 className="w-5 h-5 text-purple-400" />
+                      </div>
+                      <span className="text-sm font-medium text-purple-300/80">Total Requests</span>
+                    </div>
+                    <div className="text-3xl font-bold text-white mb-1">{analytics.total_requests.toLocaleString()}</div>
+                    <p className="text-xs text-purple-400/60">API calls</p>
+                  </div>
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50 hover:shadow-cyan-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                        <Users className="w-5 h-5 text-cyan-400" />
+                      </div>
+                      <span className="text-sm font-medium text-cyan-300/80">Unique Users</span>
+                    </div>
+                    <div className="text-3xl font-bold text-cyan-400 mb-1">{analytics.unique_users}</div>
+                    <p className="text-xs text-cyan-400/60">Active users</p>
+                  </div>
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-yellow-500/20 via-orange-500/10 to-navy-800/50 border-yellow-500/30 shadow-lg shadow-yellow-500/10 hover:border-yellow-400/50 hover:shadow-yellow-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-yellow-500/20 border border-yellow-500/30">
+                        <AlertTriangle className="w-5 h-5 text-yellow-400" />
+                      </div>
+                      <span className="text-sm font-medium text-yellow-300/80">Error Rate</span>
+                    </div>
+                    <div className="text-3xl font-bold text-yellow-400 mb-1">{analytics.error_rate_percent.toFixed(1)}%</div>
+                    <p className="text-xs text-yellow-400/60">Failed requests</p>
+                  </div>
+                  <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-navy-800/50 border-blue-500/30 shadow-lg shadow-blue-500/10 hover:border-blue-400/50 hover:shadow-blue-500/20">
+                    <div className="flex items-center gap-3 mb-3">
+                      <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                        <Timer className="w-5 h-5 text-blue-400" />
+                      </div>
+                      <span className="text-sm font-medium text-blue-300/80">Avg Response</span>
+                    </div>
+                    <div className="text-3xl font-bold text-blue-400 mb-1">{(analytics.avg_response_time_ms ?? 0).toFixed(0)}ms</div>
+                    <p className="text-xs text-blue-400/60">Response time</p>
+                  </div>
                 </div>
 
                 {/* Daily Active Users Chart */}
-                <Card>
-                  <CardHeader className="border-b border-navy-500/30 pb-4">
-                    <CardTitle className="flex items-center gap-2">
-                      <TrendingUp className="w-5 h-5 text-cyan-400" />
+                <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-purple-500/30 shadow-lg shadow-purple-500/5 overflow-hidden">
+                  <div className="px-6 py-4 border-b border-purple-500/20">
+                    <h3 className="text-xl font-bold bg-gradient-to-r from-white to-purple-100 bg-clip-text text-transparent flex items-center gap-2">
+                      <TrendingUp className="w-5 h-5 text-purple-400" />
                       Daily Active Users
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="pt-4">
+                    </h3>
+                    <p className="text-sm text-gray-400 mt-1">User activity over time</p>
+                  </div>
+                  <div className="p-6">
                     {isLoading ? (
                       <div className="py-12 text-center">
-                        <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
+                        <div className="relative inline-block mb-4">
+                          <div className="w-12 h-12 rounded-full border-4 border-purple-500/30 border-t-purple-400 animate-spin"></div>
+                        </div>
+                        <p className="text-purple-100 font-medium">Loading analytics...</p>
                       </div>
                     ) : (
                       <div className="h-64">
@@ -758,20 +805,20 @@ export const ActivityDashboard = () => {
                         </ResponsiveContainer>
                       </div>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
                 {/* Top Endpoints - Chart + Table */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Bar Chart */}
-                  <Card>
-                    <CardHeader className="border-b border-navy-500/30 pb-4">
-                      <CardTitle className="flex items-center gap-2">
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-cyan-500/20">
+                      <h3 className="text-lg font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent flex items-center gap-2">
                         <BarChart3 className="w-5 h-5 text-cyan-400" />
                         Top Endpoints by Requests
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent className="pt-4">
+                      </h3>
+                    </div>
+                    <div className="p-4">
                       <div className="h-72">
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart
@@ -810,18 +857,18 @@ export const ActivityDashboard = () => {
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
 
                   {/* Table */}
-                  <Card>
-                    <CardHeader className="border-b border-navy-500/30 pb-4">
-                      <CardTitle className="flex items-center gap-2">
+                  <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-cyan-500/20">
+                      <h3 className="text-lg font-bold bg-gradient-to-r from-white to-cyan-100 bg-clip-text text-transparent flex items-center gap-2">
                         <Activity className="w-5 h-5 text-cyan-400" />
                         Endpoint Details
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent className="p-0">
+                      </h3>
+                    </div>
+                    <div className="p-0">
                       <div className="max-h-72 overflow-y-auto">
                         <table className="w-full">
                           <thead className="sticky top-0 bg-navy-800">
@@ -850,8 +897,8 @@ export const ActivityDashboard = () => {
                           </tbody>
                         </table>
                       </div>
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </div>
                 </div>
               </>
             )}
@@ -864,42 +911,42 @@ export const ActivityDashboard = () => {
             {/* Security Summary */}
             {securitySummary && (
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                <Card className={securitySummary.unresolved_critical > 0 ? 'border-red-500/50' : ''}>
-                  <CardContent className="py-4 text-center">
-                    <p className="text-sm text-gray-400 mb-1">Critical</p>
-                    <p className={`text-2xl font-bold ${securitySummary.unresolved_critical > 0 ? 'text-red-400' : 'text-gray-500'}`}>
+                <div className={`p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-800/50 ${securitySummary.unresolved_critical > 0 ? 'border-red-500/50 shadow-lg shadow-red-500/10' : 'border-red-500/20'}`}>
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-red-300/80 mb-2">Critical</p>
+                    <p className={`text-3xl font-bold ${securitySummary.unresolved_critical > 0 ? 'text-red-400' : 'text-gray-500'}`}>
                       {securitySummary.unresolved_critical}
                     </p>
-                  </CardContent>
-                </Card>
-                <Card className={securitySummary.unresolved_high > 0 ? 'border-orange-500/50' : ''}>
-                  <CardContent className="py-4 text-center">
-                    <p className="text-sm text-gray-400 mb-1">High</p>
-                    <p className={`text-2xl font-bold ${securitySummary.unresolved_high > 0 ? 'text-orange-400' : 'text-gray-500'}`}>
+                  </div>
+                </div>
+                <div className={`p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-orange-500/20 via-orange-500/10 to-navy-800/50 ${securitySummary.unresolved_high > 0 ? 'border-orange-500/50 shadow-lg shadow-orange-500/10' : 'border-orange-500/20'}`}>
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-orange-300/80 mb-2">High</p>
+                    <p className={`text-3xl font-bold ${securitySummary.unresolved_high > 0 ? 'text-orange-400' : 'text-gray-500'}`}>
                       {securitySummary.unresolved_high}
                     </p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="py-4 text-center">
-                    <p className="text-sm text-gray-400 mb-1">Medium</p>
-                    <p className={`text-2xl font-bold ${securitySummary.unresolved_medium > 0 ? 'text-yellow-400' : 'text-gray-500'}`}>
+                  </div>
+                </div>
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-yellow-500/20 via-yellow-500/10 to-navy-800/50 border-yellow-500/20">
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-yellow-300/80 mb-2">Medium</p>
+                    <p className={`text-3xl font-bold ${securitySummary.unresolved_medium > 0 ? 'text-yellow-400' : 'text-gray-500'}`}>
                       {securitySummary.unresolved_medium}
                     </p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="py-4 text-center">
-                    <p className="text-sm text-gray-400 mb-1">Low</p>
-                    <p className="text-2xl font-bold text-gray-500">{securitySummary.unresolved_low}</p>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="py-4 text-center">
-                    <p className="text-sm text-gray-400 mb-1">Last 24h</p>
-                    <p className="text-2xl font-bold text-cyan-400">{securitySummary.last_24h_events}</p>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-blue-500/10 to-navy-800/50 border-blue-500/20">
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-blue-300/80 mb-2">Low</p>
+                    <p className="text-3xl font-bold text-gray-500">{securitySummary.unresolved_low}</p>
+                  </div>
+                </div>
+                <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-cyan-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10">
+                  <div className="text-center">
+                    <p className="text-sm font-medium text-cyan-300/80 mb-2">Last 24h</p>
+                    <p className="text-3xl font-bold text-cyan-400">{securitySummary.last_24h_events}</p>
+                  </div>
+                </div>
               </div>
             )}
 
