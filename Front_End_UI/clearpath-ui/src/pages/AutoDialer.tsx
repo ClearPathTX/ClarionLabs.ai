@@ -393,10 +393,27 @@ export const AutoDialer = () => {
     return saved !== null ? JSON.parse(saved) : true // Default: expanded
   })
 
+  // Pagination state
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState<number>(() => {
+    const saved = localStorage.getItem('dialerPageSize')
+    return saved ? Number(saved) : 50  // Default 50 leads per page
+  })
+
   // Save panel state to localStorage
   useEffect(() => {
     localStorage.setItem('dialerQueuePanelExpanded', JSON.stringify(queuePanelExpanded))
   }, [queuePanelExpanded])
+
+  // Save page size to localStorage
+  useEffect(() => {
+    localStorage.setItem('dialerPageSize', String(pageSize))
+  }, [pageSize])
+
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [debouncedSearchTerm, statusFilter, selectedAgeGroup])
 
   // Age group configuration with colors and icons
   const ageGroupConfig = {
@@ -2223,6 +2240,60 @@ export const AutoDialer = () => {
     return matchesSearch && matchesStatus && matchesAgeGroup
   })
 
+  // Pagination calculations
+  const totalPages = Math.ceil(filteredLeads.length / pageSize)
+  const paginatedLeads = filteredLeads.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  )
+
+  // Helper to get page numbers for pagination controls
+  const getPageNumbers = (current: number, total: number): number[] => {
+    if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+
+    const pages: number[] = []
+    if (current <= 4) {
+      for (let i = 1; i <= 5; i++) pages.push(i)
+      pages.push(-1) // ellipsis marker
+      pages.push(total)
+    } else if (current >= total - 3) {
+      pages.push(1)
+      pages.push(-1)
+      for (let i = total - 4; i <= total; i++) pages.push(i)
+    } else {
+      pages.push(1)
+      pages.push(-1)
+      for (let i = current - 1; i <= current + 1; i++) pages.push(i)
+      pages.push(-2) // second ellipsis marker
+      pages.push(total)
+    }
+    return pages
+  }
+
+  // Helper function to extract insurance status from form_responses
+  const getInsuranceStatus = (lead: DialerLead): 'yes' | 'no' | null => {
+    const responses = lead.form_responses || {}
+
+    // Find any key containing 'insurance' (case-insensitive)
+    const insuranceKey = Object.keys(responses).find(key =>
+      key.toLowerCase().includes('insurance')
+    )
+
+    if (!insuranceKey) return null
+
+    const value = String(responses[insuranceKey]).toLowerCase().trim()
+
+    // Check for yes/no indicators
+    if (value.includes('yes') || value === 'true' || value === '1') return 'yes'
+    if (value.includes('no') || value === 'false' || value === '0' || value === 'none') return 'no'
+
+    // If there's a value but it's neither yes nor no, it might be the insurance name
+    // Treat having insurance info as "yes"
+    if (value.length > 0) return 'yes'
+
+    return null
+  }
+
   // Calculate scheduled calls queue for the selected age group
   const scheduledCalls = useMemo(() => {
     // Start with filtered leads from selected age group
@@ -3418,6 +3489,85 @@ export const AutoDialer = () => {
               </div>
             </div>
 
+            {/* Pagination Controls */}
+            {filteredLeads.length > 0 && (
+              <div className="flex items-center justify-between px-3 py-3 bg-navy-700/30 rounded-lg mb-4">
+                {/* Left: Page size selector */}
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-gray-400">Show</span>
+                  <select
+                    value={pageSize}
+                    onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
+                    className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                  <span className="text-sm text-gray-400">per page</span>
+                </div>
+
+                {/* Center: Results count */}
+                <span className="text-sm text-gray-400">
+                  Showing {filteredLeads.length === 0 ? 0 : ((currentPage - 1) * pageSize) + 1}-{Math.min(currentPage * pageSize, filteredLeads.length)} of {filteredLeads.length} leads
+                </span>
+
+                {/* Right: Page navigation */}
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setCurrentPage(1)}
+                    disabled={currentPage === 1}
+                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90" />
+                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90 -ml-2" />
+                  </button>
+                  <button
+                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronDown className="w-4 h-4 text-gray-300 rotate-90" />
+                  </button>
+
+                  {/* Page numbers */}
+                  {getPageNumbers(currentPage, totalPages).map((page, idx) => (
+                    page < 0 ? (
+                      <span key={`ellipsis-${idx}`} className="px-2 text-gray-500">...</span>
+                    ) : (
+                      <button
+                        key={page}
+                        onClick={() => setCurrentPage(page)}
+                        className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+                          page === currentPage
+                            ? 'bg-cyan-500 text-white'
+                            : 'bg-navy-600 text-gray-300 hover:bg-navy-500'
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    )
+                  ))}
+
+                  <button
+                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages || totalPages === 0}
+                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90" />
+                  </button>
+                  <button
+                    onClick={() => setCurrentPage(totalPages)}
+                    disabled={currentPage === totalPages || totalPages === 0}
+                    className="p-1.5 rounded bg-navy-600 hover:bg-navy-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90" />
+                    <ChevronDown className="w-4 h-4 text-gray-300 -rotate-90 -ml-2" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {filteredLeads.length === 0 ? (
               <div className="text-center py-12">
                 {queue.length === 0 ? (
@@ -3457,16 +3607,15 @@ export const AutoDialer = () => {
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Agent</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Attempts</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Campaign</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Ad</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Insurance</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Last Outcome</th>
                       <th className="text-right px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-navy-700/50">
-                    {filteredLeads.map((lead, idx) => (
+                    {paginatedLeads.map((lead, idx) => (
                       <tr
                         key={lead.id}
                         className={`transition-colors ${
@@ -3476,13 +3625,7 @@ export const AutoDialer = () => {
                         }`}
                       >
                         <td className="px-3 py-3">
-                          {idx === 0 && dialerState?.status === 'running' ? (
-                            <div className="w-6 h-6 rounded-full bg-cyan-500/30 flex items-center justify-center">
-                              <Phone className="w-3 h-3 text-cyan-400 animate-pulse" />
-                            </div>
-                          ) : (
-                            <span className="text-gray-500 text-xs font-medium">{idx + 1}</span>
-                          )}
+                          <span className="text-gray-500 text-xs font-medium">{(currentPage - 1) * pageSize + idx + 1}</span>
                         </td>
                         <td className="px-3 py-3">
                           <div className="text-white font-medium">{lead.name || '—'}</div>
@@ -3531,24 +3674,6 @@ export const AutoDialer = () => {
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          {lead.custom_data?.campaign ? (
-                            <div className="text-green-400 text-xs truncate max-w-[150px]" title={lead.custom_data.campaign}>
-                              {lead.custom_data.campaign}
-                            </div>
-                          ) : (
-                            <span className="text-gray-600">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3">
-                          {lead.custom_data?.ad_name ? (
-                            <div className="text-orange-400 text-xs truncate max-w-[120px]" title={lead.custom_data.ad_name}>
-                              {lead.custom_data.ad_name}
-                            </div>
-                          ) : (
-                            <span className="text-gray-600">—</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3">
                           {lead.custom_data?.form_name ? (
                             <div className="text-pink-400 text-xs truncate max-w-[120px]" title={lead.custom_data.form_name}>
                               {lead.custom_data.form_name}
@@ -3556,6 +3681,21 @@ export const AutoDialer = () => {
                           ) : (
                             <span className="text-gray-600">—</span>
                           )}
+                        </td>
+                        <td className="px-3 py-3">
+                          {(() => {
+                            const status = getInsuranceStatus(lead)
+                            if (status === null) return <span className="text-gray-600">—</span>
+                            return (
+                              <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
+                                status === 'yes'
+                                  ? 'bg-green-500/20 text-green-400'
+                                  : 'bg-red-500/20 text-red-400'
+                              }`}>
+                                {status === 'yes' ? 'Yes' : 'No'}
+                              </span>
+                            )
+                          })()}
                         </td>
                         <td className="px-3 py-3">
                           {lead.custom_data?.created_at ? (
