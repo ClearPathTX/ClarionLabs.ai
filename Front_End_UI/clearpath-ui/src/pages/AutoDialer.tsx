@@ -2039,9 +2039,13 @@ export const AutoDialer = () => {
   }
 
   const getLeadAge = (lead: DialerLead): { hours: number; display: string } => {
-    if (!lead.created_time) return { hours: 0, display: '—' }
+    // Use created_time (Meta Ads original) or fall back to created_at (DB insert time)
+    const createdTimeStr = lead.created_time || lead.custom_data?.created_at
+    if (!createdTimeStr) return { hours: Infinity, display: '—' }  // Missing dates = treat as very old
 
-    const createdDate = new Date(lead.created_time)
+    const createdDate = new Date(createdTimeStr)
+    if (isNaN(createdDate.getTime())) return { hours: Infinity, display: '—' }  // Invalid date = treat as very old
+
     const now = new Date()
     const ageMs = now.getTime() - createdDate.getTime()
     const ageHours = ageMs / (1000 * 60 * 60)
@@ -2224,13 +2228,18 @@ export const AutoDialer = () => {
     // Start with filtered leads from selected age group
     const queueLeads = filteredLeads
 
-    // Sort by scheduling priority
+    // Sort by scheduling priority - NEWEST LEADS FIRST within ready-now group
     const sorted = [...queueLeads].sort((a, b) => {
       // Priority 1: NULL next_retry_at (ready now) comes first
       if (!a.next_retry_at && b.next_retry_at) return -1
       if (a.next_retry_at && !b.next_retry_at) return 1
       if (!a.next_retry_at && !b.next_retry_at) {
-        // Both ready now - sort by attempts (fewer first)
+        // Both ready now - prioritize NEWER leads (smaller age = newer = higher priority)
+        const aAge = getLeadAge(a).hours
+        const bAge = getLeadAge(b).hours
+        if (aAge !== bAge) return aAge - bAge  // Smaller age first (newer leads)
+
+        // Tie-breaker: fewer attempts first
         return (a.attempts || 0) - (b.attempts || 0)
       }
 
@@ -2239,7 +2248,10 @@ export const AutoDialer = () => {
       const bTime = new Date(b.next_retry_at!).getTime()
       if (aTime !== bTime) return aTime - bTime
 
-      // Priority 3: Tie-breaker - fewer attempts first
+      // Priority 3: Tie-breaker - newer leads first, then fewer attempts
+      const aAge = getLeadAge(a).hours
+      const bAge = getLeadAge(b).hours
+      if (aAge !== bAge) return aAge - bAge
       return (a.attempts || 0) - (b.attempts || 0)
     })
 
