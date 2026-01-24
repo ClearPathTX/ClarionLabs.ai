@@ -912,16 +912,20 @@ async def fetch_accessible_pages() -> List[Dict[str, Any]]:
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             while url:
-                response = await client.get(url, params=params)
+                # Only pass params on first request; pagination URLs have params embedded
+                if params:
+                    response = await client.get(url, params=params)
+                else:
+                    response = await client.get(url)
 
                 if response.status_code == 200:
                     data = response.json()
                     all_pages.extend(data.get("data", []))
 
-                    # Handle pagination
+                    # Handle pagination - use the next URL directly
                     paging = data.get("paging", {})
                     url = paging.get("next")
-                    params = {}  # Next URL includes params
+                    params = None  # Don't pass params for pagination requests
                 else:
                     logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
                     break
@@ -957,7 +961,11 @@ async def fetch_page_lead_forms(page_id: str, page_token: Optional[str] = None, 
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             while url:
-                response = await client.get(url, params=params)
+                # Only pass params on first request; pagination URLs have params embedded
+                if params:
+                    response = await client.get(url, params=params)
+                else:
+                    response = await client.get(url)
 
                 if response.status_code == 200:
                     data = response.json()
@@ -969,10 +977,10 @@ async def fetch_page_lead_forms(page_id: str, page_token: Optional[str] = None, 
                         form["page_token"] = access_token  # Store for lead fetching
                     all_forms.extend(forms)
 
-                    # Handle pagination
+                    # Handle pagination - use the next URL directly
                     paging = data.get("paging", {})
                     url = paging.get("next")
-                    params = {}
+                    params = None  # Don't pass params for pagination requests
                 else:
                     logger.error(f"Failed to fetch forms for page {page_id}: {response.status_code} - {response.text}")
                     break
@@ -1010,16 +1018,20 @@ async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optiona
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             while url:
-                response = await client.get(url, params=params)
+                # Only pass params on first request; pagination URLs have params embedded
+                if params:
+                    response = await client.get(url, params=params)
+                else:
+                    response = await client.get(url)
 
                 if response.status_code == 200:
                     data = response.json()
                     all_leads.extend(data.get("data", []))
 
-                    # Handle pagination
+                    # Handle pagination - use the next URL directly (it includes access_token)
                     paging = data.get("paging", {})
                     url = paging.get("next")
-                    params = {}  # Next URL includes params
+                    params = None  # Don't pass params for pagination requests
                 else:
                     logger.error(f"Failed to fetch leads from form {form_id}: {response.status_code} - {response.text}")
                     break
