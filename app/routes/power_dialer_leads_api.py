@@ -402,6 +402,7 @@ async def list_leads(
     status: Optional[str] = Query(None, description="Filter by dialer_status"),
     facility: Optional[str] = Query(None, description="Filter by facility name"),
     sheet_name: Optional[str] = Query(None, description="Filter by sheet name"),
+    age_group: Optional[str] = Query(None, description="Filter by age group: new, recent, older, stale"),
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -409,6 +410,9 @@ async def list_leads(
     current_user: User = Depends(get_current_active_user)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
+    from datetime import datetime, timedelta
+    from app.config.agent_cadences import AGE_GROUP_CONFIGS
+
     query = db.query(PowerDialerLead)
 
     if not include_duplicates:
@@ -430,7 +434,28 @@ async def list_leads(
     if sheet_name:
         query = query.filter(PowerDialerLead.sheet_name == sheet_name)
 
-    leads = query.order_by(PowerDialerLead.created_at.desc()).offset(offset).limit(limit).all()
+    # Use created_time (Meta Ads submission) with fallback to created_at for ordering/filtering
+    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+
+    # Filter by age group if specified
+    if age_group and age_group != 'all':
+        config = AGE_GROUP_CONFIGS.get(age_group)
+        if config:
+            now = datetime.utcnow()
+            min_age_hours = config["age_min_hours"]
+            max_age_hours = config["age_max_hours"]
+
+            # Filter for leads within the age group's time range
+            if max_age_hours != float('inf'):
+                min_created = now - timedelta(hours=max_age_hours)
+                query = query.filter(effective_created >= min_created)
+
+            max_created = now - timedelta(hours=min_age_hours)
+            query = query.filter(effective_created < max_created)
+
+    # Order by created_time (actual lead submission time), not created_at (DB insert time)
+    # This fixes the issue where backfilled leads with recent created_at push out newer leads
+    leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
 
     return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
 

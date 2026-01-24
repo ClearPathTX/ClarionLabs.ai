@@ -793,13 +793,17 @@ export const AutoDialer = () => {
   }, [fetchStatus])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
+  // Fetches leads for the selected age group to ensure we get the right leads
   const fetchLeads = useCallback(async () => {
     if (isFetchingLeadsRef.current) return
     isFetchingLeadsRef.current = true
 
     try {
       const authHeaders = getAuthHeaders()
-      const queueRes = await fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000`, { headers: authHeaders })
+      // Pass age_group to get leads specifically for the selected group
+      // This ensures we don't miss leads when filtering by age group
+      const ageGroupParam = selectedAgeGroup !== 'all' ? `&age_group=${selectedAgeGroup}` : ''
+      const queueRes = await fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
 
       if (queueRes.ok) {
         const dbLeads = await queueRes.json()
@@ -847,7 +851,7 @@ export const AutoDialer = () => {
     } finally {
       isFetchingLeadsRef.current = false
     }
-  }, [])
+  }, [selectedAgeGroup])
 
   useEffect(() => {
     fetchLeads()

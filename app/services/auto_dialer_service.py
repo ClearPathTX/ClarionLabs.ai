@@ -1053,6 +1053,9 @@ class AutoDialerService:
                     )
                 )
 
+            # Use created_time (Meta Ads submission) with fallback to created_at for sorting
+            effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+
             # Query leads with row-level locking
             db_leads = db.query(PowerDialerLead).filter(
                 and_(*base_filters)
@@ -1067,8 +1070,8 @@ class AutoDialerService:
                     (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
                     else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
                 ).asc(),
-                # Then newest first
-                PowerDialerLead.created_at.desc()
+                # Then newest first by ACTUAL lead age (created_time), not DB insert time
+                effective_created.desc()
             ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
             if db_leads:
@@ -1154,8 +1157,11 @@ class AutoDialerService:
             db = self._get_db_session()
             now = datetime.utcnow()
 
-            # Calculate lead age in hours for filtering
-            lead_age_hours = func.extract('epoch', now - PowerDialerLead.created_at) / 3600
+            # Use created_time (Meta Ads submission) with fallback to created_at
+            effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+
+            # Calculate lead age in hours for filtering (using actual lead submission time)
+            lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
             # Build dynamic max_attempts based on age
             # Day 1: 7, Days 2-7: 3, Day 8+: 2
@@ -1211,14 +1217,14 @@ class AutoDialerService:
                         "Please contact your administrator to assign facilities before dialing."
                     )
 
-            # Query with priority: NEWEST FIRST
+            # Query with priority: NEWEST FIRST (by actual lead submission time)
             # Use FOR UPDATE SKIP LOCKED to prevent race condition
             # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
             db_leads = db.query(PowerDialerLead).filter(
                 and_(*filters)
             ).order_by(
-                # PRIMARY SORT: Newest first (highest priority)
-                PowerDialerLead.created_at.desc()
+                # PRIMARY SORT: Newest first by ACTUAL lead age (created_time), not DB insert time
+                effective_created.desc()
             ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
             if not db_leads:
