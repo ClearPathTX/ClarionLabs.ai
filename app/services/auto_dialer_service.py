@@ -726,6 +726,9 @@ class AutoDialerService:
         agent_name = f"Age Group: {age_group.title()}"
         retry_step = self._get_retry_step_description(lead_age_hours, db_lead.attempts or 0)
 
+        # Calculate dynamic max_attempts based on lead age group
+        dynamic_max_attempts = get_max_attempts_for_age_group(age_group)
+
         return DialerLead(
             id=str(db_lead.id),
             phone_number=db_lead.phone_number,
@@ -734,7 +737,7 @@ class AutoDialerService:
             state=db_lead.state,
             status=status,
             attempts=db_lead.attempts or 0,
-            max_attempts=db_lead.max_attempts or 6,
+            max_attempts=dynamic_max_attempts,
             last_attempt=db_lead.last_call_at,
             next_retry_at=db_lead.next_retry_at,
             last_outcome=db_lead.last_outcome,
@@ -971,13 +974,25 @@ class AutoDialerService:
 
             # Get max attempts based on selected age group
             age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
-            if age_group_config:
-                max_attempts = age_group_config["max_attempts"]
-            else:
-                max_attempts = 5  # Default for 'all'
 
             # Fetch extra leads to account for timezone/blocked filtering
             fetch_count = count * 10
+
+            # Use created_time (from Meta Ads) with fallback to created_at for age calculation
+            effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+            lead_age_hours = func.extract('epoch', now - effective_created) / 3600
+
+            # Dynamic max_attempts based on lead age:
+            # - New (0-24h): 7 attempts
+            # - Recent (24-72h): 3 attempts
+            # - Older (72-168h): 3 attempts
+            # - Stale (168h+): 2 attempts
+            dynamic_max_attempts = case(
+                (lead_age_hours < 24, 7),       # New leads: 7 attempts
+                (lead_age_hours < 72, 3),       # Recent leads: 3 attempts
+                (lead_age_hours < 168, 3),      # Older leads: 3 attempts
+                else_=2                         # Stale leads: 2 attempts
+            )
 
             # Build base filters
             base_filters = [
@@ -999,9 +1014,9 @@ class AutoDialerService:
                     PowerDialerLead.next_retry_at <= now
                 ),
 
-                # Must not have exhausted attempts
+                # Must not have exhausted attempts - use dynamic max based on lead age
                 or_(
-                    PowerDialerLead.attempts < max_attempts,
+                    PowerDialerLead.attempts < dynamic_max_attempts,
                     PowerDialerLead.attempts.is_(None)
                 ),
 
@@ -1864,14 +1879,15 @@ class AutoDialerService:
             # Use webhook base URL for callbacks
             webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-            # Place the call with SYNC AMD with SHORT timeout for fast human detection
-            # SYNC AMD with 2.5s timeout: Quick detection, then immediate transfer
-            # Trade-off: May occasionally transfer voicemails, but much faster for humans
+            # Place the call with ASYNC AMD for iPhone call screening bypass
+            # ASYNC AMD: Call connects immediately, AMD runs in background
+            # This prevents iPhone iOS 17+ call screening from dropping our calls
+            # AMD result comes separately to /webhook/amd-result
             call_params = {
                 "to": lead.phone_number,
                 "from_": from_number,
-                # answered webhook fires after AMD completes (with short 2.5s timeout)
-                "url": f"{webhook_base}/auto-dialer/webhook/answered",
+                # call-connected webhook fires IMMEDIATELY when answered (before AMD)
+                "url": f"{webhook_base}/auto-dialer/webhook/call-connected",
                 "method": "POST",
                 # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
                 "timeout": 20,
@@ -1879,23 +1895,27 @@ class AutoDialerService:
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD with SHORT timeout - detects machines quickly, transfers humans fast
-                "machine_detection": "Enable",
-                "machine_detection_timeout": 2500,  # 2.5 seconds max (default is 5s)
-                "machine_detection_speech_threshold": 1500,  # 1.5s of speech = human
-                "machine_detection_speech_end_threshold": 500,  # 0.5s silence after speech = done
-                "machine_detection_silence_timeout": 2500,  # 2.5s silence = machine/voicemail
+                # ASYNC AMD - call connects immediately, AMD result comes via callback
+                "machine_detection": "DetectMessageEnd",
+                "async_amd": True,
+                "async_amd_status_callback": f"{webhook_base}/auto-dialer/webhook/amd-result",
+                "async_amd_status_callback_method": "POST",
+                "machine_detection_timeout": 30000,  # 30s for async (handles iPhone screening)
+                "machine_detection_speech_threshold": 2000,  # 2s of speech = human
+                "machine_detection_speech_end_threshold": 1000,  # 1s silence after speech = done
             }
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):\n")
-            sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (ASYNC AMD for iPhone screening):\n")
+            sys.stderr.write(f"  - call-connected: {webhook_base}/auto-dialer/webhook/call-connected (immediate)\n")
+            sys.stderr.write(f"  - amd-result: {webhook_base}/auto-dialer/webhook/amd-result (async callback)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
-            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):")
-            logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)")
+            logger.info(f"[PLACE_CALL] Webhook URLs configured (ASYNC AMD for iPhone screening):")
+            logger.info(f"  - call-connected: {webhook_base}/auto-dialer/webhook/call-connected (immediate)")
+            logger.info(f"  - amd-result: {webhook_base}/auto-dialer/webhook/amd-result (async callback)")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - AMD timeout: 2.5 seconds (fast detection)")
+            logger.info(f"  - AMD timeout: 30 seconds (handles iPhone call screening)")
             logger.info(f"  - call timeout: 20 seconds (app cancels at 15s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
@@ -2411,8 +2431,11 @@ class AutoDialerService:
         Called in parallel with enqueue - the lead hears the hold message
         while this dials the rep. When rep answers, they connect to the queue.
 
-        Key feature: Uses lead's phone number as caller ID so CTM displays
-        the patient's actual number instead of the Twilio number.
+        Key feature: When CTM_SIP_DOMAIN is configured, uses SIP URI with custom
+        headers to pass the lead's phone number and name. This allows CTM to
+        display the patient's actual number for record matching.
+
+        Falls back to regular PSTN if SIP is not configured or fails.
         """
         webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
@@ -2423,31 +2446,48 @@ class AutoDialerService:
         elif call_record and hasattr(call_record, 'to_number') and call_record.to_number:
             lead_phone = call_record.to_number
 
-        # Get lead's name for logging
+        # Get lead's name for logging and SIP headers
         lead_name = None
         if lead and hasattr(lead, 'name') and lead.name:
             lead_name = lead.name
         elif call_record and hasattr(call_record, 'lead_name') and call_record.lead_name:
             lead_name = call_record.lead_name
 
-        # Fallback caller ID (Twilio number) in case lead phone doesn't work
-        fallback_caller_id = self._config.default_from_number
+        # Caller ID for the outbound call (Twilio-owned number)
+        caller_id = self._config.default_from_number
         if lead:
-            fallback_caller_id = self._select_from_number(lead)
+            caller_id = self._select_from_number(lead)
 
-        # PRIMARY: Use lead's phone number as caller ID so CTM sees the patient's number
-        # This allows CTM to display the actual patient phone number
-        # If Twilio rejects it, we'll fall back to the Twilio number
-        caller_id = lead_phone if lead_phone else fallback_caller_id
+        # Check if CTM SIP is configured
+        ctm_sip_domain = settings.CTM_SIP_DOMAIN
 
         try:
             # Encode queue name for URL
             queue_encoded = urllib.parse.quote(queue_name)
 
+            # Determine the "to" destination - SIP URI or PSTN
+            if ctm_sip_domain:
+                # URL-encode lead info for SIP header safety
+                lead_phone_encoded = urllib.parse.quote(lead_phone or "unknown")
+                lead_name_encoded = urllib.parse.quote(lead_name or "unknown")
+
+                # Build SIP URI with custom headers
+                # Format: sip:number@domain?X-Lead-Phone=value&X-Lead-Name=value
+                sip_uri = f"sip:{rep_number}@{ctm_sip_domain}"
+                sip_headers = f"X-Lead-Phone={lead_phone_encoded}&X-Lead-Name={lead_name_encoded}"
+                to_destination = f"{sip_uri}?{sip_headers}"
+
+                sys.stderr.write(f"[PARALLEL] Using SIP URI for CTM: {sip_uri} with headers\n")
+                sys.stderr.flush()
+                logger.info(f"Using SIP URI for CTM transfer: {sip_uri}, "
+                           f"X-Lead-Phone={lead_phone_encoded}, X-Lead-Name={lead_name_encoded}")
+            else:
+                # Regular PSTN call
+                to_destination = rep_number
+
             # Call the rep/CTM - when they answer, connect them to the queue
-            # Using lead's phone as caller ID so CTM displays patient's number
             call = self._twilio_client.calls.create(
-                to=rep_number,
+                to=to_destination,
                 from_=caller_id,
                 url=f"{webhook_base}/auto-dialer/webhook/rep-dequeue?queue={queue_encoded}",
                 status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={original_call_sid}",
@@ -2459,28 +2499,30 @@ class AutoDialerService:
                            f"(lead: {lead_name}, phone: {lead_phone}) for queue {queue_name}\n")
             sys.stderr.flush()
             logger.info(f"Dialed rep {rep_number} for queue {queue_name}, "
-                       f"caller_id={caller_id}, lead_name={lead_name}, lead_phone={lead_phone}")
+                       f"caller_id={caller_id}, lead_name={lead_name}, lead_phone={lead_phone}, "
+                       f"sip_mode={'enabled' if ctm_sip_domain else 'disabled'}")
 
         except Exception as e:
-            # If using lead's phone failed (Twilio rejected it), retry with Twilio number
-            if lead_phone and caller_id == lead_phone and "from" in str(e).lower():
-                sys.stderr.write(f"[PARALLEL] Lead phone rejected as caller ID, retrying with Twilio number\n")
+            # If SIP call failed, fall back to regular PSTN
+            if ctm_sip_domain:
+                sys.stderr.write(f"[PARALLEL] SIP call failed, falling back to PSTN: {e}\n")
                 sys.stderr.flush()
-                logger.warning(f"Lead phone {lead_phone} rejected as caller ID, retrying with {fallback_caller_id}")
+                logger.warning(f"SIP call to {rep_number} failed, falling back to PSTN: {e}")
                 try:
                     call = self._twilio_client.calls.create(
                         to=rep_number,
-                        from_=fallback_caller_id,
+                        from_=caller_id,
                         url=f"{webhook_base}/auto-dialer/webhook/rep-dequeue?queue={urllib.parse.quote(queue_name)}",
                         status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={original_call_sid}",
                         status_callback_event=["initiated", "ringing", "answered", "completed"],
                         timeout=30
                     )
-                    sys.stderr.write(f"[PARALLEL] Retry succeeded with Twilio number {fallback_caller_id}\n")
+                    sys.stderr.write(f"[PARALLEL] PSTN fallback succeeded for {rep_number}\n")
                     sys.stderr.flush()
+                    logger.info(f"PSTN fallback succeeded for {rep_number}")
                     return
                 except Exception as retry_e:
-                    logger.error(f"Retry also failed: {retry_e}")
+                    logger.error(f"PSTN fallback also failed: {retry_e}")
 
             sys.stderr.write(f"[PARALLEL] ERROR dialing rep: {e}\n")
             sys.stderr.flush()

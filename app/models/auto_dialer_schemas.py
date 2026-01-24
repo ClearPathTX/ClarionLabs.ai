@@ -90,7 +90,7 @@ class DialerLead(BaseModel):
     custom_data: Optional[Dict[str, Any]] = None
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
-    max_attempts: int = 6  # Max retry attempts (initial + 5 retries per cadence)
+    max_attempts: int = 7  # Max retry attempts (dynamic based on lead age, 7 is max for new leads)
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time

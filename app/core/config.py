@@ -238,6 +238,11 @@ class Settings(BaseSettings):
     # S3 bucket for call recordings (optional - for HIPAA-compliant storage)
     CALL_RECORDINGS_S3_BUCKET: Optional[str] = os.getenv("CALL_RECORDINGS_S3_BUCKET")
 
+    # CTM (Call Tracking Metrics) SIP domain for Power Dialer transfers
+    # When configured, transfers use SIP URI with custom headers to pass lead info
+    # This allows CTM to display the lead's phone number instead of the Twilio number
+    CTM_SIP_DOMAIN: Optional[str] = os.getenv("CTM_SIP_DOMAIN")
+
     @property
     def get_allowed_origins(self) -> list[str]:
         """Parse ALLOWED_ORIGINS into a list"""
