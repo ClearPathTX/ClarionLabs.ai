@@ -918,10 +918,18 @@ async def fetch_accessible_pages() -> List[Dict[str, Any]]:
                     data = response.json()
                     all_pages.extend(data.get("data", []))
 
-                    # Handle pagination
+                    # Handle pagination - ensure access_token is included
                     paging = data.get("paging", {})
-                    url = paging.get("next")
-                    params = {}  # Next URL includes params
+                    next_url = paging.get("next")
+                    if next_url:
+                        if "access_token=" not in next_url:
+                            separator = "&" if "?" in next_url else "?"
+                            url = f"{next_url}{separator}access_token={META_ACCESS_TOKEN}"
+                        else:
+                            url = next_url
+                        params = {}
+                    else:
+                        url = None
                 else:
                     logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
                     break
@@ -969,10 +977,18 @@ async def fetch_page_lead_forms(page_id: str, page_token: Optional[str] = None, 
                         form["page_token"] = access_token  # Store for lead fetching
                     all_forms.extend(forms)
 
-                    # Handle pagination
+                    # Handle pagination - ensure access_token is included
                     paging = data.get("paging", {})
-                    url = paging.get("next")
-                    params = {}
+                    next_url = paging.get("next")
+                    if next_url:
+                        if "access_token=" not in next_url:
+                            separator = "&" if "?" in next_url else "?"
+                            url = f"{next_url}{separator}access_token={access_token}"
+                        else:
+                            url = next_url
+                        params = {}
+                    else:
+                        url = None
                 else:
                     logger.error(f"Failed to fetch forms for page {page_id}: {response.status_code} - {response.text}")
                     break
@@ -1016,10 +1032,20 @@ async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optiona
                     data = response.json()
                     all_leads.extend(data.get("data", []))
 
-                    # Handle pagination
+                    # Handle pagination - always ensure access_token is included
                     paging = data.get("paging", {})
-                    url = paging.get("next")
-                    params = {}  # Next URL includes params
+                    next_url = paging.get("next")
+                    if next_url:
+                        # Meta's next URL may not include the access token for page tokens
+                        # Always append it to ensure authentication works
+                        if "access_token=" not in next_url:
+                            separator = "&" if "?" in next_url else "?"
+                            url = f"{next_url}{separator}access_token={access_token}"
+                        else:
+                            url = next_url
+                        params = {}  # URL includes all params
+                    else:
+                        url = None
                 else:
                     logger.error(f"Failed to fetch leads from form {form_id}: {response.status_code} - {response.text}")
                     break
