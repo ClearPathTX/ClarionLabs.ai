@@ -33,8 +33,6 @@ import {
   Cell
 } from 'recharts'
 import { Button } from '../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
-import { Badge } from '../components/ui/Badge'
 import { ProfileButton } from '../components/ProfileButton'
 import { formatCurrency, formatNumber } from '../lib/utils'
 import { metaAdsApi } from '../services/metaAdsApi'
@@ -298,7 +296,7 @@ export const MetaDashboard = ({
 
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
@@ -326,15 +324,15 @@ export const MetaDashboard = ({
           </div>
 
           {/* Tabs */}
-          <div className="flex gap-2 mb-4">
+          <div className="flex gap-2 mb-4 bg-navy-800/50 p-1 rounded-2xl border border-cyan-500/20 w-fit">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
+                className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-all ${
                   activeTab === tab.id
-                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50'
-                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50'
+                    ? 'bg-gradient-to-r from-cyan-500/30 to-blue-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                    : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
                 }`}
               >
                 <tab.icon className="w-4 h-4" />
@@ -609,62 +607,66 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         {kpiCards.map((kpi, index) => (
-          <Card key={index} className="hover:shadow-glow transition-shadow">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm text-gray-400">{kpi.label}</span>
-                <kpi.icon className="w-5 h-5 text-cyan-500" />
+          <div key={index} className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 p-5 shadow-lg shadow-cyan-500/5 hover:shadow-cyan-500/10 transition-all">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm text-gray-400 font-medium">{kpi.label}</span>
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 flex items-center justify-center">
+                <kpi.icon className="w-5 h-5 text-cyan-400" />
               </div>
-              <div className="text-2xl font-bold text-white">{kpi.value}</div>
-              {kpi.delta !== undefined && (
-                <div className="flex items-center gap-1 mt-1">
-                  {(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? (
-                    <TrendingUp className="w-4 h-4 text-green-400" />
-                  ) : (
-                    <TrendingDown className="w-4 h-4 text-red-400" />
-                  )}
-                  <span className={`text-sm ${(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? 'text-green-400' : 'text-red-400'}`}>
-                    {Math.abs(kpi.delta * 100).toFixed(1)}%
-                  </span>
-                </div>
-              )}
-              {kpi.trend && kpi.trend.length > 0 && (
-                <div className="mt-2 h-8 min-w-0">
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <LineChart data={kpi.trend.map((v) => ({ v }))}>
-                      <Line type="monotone" dataKey="v" stroke="#06b6d4" strokeWidth={2} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+            </div>
+            <div className="text-2xl font-bold text-white">{kpi.value}</div>
+            {kpi.delta !== undefined && (
+              <div className="flex items-center gap-1 mt-2">
+                {(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? (
+                  <TrendingUp className="w-4 h-4 text-green-400" />
+                ) : (
+                  <TrendingDown className="w-4 h-4 text-red-400" />
+                )}
+                <span className={`text-sm font-medium ${(kpi.invertDelta ? kpi.delta < 0 : kpi.delta > 0) ? 'text-green-400' : 'text-red-400'}`}>
+                  {Math.abs(kpi.delta * 100).toFixed(1)}%
+                </span>
+              </div>
+            )}
+            {kpi.trend && kpi.trend.length > 0 && (
+              <div className="mt-3 h-8 min-w-0">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <LineChart data={kpi.trend.map((v) => ({ v }))}>
+                    <Line type="monotone" dataKey="v" stroke="#06b6d4" strokeWidth={2} dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
         ))}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Conversion Funnel */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Conversion Funnel</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-purple-500/30 shadow-lg shadow-purple-500/5">
+          <div className="px-6 py-4 border-b border-purple-500/20">
+            <h3 className="text-lg font-bold text-white">Conversion Funnel</h3>
+          </div>
+          <div className="p-6">
             {funnel && (
               <div className="space-y-4">
-                <div className="flex justify-between items-center p-3 bg-cyan-500/10 rounded-lg border border-cyan-500/30">
-                  <div className="flex items-center gap-2">
-                    <Eye className="w-5 h-5 text-cyan-400" />
-                    <span className="text-white">Impressions</span>
+                <div className="flex justify-between items-center p-4 bg-cyan-500/10 rounded-xl border border-cyan-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-cyan-500/20 flex items-center justify-center">
+                      <Eye className="w-5 h-5 text-cyan-400" />
+                    </div>
+                    <span className="text-white font-medium">Impressions</span>
                   </div>
                   <span className="text-xl font-bold text-cyan-400">{formatNumber(funnel.impressions)}</span>
                 </div>
                 <div className="flex justify-center">
                   <ArrowDown className="w-5 h-5 text-gray-500" />
                 </div>
-                <div className="flex justify-between items-center p-3 bg-blue-500/10 rounded-lg border border-blue-500/30">
-                  <div className="flex items-center gap-2">
-                    <MousePointerClick className="w-5 h-5 text-blue-400" />
-                    <span className="text-white">Clicks</span>
+                <div className="flex justify-between items-center p-4 bg-blue-500/10 rounded-xl border border-blue-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
+                      <MousePointerClick className="w-5 h-5 text-blue-400" />
+                    </div>
+                    <span className="text-white font-medium">Clicks</span>
                   </div>
                   <div className="text-right">
                     <span className="text-xl font-bold text-blue-400">{formatNumber(funnel.clicks)}</span>
@@ -674,10 +676,12 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
                 <div className="flex justify-center">
                   <ArrowDown className="w-5 h-5 text-gray-500" />
                 </div>
-                <div className="flex justify-between items-center p-3 bg-purple-500/10 rounded-lg border border-purple-500/30">
-                  <div className="flex items-center gap-2">
-                    <Eye className="w-5 h-5 text-purple-400" />
-                    <span className="text-white">Landing Page Views</span>
+                <div className="flex justify-between items-center p-4 bg-purple-500/10 rounded-xl border border-purple-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
+                      <Eye className="w-5 h-5 text-purple-400" />
+                    </div>
+                    <span className="text-white font-medium">Landing Page Views</span>
                   </div>
                   <div className="text-right">
                     <span className="text-xl font-bold text-purple-400">{formatNumber(funnel.landing_page_views)}</span>
@@ -687,10 +691,12 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
                 <div className="flex justify-center">
                   <ArrowDown className="w-5 h-5 text-gray-500" />
                 </div>
-                <div className="flex justify-between items-center p-3 bg-green-500/10 rounded-lg border border-green-500/30">
-                  <div className="flex items-center gap-2">
-                    <UserCheck className="w-5 h-5 text-green-400" />
-                    <span className="text-white">Leads</span>
+                <div className="flex justify-between items-center p-4 bg-green-500/10 rounded-xl border border-green-500/30">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
+                      <UserCheck className="w-5 h-5 text-green-400" />
+                    </div>
+                    <span className="text-white font-medium">Leads</span>
                   </div>
                   <div className="text-right">
                     <span className="text-xl font-bold text-green-400">{formatNumber(funnel.leads)}</span>
@@ -699,15 +705,15 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
                 </div>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         {/* Leads & CPL Trend */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Leads & CPL Trend</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
+          <div className="px-6 py-4 border-b border-cyan-500/20">
+            <h3 className="text-lg font-bold text-white">Leads & CPL Trend</h3>
+          </div>
+          <div className="p-6">
             <div className="h-64 min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <LineChart data={timeSeries}>
@@ -716,7 +722,7 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
                   <YAxis yAxisId="left" stroke="#06b6d4" fontSize={12} />
                   <YAxis yAxisId="right" orientation="right" stroke="#10b981" fontSize={12} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
                     labelStyle={{ color: '#94a3b8' }}
                   />
                   <Line yAxisId="left" type="monotone" dataKey="leads" stroke="#06b6d4" strokeWidth={2} dot={false} name="Leads" />
@@ -724,55 +730,59 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
                 </LineChart>
               </ResponsiveContainer>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
       {/* Top 5 Campaigns */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Top 5 Campaigns by Leads</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-green-500/30 shadow-lg shadow-green-500/5">
+        <div className="px-6 py-4 border-b border-green-500/20">
+          <h3 className="text-lg font-bold text-white">Top 5 Campaigns by Leads</h3>
+        </div>
+        <div className="p-6">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="bg-navy-700/50 border-b border-cyan-500/20">
-                  <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Campaign</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CTR</th>
-                  <th className="px-4 py-3 text-center text-xs font-bold text-cyan-400 uppercase">Status</th>
+                <tr className="bg-gradient-to-r from-green-500/10 to-cyan-500/10 border-b border-green-500/30">
+                  <th className="px-4 py-3 text-left text-xs font-bold text-green-400 uppercase tracking-wider">Campaign</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-green-400 uppercase tracking-wider">Spend</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-green-400 uppercase tracking-wider">Leads</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-green-400 uppercase tracking-wider">CPL</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-green-400 uppercase tracking-wider">CTR</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-green-400 uppercase tracking-wider">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-navy-500/20">
                 {topCampaigns.map((campaign, index) => (
-                  <tr key={campaign.campaign_id} className="hover:bg-navy-700/30">
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded bg-cyan-500/20 text-cyan-400 text-xs flex items-center justify-center font-bold">
+                  <tr key={campaign.campaign_id} className="hover:bg-green-500/5 transition-colors">
+                    <td className="px-4 py-4">
+                      <div className="flex items-center gap-3">
+                        <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-green-500/30 to-cyan-500/30 text-green-400 text-xs flex items-center justify-center font-bold border border-green-500/30">
                           {index + 1}
                         </span>
                         <span className="text-white font-medium">{campaign.campaign_name}</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
-                    <td className="px-4 py-3 text-right text-green-400 font-semibold">{campaign.leads}</td>
-                    <td className="px-4 py-3 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
-                    <td className="px-4 py-3 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
-                    <td className="px-4 py-3 text-center">
-                      <Badge variant={campaign.status === 'ACTIVE' ? 'success' : 'default'}>
+                    <td className="px-4 py-4 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
+                    <td className="px-4 py-4 text-right text-green-400 font-bold">{campaign.leads}</td>
+                    <td className="px-4 py-4 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
+                    <td className="px-4 py-4 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
+                    <td className="px-4 py-4 text-center">
+                      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                        campaign.status === 'ACTIVE'
+                          ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                          : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                      }`}>
                         {campaign.status}
-                      </Badge>
+                      </span>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   )
 }
@@ -793,65 +803,67 @@ const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds
   return (
     <div className="space-y-6">
       {/* Campaign Comparison */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Campaign Performance</CardTitle>
-            <Button variant="secondary" size="sm" onClick={() => apiService.exportCampaignsToCSV(campaigns)}>
-              <Download className="w-4 h-4 mr-2" />
-              Export
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
+      <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
+        <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center justify-between">
+          <h3 className="text-lg font-bold text-white">Campaign Performance</h3>
+          <Button variant="secondary" size="sm" onClick={() => apiService.exportCampaignsToCSV(campaigns)}>
+            <Download className="w-4 h-4 mr-2" />
+            Export
+          </Button>
+        </div>
+        <div className="p-6">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="bg-navy-700/50 border-b border-cyan-500/20">
-                  <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Campaign</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
-                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CTR</th>
-                  <th className="px-4 py-3 text-center text-xs font-bold text-cyan-400 uppercase">Status</th>
+                <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/30">
+                  <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Campaign</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">Spend</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">Leads</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">CPL</th>
+                  <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase tracking-wider">CTR</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-cyan-400 uppercase tracking-wider">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-navy-500/20">
                 {campaigns.map((campaign) => (
-                  <tr key={campaign.campaign_id} className="hover:bg-navy-700/30">
-                    <td className="px-4 py-3 text-white font-medium">{campaign.campaign_name}</td>
-                    <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
-                    <td className="px-4 py-3 text-right text-green-400 font-semibold">{campaign.leads}</td>
-                    <td className="px-4 py-3 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
-                    <td className="px-4 py-3 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
-                    <td className="px-4 py-3 text-center">
-                      <Badge variant={campaign.status === 'ACTIVE' ? 'success' : 'default'}>
+                  <tr key={campaign.campaign_id} className="hover:bg-cyan-500/5 transition-colors">
+                    <td className="px-4 py-4 text-white font-medium">{campaign.campaign_name}</td>
+                    <td className="px-4 py-4 text-right text-yellow-400 font-semibold">{formatCurrency(campaign.spend)}</td>
+                    <td className="px-4 py-4 text-right text-green-400 font-bold">{campaign.leads}</td>
+                    <td className="px-4 py-4 text-right text-blue-400 font-semibold">{formatCurrency(campaign.cpl)}</td>
+                    <td className="px-4 py-4 text-right text-gray-300">{campaign.ctr.toFixed(2)}%</td>
+                    <td className="px-4 py-4 text-center">
+                      <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                        campaign.status === 'ACTIVE'
+                          ? 'bg-green-500/20 text-green-400 border border-green-500/30'
+                          : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                      }`}>
                         {campaign.status}
-                      </Badge>
+                      </span>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Top 10 Ads by Leads */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-green-500/30 shadow-lg shadow-green-500/5">
+          <div className="px-6 py-4 border-b border-green-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/20 flex items-center justify-center border border-green-500/30">
               <TrendingUp className="w-5 h-5 text-green-400" />
-              Top 10 Ads by Leads
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
+            </div>
+            <h3 className="text-lg font-bold text-white">Top 10 Ads by Leads</h3>
+          </div>
+          <div className="p-6">
+            <div className="space-y-3">
               {topAdsByLeads.map((ad, index) => (
-                <div key={ad.ad_id} className="flex items-center justify-between p-3 bg-navy-700/30 rounded-lg">
+                <div key={ad.ad_id} className="flex items-center justify-between p-4 bg-navy-700/30 rounded-xl border border-green-500/10 hover:border-green-500/30 transition-colors">
                   <div className="flex items-center gap-3">
-                    <span className="w-6 h-6 rounded bg-green-500/20 text-green-400 text-xs flex items-center justify-center font-bold">
+                    <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-green-500/30 to-emerald-500/30 text-green-400 text-xs flex items-center justify-center font-bold border border-green-500/30">
                       {index + 1}
                     </span>
                     <div>
@@ -866,23 +878,23 @@ const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         {/* Top 10 Ads by Efficiency */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-blue-500/30 shadow-lg shadow-blue-500/5">
+          <div className="px-6 py-4 border-b border-blue-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500/20 to-cyan-500/20 flex items-center justify-center border border-blue-500/30">
               <Target className="w-5 h-5 text-blue-400" />
-              Top 10 Ads by Efficiency (Lowest CPL)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
+            </div>
+            <h3 className="text-lg font-bold text-white">Top 10 Ads by Efficiency (Lowest CPL)</h3>
+          </div>
+          <div className="p-6">
+            <div className="space-y-3">
               {topAdsByEfficiency.map((ad, index) => (
-                <div key={ad.ad_id} className="flex items-center justify-between p-3 bg-navy-700/30 rounded-lg">
+                <div key={ad.ad_id} className="flex items-center justify-between p-4 bg-navy-700/30 rounded-xl border border-blue-500/10 hover:border-blue-500/30 transition-colors">
                   <div className="flex items-center gap-3">
-                    <span className="w-6 h-6 rounded bg-blue-500/20 text-blue-400 text-xs flex items-center justify-center font-bold">
+                    <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500/30 to-cyan-500/30 text-blue-400 text-xs flex items-center justify-center font-bold border border-blue-500/30">
                       {index + 1}
                     </span>
                     <div>
@@ -897,58 +909,70 @@ const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
       {/* Problem Ads */}
       {problemAds.length > 0 && (
-        <Card className="border-red-500/30">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-red-400">
-              <AlertTriangle className="w-5 h-5" />
-              Problem Ads - Needs Attention
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-red-500/30 shadow-lg shadow-red-500/5">
+          <div className="px-6 py-4 border-b border-red-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500/20 to-orange-500/20 flex items-center justify-center border border-red-500/30">
+              <AlertTriangle className="w-5 h-5 text-red-400" />
+            </div>
+            <h3 className="text-lg font-bold text-red-400">Problem Ads - Needs Attention</h3>
+          </div>
+          <div className="p-6">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
-                  <tr className="bg-red-500/10 border-b border-red-500/30">
-                    <th className="px-4 py-3 text-left text-xs font-bold text-red-400 uppercase">Ad Name</th>
-                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Quality</th>
-                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Engagement</th>
-                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase">Conversion</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold text-red-400 uppercase">Spend</th>
+                  <tr className="bg-gradient-to-r from-red-500/10 to-orange-500/10 border-b border-red-500/30">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-red-400 uppercase tracking-wider">Ad Name</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase tracking-wider">Quality</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase tracking-wider">Engagement</th>
+                    <th className="px-4 py-3 text-center text-xs font-bold text-red-400 uppercase tracking-wider">Conversion</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-red-400 uppercase tracking-wider">Spend</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-red-500/20">
                   {problemAds.map((ad, index) => (
-                    <tr key={index} className="hover:bg-red-500/5">
-                      <td className="px-4 py-3 text-white font-medium">{ad.ad_name}</td>
-                      <td className="px-4 py-3 text-center">
-                        <Badge variant={ad.quality_ranking.includes('Below') ? 'error' : 'default'}>
+                    <tr key={index} className="hover:bg-red-500/5 transition-colors">
+                      <td className="px-4 py-4 text-white font-medium">{ad.ad_name}</td>
+                      <td className="px-4 py-4 text-center">
+                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                          ad.quality_ranking.includes('Below')
+                            ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                            : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                        }`}>
                           {ad.quality_ranking}
-                        </Badge>
+                        </span>
                       </td>
-                      <td className="px-4 py-3 text-center">
-                        <Badge variant={ad.engagement_ranking.includes('Below') ? 'error' : 'default'}>
+                      <td className="px-4 py-4 text-center">
+                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                          ad.engagement_ranking.includes('Below')
+                            ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                            : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                        }`}>
                           {ad.engagement_ranking}
-                        </Badge>
+                        </span>
                       </td>
-                      <td className="px-4 py-3 text-center">
-                        <Badge variant={ad.conversion_ranking.includes('Below') ? 'error' : 'default'}>
+                      <td className="px-4 py-4 text-center">
+                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                          ad.conversion_ranking.includes('Below')
+                            ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                            : 'bg-gray-500/20 text-gray-400 border border-gray-500/30'
+                        }`}>
                           {ad.conversion_ranking}
-                        </Badge>
+                        </span>
                       </td>
-                      <td className="px-4 py-3 text-right text-yellow-400 font-semibold">{formatCurrency(ad.spend)}</td>
+                      <td className="px-4 py-4 text-right text-yellow-400 font-semibold">{formatCurrency(ad.spend)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -973,11 +997,14 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By Age Group */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance by Age Group</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
+          <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 flex items-center justify-center border border-cyan-500/30">
+              <Users className="w-5 h-5 text-cyan-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Performance by Age Group</h3>
+          </div>
+          <div className="p-6">
             <div className="h-64 min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={agePerformance} layout="vertical">
@@ -985,7 +1012,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                   <XAxis type="number" stroke="#64748b" fontSize={12} />
                   <YAxis dataKey="segment" type="category" stroke="#64748b" fontSize={12} width={60} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
                     formatter={(value: number, name: string) => [
                       name === 'cpl' ? formatCurrency(value) : formatNumber(value),
                       name === 'cpl' ? 'CPL' : 'Leads'
@@ -998,18 +1025,18 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-navy-500/30">
-                    <th className="px-2 py-2 text-left text-gray-400">Age</th>
-                    <th className="px-2 py-2 text-right text-gray-400">Leads</th>
-                    <th className="px-2 py-2 text-right text-gray-400">CPL</th>
-                    <th className="px-2 py-2 text-right text-gray-400">% Total</th>
+                  <tr className="bg-gradient-to-r from-cyan-500/10 to-blue-500/10 border-b border-cyan-500/30">
+                    <th className="px-2 py-2 text-left text-xs font-bold text-cyan-400 uppercase">Age</th>
+                    <th className="px-2 py-2 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
+                    <th className="px-2 py-2 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
+                    <th className="px-2 py-2 text-right text-xs font-bold text-cyan-400 uppercase">% Total</th>
                   </tr>
                 </thead>
                 <tbody>
                   {agePerformance.map((row) => (
-                    <tr key={row.segment} className="border-b border-navy-500/20">
+                    <tr key={row.segment} className="border-b border-navy-500/20 hover:bg-cyan-500/5 transition-colors">
                       <td className="px-2 py-2 text-white">{row.segment}</td>
-                      <td className="px-2 py-2 text-right text-green-400">{row.leads}</td>
+                      <td className="px-2 py-2 text-right text-green-400 font-semibold">{row.leads}</td>
                       <td className="px-2 py-2 text-right text-blue-400">{formatCurrency(row.cpl)}</td>
                       <td className="px-2 py-2 text-right text-gray-300">{row.percentage}%</td>
                     </tr>
@@ -1017,15 +1044,18 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                 </tbody>
               </table>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         {/* By Gender */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance by Gender</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-purple-500/30 shadow-lg shadow-purple-500/5">
+          <div className="px-6 py-4 border-b border-purple-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center border border-purple-500/30">
+              <Users className="w-5 h-5 text-purple-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Performance by Gender</h3>
+          </div>
+          <div className="p-6">
             <div className="h-64 min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <PieChart>
@@ -1044,17 +1074,17 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                     ))}
                   </Pie>
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
                   />
                 </PieChart>
               </ResponsiveContainer>
             </div>
             <div className="mt-4 space-y-2">
               {genderPerformance.map((row, index) => (
-                <div key={row.segment} className="flex items-center justify-between p-2 bg-navy-700/30 rounded">
+                <div key={row.segment} className="flex items-center justify-between p-3 bg-navy-700/30 rounded-xl border border-purple-500/10 hover:border-purple-500/30 transition-colors">
                   <div className="flex items-center gap-2">
                     <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[index] }}></div>
-                    <span className="text-white">{row.segment}</span>
+                    <span className="text-white font-medium">{row.segment}</span>
                   </div>
                   <div className="text-right">
                     <span className="text-green-400 font-semibold mr-4">{row.leads} leads</span>
@@ -1063,42 +1093,45 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
       {/* Age x Gender Heatmap */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Age x Gender CPL Heatmap</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-orange-500/30 shadow-lg shadow-orange-500/5">
+        <div className="px-6 py-4 border-b border-orange-500/20 flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/20 to-yellow-500/20 flex items-center justify-center border border-orange-500/30">
+            <BarChart3 className="w-5 h-5 text-orange-400" />
+          </div>
+          <h3 className="text-lg font-bold text-white">Age x Gender CPL Heatmap</h3>
+        </div>
+        <div className="p-6">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-navy-500/30">
-                  <th className="px-4 py-3 text-left text-gray-400">Age Group</th>
-                  <th className="px-4 py-3 text-center text-gray-400">Male CPL</th>
-                  <th className="px-4 py-3 text-center text-gray-400">Female CPL</th>
+                <tr className="bg-gradient-to-r from-orange-500/10 to-yellow-500/10 border-b border-orange-500/30">
+                  <th className="px-4 py-3 text-left text-xs font-bold text-orange-400 uppercase">Age Group</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-orange-400 uppercase">Male CPL</th>
+                  <th className="px-4 py-3 text-center text-xs font-bold text-orange-400 uppercase">Female CPL</th>
                 </tr>
               </thead>
               <tbody>
                 {ageGenderHeatmap.map((row) => {
                   const getCPLColor = (cpl: number) => {
-                    if (cpl < 30) return 'bg-green-500/30 text-green-400'
-                    if (cpl < 45) return 'bg-yellow-500/30 text-yellow-400'
-                    return 'bg-red-500/30 text-red-400'
+                    if (cpl < 30) return 'bg-green-500/30 text-green-400 border border-green-500/30'
+                    if (cpl < 45) return 'bg-yellow-500/30 text-yellow-400 border border-yellow-500/30'
+                    return 'bg-red-500/30 text-red-400 border border-red-500/30'
                   }
                   return (
-                    <tr key={row.age_group} className="border-b border-navy-500/20">
+                    <tr key={row.age_group} className="border-b border-navy-500/20 hover:bg-orange-500/5 transition-colors">
                       <td className="px-4 py-3 text-white font-medium">{row.age_group}</td>
                       <td className="px-4 py-3 text-center">
-                        <span className={`px-3 py-1 rounded ${getCPLColor(row.male_cpl)}`}>
+                        <span className={`px-3 py-1 rounded-lg text-sm font-semibold ${getCPLColor(row.male_cpl)}`}>
                           {formatCurrency(row.male_cpl)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <span className={`px-3 py-1 rounded ${getCPLColor(row.female_cpl)}`}>
+                        <span className={`px-3 py-1 rounded-lg text-sm font-semibold ${getCPLColor(row.female_cpl)}`}>
                           {formatCurrency(row.female_cpl)}
                         </span>
                       </td>
@@ -1110,28 +1143,31 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
           </div>
           <div className="mt-4 flex items-center gap-4 text-sm text-gray-400">
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 bg-green-500/30 rounded"></div>
+              <div className="w-4 h-4 bg-green-500/30 rounded border border-green-500/30"></div>
               <span>Low CPL (&lt;$30)</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 bg-yellow-500/30 rounded"></div>
+              <div className="w-4 h-4 bg-yellow-500/30 rounded border border-yellow-500/30"></div>
               <span>Medium CPL ($30-45)</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-4 h-4 bg-red-500/30 rounded"></div>
+              <div className="w-4 h-4 bg-red-500/30 rounded border border-red-500/30"></div>
               <span>High CPL (&gt;$45)</span>
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By Interest */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance by Interest</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-violet-500/30 shadow-lg shadow-violet-500/5">
+          <div className="px-6 py-4 border-b border-violet-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/20 to-purple-500/20 flex items-center justify-center border border-violet-500/30">
+              <Target className="w-5 h-5 text-violet-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Performance by Interest</h3>
+          </div>
+          <div className="p-6">
             <div className="h-64 min-w-0">
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <BarChart data={interestPerformance} layout="vertical">
@@ -1139,31 +1175,36 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                   <XAxis type="number" stroke="#64748b" fontSize={12} />
                   <YAxis dataKey="segment" type="category" stroke="#64748b" fontSize={10} width={100} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
                   />
                   <Bar dataKey="leads" fill="#8b5cf6" name="Leads" />
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         {/* By Location - US Map or Country Summary */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance by Location</CardTitle>
-            {statePerformance.length > 0 && (
-              <p className="text-xs text-gray-400 mt-1">Includes all campaigns (active + paused)</p>
-            )}
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-emerald-500/30 shadow-lg shadow-emerald-500/5">
+          <div className="px-6 py-4 border-b border-emerald-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-green-500/20 flex items-center justify-center border border-emerald-500/30">
+              <Target className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Performance by Location</h3>
+              {statePerformance.length > 0 && (
+                <p className="text-xs text-gray-400">Includes all campaigns (active + paused)</p>
+              )}
+            </div>
+          </div>
+          <div className="p-6">
             {statePerformance.length > 0 || cityPerformance.length > 0 ? (
               <USMapChart data={statePerformance} cityData={cityPerformance} metric="leads" />
             ) : locationPerformance.length > 0 ? (
               <div className="space-y-3">
                 <p className="text-sm text-gray-400 mb-4">Campaigns targeting country-level (no state-specific data)</p>
                 {locationPerformance.map((loc) => (
-                  <div key={loc.segment} className="flex items-center justify-between p-4 bg-navy-700/30 rounded-lg">
+                  <div key={loc.segment} className="flex items-center justify-between p-4 bg-navy-700/30 rounded-xl border border-emerald-500/10 hover:border-emerald-500/30 transition-colors">
                     <div className="flex items-center gap-3">
                       <span className="text-2xl">{loc.segment === 'US' ? '🇺🇸' : '🌍'}</span>
                       <span className="text-white font-medium text-lg">{loc.segment === 'US' ? 'United States' : loc.segment}</span>
@@ -1180,34 +1221,37 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                 <p>No location data available</p>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
       {/* Top States Table */}
       {statePerformance.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Top States by Leads</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-teal-500/30 shadow-lg shadow-teal-500/5">
+          <div className="px-6 py-4 border-b border-teal-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500/20 to-cyan-500/20 flex items-center justify-center border border-teal-500/30">
+              <BarChart3 className="w-5 h-5 text-teal-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Top States by Leads</h3>
+          </div>
+          <div className="p-6">
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
-                  <tr className="bg-navy-700/50 border-b border-cyan-500/20">
-                    <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">Rank</th>
-                    <th className="px-4 py-3 text-left text-xs font-bold text-cyan-400 uppercase">State</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Leads</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Spend</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">CPL</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold text-cyan-400 uppercase">Share</th>
+                  <tr className="bg-gradient-to-r from-teal-500/10 to-cyan-500/10 border-b border-teal-500/30">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-teal-400 uppercase">Rank</th>
+                    <th className="px-4 py-3 text-left text-xs font-bold text-teal-400 uppercase">State</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-teal-400 uppercase">Leads</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-teal-400 uppercase">Spend</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-teal-400 uppercase">CPL</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-teal-400 uppercase">Share</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-navy-500/20">
                   {statePerformance.slice(0, 10).map((state, index) => (
-                    <tr key={state.state_code} className="hover:bg-navy-700/30">
+                    <tr key={state.state_code} className="hover:bg-teal-500/5 transition-colors">
                       <td className="px-4 py-3">
-                        <span className="w-6 h-6 rounded bg-cyan-500/20 text-cyan-400 text-xs flex items-center justify-center font-bold">
+                        <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-teal-500/30 to-cyan-500/30 text-teal-400 text-xs flex items-center justify-center font-bold border border-teal-500/30">
                           {index + 1}
                         </span>
                       </td>
@@ -1221,8 +1265,8 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                 </tbody>
               </table>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -1325,33 +1369,33 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
   return (
     <div className="space-y-6">
       {/* Creative Gallery */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <Image className="w-5 h-5 text-cyan-400" />
-              Ad Creative Gallery
-            </CardTitle>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-400">{currentAccountName}</span>
-              <span className="text-sm text-gray-500">•</span>
-              <span className="text-sm text-gray-500">
-                {gallery.length} images
-              </span>
+      <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-pink-500/30 shadow-lg shadow-pink-500/5">
+        <div className="px-6 py-4 border-b border-pink-500/20 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-pink-500/20 to-rose-500/20 flex items-center justify-center border border-pink-500/30">
+              <Image className="w-5 h-5 text-pink-400" />
             </div>
+            <h3 className="text-lg font-bold text-white">Ad Creative Gallery</h3>
           </div>
-        </CardHeader>
-        <CardContent>
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-gray-400">{currentAccountName}</span>
+            <span className="text-sm text-gray-500">•</span>
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-pink-500/20 text-pink-400 border border-pink-500/30">
+              {gallery.length} images
+            </span>
+          </div>
+        </div>
+        <div className="p-6">
           {galleryLoading ? (
             <div className="flex items-center justify-center py-12">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-pink-500"></div>
             </div>
           ) : gallery.length > 0 ? (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
               {gallery.map((img) => (
                 <div
                   key={img.image_hash}
-                  className="relative aspect-square bg-navy-700/50 rounded-lg overflow-hidden cursor-pointer hover:ring-2 hover:ring-cyan-500 transition-all group"
+                  className="relative aspect-square bg-navy-700/50 rounded-xl overflow-hidden cursor-pointer hover:ring-2 hover:ring-pink-500 transition-all group border border-pink-500/10"
                   onClick={() => setSelectedImage(img)}
                 >
                   <img
@@ -1372,8 +1416,8 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
               <p>No ad creatives found</p>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* Image Modal with Performance Data */}
       {selectedImage && (
@@ -1515,31 +1559,34 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By CTA Type */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Performance by CTA Type</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-amber-500/30 shadow-lg shadow-amber-500/5">
+          <div className="px-6 py-4 border-b border-amber-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-yellow-500/20 flex items-center justify-center border border-amber-500/30">
+              <MousePointerClick className="w-5 h-5 text-amber-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Performance by CTA Type</h3>
+          </div>
+          <div className="p-6">
             {ctaPerformance.length > 0 ? (
               <div className="space-y-3">
                 {ctaPerformance.map((cta) => (
-                  <div key={cta.cta_type} className="p-3 bg-navy-700/30 rounded-lg">
+                  <div key={cta.cta_type} className="p-4 bg-navy-700/30 rounded-xl border border-amber-500/10 hover:border-amber-500/30 transition-colors">
                     <div className="flex items-center justify-between mb-2">
                       <span className="text-white font-medium">{cta.cta_type}</span>
-                      <span className="text-gray-400 text-sm">{cta.usage_count} ads</span>
+                      <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/30">{cta.usage_count} ads</span>
                     </div>
                     <div className="grid grid-cols-3 gap-4 text-sm">
                       <div>
-                        <div className="text-gray-400">Leads</div>
-                        <div className="text-green-400 font-semibold">{cta.leads}</div>
+                        <div className="text-gray-400 text-xs uppercase">Leads</div>
+                        <div className="text-green-400 font-bold">{cta.leads}</div>
                       </div>
                       <div>
-                        <div className="text-gray-400">CPL</div>
-                        <div className="text-blue-400 font-semibold">{formatCurrency(cta.cpl)}</div>
+                        <div className="text-gray-400 text-xs uppercase">CPL</div>
+                        <div className="text-blue-400 font-bold">{formatCurrency(cta.cpl)}</div>
                       </div>
                       <div>
-                        <div className="text-gray-400">CTR</div>
-                        <div className="text-cyan-400 font-semibold">{(cta.ctr * 100).toFixed(2)}%</div>
+                        <div className="text-gray-400 text-xs uppercase">CTR</div>
+                        <div className="text-cyan-400 font-bold">{(cta.ctr * 100).toFixed(2)}%</div>
                       </div>
                     </div>
                   </div>
@@ -1550,15 +1597,18 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
                 <p>CTA performance data coming soon</p>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         {/* Quality Ranking Distribution */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Quality Ranking Distribution</CardTitle>
-          </CardHeader>
-          <CardContent>
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-indigo-500/30 shadow-lg shadow-indigo-500/5">
+          <div className="px-6 py-4 border-b border-indigo-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center border border-indigo-500/30">
+              <BarChart3 className="w-5 h-5 text-indigo-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Quality Ranking Distribution</h3>
+          </div>
+          <div className="p-6">
             {qualityRankings.length > 0 ? (
               <>
                 <div className="h-64 min-w-0">
@@ -1578,14 +1628,14 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
                         ))}
                       </Pie>
                       <Tooltip
-                        contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f' }}
+                        contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
                       />
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
                 <div className="mt-4 space-y-2">
                   {qualityRankings.map((ranking, index) => (
-                    <div key={ranking.ranking} className="flex items-center justify-between text-sm">
+                    <div key={ranking.ranking} className="flex items-center justify-between p-2 bg-navy-700/30 rounded-lg border border-indigo-500/10 hover:border-indigo-500/30 transition-colors text-sm">
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS[index] }}></div>
                         <span className="text-gray-300">{ranking.ranking}</span>
@@ -1603,8 +1653,8 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
                 <p>Quality ranking data coming soon</p>
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
 
     </div>

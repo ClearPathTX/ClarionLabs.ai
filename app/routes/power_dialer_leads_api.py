@@ -33,6 +33,7 @@ from app.models.power_dialer_schemas import (
     DialerLeadStatus,
 )
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
+from app.services.sendblue_service import send_lead_welcome_message
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
@@ -107,6 +108,35 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
     except Exception as e:
         # Don't fail the lead ingestion if facility creation fails
         logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
+
+
+async def _send_welcome_message_background(
+    lead_id: int,
+    phone_number: str,
+    full_name: str = None,
+    facility_name: str = None,
+    form_id: str = None,
+):
+    """
+    Background task to send welcome message via SendBlue.
+    Uses a new DB session since background tasks run after response is sent.
+    """
+    from app.db.session import MarketingSessionLocal
+
+    db = MarketingSessionLocal()
+    try:
+        await send_lead_welcome_message(
+            db=db,
+            lead_id=lead_id,
+            phone_number=phone_number,
+            full_name=full_name,
+            facility_name=facility_name,
+            form_id=form_id,
+        )
+    except Exception as e:
+        logger.error(f"Background task failed to send welcome message for lead {lead_id}: {e}")
+    finally:
+        db.close()
 
 
 # =============================================================================
@@ -217,6 +247,18 @@ async def ingest_lead_webhook(
         db.add(new_lead)
         db.commit()
         db.refresh(new_lead)
+
+        # Auto-send welcome message via SendBlue (DISABLED - enable when ready)
+        # To enable: uncomment the block below
+        # if not existing_by_phone:  # Only send for non-duplicate leads
+        #     background_tasks.add_task(
+        #         _send_welcome_message_background,
+        #         lead_id=new_lead.id,
+        #         phone_number=new_lead.phone_number,
+        #         full_name=new_lead.full_name,
+        #         facility_name=new_lead.facility_name,
+        #         form_id=new_lead.form_id,
+        #     )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)
         ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))

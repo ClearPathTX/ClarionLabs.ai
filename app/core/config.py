@@ -195,6 +195,16 @@ class Settings(BaseSettings):
     ELEVENLABS_API_KEY: Optional[str] = os.getenv("ELEVENLABS_API_KEY")
     ELEVENLABS_VOICE_ID: str = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # Rachel - warm female
 
+    # ==========================================================================
+    # SENDBLUE API - iMessage/SMS Messaging for Lead Auto-Response
+    # ==========================================================================
+    # Dashboard: https://dashboard.sendblue.com/
+    # ==========================================================================
+    SENDBLUE_API_KEY: Optional[str] = os.getenv("SENDBLUE_API_KEY")
+    SENDBLUE_SECRET_KEY: Optional[str] = os.getenv("SENDBLUE_SECRET_KEY")
+    SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
+    SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
+
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file
     GOOGLE_SHEETS_CREDENTIALS_PATH: Optional[str] = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH")

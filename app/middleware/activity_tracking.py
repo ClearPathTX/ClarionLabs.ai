@@ -43,7 +43,7 @@ AUTH_ENDPOINTS: Set[str] = {
 
 # Rate limit configurations
 RATE_LIMITS = {
-    "auth_login": {"limit": 5, "window": 900},      # 5 attempts per 15 min
+    "auth_login": {"limit": 20, "window": 900},     # 20 attempts per 15 min (supports shared office IPs)
     "auth_register": {"limit": 3, "window": 3600},  # 3 per hour
     "authenticated": {"limit": 100, "window": 60},  # 100 per minute
     "unauthenticated": {"limit": 30, "window": 60}, # 30 per minute

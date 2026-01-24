@@ -67,15 +67,22 @@ export interface LeadDetail {
 }
 
 export interface CallRecord {
-  id: number
-  gclid: string
-  call_date: string | null
-  call_outcome: string | null
+  call_id: number
+  gclid: string | null
+  caller_phone: string | null
+  call_datetime: string | null
   call_duration_seconds: number | null
   transcript: string | null
-  caller_state: string | null
+  call_outcome: string | null
+  caller_age: number | null
   caller_gender: string | null
-  caller_age_range: string | null
+  city: string | null
+  state: string | null
+  zip_code: string | null
+  campaign_id: number | null
+  ad_group_id: number | null
+  keyword: string | null
+  landing_page_url: string | null
 }
 
 export interface CallsFilters {
@@ -182,6 +189,8 @@ export interface LeadUpdateRequest {
   status?: string
   vob_verified?: boolean
   admitted?: boolean
+  vob_status?: string
+  rate?: number
   notes?: string
 }
 

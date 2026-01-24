@@ -1,0 +1,657 @@
+"""
+Messenger Dialer API for Two-Way SMS/iMessage Conversations
+
+Provides endpoints for:
+- Viewing conversations with leads
+- Getting message history
+- Sending messages to leads
+- Receiving inbound messages via webhook
+"""
+import logging
+from datetime import datetime
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from sqlalchemy.orm import Session
+from sqlalchemy import func, desc, and_, or_, Integer
+from sqlalchemy.sql.expression import cast
+
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
+from app.models.messenger_schemas import (
+    MessageCreate,
+    MessageResponse,
+    MessageListResponse,
+    ConversationLead,
+    ConversationSummary,
+    ConversationListResponse,
+    MessengerStats,
+    SendMessageResponse,
+    SendBlueWebhookPayload,
+)
+from app.services.sendblue_service import get_sendblue_service
+from app.services.sendblue_exceptions import SendBlueError
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/messenger", tags=["Messenger Dialer"])
+
+
+@router.get("/conversations", response_model=ConversationListResponse)
+async def list_conversations(
+    facility_name: Optional[str] = Query(None, description="Filter by facility"),
+    search: Optional[str] = Query(None, description="Search by name or phone"),
+    has_unread: Optional[bool] = Query(None, description="Filter by unread messages"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    db: Session = Depends(get_app_db),
+):
+    """List all conversations (leads with message history)"""
+
+    # Subquery to get the latest message for each lead
+    latest_message_subq = (
+        db.query(
+            LeadMessage.lead_id,
+            func.max(LeadMessage.created_at).label('latest_at')
+        )
+        .group_by(LeadMessage.lead_id)
+        .subquery()
+    )
+
+    # Subquery to get unread count per lead
+    unread_count_subq = (
+        db.query(
+            LeadMessage.lead_id,
+            func.count(LeadMessage.id).label('unread_count')
+        )
+        .filter(
+            LeadMessage.direction == 'inbound',
+            LeadMessage.is_read == False
+        )
+        .group_by(LeadMessage.lead_id)
+        .subquery()
+    )
+
+    # Subquery to get total message count per lead
+    total_count_subq = (
+        db.query(
+            LeadMessage.lead_id,
+            func.count(LeadMessage.id).label('total_count')
+        )
+        .group_by(LeadMessage.lead_id)
+        .subquery()
+    )
+
+    # Main query: leads with messages
+    query = (
+        db.query(
+            PowerDialerLead,
+            latest_message_subq.c.latest_at,
+            func.coalesce(unread_count_subq.c.unread_count, 0).label('unread_count'),
+            func.coalesce(total_count_subq.c.total_count, 0).label('total_count')
+        )
+        .join(latest_message_subq, PowerDialerLead.id == latest_message_subq.c.lead_id)
+        .outerjoin(unread_count_subq, PowerDialerLead.id == unread_count_subq.c.lead_id)
+        .outerjoin(total_count_subq, PowerDialerLead.id == total_count_subq.c.lead_id)
+    )
+
+    # Apply filters
+    if facility_name:
+        query = query.filter(PowerDialerLead.facility_name == facility_name)
+
+    if search:
+        search_term = f"%{search}%"
+        query = query.filter(
+            or_(
+                PowerDialerLead.full_name.ilike(search_term),
+                PowerDialerLead.phone_number.ilike(search_term)
+            )
+        )
+
+    if has_unread:
+        query = query.filter(unread_count_subq.c.unread_count > 0)
+
+    # Get total count
+    total = query.count()
+
+    # Order by latest message (most recent first) and paginate
+    results = (
+        query
+        .order_by(desc(latest_message_subq.c.latest_at))
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    # Build response
+    conversations = []
+    for lead, latest_at, unread_count, total_count in results:
+        # Get the latest message
+        latest_msg = (
+            db.query(LeadMessage)
+            .filter(LeadMessage.lead_id == lead.id)
+            .order_by(desc(LeadMessage.created_at))
+            .first()
+        )
+
+        conv = ConversationSummary(
+            lead=ConversationLead(
+                id=lead.id,
+                full_name=lead.full_name,
+                phone_number=lead.phone_number,
+                facility_name=lead.facility_name,
+                dialer_status=lead.dialer_status,
+                created_at=lead.created_at,
+            ),
+            last_message=MessageResponse.model_validate(latest_msg) if latest_msg else None,
+            last_message_at=latest_at,
+            unread_count=unread_count or 0,
+            total_messages=total_count or 0,
+        )
+        conversations.append(conv)
+
+    return ConversationListResponse(conversations=conversations, total=total)
+
+
+@router.get("/stats", response_model=MessengerStats)
+async def get_stats(db: Session = Depends(get_app_db)):
+    """Get messenger statistics"""
+
+    # Total messages sent (outbound)
+    total_sent = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.direction == 'outbound'
+    ).scalar() or 0
+
+    # Total messages received (inbound)
+    total_received = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.direction == 'inbound'
+    ).scalar() or 0
+
+    # Total conversations (leads with at least one message)
+    total_conversations = db.query(func.count(func.distinct(LeadMessage.lead_id))).scalar() or 0
+
+    # Unread conversations
+    unread_conversations = (
+        db.query(func.count(func.distinct(LeadMessage.lead_id)))
+        .filter(
+            LeadMessage.direction == 'inbound',
+            LeadMessage.is_read == False
+        )
+        .scalar() or 0
+    )
+
+    # Pending messages
+    pending = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.status == 'pending'
+    ).scalar() or 0
+
+    # Failed messages
+    failed = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.status == 'failed'
+    ).scalar() or 0
+
+    return MessengerStats(
+        total_messages_sent=total_sent,
+        total_messages_received=total_received,
+        total_conversations=total_conversations,
+        unread_conversations=unread_conversations,
+        pending_messages=pending,
+        failed_messages=failed,
+    )
+
+
+@router.get("/conversations/{lead_id}/messages", response_model=MessageListResponse)
+async def get_messages(
+    lead_id: int,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """Get all messages for a specific lead conversation"""
+
+    # Verify lead exists (in marketing database)
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Get messages (from app database)
+    query = app_db.query(LeadMessage).filter(LeadMessage.lead_id == lead_id)
+    total = query.count()
+
+    messages = (
+        query
+        .order_by(LeadMessage.created_at.asc())  # Oldest first for chat view
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    return MessageListResponse(
+        messages=[MessageResponse.model_validate(m) for m in messages],
+        total=total,
+    )
+
+
+@router.post("/conversations/{lead_id}/send", response_model=SendMessageResponse)
+async def send_message(
+    lead_id: int,
+    message: MessageCreate,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """Send a message to a lead"""
+
+    # Verify lead exists (in marketing database)
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    if not lead.phone_number:
+        raise HTTPException(status_code=400, detail="Lead has no phone number")
+
+    # Create message record (in app database)
+    db_message = LeadMessage(
+        lead_id=lead_id,
+        direction='outbound',
+        content=message.content,
+        media_url=message.media_url,
+        status='pending',
+        to_phone=lead.phone_number,
+        created_at=datetime.utcnow(),
+    )
+    app_db.add(db_message)
+    app_db.commit()
+    app_db.refresh(db_message)
+
+    try:
+        # Send via SendBlue
+        service = get_sendblue_service()
+        result = await service.send_message(
+            to_phone=lead.phone_number,
+            content=message.content,
+            media_url=message.media_url,
+        )
+
+        # Update message with SendBlue response
+        db_message.sendblue_message_id = result.get('message_handle')
+        db_message.status = result.get('status', 'sent')
+        db_message.sent_at = datetime.utcnow()
+        app_db.commit()
+        app_db.refresh(db_message)
+
+        logger.info(f"Message sent to lead {lead_id}: {result.get('message_handle')}")
+
+        return SendMessageResponse(
+            success=True,
+            message=MessageResponse.model_validate(db_message),
+        )
+
+    except SendBlueError as e:
+        db_message.status = 'failed'
+        db_message.error_message = e.user_msg
+        app_db.commit()
+        app_db.refresh(db_message)
+
+        logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
+
+        return SendMessageResponse(
+            success=False,
+            message=MessageResponse.model_validate(db_message),
+            error=e.user_msg,
+        )
+    except Exception as e:
+        db_message.status = 'failed'
+        db_message.error_message = str(e)
+        app_db.commit()
+
+        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}")
+
+        return SendMessageResponse(
+            success=False,
+            error=str(e),
+        )
+
+
+@router.post("/conversations/{lead_id}/read")
+async def mark_messages_read(
+    lead_id: int,
+    user_id: Optional[int] = Query(None, description="User marking as read"),
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """Mark all inbound messages from a lead as read"""
+
+    # Verify lead exists (in marketing database)
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Update all unread inbound messages (in app database)
+    now = datetime.utcnow()
+    updated = (
+        app_db.query(LeadMessage)
+        .filter(
+            LeadMessage.lead_id == lead_id,
+            LeadMessage.direction == 'inbound',
+            LeadMessage.is_read == False
+        )
+        .update({
+            LeadMessage.is_read: True,
+            LeadMessage.read_at: now,
+            LeadMessage.read_by_user_id: user_id,
+        })
+    )
+    app_db.commit()
+
+    return {"marked_read": updated}
+
+
+@router.post("/webhook", include_in_schema=False)
+async def sendblue_webhook(
+    payload: SendBlueWebhookPayload,
+    background_tasks: BackgroundTasks,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """
+    Receive inbound messages from SendBlue webhook.
+
+    SendBlue sends webhooks when:
+    - A message is received (inbound)
+    - A message status changes (delivery receipts)
+    """
+    logger.info(f"SendBlue webhook received: {payload.number}, status: {payload.status}")
+
+    # Normalize the phone number for lookup
+    phone = payload.number
+    if phone:
+        # Remove non-digit characters except +
+        import re
+        phone_clean = re.sub(r'[^\d+]', '', phone)
+        if not phone_clean.startswith('+'):
+            if len(phone_clean) == 10:
+                phone_clean = '+1' + phone_clean
+            elif len(phone_clean) == 11 and phone_clean.startswith('1'):
+                phone_clean = '+' + phone_clean
+    else:
+        logger.warning("Webhook received without phone number")
+        return {"status": "ignored", "reason": "no phone number"}
+
+    # Find the lead by phone number (in marketing database)
+    lead = (
+        marketing_db.query(PowerDialerLead)
+        .filter(
+            or_(
+                PowerDialerLead.phone_number == phone_clean,
+                PowerDialerLead.phone_number == payload.number,
+                PowerDialerLead.phone_raw == payload.number,
+            )
+        )
+        .order_by(PowerDialerLead.created_at.desc())
+        .first()
+    )
+
+    if not lead:
+        logger.warning(f"No lead found for phone {payload.number}")
+        return {"status": "ignored", "reason": "lead not found"}
+
+    # Check if this is a status update for an existing message (in app database)
+    if payload.message_handle:
+        existing_msg = (
+            app_db.query(LeadMessage)
+            .filter(LeadMessage.sendblue_message_id == payload.message_handle)
+            .first()
+        )
+
+        if existing_msg and payload.status:
+            # Update the status
+            existing_msg.status = payload.status.lower()
+            if payload.error_message:
+                existing_msg.error_message = payload.error_message
+            app_db.commit()
+            logger.info(f"Updated message {payload.message_handle} status to {payload.status}")
+            return {"status": "updated"}
+
+    # This is a new inbound message (save to app database)
+    if payload.content or payload.media_url:
+        new_message = LeadMessage(
+            lead_id=lead.id,
+            direction='inbound',
+            content=payload.content or '',
+            media_url=payload.media_url,
+            sendblue_message_id=payload.message_handle,
+            status='received',
+            from_phone=payload.number,
+            created_at=datetime.utcnow(),
+            is_read=False,
+        )
+        app_db.add(new_message)
+        app_db.commit()
+
+        logger.info(f"Saved inbound message from {payload.number} to lead {lead.id}")
+        return {"status": "saved", "lead_id": lead.id}
+
+    return {"status": "ignored", "reason": "no content"}
+
+
+@router.get("/leads", response_model=ConversationListResponse)
+async def list_leads_for_messaging(
+    facility_name: Optional[str] = Query(None, description="Filter by facility"),
+    search: Optional[str] = Query(None, description="Search by name or phone"),
+    filter_type: Optional[str] = Query(None, description="Filter: replied, new, no_reply"),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=1000),
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """
+    List all leads that can receive messages (including those without message history).
+    Leads come from marketing DB, messages from app DB.
+    """
+
+    # Query leads from marketing database with pagination
+    query = marketing_db.query(PowerDialerLead).filter(
+        PowerDialerLead.phone_number.isnot(None),
+        PowerDialerLead.is_duplicate == False,
+    )
+
+    if facility_name:
+        query = query.filter(PowerDialerLead.facility_name == facility_name)
+
+    if search:
+        search_term = f"%{search}%"
+        query = query.filter(
+            or_(
+                PowerDialerLead.full_name.ilike(search_term),
+                PowerDialerLead.phone_number.ilike(search_term)
+            )
+        )
+
+    # Get total count first
+    total = query.count()
+
+    # Get paginated leads (most recent first)
+    leads = query.order_by(PowerDialerLead.created_at.desc()).offset(skip).limit(limit).all()
+
+    # Get all lead IDs for batch message query
+    lead_ids = [lead.id for lead in leads]
+
+    # Batch query for message stats (single query instead of N queries)
+    msg_stats_query = (
+        app_db.query(
+            LeadMessage.lead_id,
+            func.count(LeadMessage.id).label('total'),
+            func.sum(cast(and_(LeadMessage.direction == 'inbound', LeadMessage.is_read == False), Integer)).label('unread'),
+            func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
+            func.max(LeadMessage.created_at).label('last_msg_at')
+        )
+        .filter(LeadMessage.lead_id.in_(lead_ids))
+        .group_by(LeadMessage.lead_id)
+        .all()
+    ) if lead_ids else []
+
+    # Build a dict for quick lookup
+    msg_stats_map = {
+        stat.lead_id: {
+            'total': stat.total or 0,
+            'unread': stat.unread or 0,
+            'inbound_count': stat.inbound_count or 0,
+            'last_msg_at': stat.last_msg_at
+        }
+        for stat in msg_stats_query
+    }
+
+    # Build response
+    conversations = []
+    for lead in leads:
+        stats = msg_stats_map.get(lead.id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
+
+        # Apply filter_type (post-filter since we're paginating)
+        has_reply = stats['inbound_count'] > 0
+        if filter_type == "replied" and not has_reply:
+            continue
+        if filter_type == "new" and stats['total'] > 0:
+            continue
+        if filter_type == "no_reply" and (has_reply or stats['total'] == 0):
+            continue
+
+        # Get last message only if there are messages
+        last_msg = None
+        if stats['total'] > 0:
+            last_msg = (
+                app_db.query(LeadMessage)
+                .filter(LeadMessage.lead_id == lead.id)
+                .order_by(desc(LeadMessage.created_at))
+                .first()
+            )
+
+        conv = ConversationSummary(
+            lead=ConversationLead(
+                id=lead.id,
+                full_name=lead.full_name,
+                phone_number=lead.phone_number,
+                facility_name=lead.facility_name,
+                dialer_status=lead.dialer_status,
+                created_at=lead.created_at,
+                # Additional fields for Lead Information modal
+                state=getattr(lead, 'state', None),
+                sheet_name=getattr(lead, 'sheet_name', None),
+                platform=getattr(lead, 'platform', None),
+                campaign_name=getattr(lead, 'campaign_name', None),
+                adset_name=getattr(lead, 'adset_name', None),
+                ad_name=getattr(lead, 'ad_name', None),
+                form_name=getattr(lead, 'form_name', None),
+                form_responses=getattr(lead, 'form_responses', None),
+                attempts=getattr(lead, 'attempts', 0) or 0,
+                max_attempts=getattr(lead, 'max_attempts', 6) or 6,
+                last_outcome=getattr(lead, 'last_outcome', None),
+                last_call_at=getattr(lead, 'last_call_at', None),
+            ),
+            last_message=MessageResponse.model_validate(last_msg) if last_msg else None,
+            last_message_at=stats['last_msg_at'],
+            unread_count=stats['unread'],
+            total_messages=stats['total'],
+        )
+        conversations.append(conv)
+
+    return ConversationListResponse(conversations=conversations, total=total)
+
+
+@router.post("/send-direct")
+async def send_direct_message(
+    phone_number: str = Query(..., description="Phone number to send to"),
+    content: str = Query(..., description="Message content"),
+    media_url: Optional[str] = Query(None, description="Optional media URL"),
+    facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
+    full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+):
+    """
+    Send a direct message to a phone number (creates or finds lead).
+    Used for testing and ad-hoc messaging.
+    """
+    import re
+    import traceback
+
+    try:
+        # Normalize phone
+        phone_clean = re.sub(r'[^\d+]', '', phone_number)
+        if not phone_clean.startswith('+'):
+            if len(phone_clean) == 10:
+                phone_clean = '+1' + phone_clean
+            elif len(phone_clean) == 11 and phone_clean.startswith('1'):
+                phone_clean = '+' + phone_clean
+
+        # Find or create lead in marketing database
+        lead = (
+            marketing_db.query(PowerDialerLead)
+            .filter(PowerDialerLead.phone_number == phone_clean)
+            .first()
+        )
+
+        if not lead:
+            # Create a test lead
+            lead = PowerDialerLead(
+                phone_number=phone_clean,
+                phone_raw=phone_number,
+                full_name=full_name,
+                facility_name=facility_name,
+                sheet_name=f"Test - {facility_name}",  # Required field
+                dialer_status="pending",
+                created_at=datetime.utcnow(),
+            )
+            marketing_db.add(lead)
+            marketing_db.commit()
+            marketing_db.refresh(lead)
+            logger.info(f"Created test lead for phone {phone_clean} at facility {facility_name}")
+
+        # Create message record in app database
+        db_message = LeadMessage(
+            lead_id=lead.id,
+            direction='outbound',
+            content=content,
+            media_url=media_url,
+            status='pending',
+            to_phone=phone_clean,
+            created_at=datetime.utcnow(),
+        )
+        app_db.add(db_message)
+        app_db.commit()
+        app_db.refresh(db_message)
+
+        try:
+            service = get_sendblue_service()
+            result = await service.send_message(
+                to_phone=phone_clean,
+                content=content,
+                media_url=media_url,
+            )
+
+            db_message.sendblue_message_id = result.get('message_handle')
+            db_message.status = result.get('status', 'sent')
+            db_message.sent_at = datetime.utcnow()
+            app_db.commit()
+
+            return {
+                "success": True,
+                "message_handle": result.get('message_handle'),
+                "lead_id": lead.id,
+                "phone": phone_clean,
+            }
+
+        except SendBlueError as e:
+            db_message.status = 'failed'
+            db_message.error_message = e.user_msg
+            app_db.commit()
+
+            return {
+                "success": False,
+                "error": e.user_msg,
+                "lead_id": lead.id,
+            }
+
+    except Exception as e:
+        error_trace = traceback.format_exc()
+        logger.error(f"send-direct error: {e}\n{error_trace}")
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
