@@ -1,13 +1,14 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { ProfileButton } from '../components/ProfileButton'
+import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
-import type { LeadListItem, CRMAnalytics } from '../services/crmApi'
+import type { LeadListItem, CRMAnalytics, LeadDetail, BulkUpdateResponse } from '../services/crmApi'
 import type { MetaLead, MetaLeadsStats } from '../services/powerDialerLeadsApi'
 
 export const CRM = () => {
@@ -48,6 +49,12 @@ export const CRM = () => {
   const [metaTotalLeads, setMetaTotalLeads] = useState(0)
   const [isMetaLoading, setIsMetaLoading] = useState(false)
   const [metaError, setMetaError] = useState<string | null>(null)
+
+  // Bulk selection & modals state
+  const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set())
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [showBulkEditModal, setShowBulkEditModal] = useState(false)
+
 
   const pageSize = 50
 
@@ -232,6 +239,89 @@ export const CRM = () => {
     setMetaCurrentPage(1)
   }, [])
 
+  // Bulk selection handlers
+  const handleSelectLead = useCallback((leadId: number, checked: boolean) => {
+    setSelectedLeadIds(prev => {
+      const next = new Set(prev)
+      if (checked) {
+        next.add(leadId)
+      } else {
+        next.delete(leadId)
+      }
+      return next
+    })
+  }, [])
+
+  const handleSelectAll = useCallback((checked: boolean) => {
+    if (checked) {
+      setSelectedLeadIds(new Set(leads.map(l => l.id)))
+    } else {
+      setSelectedLeadIds(new Set())
+    }
+  }, [leads])
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedLeadIds(new Set())
+  }, [])
+
+  // Lead creation success handler
+  const handleLeadCreated = useCallback((lead: LeadDetail) => {
+    console.log('Lead created:', lead)
+    loadData() // Refresh the list
+    setShowCreateModal(false)
+  }, [])
+
+  // Bulk edit success handler
+  const handleBulkEditSuccess = useCallback((result: BulkUpdateResponse) => {
+    console.log('Bulk update result:', result)
+    loadData() // Refresh the list
+    setSelectedLeadIds(new Set())
+    setShowBulkEditModal(false)
+  }, [])
+
+  // Bulk status change handler
+  const handleBulkStatusChange = useCallback(async (status: string) => {
+    if (selectedLeadIds.size === 0) return
+    try {
+      await crmApi.bulkUpdate({
+        lead_ids: Array.from(selectedLeadIds),
+        updates: { status }
+      })
+      loadData()
+      setSelectedLeadIds(new Set())
+    } catch (err) {
+      console.error('Bulk status change failed:', err)
+    }
+  }, [selectedLeadIds])
+
+  // Bulk VOB mark handler
+  const handleBulkVobMark = useCallback(async () => {
+    if (selectedLeadIds.size === 0) return
+    try {
+      await crmApi.bulkUpdate({
+        lead_ids: Array.from(selectedLeadIds),
+        updates: { vob_verified: true }
+      })
+      loadData()
+      setSelectedLeadIds(new Set())
+    } catch (err) {
+      console.error('Bulk VOB mark failed:', err)
+    }
+  }, [selectedLeadIds])
+
+  // Bulk delete handler
+  const handleBulkDelete = useCallback(async () => {
+    if (selectedLeadIds.size === 0) return
+    if (!window.confirm(`Are you sure you want to delete ${selectedLeadIds.size} lead(s)?`)) return
+    try {
+      await crmApi.bulkDelete(Array.from(selectedLeadIds))
+      loadData()
+      setSelectedLeadIds(new Set())
+    } catch (err) {
+      console.error('Bulk delete failed:', err)
+    }
+  }, [selectedLeadIds])
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
@@ -256,6 +346,16 @@ export const CRM = () => {
               </div>
             </div>
             <div className="flex items-center gap-2">
+              {activeTab === 'google' && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => setShowCreateModal(true)}
+                >
+                  <UserPlus className="w-4 h-4 mr-2" />
+                  Create Lead
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 size="sm"
@@ -305,7 +405,7 @@ export const CRM = () => {
               Meta Ads Leads
               {metaStats && (
                 <span className="ml-2 px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-400 text-xs font-medium border border-purple-500/30">
-                  {formatNumber(metaStats.total_leads)}
+                  {formatNumber(metaStats.total)}
                 </span>
               )}
             </button>
@@ -621,6 +721,14 @@ export const CRM = () => {
               <table className="w-full">
                 <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
                   <tr>
+                    <th className="px-4 py-4 text-center">
+                      <input
+                        type="checkbox"
+                        checked={leads.length > 0 && selectedLeadIds.size === leads.length}
+                        onChange={(e) => handleSelectAll(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
+                      />
+                    </th>
                     <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Lead ID</th>
                     <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Campaign</th>
                     <th className="px-6 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider">Status</th>
@@ -645,32 +753,40 @@ export const CRM = () => {
                     return (
                       <tr
                         key={lead.id}
-                        onClick={() => navigate(`/crm/leads/${lead.id}`)}
                         className={`
-                          cursor-pointer transition-all duration-200
+                          transition-all duration-200
                           ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                          ${selectedLeadIds.has(lead.id) ? 'bg-cyan-500/10 border-l-4 border-cyan-500' : 'border-l-4 border-transparent'}
                           hover:bg-gradient-to-r hover:from-cyan-500/10 hover:to-blue-500/10
-                          border-l-4 border-transparent hover:border-cyan-500/70
+                          hover:border-cyan-500/70
                           group
                         `}
                       >
-                        <td className="px-6 py-4">
+                        <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedLeadIds.has(lead.id)}
+                            onChange={(e) => handleSelectLead(lead.id, e.target.checked)}
+                            className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
+                          />
+                        </td>
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           <span className="text-sm font-semibold text-white group-hover:text-cyan-300 transition-colors">
                             {lead.lead_id}
                           </span>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-300">{lead.campaign_name || '-'}</span>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${statusStyle.bg} ${statusStyle.text} ${statusStyle.border}`}>
                             {lead.status || 'Unknown'}
                           </span>
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-300">{lead.lead_source || '-'}</span>
                         </td>
-                        <td className="px-6 py-4 text-center">
+                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           {lead.vob_verified ? (
                             <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
                               <CheckCircle className="w-4 h-4 text-green-400" />
@@ -681,7 +797,7 @@ export const CRM = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4 text-center">
+                        <td className="px-6 py-4 text-center cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           {lead.admitted ? (
                             <div className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-green-500/20 border border-green-500/30">
                               <CheckCircle className="w-4 h-4 text-green-400" />
@@ -692,7 +808,7 @@ export const CRM = () => {
                             </div>
                           )}
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 py-4 cursor-pointer" onClick={() => navigate(`/crm/leads/${lead.id}`)}>
                           <span className="text-sm text-gray-400">
                             {lead.lead_created_at ? new Date(lead.lead_created_at).toLocaleDateString() : '-'}
                           </span>
@@ -809,7 +925,7 @@ export const CRM = () => {
                     </div>
                     <span className="text-sm font-medium text-purple-300/80">Total Meta Leads</span>
                   </div>
-                  <div className="text-3xl font-bold text-white mb-1">{formatNumber(metaStats.total_leads)}</div>
+                  <div className="text-3xl font-bold text-white mb-1">{formatNumber(metaStats.total)}</div>
                   <p className="text-xs text-purple-400/60">From Meta Ads</p>
                 </div>
 
@@ -821,7 +937,7 @@ export const CRM = () => {
                     </div>
                     <span className="text-sm font-medium text-blue-300/80">New Leads</span>
                   </div>
-                  <div className="text-3xl font-bold text-blue-400 mb-1">{formatNumber(metaStats.leads_by_status?.new || 0)}</div>
+                  <div className="text-3xl font-bold text-blue-400 mb-1">{formatNumber(metaStats.by_status?.new || 0)}</div>
                   <p className="text-xs text-blue-400/60">Pending contact</p>
                 </div>
 
@@ -833,7 +949,7 @@ export const CRM = () => {
                     </div>
                     <span className="text-sm font-medium text-green-300/80">Connected</span>
                   </div>
-                  <div className="text-3xl font-bold text-green-400 mb-1">{formatNumber(metaStats.leads_by_status?.connected || 0)}</div>
+                  <div className="text-3xl font-bold text-green-400 mb-1">{formatNumber(metaStats.by_status?.connected || 0)}</div>
                   <p className="text-xs text-green-400/60">Successfully reached</p>
                 </div>
 
@@ -845,7 +961,7 @@ export const CRM = () => {
                     </div>
                     <span className="text-sm font-medium text-cyan-300/80">Qualified</span>
                   </div>
-                  <div className="text-3xl font-bold text-cyan-400 mb-1">{formatNumber(metaStats.leads_by_status?.qualified || 0)}</div>
+                  <div className="text-3xl font-bold text-cyan-400 mb-1">{formatNumber(metaStats.by_status?.qualified || 0)}</div>
                   <p className="text-xs text-cyan-400/60">Ready to convert</p>
                 </div>
               </div>
@@ -908,9 +1024,9 @@ export const CRM = () => {
                   className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
                 >
                   <option value="">All States</option>
-                  {metaStats?.leads_by_state && Object.keys(metaStats.leads_by_state).map((state) => (
-                    <option key={state} value={state}>
-                      {state}
+                  {metaStats?.by_facility && Object.keys(metaStats.by_facility).map((facility) => (
+                    <option key={facility} value={facility}>
+                      {facility}
                     </option>
                   ))}
                 </select>
@@ -1060,6 +1176,7 @@ export const CRM = () => {
                         <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Status</th>
                         <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">State</th>
                         <th className="px-6 py-4 text-left text-xs font-bold text-purple-400 uppercase tracking-wider">Created</th>
+                        <th className="px-6 py-4 text-center text-xs font-bold text-purple-400 uppercase tracking-wider">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-navy-500/20">
@@ -1088,9 +1205,12 @@ export const CRM = () => {
                             `}
                           >
                             <td className="px-6 py-4">
-                              <span className="text-sm font-semibold text-white group-hover:text-purple-300 transition-colors">
+                              <button
+                                onClick={() => navigate(`/crm/meta-leads/${lead.id}`)}
+                                className="text-sm font-semibold text-white group-hover:text-purple-300 transition-colors hover:underline text-left"
+                              >
                                 {lead.full_name || 'Unknown'}
-                              </span>
+                              </button>
                             </td>
                             <td className="px-6 py-4">
                               <span className="text-sm text-gray-300 font-mono">{lead.phone_number}</span>
@@ -1110,6 +1230,15 @@ export const CRM = () => {
                               <span className="text-sm text-gray-400">
                                 {lead.created_time ? new Date(lead.created_time).toLocaleDateString() : '-'}
                               </span>
+                            </td>
+                            <td className="px-6 py-4 text-center">
+                              <button
+                                onClick={() => navigate(`/crm/meta-leads/${lead.id}`)}
+                                className="p-2 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded-lg transition-colors"
+                                title="View Lead Details"
+                              >
+                                <Eye className="w-4 h-4" />
+                              </button>
                             </td>
                           </tr>
                         )
@@ -1209,6 +1338,33 @@ export const CRM = () => {
           </>
         )}
       </main>
+
+      {/* Create Lead Modal */}
+      <CreateLeadModal
+        isOpen={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        onSuccess={handleLeadCreated}
+        campaigns={campaigns.map(c => ({ id: c.campaign_id, name: c.campaign_name }))}
+      />
+
+      {/* Bulk Edit Modal */}
+      <BulkEditModal
+        isOpen={showBulkEditModal}
+        selectedLeadIds={Array.from(selectedLeadIds)}
+        onClose={() => setShowBulkEditModal(false)}
+        onSuccess={handleBulkEditSuccess}
+      />
+
+      {/* Bulk Select Toolbar */}
+      <BulkSelectToolbar
+        selectedCount={selectedLeadIds.size}
+        onClearSelection={handleClearSelection}
+        onBulkEdit={() => setShowBulkEditModal(true)}
+        onBulkStatusChange={handleBulkStatusChange}
+        onBulkVobMark={handleBulkVobMark}
+        onBulkDelete={handleBulkDelete}
+      />
+
     </div>
   )
 }

@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint
+    Index, UniqueConstraint, Numeric
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy.orm import relationship, backref
 from app.db.session import Base
@@ -88,24 +88,263 @@ class FacilityService(Base):
 
 
 class CRMEnhancement(Base):
+    """
+    Google Ads leads with CRM enhancement fields.
+    Links to calls via GCLID for attribution tracking.
+    """
     __tablename__ = "crm_enhancement"
 
+    # Primary identification
     id = Column(Integer, primary_key=True, index=True)
     lead_id = Column(String, index=True)
-    gclid = Column(String, index=True)
+    gclid = Column(String, index=True)  # Google Click ID - key for call matching
+
+    # Campaign/Ad Group attribution
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String, index=True)
     ad_group_id = Column(BigInteger, index=True)
     ad_group_name = Column(String, index=True)
+
+    # Lead status and tracking
     status = Column(String, index=True)
     lead_created_at = Column(DateTime)
     vob_verified = Column(Boolean)
     admitted = Column(Boolean)
     created_at = Column(DateTime, default=datetime.now)
+    updated_at = Column(DateTime, default=datetime.now, onupdate=datetime.now)
     rate = Column(Float)
     vob_status = Column(String)
     lead_source = Column(String)
-    notes = Column(Text)  # Notes field for lead tracking
+    notes = Column(Text)
+
+    # Legacy columns from Salesforce import (used before contact_name/contact_phone were added)
+    name = Column(String(255))  # Legacy: Use contact_name instead
+    phone = Column(String(50))  # Legacy: Use contact_phone instead
+
+    # B.E.N. Integration Fields (VOB auto-sync)
+    vob_checked_at = Column(DateTime)  # Timestamp of last VOB verification via B.E.N.
+    ben_patient_id = Column(String(36), index=True)  # UUID of linked B.E.N. patient
+    ben_eligibility_check_id = Column(String(36), index=True)  # UUID of most recent eligibility check
+    ben_payer_name = Column(String(255))  # Payer name from B.E.N. check
+    ben_plan_name = Column(String(255))  # Plan name from B.E.N. check
+    ben_coverage_status = Column(String(50))  # Coverage status (active, inactive, etc.)
+    ben_is_active = Column(Boolean)  # Is coverage currently active
+    ben_deductible_remaining = Column(Numeric(12, 2))  # Individual deductible remaining
+    ben_oop_remaining = Column(Numeric(12, 2))  # Individual OOP remaining
+    ben_copay_amount = Column(Numeric(12, 2))  # Copay amount
+    ben_coinsurance_percent = Column(Numeric(5, 2))  # Coinsurance percentage
+    ben_prior_auth_required = Column(Boolean)  # Is prior auth required
+    ben_last_sync_at = Column(DateTime, default=datetime.now)  # Last B.E.N. sync timestamp
+
+    # Contact Information (Feature 1.7)
+    contact_name = Column(String(255))
+    contact_phone = Column(String(50))
+    contact_email = Column(String(255))
+    contact_address = Column(Text)
+    contact_city = Column(String(100))
+    contact_state = Column(String(50))
+    contact_zip = Column(String(20))
+
+    # Assignment & Follow-up Tracking (Feature 1.7)
+    assigned_to_user_id = Column(Integer, index=True)  # References users.id in app_db (cross-db)
+    next_follow_up_at = Column(DateTime)
+    follow_up_notes = Column(Text)
+
+    # Custom Fields (Feature 1.7 - for Phase 3 customization)
+    custom_fields = Column(JSONB, default=dict)
+
+    # Manual Entry Tracking (Feature 1.1)
+    is_manual_entry = Column(Boolean, default=False)
+    created_by_user_id = Column(Integer)  # References users.id in app_db (cross-db)
+
+    # Soft Delete Support (Feature 1.3)
+    is_deleted = Column(Boolean, default=False, index=True)
+    deleted_at = Column(DateTime)
+    deleted_by_user_id = Column(Integer)  # References users.id in app_db (cross-db)
+
+    # Lead Scoring (Feature 1.5)
+    lead_score = Column(Integer, default=0, index=True)
+    score_breakdown = Column(JSONB, default=dict)  # {"vob_verified": 40, "has_call": 20, ...}
+
+    # Salesforce-like Fields (Feature 1.7 Extension)
+    closer_user_id = Column(Integer, index=True)  # User who closes the deal
+    lead_owner_user_id = Column(Integer, index=True)  # User who owns the lead
+    call_note = Column(Text)  # Notes from calls
+    chat_id = Column(String(100))  # Chat/conversation ID
+    last_activity_at = Column(DateTime)  # Last activity timestamp
+    lead_status_flag = Column(String(20), default='none')  # Visual flag: none, red, yellow, green
+    disposition = Column(String(100))  # Call/contact disposition
+    facility_id = Column(Integer, index=True)  # Facility assignment
+    facility_name = Column(String(255))  # Facility name
+    referred_by = Column(String(255))  # Referral source person/entity
+    referral_source = Column(String(100))  # Referral source category
+    hotlist_note = Column(Text)  # Priority lead notes
+    is_hotlist = Column(Boolean, default=False)  # Is this a priority lead
+    alumni_followup_stage = Column(String(50))  # Alumni follow-up stage
+    is_form = Column(Boolean, default=False)  # Was this from a form submission
+    form_name = Column(String(255))  # Form name if applicable
+    email_opt_in = Column(Boolean, default=False)  # Email opt-in consent
+
+    # =========================================================================
+    # PHASE 2: Full Salesforce Parity Fields
+    # =========================================================================
+
+    # Patient Information (Extended)
+    caller_is_patient = Column(Boolean, default=False)
+    patient_gender = Column(String(50))
+    patient_dob = Column(Date)
+    patient_age = Column(Integer)
+    patient_email_opt_in = Column(Boolean, default=False)
+    patient_name = Column(String(255))
+
+    # Emergency Contacts
+    ec1_name = Column(String(255))
+    ec1_phone = Column(String(50))
+    ec1_email = Column(String(255))
+    ec1_relationship = Column(String(100))
+    ec2_name = Column(String(255))
+    ec2_phone = Column(String(50))
+    ec2_email = Column(String(255))
+    ec2_relationship = Column(String(100))
+
+    # Insurance Information
+    verify_tx_link = Column(String(500))
+    insurance_name = Column(String(255))
+    insurance_picklist = Column(String(255))
+    policy_number = Column(String(100))
+    group_id = Column(String(100))
+    primary_subscriber = Column(String(100))
+    subscriber_dob = Column(Date)
+    subscriber_employer = Column(String(255))
+    subscriber_ssn_encrypted = Column(String(255))
+
+    # VOB (Verification of Benefits) - Per Facility Checkboxes
+    live_vob_maple_moon = Column(Boolean, default=False)
+    live_vob_momentous = Column(Boolean, default=False)
+    live_vob_quest2recovery = Column(Boolean, default=False)
+    live_vob_spark_to_recovery = Column(Boolean, default=False)
+    live_vob_simonds = Column(Boolean, default=False)
+    live_vob_quest_bh = Column(Boolean, default=False)
+    live_vob_forward_recovery = Column(Boolean, default=False)
+    live_vob_new_beginnings = Column(Boolean, default=False)
+    live_vob_bright_mission = Column(Boolean, default=False)
+    live_vob_golden_road = Column(Boolean, default=False)
+    live_vob_nectar = Column(Boolean, default=False)
+    live_vob_pathways = Column(Boolean, default=False)
+    live_vob_wellness_haven = Column(Boolean, default=False)
+    live_vob_flagler = Column(Boolean, default=False)
+    live_vob_prism = Column(Boolean, default=False)
+    assessment_status = Column(String(50))
+
+    # Financials
+    deductible = Column(Numeric(12, 2))
+    deductible_met = Column(Numeric(12, 2))
+    deductible_remaining = Column(Numeric(12, 2))
+    coinsurance_percent = Column(Numeric(5, 2))
+    copay = Column(Numeric(12, 2))
+    out_of_pocket_max = Column(Numeric(12, 2))
+    oop_met = Column(Numeric(12, 2))
+    oop_remaining = Column(Numeric(12, 2))
+    funds_collected = Column(Numeric(12, 2))
+    financial_notes = Column(Text)
+
+    # Travel Information
+    travel_type = Column(String(50))  # Pick-Up, Drop-Off
+    airport_location = Column(String(255))
+    departure_datetime = Column(DateTime)
+    arrival_datetime = Column(DateTime)
+    airline_flight = Column(String(255))
+    flight_route = Column(String(500))
+    appearance_description = Column(Text)
+    travel_notes = Column(Text)
+    flight_cost = Column(Numeric(12, 2))
+    airline_name = Column(String(100))
+    flight_number = Column(String(50))
+    flight_confirmation = Column(String(100))
+    arrival_city_state = Column(String(255))
+    departure_city_state = Column(String(255))
+
+    # Admit Alert
+    first_name_last_initial = Column(String(100))
+    projected_admit_datetime = Column(DateTime)
+    projected_discharge_plan = Column(String(100))
+    discussed_treatment_plan = Column(String(255))
+    how_pt_remaining_insured = Column(String(100))
+    needs_fmla_cobra = Column(String(50))
+    special_notes = Column(Text)
+
+    # Clinical Info
+    substance_usage = Column(String(255))
+    prior_treatment = Column(Text)
+    medical_issues = Column(Text)
+    psych_issues = Column(Text)
+    current_medications = Column(Text)
+    current_legal_issues = Column(Text)
+
+    # Admit Alert Checkboxes (Per Facility)
+    admit_alert_maple_moon = Column(Boolean, default=False)
+    admit_alert_momentous = Column(Boolean, default=False)
+    admit_alert_quest2recovery = Column(Boolean, default=False)
+    admit_alert_spark_to_recovery = Column(Boolean, default=False)
+    admit_alert_simonds = Column(Boolean, default=False)
+    admit_alert_quest_bh = Column(Boolean, default=False)
+    admit_alert_forward_recovery = Column(Boolean, default=False)
+    admit_alert_new_beginnings = Column(Boolean, default=False)
+    admit_alert_nectar = Column(Boolean, default=False)
+    admit_alert_pathways = Column(Boolean, default=False)
+    admit_alert_wellness_haven = Column(Boolean, default=False)
+    admit_alert_flagler = Column(Boolean, default=False)
+    admit_alert_prism = Column(Boolean, default=False)
+    admit_alert_golden_road = Column(Boolean, default=False)
+    admit_alert_west_hollywood = Column(Boolean, default=False)
+    admit_alert_mindfree = Column(Boolean, default=False)
+    admit_alert_bright_mission = Column(Boolean, default=False)
+
+    # Business Development
+    reason_for_refer_out = Column(Text)
+    referred_to = Column(String(255))
+    facility_buckets = Column(String(500))
+    did_pt_admit = Column(Boolean)
+
+    # Marketing Data / UTM Tracking
+    marketing_phone = Column(String(50))
+    conversion_time = Column(DateTime)
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+    campid = Column(String(100))
+    adgid = Column(String(100))
+    utm_term = Column(String(255))
+    utm_content = Column(String(255))
+
+    # Click IDs
+    gbraid = Column(String(255))
+    wbraid = Column(String(255))
+    facebook_lead_id = Column(String(255))
+    facebook_click_id = Column(String(255))
+
+    # Call Tracking
+    missed_call = Column(Boolean, default=False)
+    last_missed_call_datetime = Column(DateTime)
+    landing_url_ctm = Column(Text)
+    meta_chat_url = Column(Text)
+
+    # Additional Information
+    ctm_call_id = Column(String(100))
+
+    # System Information
+    company = Column(String(255))
+    lead_record_type = Column(String(100))
+    ad_campaign_name = Column(String(255))
+    ad_group_assignment = Column(String(255))
+    last_modified_by_user_id = Column(Integer)
+    last_modified_at = Column(DateTime)
+
+    __table_args__ = (
+        Index('ix_crm_active_status', 'is_deleted', 'status'),
+        Index('ix_crm_contact_phone', 'contact_phone'),
+        Index('ix_crm_contact_email', 'contact_email'),
+    )
 
 
 class GoogleAdsData(Base):
@@ -1599,6 +1838,129 @@ class PowerDialerLead(Base):
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # =========================================================================
+    # CRM Enhancement Fields (for full lead management like Google Ads leads)
+    # =========================================================================
+
+    # Contact Information
+    contact_name = Column(String(255), nullable=True)
+    contact_phone = Column(String(50), nullable=True)
+    contact_email = Column(String(255), nullable=True)
+    contact_address = Column(Text, nullable=True)
+    contact_city = Column(String(100), nullable=True)
+    contact_state = Column(String(50), nullable=True)
+    contact_zip = Column(String(20), nullable=True)
+
+    # Patient Information
+    patient_name = Column(String(255), nullable=True)
+    patient_dob = Column(Date, nullable=True)
+    patient_gender = Column(String(50), nullable=True)
+    patient_age = Column(Integer, nullable=True)
+    caller_is_patient = Column(Boolean, default=False, nullable=True)
+
+    # Emergency Contacts
+    ec1_name = Column(String(255), nullable=True)
+    ec1_phone = Column(String(50), nullable=True)
+    ec1_email = Column(String(255), nullable=True)
+    ec1_relationship = Column(String(100), nullable=True)
+    ec2_name = Column(String(255), nullable=True)
+    ec2_phone = Column(String(50), nullable=True)
+    ec2_email = Column(String(255), nullable=True)
+    ec2_relationship = Column(String(100), nullable=True)
+
+    # Insurance Information
+    insurance_name = Column(String(255), nullable=True)
+    policy_number = Column(String(100), nullable=True)
+    group_id = Column(String(100), nullable=True)
+    primary_subscriber = Column(String(100), nullable=True)
+    subscriber_dob = Column(Date, nullable=True)
+    verify_tx_link = Column(String(500), nullable=True)
+
+    # VOB Per-Facility Checkboxes
+    live_vob_maple_moon = Column(Boolean, default=False, nullable=True)
+    live_vob_momentous = Column(Boolean, default=False, nullable=True)
+    live_vob_quest2recovery = Column(Boolean, default=False, nullable=True)
+    live_vob_spark_to_recovery = Column(Boolean, default=False, nullable=True)
+    live_vob_simonds = Column(Boolean, default=False, nullable=True)
+    live_vob_quest_bh = Column(Boolean, default=False, nullable=True)
+    live_vob_forward_recovery = Column(Boolean, default=False, nullable=True)
+    live_vob_new_beginnings = Column(Boolean, default=False, nullable=True)
+    live_vob_bright_mission = Column(Boolean, default=False, nullable=True)
+    live_vob_golden_road = Column(Boolean, default=False, nullable=True)
+    live_vob_nectar = Column(Boolean, default=False, nullable=True)
+    live_vob_pathways = Column(Boolean, default=False, nullable=True)
+    live_vob_wellness_haven = Column(Boolean, default=False, nullable=True)
+    live_vob_flagler = Column(Boolean, default=False, nullable=True)
+    live_vob_prism = Column(Boolean, default=False, nullable=True)
+
+    # VOB Status
+    vob_verified = Column(Boolean, default=False, nullable=True)
+    vob_status = Column(String(50), nullable=True)
+    assessment_status = Column(String(50), nullable=True)
+
+    # B.E.N. Integration Fields
+    ben_patient_id = Column(String(36), nullable=True, index=True)
+    ben_eligibility_check_id = Column(String(36), nullable=True, index=True)
+    ben_payer_name = Column(String(255), nullable=True)
+    ben_plan_name = Column(String(255), nullable=True)
+    ben_coverage_status = Column(String(50), nullable=True)
+    ben_is_active = Column(Boolean, nullable=True)
+    ben_deductible_remaining = Column(Numeric(12, 2), nullable=True)
+    ben_oop_remaining = Column(Numeric(12, 2), nullable=True)
+    ben_copay_amount = Column(Numeric(12, 2), nullable=True)
+    ben_coinsurance_percent = Column(Numeric(5, 2), nullable=True)
+    ben_prior_auth_required = Column(Boolean, nullable=True)
+    vob_checked_at = Column(DateTime, nullable=True)
+
+    # Financials
+    rate = Column(Float, nullable=True)
+    deductible = Column(Numeric(12, 2), nullable=True)
+    deductible_met = Column(Numeric(12, 2), nullable=True)
+    deductible_remaining = Column(Numeric(12, 2), nullable=True)
+    coinsurance_percent = Column(Numeric(5, 2), nullable=True)
+    copay = Column(Numeric(12, 2), nullable=True)
+    out_of_pocket_max = Column(Numeric(12, 2), nullable=True)
+    oop_met = Column(Numeric(12, 2), nullable=True)
+    oop_remaining = Column(Numeric(12, 2), nullable=True)
+    funds_collected = Column(Numeric(12, 2), nullable=True)
+    financial_notes = Column(Text, nullable=True)
+
+    # Admit Alert
+    admitted = Column(Boolean, default=False, nullable=True)
+    projected_admit_datetime = Column(DateTime, nullable=True)
+    projected_discharge_plan = Column(String(100), nullable=True)
+    special_notes = Column(Text, nullable=True)
+
+    # Admit Alert Per-Facility Checkboxes
+    admit_alert_maple_moon = Column(Boolean, default=False, nullable=True)
+    admit_alert_momentous = Column(Boolean, default=False, nullable=True)
+    admit_alert_quest2recovery = Column(Boolean, default=False, nullable=True)
+    admit_alert_spark_to_recovery = Column(Boolean, default=False, nullable=True)
+    admit_alert_simonds = Column(Boolean, default=False, nullable=True)
+    admit_alert_quest_bh = Column(Boolean, default=False, nullable=True)
+    admit_alert_forward_recovery = Column(Boolean, default=False, nullable=True)
+    admit_alert_new_beginnings = Column(Boolean, default=False, nullable=True)
+    admit_alert_nectar = Column(Boolean, default=False, nullable=True)
+    admit_alert_pathways = Column(Boolean, default=False, nullable=True)
+    admit_alert_wellness_haven = Column(Boolean, default=False, nullable=True)
+    admit_alert_flagler = Column(Boolean, default=False, nullable=True)
+    admit_alert_prism = Column(Boolean, default=False, nullable=True)
+    admit_alert_golden_road = Column(Boolean, default=False, nullable=True)
+    admit_alert_west_hollywood = Column(Boolean, default=False, nullable=True)
+    admit_alert_mindfree = Column(Boolean, default=False, nullable=True)
+    admit_alert_bright_mission = Column(Boolean, default=False, nullable=True)
+
+    # Notes and Disposition
+    notes = Column(Text, nullable=True)
+    call_note = Column(Text, nullable=True)
+    disposition = Column(String(100), nullable=True)
+    hotlist_note = Column(Text, nullable=True)
+    is_hotlist = Column(Boolean, default=False, nullable=True)
+
+    # Status tracking
+    status = Column(String(100), nullable=True)
+    lead_source = Column(String(100), nullable=True)
 
     __table_args__ = (
         # Unique constraint for deduplication (same lead from same form)
