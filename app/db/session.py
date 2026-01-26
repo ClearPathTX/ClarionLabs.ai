@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
@@ -22,10 +22,28 @@ POOL_SETTINGS = {
 }
 
 # ============================================================================
+# PostgreSQL Session Options
+# - idle_in_transaction_session_timeout: Kill connections idle in transaction
+#   This prevents long-running "idle in transaction" sessions from blocking
+#   DDL operations like ALTER TABLE. Set to 5 minutes (300000ms).
+# - statement_timeout: Kill queries running longer than 2 minutes (120000ms)
+# ============================================================================
+def set_pg_session_options(dbapi_conn, connection_record):
+    """Set PostgreSQL session options on each connection checkout."""
+    cursor = dbapi_conn.cursor()
+    # Terminate idle in transaction sessions after 5 minutes
+    cursor.execute("SET idle_in_transaction_session_timeout = '300000'")
+    # Terminate long-running statements after 2 minutes
+    cursor.execute("SET statement_timeout = '120000'")
+    cursor.close()
+
+# ============================================================================
 # Marketing Data Database (clarion_postgres)
 # Contains: google_ads_data, keyword_performance, call_level_data, crm_enhancement
 # ============================================================================
 marketing_engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
+# Apply PostgreSQL session options to all connections
+event.listen(marketing_engine, "connect", set_pg_session_options)
 MarketingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=marketing_engine)
 
 # ============================================================================
@@ -34,6 +52,8 @@ MarketingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=mar
 #           campaign_alerts, notifications
 # ============================================================================
 app_engine = create_engine(settings.APP_DATABASE_URI, **POOL_SETTINGS)
+# Apply PostgreSQL session options to all connections
+event.listen(app_engine, "connect", set_pg_session_options)
 AppSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=app_engine)
 
 # Base for SQLAlchemy models
