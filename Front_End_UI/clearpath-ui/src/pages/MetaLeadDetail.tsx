@@ -5,11 +5,9 @@ import {
   Phone,
   User,
   MapPin,
-  Calendar,
   FileText,
   Megaphone,
   Tag,
-  Building,
   Building2,
   Eye,
   Loader2,
@@ -17,23 +15,16 @@ import {
   CheckCircle,
   XCircle,
   Activity,
-  MessageSquare,
   Shield,
-  RefreshCw,
-  ExternalLink,
   Clock,
   Mail,
   Heart,
   DollarSign,
-  Plane,
-  Briefcase,
-  BarChart3,
   Settings
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
 import { powerDialerLeadsApi, type MetaLead } from '../services/powerDialerLeadsApi'
-import { crmApi } from '../services/crmApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
 
 // Status options for Meta leads
@@ -219,9 +210,9 @@ export const MetaLeadDetail = () => {
 
   // VOB Modal state
   const [showVobModal, setShowVobModal] = useState(false)
-  const [benEligibility, setBenEligibility] = useState<BenEligibilityData | null>(null)
-  const [benLoading, setBenLoading] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
+  const [_benEligibility, _setBenEligibility] = useState<BenEligibilityData | null>(null)
+  const [_benLoading, _setBenLoading] = useState(false)
+  const [_isSaving, setIsSaving] = useState(false)
 
   // Convert MetaLead to LeadDetail format for VOB modal
   const getLeadDetailForVob = (): Partial<LeadDetail> | null => {
@@ -247,10 +238,10 @@ export const MetaLeadDetail = () => {
       group_id: lead.group_id,
       primary_subscriber: lead.primary_subscriber,
       subscriber_dob: lead.subscriber_dob,
-      ...(lead.form_responses?.insurance_name && { insurance_name: String(lead.form_responses.insurance_name) }),
-      ...(lead.form_responses?.policy_number && { policy_number: String(lead.form_responses.policy_number) }),
-      ...(lead.form_responses?.date_of_birth && { patient_dob: String(lead.form_responses.date_of_birth) }),
-      ...(lead.form_responses?.dob && { patient_dob: String(lead.form_responses.dob) }),
+      ...(lead.form_responses?.insurance_name ? { insurance_name: String(lead.form_responses.insurance_name) } : {}),
+      ...(lead.form_responses?.policy_number ? { policy_number: String(lead.form_responses.policy_number) } : {}),
+      ...(lead.form_responses?.date_of_birth ? { patient_dob: String(lead.form_responses.date_of_birth) } : {}),
+      ...(lead.form_responses?.dob ? { patient_dob: String(lead.form_responses.dob) } : {}),
     }
   }
 
@@ -281,7 +272,7 @@ export const MetaLeadDetail = () => {
     try {
       // Use the new updateLead API for all field updates
       const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), { [key]: value })
-      setLead(prev => prev ? { ...prev, ...updatedLead } : null)
+      setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
     } catch (err) {
       console.error('Failed to update field:', err)
       throw err
@@ -297,7 +288,7 @@ export const MetaLeadDetail = () => {
     setIsSaving(true)
     try {
       const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), { [fieldKey]: checked })
-      setLead(prev => prev ? { ...prev, ...updatedLead } : null)
+      setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
     } catch (err) {
       console.error('Failed to update VOB toggle:', err)
     } finally {
@@ -312,7 +303,7 @@ export const MetaLeadDetail = () => {
     setIsSaving(true)
     try {
       const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), { [fieldKey]: checked })
-      setLead(prev => prev ? { ...prev, ...updatedLead } : null)
+      setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
     } catch (err) {
       console.error('Failed to update Admit Alert toggle:', err)
     } finally {
@@ -669,7 +660,7 @@ export const MetaLeadDetail = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
                   {Object.entries(lead.form_responses).map(([key, value]) => {
                     const label = key.split('_').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')
-                    return <EditableField key={key} label={label} value={String(value) || ''} fieldKey={key} onSave={() => {}} disabled />
+                    return <EditableField key={key} label={label} value={String(value) || ''} fieldKey={key} onSave={async () => {}} disabled />
                   })}
                 </div>
               ) : (
@@ -683,26 +674,26 @@ export const MetaLeadDetail = () => {
             {/* Campaign Information */}
             <CollapsibleSection title="Campaign Information" icon={<Megaphone className="w-5 h-5" />} accentColor="purple">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Campaign" value={lead.campaign_name} fieldKey="campaign_name" onSave={() => {}} disabled />
-                <EditableField label="Campaign ID" value={lead.campaign_id} fieldKey="campaign_id" onSave={() => {}} disabled />
-                <EditableField label="Ad Set" value={lead.adset_name} fieldKey="adset_name" onSave={() => {}} disabled />
-                <EditableField label="Ad Set ID" value={lead.adset_id} fieldKey="adset_id" onSave={() => {}} disabled />
-                <EditableField label="Ad" value={lead.ad_name} fieldKey="ad_name" onSave={() => {}} disabled />
-                <EditableField label="Ad ID" value={lead.ad_id} fieldKey="ad_id" onSave={() => {}} disabled />
-                <EditableField label="Form Name" value={lead.form_name} fieldKey="form_name" onSave={() => {}} disabled />
-                <EditableField label="Form ID" value={lead.form_id} fieldKey="form_id" onSave={() => {}} disabled />
+                <EditableField label="Campaign" value={lead.campaign_name} fieldKey="campaign_name" onSave={async () => {}} disabled />
+                <EditableField label="Campaign ID" value={lead.campaign_id} fieldKey="campaign_id" onSave={async () => {}} disabled />
+                <EditableField label="Ad Set" value={lead.adset_name} fieldKey="adset_name" onSave={async () => {}} disabled />
+                <EditableField label="Ad Set ID" value={lead.adset_id} fieldKey="adset_id" onSave={async () => {}} disabled />
+                <EditableField label="Ad" value={lead.ad_name} fieldKey="ad_name" onSave={async () => {}} disabled />
+                <EditableField label="Ad ID" value={lead.ad_id} fieldKey="ad_id" onSave={async () => {}} disabled />
+                <EditableField label="Form Name" value={lead.form_name} fieldKey="form_name" onSave={async () => {}} disabled />
+                <EditableField label="Form ID" value={lead.form_id} fieldKey="form_id" onSave={async () => {}} disabled />
               </div>
             </CollapsibleSection>
 
             {/* System Information */}
             <CollapsibleSection title="System Information" icon={<Settings className="w-5 h-5" />} accentColor="blue" defaultOpen={false}>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-4">
-                <EditableField label="Internal ID" value={lead.id} fieldKey="id" onSave={() => {}} type="number" disabled />
-                <EditableField label="Meta Lead ID" value={lead.meta_lead_id} fieldKey="meta_lead_id" onSave={() => {}} disabled />
-                <EditableField label="Platform" value={lead.platform || 'Facebook'} fieldKey="platform" onSave={() => {}} disabled />
-                <EditableField label="Created At" value={lead.created_at} fieldKey="created_at" onSave={() => {}} type="datetime" disabled />
-                <EditableField label="Updated At" value={lead.updated_at} fieldKey="updated_at" onSave={() => {}} type="datetime" disabled />
-                <EditableField label="Form Submitted" value={lead.created_time} fieldKey="created_time" onSave={() => {}} type="datetime" disabled />
+                <EditableField label="Internal ID" value={lead.id} fieldKey="id" onSave={async () => {}} type="number" disabled />
+                <EditableField label="Meta Lead ID" value={lead.meta_lead_id} fieldKey="meta_lead_id" onSave={async () => {}} disabled />
+                <EditableField label="Platform" value={lead.platform || 'Facebook'} fieldKey="platform" onSave={async () => {}} disabled />
+                <EditableField label="Created At" value={lead.created_at} fieldKey="created_at" onSave={async () => {}} type="datetime" disabled />
+                <EditableField label="Updated At" value={lead.updated_at} fieldKey="updated_at" onSave={async () => {}} type="datetime" disabled />
+                <EditableField label="Form Submitted" value={lead.created_time} fieldKey="created_time" onSave={async () => {}} type="datetime" disabled />
               </div>
             </CollapsibleSection>
           </div>
