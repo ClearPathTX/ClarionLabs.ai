@@ -31,11 +31,24 @@ class Settings(BaseSettings):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # Validate that we're connecting to AWS database only
+
+        # Check if we're in local development mode
+        is_local_dev = self.ENVIRONMENT == "development" and (
+            "localhost" in self.POSTGRES_SERVER or
+            "127.0.0.1" in self.POSTGRES_SERVER
+        )
+
+        if is_local_dev:
+            # Local development mode - skip production validations
+            # This allows running against local PostgreSQL for migration testing
+            print("🔧 LOCAL DEVELOPMENT MODE - Using local database")
+            return
+
+        # Production validations (only run when not in local dev mode)
         if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
             raise ValueError(
-                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED.\n"
-                "This application requires AWS Clarion Postgres connection.\n"
+                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED IN PRODUCTION.\n"
+                "Set ENVIRONMENT=development in .env.local for local development.\n"
                 f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
             )
         if self.POSTGRES_DB != "clarion_postgres":
@@ -60,14 +73,26 @@ class Settings(BaseSettings):
             )
 
     @property
+    def _is_local_dev(self) -> bool:
+        """Check if running in local development mode"""
+        return self.ENVIRONMENT == "development" and (
+            "localhost" in self.POSTGRES_SERVER or
+            "127.0.0.1" in self.POSTGRES_SERVER
+        )
+
+    @property
     def DATABASE_URI(self) -> str:
-        """Marketing data database URI (clarion_postgres)"""
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode=require"
+        """Marketing data database URI (clarion_postgres or local)"""
+        # Skip SSL for local development
+        ssl_param = "" if self._is_local_dev else "?sslmode=require"
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}{ssl_param}"
 
     @property
     def APP_DATABASE_URI(self) -> str:
-        """Application data database URI (clearpath_app_db)"""
-        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}?sslmode=require"
+        """Application data database URI (clearpath_app_db or local)"""
+        # Skip SSL for local development
+        ssl_param = "" if self._is_local_dev else "?sslmode=require"
+        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}{ssl_param}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
