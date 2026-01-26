@@ -447,66 +447,75 @@ async def list_leads_for_messaging(
     """
     List all leads that can receive messages (including those without message history).
     Leads come from marketing DB, messages from app DB.
+    Uses raw SQL to avoid ORM model/schema mismatches.
     """
+    from sqlalchemy import text
 
-    # Query leads from marketing database with pagination
-    query = marketing_db.query(PowerDialerLead).filter(
-        PowerDialerLead.phone_number.isnot(None),
-        PowerDialerLead.is_duplicate == False,
-    )
+    # Build WHERE clause dynamically
+    where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false"]
+    params = {"skip": skip, "limit": limit}
 
     if facility_name:
-        query = query.filter(PowerDialerLead.facility_name == facility_name)
+        where_clauses.append("facility_name = :facility_name")
+        params["facility_name"] = facility_name
 
     if search:
-        search_term = f"%{search}%"
-        query = query.filter(
-            or_(
-                PowerDialerLead.full_name.ilike(search_term),
-                PowerDialerLead.phone_number.ilike(search_term)
-            )
-        )
+        where_clauses.append("(full_name ILIKE :search OR phone_number ILIKE :search)")
+        params["search"] = f"%{search}%"
 
-    # Get total count first
-    total = query.count()
+    where_sql = " AND ".join(where_clauses)
 
-    # Get paginated leads (most recent first)
-    leads = query.order_by(PowerDialerLead.created_at.desc()).offset(skip).limit(limit).all()
+    # Get total count
+    count_sql = f"SELECT COUNT(*) FROM power_dialer_leads WHERE {where_sql}"
+    total = marketing_db.execute(text(count_sql), params).scalar() or 0
+
+    # Get leads with raw SQL (only columns that exist)
+    leads_sql = f"""
+        SELECT id, full_name, phone_number, facility_name, dialer_status, created_at,
+               state, sheet_name, platform, campaign_name, adset_name, ad_name,
+               form_name, form_responses, attempts, max_attempts, last_outcome, last_call_at
+        FROM power_dialer_leads
+        WHERE {where_sql}
+        ORDER BY created_at DESC
+        OFFSET :skip LIMIT :limit
+    """
+    leads_result = marketing_db.execute(text(leads_sql), params).fetchall()
 
     # Get all lead IDs for batch message query
-    lead_ids = [lead.id for lead in leads]
+    lead_ids = [row[0] for row in leads_result]
 
-    # Batch query for message stats (single query instead of N queries)
-    msg_stats_query = (
-        app_db.query(
-            LeadMessage.lead_id,
-            func.count(LeadMessage.id).label('total'),
-            func.sum(cast(and_(LeadMessage.direction == 'inbound', LeadMessage.is_read == False), Integer)).label('unread'),
-            func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
-            func.max(LeadMessage.created_at).label('last_msg_at')
+    # Batch query for message stats
+    msg_stats_map = {}
+    if lead_ids:
+        msg_stats_query = (
+            app_db.query(
+                LeadMessage.lead_id,
+                func.count(LeadMessage.id).label('total'),
+                func.sum(cast(and_(LeadMessage.direction == 'inbound', LeadMessage.is_read == False), Integer)).label('unread'),
+                func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
+                func.max(LeadMessage.created_at).label('last_msg_at')
+            )
+            .filter(LeadMessage.lead_id.in_(lead_ids))
+            .group_by(LeadMessage.lead_id)
+            .all()
         )
-        .filter(LeadMessage.lead_id.in_(lead_ids))
-        .group_by(LeadMessage.lead_id)
-        .all()
-    ) if lead_ids else []
-
-    # Build a dict for quick lookup
-    msg_stats_map = {
-        stat.lead_id: {
-            'total': stat.total or 0,
-            'unread': stat.unread or 0,
-            'inbound_count': stat.inbound_count or 0,
-            'last_msg_at': stat.last_msg_at
+        msg_stats_map = {
+            stat.lead_id: {
+                'total': stat.total or 0,
+                'unread': stat.unread or 0,
+                'inbound_count': stat.inbound_count or 0,
+                'last_msg_at': stat.last_msg_at
+            }
+            for stat in msg_stats_query
         }
-        for stat in msg_stats_query
-    }
 
     # Build response
     conversations = []
-    for lead in leads:
-        stats = msg_stats_map.get(lead.id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
+    for row in leads_result:
+        lead_id = row[0]
+        stats = msg_stats_map.get(lead_id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
 
-        # Apply filter_type (post-filter since we're paginating)
+        # Apply filter_type
         has_reply = stats['inbound_count'] > 0
         if filter_type == "replied" and not has_reply:
             continue
@@ -520,32 +529,31 @@ async def list_leads_for_messaging(
         if stats['total'] > 0:
             last_msg = (
                 app_db.query(LeadMessage)
-                .filter(LeadMessage.lead_id == lead.id)
+                .filter(LeadMessage.lead_id == lead_id)
                 .order_by(desc(LeadMessage.created_at))
                 .first()
             )
 
         conv = ConversationSummary(
             lead=ConversationLead(
-                id=lead.id,
-                full_name=lead.full_name,
-                phone_number=lead.phone_number,
-                facility_name=lead.facility_name,
-                dialer_status=lead.dialer_status,
-                created_at=lead.created_at,
-                # Additional fields for Lead Information modal
-                state=getattr(lead, 'state', None),
-                sheet_name=getattr(lead, 'sheet_name', None),
-                platform=getattr(lead, 'platform', None),
-                campaign_name=getattr(lead, 'campaign_name', None),
-                adset_name=getattr(lead, 'adset_name', None),
-                ad_name=getattr(lead, 'ad_name', None),
-                form_name=getattr(lead, 'form_name', None),
-                form_responses=getattr(lead, 'form_responses', None),
-                attempts=getattr(lead, 'attempts', 0) or 0,
-                max_attempts=getattr(lead, 'max_attempts', 6) or 6,
-                last_outcome=getattr(lead, 'last_outcome', None),
-                last_call_at=getattr(lead, 'last_call_at', None),
+                id=row[0],
+                full_name=row[1],
+                phone_number=row[2],
+                facility_name=row[3],
+                dialer_status=row[4],
+                created_at=row[5],
+                state=row[6],
+                sheet_name=row[7],
+                platform=row[8],
+                campaign_name=row[9],
+                adset_name=row[10],
+                ad_name=row[11],
+                form_name=row[12],
+                form_responses=row[13],
+                attempts=row[14] or 0,
+                max_attempts=row[15] or 6,
+                last_outcome=row[16],
+                last_call_at=row[17],
             ),
             last_message=MessageResponse.model_validate(last_msg) if last_msg else None,
             last_message_at=stats['last_msg_at'],

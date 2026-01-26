@@ -17,6 +17,8 @@ import { GoogleAdsGenerator } from './pages/GoogleAdsGenerator'
 import { CRM } from './pages/CRM'
 import { CRMDashboard } from './pages/CRMDashboard'
 import { LeadDetail } from './pages/LeadDetail'
+import { LeadDetailSalesforce } from './pages/LeadDetailSalesforce'
+import { MetaLeadDetail } from './pages/MetaLeadDetail'
 import Recommendations from './pages/Recommendations'
 import OutcomesDashboard from './pages/OutcomesDashboard'
 import Messages from './pages/Messages'
@@ -83,7 +85,9 @@ function App() {
         {/* CRM - accessible to reps (but still requires auth) */}
         <Route path="/crm" element={<ProtectedRoute><MediaGeneratorGuard><CRM /></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/crm/dashboard" element={<ProtectedRoute><MediaGeneratorGuard><CRMDashboard /></MediaGeneratorGuard></ProtectedRoute>} />
-        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetailSalesforce /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/leads/:leadId/classic" element={<ProtectedRoute><MediaGeneratorGuard><LeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
+        <Route path="/crm/meta-leads/:leadId" element={<ProtectedRoute><MediaGeneratorGuard><MetaLeadDetail /></MediaGeneratorGuard></ProtectedRoute>} />
 
         <Route path="/recommendations" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><Recommendations /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
         <Route path="/outcomes" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><OutcomesDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
