@@ -31,6 +31,7 @@ from app.models.power_dialer_schemas import (
     FacilityLeadCount,
     LeadStatusUpdate,
     DialerLeadStatus,
+    PowerDialerLeadUpdate,
 )
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.sendblue_service import send_lead_welcome_message
@@ -546,6 +547,45 @@ async def update_lead_status(
     db.commit()
 
     return {"success": True, "lead_id": lead_id, "status": status_update.status.value}
+
+
+@router.patch("/{lead_id}", response_model=PowerDialerLeadResponse)
+async def update_lead(
+    lead_id: int,
+    update_data: PowerDialerLeadUpdate,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Update a lead with CRM enhancement fields.
+
+    Only fields provided in the request body will be updated.
+    All fields are optional.
+    """
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if lead.facility_name not in assigned_facilities:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads from this facility"
+            )
+
+    # Update only provided fields
+    update_dict = update_data.model_dump(exclude_unset=True)
+    for field, value in update_dict.items():
+        if hasattr(lead, field):
+            setattr(lead, field, value)
+
+    lead.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(lead)
+
+    return PowerDialerLeadResponse.model_validate(lead)
 
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
