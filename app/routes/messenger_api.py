@@ -448,12 +448,17 @@ async def list_leads_for_messaging(
     List all leads that can receive messages (including those without message history).
     Leads come from marketing DB, messages from app DB.
     Uses raw SQL to avoid ORM model/schema mismatches.
+
+    Filter types:
+    - new: Leads we haven't messaged yet (no messages)
+    - replied: Leads that have replied (has inbound messages)
+    - no_reply: Leads we messaged but haven't replied (has outbound only)
     """
     from sqlalchemy import text
 
-    # Build WHERE clause dynamically
+    # Build base WHERE clause
     where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false"]
-    params = {"skip": skip, "limit": limit}
+    params = {}
 
     if facility_name:
         where_clauses.append("facility_name = :facility_name")
@@ -465,11 +470,66 @@ async def list_leads_for_messaging(
 
     where_sql = " AND ".join(where_clauses)
 
-    # Get total count
+    # For filter_type, we need to first get lead IDs from message stats
+    # since leads and messages are in different databases
+    lead_ids_to_include = None
+    lead_ids_to_exclude = None
+
+    if filter_type in ("replied", "no_reply", "new"):
+        # Get all message stats from app_db
+        all_msg_stats = (
+            app_db.query(
+                LeadMessage.lead_id,
+                func.count(LeadMessage.id).label('total'),
+                func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
+            )
+            .group_by(LeadMessage.lead_id)
+            .all()
+        )
+
+        # Build sets based on filter type
+        leads_with_messages = set()
+        leads_with_replies = set()
+        leads_with_no_reply = set()
+
+        for stat in all_msg_stats:
+            leads_with_messages.add(stat.lead_id)
+            if stat.inbound_count and stat.inbound_count > 0:
+                leads_with_replies.add(stat.lead_id)
+            else:
+                leads_with_no_reply.add(stat.lead_id)
+
+        if filter_type == "new":
+            # New = leads NOT in leads_with_messages
+            lead_ids_to_exclude = leads_with_messages
+        elif filter_type == "replied":
+            # Replied = leads with inbound messages
+            lead_ids_to_include = leads_with_replies
+        elif filter_type == "no_reply":
+            # No reply = leads we messaged but no inbound
+            lead_ids_to_include = leads_with_no_reply
+
+    # Build the final query with ID filtering
+    if lead_ids_to_include is not None:
+        if not lead_ids_to_include:
+            # No leads match the filter
+            return ConversationListResponse(conversations=[], total=0)
+        # Add IN clause for included IDs
+        where_clauses.append(f"id IN ({','.join(str(id) for id in lead_ids_to_include)})")
+
+    if lead_ids_to_exclude is not None and lead_ids_to_exclude:
+        # Add NOT IN clause for excluded IDs
+        where_clauses.append(f"id NOT IN ({','.join(str(id) for id in lead_ids_to_exclude)})")
+
+    where_sql = " AND ".join(where_clauses)
+
+    # Get total count (with filter applied)
     count_sql = f"SELECT COUNT(*) FROM power_dialer_leads WHERE {where_sql}"
     total = marketing_db.execute(text(count_sql), params).scalar() or 0
 
-    # Get leads with raw SQL (only columns that exist)
+    # Get leads with pagination
+    params["skip"] = skip
+    params["limit"] = limit
     leads_sql = f"""
         SELECT id, full_name, phone_number, facility_name, dialer_status, created_at,
                state, sheet_name, platform, campaign_name, adset_name, ad_name,
@@ -509,30 +569,34 @@ async def list_leads_for_messaging(
             for stat in msg_stats_query
         }
 
+    # Batch fetch last messages for leads that have messages
+    last_messages_map = {}
+    leads_with_msgs = [lid for lid in lead_ids if msg_stats_map.get(lid, {}).get('total', 0) > 0]
+    if leads_with_msgs:
+        # Get latest message for each lead using a subquery
+        from sqlalchemy import tuple_
+        latest_msg_subq = (
+            app_db.query(
+                LeadMessage.lead_id,
+                func.max(LeadMessage.id).label('max_id')
+            )
+            .filter(LeadMessage.lead_id.in_(leads_with_msgs))
+            .group_by(LeadMessage.lead_id)
+            .subquery()
+        )
+        latest_messages = (
+            app_db.query(LeadMessage)
+            .join(latest_msg_subq, LeadMessage.id == latest_msg_subq.c.max_id)
+            .all()
+        )
+        last_messages_map = {msg.lead_id: msg for msg in latest_messages}
+
     # Build response
     conversations = []
     for row in leads_result:
         lead_id = row[0]
         stats = msg_stats_map.get(lead_id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
-
-        # Apply filter_type
-        has_reply = stats['inbound_count'] > 0
-        if filter_type == "replied" and not has_reply:
-            continue
-        if filter_type == "new" and stats['total'] > 0:
-            continue
-        if filter_type == "no_reply" and (has_reply or stats['total'] == 0):
-            continue
-
-        # Get last message only if there are messages
-        last_msg = None
-        if stats['total'] > 0:
-            last_msg = (
-                app_db.query(LeadMessage)
-                .filter(LeadMessage.lead_id == lead_id)
-                .order_by(desc(LeadMessage.created_at))
-                .first()
-            )
+        last_msg = last_messages_map.get(lead_id)
 
         conv = ConversationSummary(
             lead=ConversationLead(
