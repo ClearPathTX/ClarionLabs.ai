@@ -203,11 +203,11 @@ export const Home = () => {
           repAccessible: true, // Reps can only see this module
         },
         {
-          id: 'messenger-dialer',
-          title: 'Messenger',
-          description: 'Auto-SMS for Meta leads',
+          id: 'sms-inbox',
+          title: 'SMS Inbox',
+          description: 'Lead messaging via SendBlue',
           icon: Send,
-          path: '/messenger-dialer',
+          path: '/sms-inbox',
           gradient: 'from-green-500 to-emerald-600',
           requiresAdmin: true,
         },

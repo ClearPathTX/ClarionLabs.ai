@@ -130,7 +130,7 @@ interface MessengerStats {
   pending_replies: number
 }
 
-export const MessengerDialer = () => {
+export const SMSInbox = () => {
   const navigate = useNavigate()
 
   // Core state
@@ -383,8 +383,8 @@ export const MessengerDialer = () => {
                   <MessageSquare className="w-6 h-6 text-emerald-400" />
                 </div>
                 <div>
-                  <h1 className="text-xl font-bold text-white">Messenger Dialer</h1>
-                  <p className="text-xs text-cyan-500/70">SendBlue SMS/iMessage</p>
+                  <h1 className="text-xl font-bold text-white">SMS Inbox</h1>
+                  <p className="text-xs text-cyan-500/70">Lead Messaging via SendBlue</p>
                 </div>
               </div>
             </div>
