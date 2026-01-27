@@ -347,6 +347,7 @@ interface RepSessionStatus {
   completed_today: number
   transferred_today: number
   no_answers_today: number
+  ctm_queue_number?: string | null
 }
 
 interface AdminDashboardData {
@@ -512,6 +513,9 @@ export const AutoDialer = () => {
   const [selectedRepForAssign, setSelectedRepForAssign] = useState<number | null>(null)
   const [assignOverwrite, setAssignOverwrite] = useState(false)
   const [assignLoading, setAssignLoading] = useState(false)
+  const [editingCtmRepId, setEditingCtmRepId] = useState<number | null>(null)
+  const [ctmNumberInput, setCtmNumberInput] = useState('')
+  const [ctmSaving, setCtmSaving] = useState(false)
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null)
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
@@ -1483,6 +1487,28 @@ export const AutoDialer = () => {
       isActive: rep.is_active
     })
     setShowEditRepModal(true)
+  }
+
+  // Save CTM queue number for a rep
+  const saveRepCtmNumber = async (repId: number) => {
+    setCtmSaving(true)
+    try {
+      const token = localStorage.getItem('token')
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/admin/reps/${repId}/ctm-number`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ ctm_queue_number: ctmNumberInput || null }),
+      })
+      if (!res.ok) throw new Error('Failed to update CTM number')
+      toast.success('CTM number updated')
+      setEditingCtmRepId(null)
+      setCtmNumberInput('')
+      await fetchAdminDashboard()
+    } catch (err: any) {
+      toast.error(err.message || 'Error updating CTM number')
+    } finally {
+      setCtmSaving(false)
+    }
   }
 
   // Handle tab change
@@ -5593,6 +5619,43 @@ export const AutoDialer = () => {
                               <span className="text-orange-400 font-medium">{rep.no_answers_today}</span>
                               <span className="text-gray-500 ml-1">no answer</span>
                             </div>
+                          </div>
+                          {/* CTM Queue Number */}
+                          <div className="mt-3 pt-3 border-t border-navy-600">
+                            {editingCtmRepId === rep.rep_id ? (
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={ctmNumberInput}
+                                  onChange={(e) => setCtmNumberInput(e.target.value)}
+                                  placeholder="+1XXXXXXXXXX"
+                                  className="flex-1 px-2 py-1 text-xs bg-navy-800 border border-navy-600 rounded text-white focus:outline-none focus:border-cyan-500"
+                                />
+                                <button
+                                  onClick={() => saveRepCtmNumber(rep.rep_id)}
+                                  disabled={ctmSaving}
+                                  className="px-2 py-1 text-xs bg-cyan-500 hover:bg-cyan-600 disabled:bg-cyan-500/50 text-white rounded transition-colors"
+                                >
+                                  {ctmSaving ? '...' : 'Save'}
+                                </button>
+                                <button
+                                  onClick={() => { setEditingCtmRepId(null); setCtmNumberInput('') }}
+                                  className="px-2 py-1 text-xs text-gray-400 hover:text-white transition-colors"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-gray-500">CTM:</span>
+                                <button
+                                  onClick={() => { setEditingCtmRepId(rep.rep_id); setCtmNumberInput(rep.ctm_queue_number || '') }}
+                                  className="text-gray-400 hover:text-cyan-400 transition-colors"
+                                >
+                                  {rep.ctm_queue_number || 'Not configured — click to set'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
                       ))}

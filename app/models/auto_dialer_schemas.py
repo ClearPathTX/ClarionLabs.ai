@@ -152,6 +152,9 @@ class DialerConfig(BaseModel):
     # Rep phone number - where to transfer answered calls
     rep_phone_number: str = "+18447079193"  # Required: Rep's phone to receive transfers
 
+    # CTM queue number - rep's dedicated CTM tracking number (overrides facility transfer)
+    ctm_queue_number: Optional[str] = None
+
     # Twilio settings
     from_numbers: List[str] = []  # Pool of numbers to dial from (for local presence)
     calls_per_minute: int = 3  # Rate limit - max concurrent calls
@@ -350,6 +353,7 @@ class RepSessionStatus(BaseModel):
     stats_today: Optional[Dict[str, int]] = None  # completed, transferred, no_answers
     started_at: Optional[datetime] = None
     paused_at: Optional[datetime] = None
+    ctm_queue_number: Optional[str] = None  # Rep's dedicated CTM tracking number
 
 
 class AdminDashboardResponse(BaseModel):
@@ -487,3 +491,55 @@ class FacilityRemoveRepResponse(BaseModel):
     rep_id: int
     success: bool
     message: str
+
+
+# =============================================================================
+# CTM PER-REP QUEUE ROUTING SCHEMAS
+# =============================================================================
+
+class UpdateRepCTMRequest(BaseModel):
+    """Request to update a rep's dedicated CTM queue number."""
+    ctm_queue_number: Optional[str] = Field(None, max_length=50, description="Rep's dedicated CTM tracking number")
+
+
+# =============================================================================
+# CTM TRANSFER CORRELATION SCHEMAS
+# =============================================================================
+
+class CTMCorrelationLookupRequest(BaseModel):
+    """Request from CTM Lambda to find matching transfer."""
+    twilio_from_number: str  # The Twilio number that called CTM
+    ctm_tracking_number: str  # The CTM tracking number that received the call
+    ctm_call_id: Optional[str] = None  # CTM's internal call ID for reference
+
+
+class CTMCorrelationLookupResponse(BaseModel):
+    """Response with matched lead info for CTM to update its activity."""
+    matched: bool
+    correlation_id: Optional[int] = None
+
+    # Lead info (only present if matched=True)
+    lead_id: Optional[int] = None
+    lead_phone: Optional[str] = None
+    lead_name: Optional[str] = None
+    lead_state: Optional[str] = None
+    facility_name: Optional[str] = None
+    form_responses: Optional[Dict[str, Any]] = None
+    campaign_name: Optional[str] = None
+    ad_name: Optional[str] = None
+    form_name: Optional[str] = None
+    rep_id: Optional[int] = None
+    rep_name: Optional[str] = None
+    call_sid: Optional[str] = None
+
+    # Collision info
+    collision: bool = False
+    match_count: int = 0
+
+
+class CTMCorrelationCompleteRequest(BaseModel):
+    """Request to mark a correlation as completed after CTM updates its activity."""
+    correlation_id: int
+    ctm_call_id: Optional[str] = None  # CTM's call ID for audit trail
+    success: bool = True
+    error_message: Optional[str] = None

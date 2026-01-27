@@ -29,6 +29,7 @@ from app.models.sqlalchemy_models import (
     FacilityRepAssignmentDB,
     Facility as FacilityDB,
     FacilityRep as FacilityRepDB,
+    CTMTransferCorrelation,
 )
 from app.models.auto_dialer_schemas import (
     DialerConfig,
@@ -65,6 +66,11 @@ from app.models.auto_dialer_schemas import (
     FacilityAssignRepsRequest,
     FacilityAssignRepsResponse,
     FacilityRemoveRepResponse,
+    # CTM schemas
+    UpdateRepCTMRequest,
+    CTMCorrelationLookupRequest,
+    CTMCorrelationLookupResponse,
+    CTMCorrelationCompleteRequest,
 )
 from app.services.auto_dialer_service import (
     get_rep_dialer_session_sync,
@@ -72,7 +78,7 @@ from app.services.auto_dialer_service import (
     RepDialerSessionManager,
     AutoDialerService,
 )
-from app.core.security import get_current_user, get_current_active_user
+from app.core.security import get_current_user, get_current_active_user, verify_ctm_webhook
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -1056,6 +1062,7 @@ async def get_all_reps_status(
                 completed_today=live.get('completed_today', 0),
                 transferred_today=live.get('transferred_today', 0),
                 no_answers_today=live.get('no_answers_today', 0),
+                ctm_queue_number=persisted.ctm_queue_number if persisted else None,
             )
             total_active += live.get('active_calls', 0)
         elif persisted:
@@ -1068,6 +1075,7 @@ async def get_all_reps_status(
                 completed_today=persisted.completed_today,
                 transferred_today=persisted.transferred_today,
                 no_answers_today=persisted.no_answers_today,
+                ctm_queue_number=persisted.ctm_queue_number,
             )
         else:
             # No session exists yet for this rep
@@ -1085,6 +1093,42 @@ async def get_all_reps_status(
         reps=rep_statuses,
         total_active_calls=total_active,
     )
+
+
+@router.put("/admin/reps/{rep_id}/ctm-number")
+async def update_rep_ctm_number(
+    rep_id: int,
+    request: UpdateRepCTMRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Update a rep's dedicated CTM queue number. Admin only.
+
+    When set, the dialer will route transferred calls to this CTM tracking
+    number instead of the facility transfer number. This ensures the call
+    appears in the correct rep's CTM softphone.
+    """
+    with MarketingSessionLocal() as mkt_db:
+        session = mkt_db.query(RepDialerSessionDB).filter(
+            RepDialerSessionDB.rep_id == rep_id
+        ).first()
+        if not session:
+            raise HTTPException(status_code=404, detail="Rep session not found. Rep must start their dialer at least once first.")
+        session.ctm_queue_number = request.ctm_queue_number
+        mkt_db.commit()
+
+    # Also update live session if running (without creating a new one)
+    try:
+        manager = await RepDialerSessionManager.get_instance()
+        if rep_id in manager._sessions:
+            service = manager._sessions[rep_id]
+            service._ctm_queue_number = request.ctm_queue_number
+            service._config.ctm_queue_number = request.ctm_queue_number
+            logger.info(f"Updated live session CTM number for rep {rep_id}: {request.ctm_queue_number}")
+    except Exception as e:
+        logger.warning(f"Could not update live session CTM number for rep {rep_id}: {e}")
+
+    return {"status": "ok", "rep_id": rep_id, "ctm_queue_number": request.ctm_queue_number}
 
 
 @router.post("/admin/leads/assign", response_model=LeadAssignmentResponse)
@@ -2238,3 +2282,133 @@ async def remove_rep_from_facility(
         success=True,
         message=f"Rep successfully removed from facility '{facility.name}'"
     )
+
+
+# =============================================================================
+# CTM (CALL TRACKING METRICS) TRANSFER CORRELATION
+# =============================================================================
+
+@router.post("/ctm/correlation/lookup", response_model=CTMCorrelationLookupResponse)
+async def ctm_correlation_lookup(
+    request: CTMCorrelationLookupRequest,
+    _auth: str = Depends(verify_ctm_webhook),
+):
+    """
+    CTM Lambda calls this to find the lead associated with an incoming transfer.
+
+    Matching logic:
+    1. Find pending records matching twilio_from_number + ctm_tracking_number
+    2. Within the last 30 seconds
+    3. If exactly one match: claim it and return lead info
+    4. If multiple matches: claim newest, flag others as collision
+    5. If no match: return matched=False
+    """
+    from datetime import timedelta
+
+    WINDOW_SECONDS = 30
+
+    db = MarketingSessionLocal()
+    try:
+        cutoff = datetime.utcnow() - timedelta(seconds=WINDOW_SECONDS)
+
+        # Find matching pending correlations with row-level locking
+        matches = db.query(CTMTransferCorrelation).filter(
+            CTMTransferCorrelation.twilio_from_number == request.twilio_from_number,
+            CTMTransferCorrelation.ctm_tracking_number == request.ctm_tracking_number,
+            CTMTransferCorrelation.status == 'pending',
+            CTMTransferCorrelation.created_at >= cutoff,
+        ).order_by(
+            CTMTransferCorrelation.created_at.desc()
+        ).with_for_update(skip_locked=True).all()
+
+        if not matches:
+            logger.info(
+                f"[CTM-LOOKUP] No match for {request.twilio_from_number} -> {request.ctm_tracking_number}"
+            )
+            return CTMCorrelationLookupResponse(matched=False, match_count=0)
+
+        # Take the newest match
+        match = matches[0]
+        collision = len(matches) > 1
+
+        # Claim the match atomically
+        match.status = 'claimed'
+        match.claimed_at = datetime.utcnow()
+
+        # Flag others as collision if multiple
+        if collision:
+            for other in matches[1:]:
+                other.status = 'collision'
+            logger.warning(
+                f"[CTM-LOOKUP] COLLISION: {len(matches)} matches for "
+                f"{request.twilio_from_number} -> {request.ctm_tracking_number}"
+            )
+
+        db.commit()
+
+        logger.info(
+            f"[CTM-LOOKUP] Matched correlation {match.id}: "
+            f"lead={match.lead_name} ({match.lead_phone}), "
+            f"facility={match.facility_name}, collision={collision}"
+        )
+
+        return CTMCorrelationLookupResponse(
+            matched=True,
+            correlation_id=match.id,
+            lead_id=match.lead_id,
+            lead_phone=match.lead_phone,
+            lead_name=match.lead_name,
+            lead_state=match.lead_state,
+            facility_name=match.facility_name,
+            form_responses=match.form_responses,
+            campaign_name=match.campaign_name,
+            ad_name=match.ad_name,
+            form_name=match.form_name,
+            rep_id=match.rep_id,
+            call_sid=match.call_sid,
+            collision=collision,
+            match_count=len(matches),
+        )
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[CTM-LOOKUP] Error: {e}")
+        raise HTTPException(status_code=500, detail=f"Correlation lookup failed: {str(e)}")
+    finally:
+        db.close()
+
+
+@router.post("/ctm/correlation/complete")
+async def ctm_correlation_complete(
+    request: CTMCorrelationCompleteRequest,
+    _auth: str = Depends(verify_ctm_webhook),
+):
+    """
+    CTM Lambda calls this after successfully updating the CTM activity with lead info.
+    Marks the correlation as completed for audit trail.
+    """
+    db = MarketingSessionLocal()
+    try:
+        correlation = db.query(CTMTransferCorrelation).filter(
+            CTMTransferCorrelation.id == request.correlation_id,
+        ).first()
+
+        if not correlation:
+            raise HTTPException(status_code=404, detail="Correlation not found")
+
+        correlation.status = 'completed' if request.success else 'failed'
+        correlation.completed_at = datetime.utcnow()
+        db.commit()
+
+        logger.info(
+            f"[CTM-COMPLETE] Correlation {correlation.id} marked as {correlation.status}"
+        )
+
+        return {"status": "ok", "correlation_id": correlation.id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[CTM-COMPLETE] Error: {e}")
+        raise HTTPException(status_code=500, detail=f"Correlation complete failed: {str(e)}")
+    finally:
+        db.close()

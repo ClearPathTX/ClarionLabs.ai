@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint
+    Index, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy.orm import relationship, backref
 from app.db.session import Base
@@ -1839,6 +1839,7 @@ class RepDialerSessionDB(Base):
 
     # Rep config (cached from user for quick access)
     transfer_phone = Column(String(50), nullable=True)
+    ctm_queue_number = Column(String(50), nullable=True)  # Rep's dedicated CTM tracking number
     rep_name = Column(String(255), nullable=True)
 
     # Age group selection for dialing
@@ -1899,6 +1900,61 @@ class RepActiveCallDB(Base):
 
     __table_args__ = (
         Index('ix_rep_active_calls_rep_status', 'rep_id', 'status'),
+    )
+
+
+class CTMTransferCorrelation(Base):
+    """
+    Correlation records for matching Power Dialer transfers to CTM inbound calls.
+
+    When the dialer transfers a call to CTM, Twilio uses one of ~50 state-based
+    numbers as caller ID (not the lead's phone). This table bridges the gap:
+    the dialer logs the transfer intent here, and a CTM Lambda queries our API
+    to match the incoming call to the correct lead.
+
+    Matching key: twilio_from_number + ctm_tracking_number + timestamp window
+    """
+    __tablename__ = "ctm_transfer_correlations"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Correlation key fields
+    twilio_from_number = Column(String(20), nullable=False, index=True)
+    ctm_tracking_number = Column(String(20), nullable=False, index=True)
+
+    # Call identifiers
+    call_sid = Column(String(50), nullable=False, unique=True, index=True)
+    rep_call_sid = Column(String(50), nullable=True, index=True)
+
+    # Lead information (denormalized for fast CTM Lambda response)
+    lead_id = Column(Integer, nullable=False, index=True)
+    lead_phone = Column(String(20), nullable=False)
+    lead_name = Column(String(500), nullable=True)
+    lead_state = Column(String(10), nullable=True)
+    facility_name = Column(String(255), nullable=True)
+
+    # Additional context for CTM activity update
+    form_responses = Column(JSONB, nullable=True)
+    campaign_name = Column(String(500), nullable=True)
+    ad_name = Column(String(500), nullable=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Rep info
+    rep_id = Column(Integer, nullable=True)
+    rep_name = Column(String(255), nullable=True)
+
+    # Status tracking: pending -> claimed -> completed | expired | collision
+    status = Column(String(20), default='pending', nullable=False, index=True)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    expired_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_ctm_correlation_lookup', 'twilio_from_number', 'ctm_tracking_number', 'status', 'created_at'),
+        Index('ix_ctm_correlation_status_created', 'status', 'created_at'),
     )
 
 

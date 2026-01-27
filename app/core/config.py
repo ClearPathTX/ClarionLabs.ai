@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
+    # CTM (Call Tracking Metrics) Lambda Webhook Authentication
+    CTM_WEBHOOK_SECRET: Optional[str] = os.getenv("CTM_WEBHOOK_SECRET")
+
+    # Salesforce DNC Webhook Authentication
+    SALESFORCE_WEBHOOK_SECRET: Optional[str] = os.getenv("SALESFORCE_WEBHOOK_SECRET")
+    SALESFORCE_DNC_STATUSES: str = os.getenv("SALESFORCE_DNC_STATUSES", "Do Not Call,Not Valid,Deceased")
+
     # JWT Authentication settings
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
     JWT_ALGORITHM: str = "HS256"
@@ -237,6 +244,13 @@ class Settings(BaseSettings):
 
     # S3 bucket for call recordings (optional - for HIPAA-compliant storage)
     CALL_RECORDINGS_S3_BUCKET: Optional[str] = os.getenv("CALL_RECORDINGS_S3_BUCKET")
+
+    @property
+    def get_salesforce_dnc_statuses(self) -> list:
+        """Parse SALESFORCE_DNC_STATUSES into a lowercase list for case-insensitive matching."""
+        if not self.SALESFORCE_DNC_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DNC_STATUSES.split(",") if s.strip()]
 
     @property
     def get_allowed_origins(self) -> list[str]:
