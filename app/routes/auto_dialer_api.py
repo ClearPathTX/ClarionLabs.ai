@@ -162,113 +162,6 @@ async def _clear_active_calls_for_lead(service: AutoDialerService, lead_id: str)
 # Twilio Webhooks
 # =============================================================================
 
-@router.post("/webhook/call-connected")
-async def webhook_call_connected(
-    request: Request,
-    CallSid: str = Form(...),
-):
-    """
-    Twilio webhook: Called IMMEDIATELY when outbound call is answered.
-
-    With ASYNC AMD enabled, this fires before AMD detection completes.
-    We start the transfer process right away - no waiting for AMD.
-    AMD result will come separately to /webhook/amd-result.
-
-    This eliminates the 3-5 second silence delay that sync AMD causes.
-    """
-    from twilio.twiml.voice_response import VoiceResponse
-    import sys
-
-    sys.stderr.write(f"[CALL-CONNECTED] Call answered immediately: {CallSid}\n")
-    sys.stderr.flush()
-
-    # Find the service that owns this call (per-rep)
-    service = get_service_for_call(CallSid)
-
-    logger.info(f"[ASYNC-AMD] Call connected immediately: {CallSid}")
-
-    # Handle case where call is not found (already ended or session closed)
-    if service is None:
-        logger.warning(f"[ASYNC-AMD] Call {CallSid} not found in any session - returning hangup")
-        response = VoiceResponse()
-        response.hangup()
-        return Response(content=str(response), media_type="application/xml")
-
-    # IMMEDIATELY start the parallel transfer (enqueue + dial rep)
-    # Don't wait for AMD - the lead hears the hold message right away
-    logger.info(f"[ASYNC-AMD] Starting IMMEDIATE transfer for {CallSid}")
-    twiml = service.handle_call_answered(CallSid)
-
-    return Response(
-        content=str(twiml),
-        media_type="application/xml"
-    )
-
-
-@router.post("/webhook/amd-result")
-async def webhook_amd_result(
-    request: Request,
-    CallSid: str = Form(...),
-    AnsweredBy: str = Form(None),
-    MachineDetectionDuration: str = Form(None),
-):
-    """
-    Twilio webhook: Called when ASYNC AMD detection completes.
-
-    This fires 2-5 seconds AFTER the call connected (while transfer is already in progress).
-    If machine detected, we hang up the call via Twilio API.
-    If human, the transfer is already happening - nothing more to do.
-    """
-    import sys
-    from twilio.rest import Client
-
-    duration_ms = MachineDetectionDuration or "unknown"
-    sys.stderr.write(f"[AMD-RESULT] Async AMD complete: {CallSid} -> {AnsweredBy} (took {duration_ms}ms)\n")
-    sys.stderr.flush()
-
-    logger.info(f"[ASYNC-AMD] AMD result for {CallSid}: {AnsweredBy} (detection took {duration_ms}ms)")
-
-    # Find the service that owns this call
-    service = get_service_for_call(CallSid)
-
-    # Check if machine detected
-    machine_detected = AnsweredBy in ["machine_start", "machine_end_beep", "machine_end_silence", "fax"]
-
-    if machine_detected:
-        logger.info(f"[ASYNC-AMD] Machine detected ({AnsweredBy}) for {CallSid} - HANGING UP via API")
-        sys.stderr.write(f"[AMD-RESULT] Machine detected! Hanging up call {CallSid}\n")
-        sys.stderr.flush()
-
-        # Hang up the call via Twilio API (the call is already in progress)
-        try:
-            twilio_client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
-            twilio_client.calls(CallSid).update(status="completed")
-            logger.info(f"[ASYNC-AMD] Successfully hung up machine call {CallSid}")
-            sys.stderr.write(f"[AMD-RESULT] Successfully hung up machine call {CallSid}\n")
-            sys.stderr.flush()
-        except Exception as e:
-            logger.error(f"[ASYNC-AMD] Failed to hang up call {CallSid}: {e}")
-            sys.stderr.write(f"[AMD-RESULT] ERROR hanging up call: {e}\n")
-            sys.stderr.flush()
-
-        # Schedule retry for this lead
-        if service:
-            service.clear_pending_decision()
-            service._state.rep_available = True
-            await service.handle_call_status(
-                call_sid=CallSid,
-                status="no-answer",  # Treat machine as no-answer for retry
-                duration=0,
-            )
-    else:
-        # Human confirmed (or unknown) - transfer is already in progress
-        logger.info(f"[ASYNC-AMD] Human/Unknown confirmed ({AnsweredBy}) for {CallSid} - transfer in progress")
-        sys.stderr.write(f"[AMD-RESULT] Human confirmed for {CallSid} - transfer already in progress\n")
-        sys.stderr.flush()
-
-    return Response(content="", media_type="application/xml")
-
-
 @router.post("/webhook/answered")
 async def webhook_call_answered(
     request: Request,
@@ -276,18 +169,15 @@ async def webhook_call_answered(
     AnsweredBy: str = Form(None),  # AMD result: human, machine_start, machine_end_beep, etc.
 ):
     """
-    DEPRECATED: Kept for backwards compatibility with sync AMD.
+    Twilio webhook: Called after SYNC AMD completes detection.
 
-    New calls use async AMD which goes to:
-    - /webhook/call-connected (immediate connection)
-    - /webhook/amd-result (async AMD result)
-
-    This endpoint is only hit if async_amd=False (sync AMD mode).
-    With sync AMD, checks AnsweredBy to determine if human or machine.
-    - If human: Transfer to rep
-    - If machine: Hang up and schedule retry
+    With sync AMD (Enable mode, 2.5s timeout), this fires after AMD decides
+    whether the answerer is human or machine.
+    - If human: Transfer to rep immediately
+    - If machine: Mark as voicemail, hang up, and schedule retry
     """
     from twilio.twiml.voice_response import VoiceResponse
+    import sys
 
     # Find the service that owns this call (per-rep or legacy singleton)
     service = get_service_for_call(CallSid)
@@ -312,6 +202,16 @@ async def webhook_call_answered(
     if machine_detected:
         # Machine/voicemail detected - hang up immediately, don't transfer
         logger.info(f"[AMD] Machine detected ({AnsweredBy}) for {CallSid} - hanging up, will retry later")
+        sys.stderr.write(f"[AMD] Machine/voicemail detected ({AnsweredBy}) for {CallSid}\n")
+        sys.stderr.flush()
+
+        # Update call record so UI shows "voicemail" instead of generic status
+        call_record = service._active_calls.get(CallSid)
+        if call_record:
+            call_record.status = "voicemail"
+            call_record.was_transferred = False
+            sys.stderr.write(f"[AMD] Updated call status to 'voicemail' for UI\n")
+            sys.stderr.flush()
 
         # CRITICAL: Clear any decision flags BEFORE marking as no-answer
         # This prevents the dialer from getting stuck if decision was set earlier
@@ -319,6 +219,7 @@ async def webhook_call_answered(
         service._state.rep_available = True
 
         # Update the call record to mark as no-answer (for retry logic)
+        # Pass "no-answer" to handle_call_status so retry scheduling works correctly
         await service.handle_call_status(
             call_sid=CallSid,
             status="no-answer",  # Treat machine as no-answer for retry

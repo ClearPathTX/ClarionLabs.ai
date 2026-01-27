@@ -2,10 +2,13 @@
 Age-Based Priority Dialing Configuration
 
 Single-agent model with 4 age groups:
-- New: 0-24 hours - Fresh leads, aggressive calling
-- Recent: 1-3 days (24-72 hours) - Moderate follow-up
-- Older: 3-7 days (72-168 hours) - Moderate follow-up
-- Stale: 7+ days (168+ hours) - Minimal calling
+- New: 0-24 hours - Fresh leads, aggressive calling (up to 7 attempts)
+- Recent: 1-3 days (24-72 hours) - Moderate follow-up (up to 10 cumulative attempts)
+- Older: 3-7 days (72-168 hours) - Moderate follow-up (up to 13 cumulative attempts)
+- Stale: 7+ days (168+ hours) - Minimal calling (up to 15 cumulative attempts)
+
+Max attempts are CUMULATIVE - a lead aging from New to Recent retains attempts already made.
+Example: Lead with 5 attempts in New (0-24h) has 5 remaining when aging to Recent (10 - 5 = 5).
 
 Each rep has their own dialer session that places one call at a time.
 Rep selects which age group to work (or 'all' for any age).
@@ -35,7 +38,7 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Recent (1-3 days)",
         "age_min_hours": 24,
         "age_max_hours": 72,
-        "max_attempts": 3,
+        "max_attempts": 10,  # Cumulative: 7 + 3
         "cadence_minutes": [180, 240],
         "color": "blue",
         "description": "Recent leads - moderate follow-up"
@@ -45,7 +48,7 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Older (3-7 days)",
         "age_min_hours": 72,
         "age_max_hours": 168,
-        "max_attempts": 3,
+        "max_attempts": 13,  # Cumulative: 10 + 3
         "cadence_minutes": [180, 240],
         "color": "yellow",
         "description": "Older leads - moderate follow-up"
@@ -55,7 +58,7 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Stale (7+ days)",
         "age_min_hours": 168,
         "age_max_hours": float('inf'),
-        "max_attempts": 2,
+        "max_attempts": 15,  # Cumulative: 13 + 2
         "cadence_minutes": [360],
         "color": "gray",
         "description": "Stale leads - minimal calling"

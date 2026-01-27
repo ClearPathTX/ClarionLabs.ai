@@ -53,6 +53,7 @@ class CallOutcome(str, Enum):
     TRANSFERRED = "transferred"  # Successfully transferred to rep
     COMPLETED = "completed"  # Call ended after transfer
     SCREENING = "screening"  # iPhone spam screening detected
+    VOICEMAIL = "voicemail"  # AMD detected voicemail/answering machine
 
 
 class LeadStatus(str, Enum):
@@ -140,6 +141,7 @@ class DialerCall(BaseModel):
     was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
     rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
     rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
+    rep_call_sid: Optional[str] = None  # Twilio SID of the rep's call (so we can cancel if AMD detects voicemail)
 
 
 class DialerConfig(BaseModel):
