@@ -249,17 +249,16 @@ async def ingest_lead_webhook(
         db.commit()
         db.refresh(new_lead)
 
-        # Auto-send welcome message via SendBlue (DISABLED - enable when ready)
-        # To enable: uncomment the block below
-        # if not existing_by_phone:  # Only send for non-duplicate leads
-        #     background_tasks.add_task(
-        #         _send_welcome_message_background,
-        #         lead_id=new_lead.id,
-        #         phone_number=new_lead.phone_number,
-        #         full_name=new_lead.full_name,
-        #         facility_name=new_lead.facility_name,
-        #         form_id=new_lead.form_id,
-        #     )
+        # Auto-send welcome message via SendBlue
+        if not existing_by_phone:  # Only send for non-duplicate leads
+            background_tasks.add_task(
+                _send_welcome_message_background,
+                lead_id=new_lead.id,
+                phone_number=new_lead.phone_number,
+                full_name=new_lead.full_name,
+                facility_name=new_lead.facility_name,
+                form_id=new_lead.form_id,
+            )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)
         ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
