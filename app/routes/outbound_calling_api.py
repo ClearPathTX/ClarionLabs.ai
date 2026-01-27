@@ -26,8 +26,8 @@ import uuid
 import json
 import base64
 
-from app.db.session import get_app_db
-from app.core.security import get_current_user
+from app.db.session import get_app_db, set_rls_context
+from app.core.security import get_current_user, get_current_organization, OrganizationContext
 from app.models.sqlalchemy_models import (
     User,
     OutboundFacility,
@@ -715,10 +715,12 @@ def analyze_transcript(transcript: str) -> dict:
 
 @router.get("/facilities", response_model=List[OutboundFacilityResponse])
 async def list_facilities(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all facilities."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     facilities = db.query(OutboundFacility).order_by(OutboundFacility.name).all()
     return facilities
 
@@ -726,10 +728,12 @@ async def list_facilities(
 @router.post("/facilities", response_model=OutboundFacilityResponse)
 async def create_facility(
     facility: OutboundFacilityCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new facility."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     db_facility = OutboundFacility(
         id=str(uuid.uuid4()),
         **facility.model_dump(),
@@ -744,10 +748,12 @@ async def create_facility(
 async def update_facility(
     facility_id: str,
     updates: OutboundFacilityUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update a facility."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     facility = db.query(OutboundFacility).filter(OutboundFacility.id == facility_id).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
@@ -766,10 +772,12 @@ async def update_facility(
 
 @router.get("/phone-numbers", response_model=List[OutboundPhoneNumberResponse])
 async def list_phone_numbers(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all phone numbers."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     numbers = db.query(OutboundPhoneNumber).order_by(OutboundPhoneNumber.area_code).all()
     return numbers
 
@@ -777,10 +785,12 @@ async def list_phone_numbers(
 @router.post("/phone-numbers", response_model=OutboundPhoneNumberResponse)
 async def create_phone_number(
     phone: OutboundPhoneNumberCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Add a phone number to the pool."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     db_phone = OutboundPhoneNumber(
         id=str(uuid.uuid4()),
         **phone.model_dump(),
@@ -793,10 +803,12 @@ async def create_phone_number(
 
 @router.post("/phone-numbers/sync-from-twilio")
 async def sync_phone_numbers_from_twilio(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Sync phone numbers from Twilio account."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     twilio_service = get_twilio_openai_service()
 
     try:
@@ -837,10 +849,12 @@ async def sync_phone_numbers_from_twilio(
 @router.post("/phone-numbers/purchase")
 async def purchase_phone_number(
     area_code: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Purchase a new phone number with specific area code."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     twilio_service = get_twilio_openai_service()
 
     try:
@@ -872,10 +886,12 @@ async def purchase_phone_number(
 
 @router.get("/assistants", response_model=List[VapiAssistantResponse])
 async def list_assistants(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all AI assistants."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     assistants = db.query(VapiAssistant).order_by(VapiAssistant.name).all()
     return assistants
 
@@ -883,10 +899,12 @@ async def list_assistants(
 @router.post("/assistants", response_model=VapiAssistantResponse)
 async def create_assistant(
     assistant: VapiAssistantCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new AI assistant (stored locally for OpenAI Real-Time API)."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Create local record only - no external API call needed
     # OpenAI Real-Time API uses config passed at call time
     db_assistant = VapiAssistant(
@@ -905,10 +923,12 @@ async def create_assistant(
 async def update_assistant(
     assistant_id: str,
     updates: VapiAssistantUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update an AI assistant."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id).first()
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found")
@@ -925,10 +945,12 @@ async def update_assistant(
 @router.delete("/assistants/{assistant_id}")
 async def delete_assistant(
     assistant_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Delete an AI assistant."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id).first()
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found")
@@ -945,10 +967,12 @@ async def delete_assistant(
 
 @router.get("/configs", response_model=List[OutboundCallConfigResponse])
 async def list_configs(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all call configurations."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     configs = db.query(OutboundCallConfig).order_by(OutboundCallConfig.name).all()
     return configs
 
@@ -956,10 +980,12 @@ async def list_configs(
 @router.post("/configs", response_model=OutboundCallConfigResponse)
 async def create_config(
     config: OutboundCallConfigCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new call configuration."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     db_config = OutboundCallConfig(
         id=str(uuid.uuid4()),
         **config.model_dump(),
@@ -974,10 +1000,12 @@ async def create_config(
 async def update_config(
     config_id: str,
     updates: OutboundCallConfigUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update a call configuration."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     config = db.query(OutboundCallConfig).filter(OutboundCallConfig.id == config_id).first()
     if not config:
         raise HTTPException(status_code=404, detail="Config not found")
@@ -1002,10 +1030,12 @@ async def list_calls(
     end_date: Optional[date] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List outbound calls with pagination and filters."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(OutboundCall)
 
     if status:
@@ -1036,10 +1066,12 @@ async def list_calls(
 @router.get("/calls/{call_id}", response_model=OutboundCallDetailResponse)
 async def get_call(
     call_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get detailed call information including transcript and attempts."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     call = db.query(OutboundCall).filter(OutboundCall.id == call_id).first()
     if not call:
         raise HTTPException(status_code=404, detail="Call not found")
@@ -1059,10 +1091,12 @@ async def get_call(
 async def trigger_call(
     request: TriggerCallRequest,
     background_tasks: BackgroundTasks,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually trigger a call."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     call = db.query(OutboundCall).filter(OutboundCall.id == request.call_id).first()
     if not call:
         raise HTTPException(status_code=404, detail="Call not found")
@@ -1082,10 +1116,12 @@ async def trigger_call(
 async def trigger_polling(
     config_id: Optional[str] = None,
     background_tasks: BackgroundTasks = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually trigger Google Sheets polling."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     background_tasks.add_task(poll_google_sheets.delay, config_id=config_id)
     return {"status": "polling_started", "config_id": config_id}
 
@@ -1098,10 +1134,12 @@ async def trigger_polling(
 async def list_callbacks(
     status: Optional[str] = None,
     facility_id: Optional[str] = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """List callback queue."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(OutboundCallback)
 
     if status:
@@ -1120,10 +1158,12 @@ async def list_callbacks(
 @router.post("/callbacks", response_model=OutboundCallbackResponse)
 async def create_callback(
     callback: OutboundCallbackCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a callback request."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     db_callback = OutboundCallback(
         id=str(uuid.uuid4()),
         **callback.model_dump(),
@@ -1143,10 +1183,12 @@ async def get_daily_stats(
     start_date: date,
     end_date: date,
     facility_id: Optional[str] = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get daily statistics for a date range."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(OutboundDailyStat).filter(
         OutboundDailyStat.stat_date >= start_date,
         OutboundDailyStat.stat_date <= end_date,
@@ -1165,10 +1207,12 @@ async def get_daily_stats(
 async def get_stats_summary(
     days: int = Query(7, ge=1, le=90),
     facility_id: Optional[str] = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get summary statistics for the last N days."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     start_date = date.today() - timedelta(days=days)
 
     query = db.query(OutboundDailyStat).filter(
@@ -1207,10 +1251,12 @@ async def get_stats_summary(
 async def refresh_stats(
     stat_date: Optional[date] = None,
     background_tasks: BackgroundTasks = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually refresh statistics."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     date_str = stat_date.isoformat() if stat_date else None
     background_tasks.add_task(update_daily_stats.delay, stat_date=date_str)
     return {"status": "refreshing", "date": date_str or "today"}
@@ -1222,10 +1268,12 @@ async def refresh_stats(
 
 @router.get("/dashboard")
 async def get_dashboard_data(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get real-time dashboard data."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     today = date.today()
     now = datetime.utcnow()
 

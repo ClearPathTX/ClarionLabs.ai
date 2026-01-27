@@ -17,8 +17,8 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_active_user
-from app.db.session import get_marketing_db
+from app.core.security import get_current_active_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, set_rls_context
 from app.models.sqlalchemy_models import User
 
 router = APIRouter(prefix="/meta-ml", tags=["Meta Ads ML"])
@@ -134,6 +134,7 @@ class TrainingResponse(BaseModel):
 @router.post("/predict/leads", response_model=LeadPredictionResponse)
 async def predict_leads(
     request: LeadPredictionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -143,6 +144,7 @@ async def predict_leads(
     Analyzes ad performance and predicts expected leads.
     Returns scored ads with recommendations for budget optimization.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Lead prediction request from user {current_user.id}")
 
     try:
@@ -202,12 +204,14 @@ async def predict_leads(
 
 @router.get("/predict/leads/accounts")
 async def get_available_accounts(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Get list of Meta Ads accounts available for analysis.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         from app.ml.meta_lead_prediction import MetaLeadFeatureEngineer
 
@@ -232,6 +236,7 @@ async def get_available_accounts(
 @router.post("/detect/fatigue", response_model=FatigueDetectionResponse)
 async def detect_fatigue(
     request: FatigueDetectionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -241,6 +246,7 @@ async def detect_fatigue(
     Identifies ads showing fatigue signs (high frequency, declining CTR).
     Returns fatigue probability and recommendations for each ad.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fatigue detection request from user {current_user.id}")
 
     try:
@@ -296,6 +302,7 @@ async def detect_fatigue(
 @router.post("/optimize/demographics", response_model=DemographicOptimizationResponse)
 async def optimize_demographics(
     request: DemographicOptimizationRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -305,6 +312,7 @@ async def optimize_demographics(
     Analyzes performance by age/gender segments and recommends
     budget reallocation to improve efficiency.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Demographic optimization request from user {current_user.id}")
 
     try:
@@ -361,6 +369,7 @@ async def optimize_demographics(
 @router.post("/predict/creative", response_model=CreativeAnalysisResponse)
 async def predict_creative_performance(
     request: CreativeAnalysisRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -370,6 +379,7 @@ async def predict_creative_performance(
     Analyzes creative features (text, image) to predict CTR and CPL.
     Returns performance scores and recommendations.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Creative prediction request from user {current_user.id}")
 
     try:
@@ -436,6 +446,7 @@ async def predict_creative_performance(
 @router.post("/detect/anomalies", response_model=AnomalyDetectionResponse)
 async def detect_anomalies(
     request: AnomalyDetectionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -445,6 +456,7 @@ async def detect_anomalies(
     Identifies unusual patterns in spend, CTR, CPL, and other metrics.
     Returns anomalous days and recommendations.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Anomaly detection request from user {current_user.id}")
 
     try:
@@ -501,12 +513,14 @@ async def detect_anomalies(
 @router.get("/detect/anomalies/today/{account_id}")
 async def check_today_anomalies(
     account_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Quick check of today's metrics for anomalies.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         from app.ml.meta_anomaly_detection import (
             MetaAnomalyDetector,
@@ -543,6 +557,7 @@ async def trigger_training(
     model_type: str,
     background_tasks: BackgroundTasks,
     request: Optional[TrainingRequest] = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -557,6 +572,7 @@ async def trigger_training(
     - anomaly: Anomaly detection model
     - all: Train all models
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     valid_types = ['lead', 'creative', 'fatigue', 'demographic', 'anomaly', 'all']
     if model_type not in valid_types:
         raise HTTPException(

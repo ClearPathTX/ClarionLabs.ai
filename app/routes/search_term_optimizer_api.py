@@ -16,8 +16,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key
-from app.db.session import get_marketing_db
+from app.core.security import get_api_key, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, set_rls_context
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
     SearchTermNegativeKeywordRecommendation

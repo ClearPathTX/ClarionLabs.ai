@@ -22,12 +22,14 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
-    # Application Data Database (clearpath_app_db) - Users, Conversations, Notifications
-    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
-    APP_DB_USER: str = os.getenv("APP_DB_USER", "postgres")
-    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD")
-    APP_DB_NAME: str = os.getenv("APP_DB_NAME", "clearpath_app_db")
-    APP_DB_PORT: str = os.getenv("APP_DB_PORT", "5432")
+    # Application Data Database - NOW CONSOLIDATED into clarion_postgres (Phase 6)
+    # These env vars are kept for backward compatibility but default to marketing DB settings.
+    # After Phase 6 consolidation, both databases point to the same clarion_postgres instance.
+    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com"))
+    APP_DB_USER: str = os.getenv("APP_DB_USER", os.getenv("POSTGRES_USER", "postgres"))
+    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD", os.getenv("POSTGRES_PASSWORD", ""))
+    APP_DB_NAME: str = os.getenv("APP_DB_NAME", os.getenv("POSTGRES_DB", "clarion_postgres"))
+    APP_DB_PORT: str = os.getenv("APP_DB_PORT", os.getenv("POSTGRES_PORT", "5432"))
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -58,19 +60,11 @@ class Settings(BaseSettings):
                 f"Current POSTGRES_DB: {self.POSTGRES_DB}"
             )
 
-        # Validate app database configuration
-        if not self.APP_DB_SERVER or not self.APP_DB_PASSWORD:
-            raise ValueError(
-                "❌ APPLICATION DATABASE NOT CONFIGURED.\n"
-                "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
-                "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
-            )
-        if self.APP_DB_NAME != "clearpath_app_db":
-            raise ValueError(
-                "❌ INVALID APPLICATION DATABASE NAME.\n"
-                "This application requires connection to 'clearpath_app_db'.\n"
-                f"Current APP_DB_NAME: {self.APP_DB_NAME}"
-            )
+        # After Phase 6 consolidation, app DB defaults to marketing DB (clarion_postgres).
+        # The separate clearpath_app_db is no longer required.
+        if not self.APP_DB_PASSWORD:
+            # Fall back to marketing DB password if APP_DB_PASSWORD not explicitly set
+            self.APP_DB_PASSWORD = self.POSTGRES_PASSWORD
 
     @property
     def _is_local_dev(self) -> bool:

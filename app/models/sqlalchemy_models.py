@@ -19,20 +19,14 @@ class User(Base):
     is_active = Column(Boolean, default=True, index=True)
     is_superuser = Column(Boolean, default=False)
     role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
-    allowed_campaign_ids = Column(JSONB, default=list, nullable=True)  # List of campaign IDs client can access (null = all for employees)
-    allowed_customer_ids = Column(JSONB, default=list, nullable=True)  # List of customer IDs (facilities) client can access
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)
 
-    # Facility/Provider info for insurance eligibility checks (B.E.N.)
-    facility_name = Column(String(255), nullable=True)  # Legal business name
-    facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
-    facility_taxonomy = Column(String(20), nullable=True)  # Provider taxonomy code (e.g., 261QR0405X)
-    facility_address = Column(String(500), nullable=True)  # Full address
-    facility_phone = Column(String(20), nullable=True)  # Contact phone
-    facility_tax_id = Column(String(20), nullable=True)  # Tax ID / EIN (optional)
-    facility_service_codes = Column(ARRAY(String), nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
+    # NOTE: Legacy fields removed in Phase 7 (multi-tenant migration):
+    # - allowed_campaign_ids, allowed_customer_ids → replaced by RLS + organization_id
+    # - facility_name, facility_npi, facility_taxonomy, facility_address,
+    #   facility_phone, facility_tax_id, facility_service_codes → moved to Organization model
 
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")

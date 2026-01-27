@@ -15,9 +15,10 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_app_db, set_rls_context
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection
 from app.core.saas_security import get_current_saas_user
+from app.core.security import get_current_organization, OrganizationContext
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
 

@@ -30,7 +30,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db, AppSessionLocal
+from app.core.security import get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, AppSessionLocal, set_rls_context
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
 
 

@@ -6,9 +6,9 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key
+from app.core.security import get_api_key, get_current_organization, OrganizationContext
 from app.core.task_manager import example_ml_task
-from app.db.session import get_marketing_db
+from app.db.session import get_marketing_db, set_rls_context
 
 router = APIRouter(prefix="/ml", tags=["Machine Learning"])
 

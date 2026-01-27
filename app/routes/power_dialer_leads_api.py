@@ -18,8 +18,8 @@ from sqlalchemy import func
 
 import uuid
 
-from app.db.session import get_marketing_db, AppSessionLocal
-from app.core.security import verify_zapier_webhook, get_current_active_user
+from app.db.session import get_marketing_db, AppSessionLocal, set_rls_context
+from app.core.security import verify_zapier_webhook, get_current_active_user, get_current_organization, OrganizationContext
 from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
     ZapierLeadPayload,
@@ -406,10 +406,12 @@ async def list_leads(
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from datetime import datetime, timedelta
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
 
@@ -462,10 +464,12 @@ async def list_leads(
 
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get statistics about power dialer leads."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Create base filter list
     base_filter = [PowerDialerLead.is_duplicate == False]
 
@@ -509,10 +513,12 @@ async def get_lead_stats(
 @router.get("/{lead_id}", response_model=PowerDialerLeadResponse)
 async def get_lead(
     lead_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get a single lead by ID."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -533,10 +539,12 @@ async def get_lead(
 async def update_lead_status(
     lead_id: int,
     status_update: LeadStatusUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Update lead dialer status."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -552,6 +560,7 @@ async def update_lead_status(
 async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -561,6 +570,7 @@ async def update_lead(
     Only fields provided in the request body will be updated.
     All fields are optional.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
@@ -589,10 +599,12 @@ async def update_lead(
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
 async def list_facilities(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get list of all facilities/sheet names with lead counts."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Create base filter list
     base_filter = [PowerDialerLead.is_duplicate == False]
 
@@ -629,10 +641,12 @@ async def list_facilities(
 @router.delete("/{lead_id}")
 async def delete_lead(
     lead_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Delete a lead by ID."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")

@@ -21,7 +21,7 @@ from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
 import uuid
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal, set_rls_context
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -72,7 +72,10 @@ from app.services.auto_dialer_service import (
     RepDialerSessionManager,
     AutoDialerService,
 )
-from app.core.security import get_current_user, get_current_active_user
+from app.core.security import (
+    get_current_user, get_current_active_user,
+    get_current_organization, OrganizationContext
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -1755,10 +1758,12 @@ async def get_my_dialer_debug(
 @router.post("/my/age-group")
 async def set_age_group_selection(
     request: AgeGroupSelectionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Set the rep's selected age group for dialing."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.config.agent_cadences import VALID_AGE_GROUPS
 
     if request.age_group not in VALID_AGE_GROUPS:
@@ -1779,10 +1784,12 @@ async def set_age_group_selection(
 
 @router.get("/my/age-group")
 async def get_age_group_selection(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get the rep's current age group selection."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
     age_group = session.selected_age_group if session else "all"
     return {"age_group": age_group}
@@ -1790,10 +1797,12 @@ async def get_age_group_selection(
 
 @router.get("/my/age-group-stats")
 async def get_age_group_stats(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
+    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
     from datetime import datetime, timedelta
     from sqlalchemy import func, and_
@@ -1854,10 +1863,12 @@ async def get_age_group_stats(
 @router.post("/my/lead-decision")
 async def submit_lead_decision(
     request: LeadDecisionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """Submit decision to claim or keep lead in dialer after connected call."""
+    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     from datetime import datetime
 
     if request.decision not in ['claim', 'keep_in_dialer']:

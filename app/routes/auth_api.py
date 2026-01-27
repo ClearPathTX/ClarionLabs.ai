@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User, FacilityService
+from app.models.sqlalchemy_models import User, FacilityService, Organization, OrganizationMember
 from app.models.saas_models import SaaSUser
 from app.core.saas_security import (
     verify_password as verify_saas_password,
@@ -57,8 +57,6 @@ class UserResponse(BaseModel):
     full_name: Optional[str]
     is_active: bool
     role: str = "admin"
-    allowed_campaign_ids: Optional[list] = None
-    allowed_customer_ids: Optional[list] = None
     created_at: datetime
     last_login: Optional[datetime]
 
@@ -148,8 +146,6 @@ async def register(
                 "full_name": new_user.full_name,
                 "is_active": new_user.is_active,
                 "role": getattr(new_user, 'role', 'admin'),
-                "allowed_campaign_ids": getattr(new_user, 'allowed_campaign_ids', None),
-                "allowed_customer_ids": getattr(new_user, 'allowed_customer_ids', None)
             }
         )
 
@@ -229,6 +225,23 @@ async def login(
                 expires_delta=access_token_expires
             )
 
+            # Look up user's organization membership
+            org_info = None
+            membership = db.query(OrganizationMember).filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == 'active'
+            ).first()
+            if membership:
+                org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
+                if org:
+                    org_info = {
+                        "id": str(org.id),
+                        "name": org.name,
+                        "slug": org.slug,
+                        "org_type": org.org_type,
+                        "member_role": membership.role,
+                    }
+
             return Token(
                 access_token=access_token,
                 token_type="bearer",
@@ -239,8 +252,7 @@ async def login(
                     "full_name": user.full_name,
                     "is_active": user.is_active,
                     "role": getattr(user, 'role', 'admin'),
-                    "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
-                    "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
+                    "organization": org_info,
                 },
                 user_type="internal"
             )
@@ -600,20 +612,46 @@ class FacilitySettingsResponse(BaseModel):
 
 @router.get("/facility-settings", response_model=FacilitySettingsResponse)
 async def get_facility_settings(
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
 ):
     """
-    Get current user's facility/provider settings for insurance eligibility checks.
+    Get facility/provider settings for insurance eligibility checks.
+    Reads from the user's Organization record.
     """
+    # Look up user's organization
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == current_user.id,
+        OrganizationMember.status == 'active'
+    ).first()
+
+    if not membership:
+        return FacilitySettingsResponse(is_configured=False)
+
+    org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
+    if not org:
+        return FacilitySettingsResponse(is_configured=False)
+
+    # Map Organization fields to facility settings response
+    # org.address is JSONB: {street, city, state, zip, country}
+    facility_address = None
+    if org.address:
+        addr = org.address
+        parts = [addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('zip', '')]
+        facility_address = ', '.join(p for p in parts if p)
+
+    # Service codes stored in org.settings JSONB
+    service_codes = (org.settings or {}).get('facility_service_codes')
+
     return FacilitySettingsResponse(
-        facility_name=current_user.facility_name,
-        facility_npi=current_user.facility_npi,
-        facility_taxonomy=current_user.facility_taxonomy,
-        facility_address=current_user.facility_address,
-        facility_phone=current_user.facility_phone,
-        facility_tax_id=current_user.facility_tax_id,
-        facility_service_codes=current_user.facility_service_codes,
-        is_configured=bool(current_user.facility_npi)
+        facility_name=org.name,
+        facility_npi=org.npi,
+        facility_taxonomy=org.taxonomy_code,
+        facility_address=facility_address,
+        facility_phone=org.phone,
+        facility_tax_id=org.tax_id,
+        facility_service_codes=service_codes,
+        is_configured=bool(org.npi)
     )
 
 
@@ -624,7 +662,8 @@ async def update_facility_settings(
     db: Session = Depends(get_app_db)
 ):
     """
-    Update current user's facility/provider settings for insurance eligibility checks.
+    Update facility/provider settings for insurance eligibility checks.
+    Now writes to the Organization record instead of User fields.
 
     These settings are used when making eligibility requests to insurance payers.
     The NPI (National Provider Identifier) is required for accurate network status checks.
@@ -637,39 +676,72 @@ async def update_facility_settings(
     - 323P00000X: Psychiatric Residential Treatment Facility
     """
     try:
-        # Update fields if provided
+        # Look up user's organization
+        membership = db.query(OrganizationMember).filter(
+            OrganizationMember.user_id == current_user.id,
+            OrganizationMember.status == 'active'
+        ).first()
+
+        if not membership:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="User is not a member of any organization"
+            )
+
+        org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
+        if not org:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Organization not found"
+            )
+
+        # Update Organization fields
         if settings.facility_name is not None:
-            current_user.facility_name = settings.facility_name
+            org.name = settings.facility_name
         if settings.facility_npi is not None:
-            current_user.facility_npi = settings.facility_npi
+            org.npi = settings.facility_npi
         if settings.facility_taxonomy is not None:
-            current_user.facility_taxonomy = settings.facility_taxonomy
+            org.taxonomy_code = settings.facility_taxonomy
         if settings.facility_address is not None:
-            current_user.facility_address = settings.facility_address
+            # Store as JSONB with parsed address (simple string for now)
+            org.address = {"street": settings.facility_address}
         if settings.facility_phone is not None:
-            current_user.facility_phone = settings.facility_phone
+            org.phone = settings.facility_phone
         if settings.facility_tax_id is not None:
-            current_user.facility_tax_id = settings.facility_tax_id
+            org.tax_id = settings.facility_tax_id
         if settings.facility_service_codes is not None:
-            current_user.facility_service_codes = settings.facility_service_codes
+            # Store in org.settings JSONB
+            org_settings = org.settings or {}
+            org_settings['facility_service_codes'] = settings.facility_service_codes
+            org.settings = org_settings
 
-        current_user.updated_at = datetime.utcnow()
         db.commit()
-        db.refresh(current_user)
+        db.refresh(org)
 
-        logger.info(f"Facility settings updated for user: {current_user.email}")
+        logger.info(f"Facility settings updated for org: {org.name} by user: {current_user.email}")
+
+        # Build response
+        facility_address = None
+        if org.address:
+            addr = org.address
+            parts = [addr.get('street', ''), addr.get('city', ''), addr.get('state', ''), addr.get('zip', '')]
+            facility_address = ', '.join(p for p in parts if p)
+
+        service_codes = (org.settings or {}).get('facility_service_codes')
 
         return FacilitySettingsResponse(
-            facility_name=current_user.facility_name,
-            facility_npi=current_user.facility_npi,
-            facility_taxonomy=current_user.facility_taxonomy,
-            facility_address=current_user.facility_address,
-            facility_phone=current_user.facility_phone,
-            facility_tax_id=current_user.facility_tax_id,
-            facility_service_codes=current_user.facility_service_codes,
-            is_configured=bool(current_user.facility_npi)
+            facility_name=org.name,
+            facility_npi=org.npi,
+            facility_taxonomy=org.taxonomy_code,
+            facility_address=facility_address,
+            facility_phone=org.phone,
+            facility_tax_id=org.tax_id,
+            facility_service_codes=service_codes,
+            is_configured=bool(org.npi)
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         db.rollback()
         logger.error(f"Error updating facility settings: {e}")

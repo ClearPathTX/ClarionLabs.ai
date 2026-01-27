@@ -12,8 +12,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, distinct, case, and_, desc, cast, Date, Integer
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.core.security import get_current_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, get_app_db, set_rls_context
 from app.models.sqlalchemy_models import (
     User,
     MetaAdsAccount,

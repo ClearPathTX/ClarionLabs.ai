@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.core.security import get_current_organization, OrganizationContext
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal, set_rls_context
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (
     MessageCreate,

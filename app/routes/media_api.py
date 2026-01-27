@@ -35,7 +35,8 @@ from app.services.visual_patterns_service import visual_patterns_service
 from app.services.prompt_recommendation_service import prompt_recommendation_service
 from app.services.copy_learning_service import copy_learning_service
 from app.services.google_veo_service import google_veo_service
-from app.db.session import AppSessionLocal, get_app_db
+from app.core.security import get_current_organization, OrganizationContext
+from app.db.session import AppSessionLocal, get_app_db, set_rls_context
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/media", tags=["Media Generator"])

@@ -10,8 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.core.security import get_api_key
-from app.db.session import get_marketing_db
+from app.core.security import get_api_key, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, set_rls_context
 from app.utils.data_validator import DataValidator, validate_campaign_report
 from loguru import logger
 

@@ -12,8 +12,8 @@ from pydantic import BaseModel
 from sqlalchemy import String, Text, inspect, text, Integer, Float, Boolean, Date, DateTime
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db
+from app.core.security import get_api_key, get_current_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, set_rls_context
 from app.models.sqlalchemy_models import (
     CRMEnhancement,
     GoogleAdsData,
@@ -404,12 +404,14 @@ TABLE_METADATA = {
 
 @router.get("/tables", response_model=List[TableInfo])
 async def list_tables(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_marketing_db)
 ):
     """
     Get list of all available tables with row counts (cached for 5 minutes)
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"User {current_user.email} fetching table list with row counts")
 
     try:
@@ -448,6 +450,7 @@ async def get_table_data(
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
     limit: int = Query(100, description="Maximum number of rows to return", le=1000),
     offset: int = Query(0, description="Number of rows to skip", ge=0),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_marketing_db)
 ):
@@ -469,6 +472,7 @@ async def get_table_data(
     - ?match_type__in=EXACT,PHRASE
     - ?vob_verified__eq=true
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching data from table: {table_name}")
 
     # Validate table name
@@ -589,12 +593,14 @@ async def get_table_data(
 async def get_row_details(
     table_name: str,
     row_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_marketing_db)
 ):
     """
     Get detailed information for a specific row
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching row {row_id} from table: {table_name}")
 
     # Validate table name
@@ -644,6 +650,7 @@ async def get_row_details(
 @router.get("/tables/{table_name}/schema", response_model=List[ColumnSchema])
 async def get_table_schema(
     table_name: str,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_marketing_db)
 ):
@@ -658,6 +665,7 @@ async def get_table_schema(
     - default: Default value (if any)
     - description: Column description/comment (if available)
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching schema for table: {table_name}")
 
     # Validate table name
@@ -697,6 +705,7 @@ async def export_table_data(
     end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD format)"),
     sort_by: Optional[str] = Query(None, description="Column to sort by"),
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_marketing_db)
 ):
@@ -706,6 +715,7 @@ async def export_table_data(
 
     Supports column-specific filters (same as get_table_data endpoint).
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Exporting data from table: {table_name}")
 
     # Validate table name
