@@ -910,21 +910,12 @@ class AutoDialerService:
                     )
                     .values(
                         dialer_status='calling',
+                        last_connected_rep_id=self._rep_id,
                         updated_at=datetime.utcnow()
                     )
                 )
-<<<<<<< Updated upstream
                 # commit happens automatically in context manager
                 rowcount = result.rowcount
-=======
-                .values(
-                    dialer_status='calling',
-                    last_connected_rep_id=self._rep_id,
-                    updated_at=datetime.utcnow()
-                )
-            )
-            db.commit()
->>>>>>> Stashed changes
 
             if rowcount == 1:
                 logger.info(f"[CLAIM] Successfully claimed lead {lead_id} for calling")
@@ -966,72 +957,7 @@ class AutoDialerService:
                 # Fetch extra leads to account for timezone/blocked filtering
                 fetch_count = count * 10
 
-<<<<<<< Updated upstream
                 # Use created_time (from Meta Ads) with fallback to created_at for age calculation
-=======
-            # Use created_time (from Meta Ads) with fallback to created_at for age calculation
-            effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
-            lead_age_hours = func.extract('epoch', now - effective_created) / 3600
-
-            # Dynamic max_attempts based on lead age (CUMULATIVE caps):
-            # - New (0-24h): 5 cumulative attempts
-            # - Recent (24-72h): 8 cumulative attempts (5 + 3)
-            # - Older (72-168h): 11 cumulative attempts (8 + 3)
-            # - Stale (168h+): 13 cumulative attempts (11 + 2)
-            dynamic_max_attempts = case(
-                (lead_age_hours < 24, 5),       # New leads: 5 cumulative
-                (lead_age_hours < 72, 8),       # Recent leads: 8 cumulative
-                (lead_age_hours < 168, 11),     # Older leads: 11 cumulative
-                else_=13                        # Stale leads: 13 cumulative
-            )
-
-            # Build base filters
-            base_filters = [
-                # Must be callable status:
-                # - 'new' or 'retry' are immediately callable
-                # - 'scheduled' leads are callable when their next_retry_at time has passed
-                or_(
-                    PowerDialerLead.dialer_status.in_(['new', 'retry']),
-                    and_(
-                        PowerDialerLead.dialer_status == 'scheduled',
-                        PowerDialerLead.next_retry_at <= now
-                    )
-                ),
-
-                # Must be ready to call (for new/retry leads)
-                or_(
-                    PowerDialerLead.attempts == 0,  # Reset leads are always ready
-                    PowerDialerLead.next_retry_at.is_(None),
-                    PowerDialerLead.next_retry_at <= now
-                ),
-
-                # Must not have exhausted attempts - use dynamic max based on lead age
-                or_(
-                    PowerDialerLead.attempts < dynamic_max_attempts,
-                    PowerDialerLead.attempts.is_(None)
-                ),
-
-                # Filter for leads still in dialer
-                PowerDialerLead.keep_in_dialer == True,
-            ]
-
-            # Filter by selected age group if not 'all'
-            # Use created_time (Meta Ads submission time) for age calculation,
-            # falling back to created_at (DB insert time) if created_time is null.
-            # This matches the stats endpoint logic for consistency.
-            if self._selected_age_group != 'all' and age_group_config:
-                group_age_min_hours = age_group_config["age_min_hours"]
-                group_age_max_hours = age_group_config["age_max_hours"]
-
-                # Calculate time boundaries
-                if group_age_max_hours != float('inf'):
-                    min_created = now - timedelta(hours=group_age_max_hours)
-                else:
-                    min_created = datetime.min
-                max_created = now - timedelta(hours=group_age_min_hours)
-
-                # Use created_time (from Meta Ads) with fallback to created_at
->>>>>>> Stashed changes
                 effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
                 lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
@@ -1227,18 +1153,7 @@ class AutoDialerService:
                 # Use created_time (Meta Ads submission) with fallback to created_at
                 effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-<<<<<<< Updated upstream
                 lead_age_hours = func.extract('epoch', now - effective_created) / 3600
-=======
-            # Build dynamic max_attempts based on age (CUMULATIVE caps)
-            # New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
-            max_attempts_for_age = case(
-                (lead_age_hours < 24, 5),       # New: 5 cumulative
-                (lead_age_hours < 72, 8),       # Recent: 8 cumulative
-                (lead_age_hours < 168, 11),     # Older: 11 cumulative
-                else_=13                        # Stale: 13 cumulative
-            )
->>>>>>> Stashed changes
 
                 # Build dynamic max_attempts based on age (CUMULATIVE caps)
                 # New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
