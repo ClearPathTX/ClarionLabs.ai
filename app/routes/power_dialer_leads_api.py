@@ -33,6 +33,7 @@ from app.models.power_dialer_schemas import (
     DialerLeadStatus,
     PowerDialerLeadUpdate,
 )
+from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.sendblue_service import send_lead_welcome_message
 
@@ -61,6 +62,22 @@ def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
         FacilityRepAssignmentDB.is_active == True
     ).all()
     return [a.facility_name for a in assignments]
+
+
+def _compute_dynamic_max_attempts(lead) -> int:
+    """Compute max_attempts dynamically based on lead age, matching dialer service logic."""
+    now = datetime.utcnow()
+    effective_created = lead.created_time or lead.created_at
+    if effective_created is None:
+        age_hours = 9999.0
+    else:
+        # Handle timezone-aware datetimes
+        if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+            effective_created = effective_created.replace(tzinfo=None)
+        age_hours = (now - effective_created).total_seconds() / 3600
+
+    age_group = get_age_group_for_lead(age_hours)
+    return get_max_attempts_for_age_group(age_group)
 
 
 def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
@@ -457,7 +474,13 @@ async def list_leads(
     # This fixes the issue where backfilled leads with recent created_at push out newer leads
     leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
 
-    return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
+    # Override max_attempts with dynamic value based on lead age
+    results = []
+    for lead in leads:
+        response = PowerDialerLeadResponse.model_validate(lead)
+        response.max_attempts = _compute_dynamic_max_attempts(lead)
+        results.append(response)
+    return results
 
 
 @router.get("/stats", response_model=LeadStatsResponse)
@@ -526,7 +549,9 @@ async def get_lead(
                 detail="You do not have access to leads from this facility"
             )
 
-    return PowerDialerLeadResponse.model_validate(lead)
+    response = PowerDialerLeadResponse.model_validate(lead)
+    response.max_attempts = _compute_dynamic_max_attempts(lead)
+    return response
 
 
 @router.patch("/{lead_id}/status")

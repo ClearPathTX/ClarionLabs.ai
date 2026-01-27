@@ -53,6 +53,7 @@ class CallOutcome(str, Enum):
     TRANSFERRED = "transferred"  # Successfully transferred to rep
     COMPLETED = "completed"  # Call ended after transfer
     SCREENING = "screening"  # iPhone spam screening detected
+    VOICEMAIL = "voicemail"  # AMD detected voicemail/answering machine
 
 
 class LeadStatus(str, Enum):
@@ -90,7 +91,7 @@ class DialerLead(BaseModel):
     custom_data: Optional[Dict[str, Any]] = None
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
-    max_attempts: int = 6  # Max retry attempts (initial + 5 retries per cadence)
+    max_attempts: int = 5  # Max retry attempts (dynamic based on lead age, 5 is max for new leads)
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time
@@ -140,6 +141,7 @@ class DialerCall(BaseModel):
     was_transferred: bool = False  # Track if call was actually transferred to rep (for contacted detection)
     rep_connected: bool = False  # Track if rep actually answered the transfer (not just iPhone screening)
     rep_connected_at: Optional[datetime] = None  # When rep answered the transfer
+    rep_call_sid: Optional[str] = None  # Twilio SID of the rep's call (so we can cancel if AMD detects voicemail)
 
 
 class DialerConfig(BaseModel):
@@ -217,9 +219,9 @@ class DialerConfig(BaseModel):
     enable_local_presence: bool = True  # Enable area code matching
 
     # Retry Cadence Settings (per the spec)
-    # Attempt 1: Initial, 2: +15min, 3: +1hr, 4: +4hr, 5: +1day, 6: +2days
-    retry_cadence_minutes: List[int] = [15, 60, 240, 1440, 2880]  # Minutes after no-answer
-    max_attempts: int = 6  # Maximum call attempts per lead
+    # Attempt 1: Initial, 2: +2min, 3: +2hr, 4: +2hr, 5: +2hr
+    retry_cadence_minutes: List[int] = [2, 120, 120, 120]  # Minutes after no-answer
+    max_attempts: int = 5  # Maximum call attempts per lead
 
 
     # Queue settings

@@ -2,10 +2,13 @@
 Age-Based Priority Dialing Configuration
 
 Single-agent model with 4 age groups:
-- New: 0-24 hours - Fresh leads, aggressive calling
-- Recent: 1-3 days (24-72 hours) - Moderate follow-up
-- Older: 3-7 days (72-168 hours) - Moderate follow-up
-- Stale: 7+ days (168+ hours) - Minimal calling
+- New: 0-24 hours - Fresh leads, aggressive calling (up to 5 attempts)
+- Recent: 1-3 days (24-72 hours) - Moderate follow-up (up to 8 cumulative attempts)
+- Older: 3-7 days (72-168 hours) - Moderate follow-up (up to 11 cumulative attempts)
+- Stale: 7+ days (168+ hours) - Minimal calling (up to 13 cumulative attempts)
+
+Max attempts are CUMULATIVE - a lead aging from New to Recent retains attempts already made.
+Example: Lead with 5 attempts in New (0-24h) has 3 remaining when aging to Recent (8 - 5 = 3).
 
 Each rep has their own dialer session that places one call at a time.
 Rep selects which age group to work (or 'all' for any age).
@@ -24,9 +27,9 @@ AGE_GROUP_CONFIGS = {
         "display_name": "New (0-24h)",
         "age_min_hours": 0,
         "age_max_hours": 24,
-        "max_attempts": 7,
-        # 7 total attempts: Attempt 1→2: +2min, 2→3: +15min, 3→4: +30min, 4→5: +60min, 5→6: +240min, 6→7: +1440min
-        "cadence_minutes": [2, 15, 30, 60, 240, 1440],
+        "max_attempts": 5,
+        # 5 total attempts: Attempt 1→2: +2min, 2→3: +2hr, 3→4: +2hr, 4→5: +2hr
+        "cadence_minutes": [2, 120, 120, 120],
         "color": "green",
         "description": "Fresh leads - aggressive same-day calling"
     },
@@ -35,8 +38,9 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Recent (1-3 days)",
         "age_min_hours": 24,
         "age_max_hours": 72,
-        "max_attempts": 3,
-        "cadence_minutes": [180, 240],
+        "max_attempts": 8,  # Cumulative: 5 + 3
+        # 3 additional attempts: 1st: +120min, 2nd: +120min, 3rd: +120min
+        "cadence_minutes": [120, 120, 120],
         "color": "blue",
         "description": "Recent leads - moderate follow-up"
     },
@@ -45,8 +49,9 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Older (3-7 days)",
         "age_min_hours": 72,
         "age_max_hours": 168,
-        "max_attempts": 3,
-        "cadence_minutes": [180, 240],
+        "max_attempts": 11,  # Cumulative: 8 + 3
+        # 3 additional attempts: 1st: +120min, 2nd: +120min, 3rd: +120min
+        "cadence_minutes": [120, 120, 120],
         "color": "yellow",
         "description": "Older leads - moderate follow-up"
     },
@@ -55,7 +60,7 @@ AGE_GROUP_CONFIGS = {
         "display_name": "Stale (7+ days)",
         "age_min_hours": 168,
         "age_max_hours": float('inf'),
-        "max_attempts": 2,
+        "max_attempts": 13,  # Cumulative: 11 + 2
         "cadence_minutes": [360],
         "color": "gray",
         "description": "Stale leads - minimal calling"
@@ -92,7 +97,7 @@ def get_retry_cadence_for_age_group(age_group: str) -> List[int]:
     """Get retry cadence (in minutes) for an age group."""
     config = AGE_GROUP_CONFIGS.get(age_group)
     if not config:
-        return [180, 240]
+        return [120, 120]
 
     cadence = config["cadence_minutes"].copy()
 

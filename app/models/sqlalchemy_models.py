@@ -1804,7 +1804,7 @@ class PowerDialerLead(Base):
 
     # Auto Dialer tracking (added 2026-01-08)
     attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
-    max_attempts = Column(Integer, default=6, nullable=True)  # Max attempts before giving up
+    max_attempts = Column(Integer, nullable=True)  # Calculated dynamically based on lead age
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed

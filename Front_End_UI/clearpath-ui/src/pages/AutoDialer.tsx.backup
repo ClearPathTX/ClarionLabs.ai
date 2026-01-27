@@ -354,7 +354,7 @@ export const AutoDialer = () => {
           account_name: lead.facility_name || lead.sheet_name,
           status: lead.dialer_status,
           attempts: lead.attempts || 0,
-          max_attempts: lead.max_attempts || 7,
+          max_attempts: lead.max_attempts || 5,
           last_outcome: lead.last_outcome || undefined,
           next_retry_at: lead.next_retry_at || undefined,
           blocked_at: lead.blocked_at || undefined,
@@ -1558,7 +1558,7 @@ export const AutoDialer = () => {
                       <div className="space-y-2">
                         <div>
                           <span className="text-xs text-gray-500">Previous Attempts</span>
-                          <p className="text-lg font-semibold text-white">{expandedLead.attempts || 0} / {expandedLead.max_attempts || 7}</p>
+                          <p className="text-lg font-semibold text-white">{expandedLead.attempts || 0} / {expandedLead.max_attempts || 5}</p>
                         </div>
                         {expandedLead.last_outcome && (
                           <div>
@@ -1794,7 +1794,7 @@ export const AutoDialer = () => {
                 <Zap className="w-5 h-5 text-green-400" />
               </div>
               <div className="space-y-1 text-xs text-gray-400">
-                <div>Max: 7 attempts</div>
+                <div>Max: 5 attempts</div>
                 <div>Priority: HIGHEST</div>
                 <div className="text-green-400 font-medium">IMMEDIATE callbacks</div>
               </div>
@@ -2119,17 +2119,17 @@ export const AutoDialer = () => {
                             <div className="flex-1 bg-navy-700 rounded-full h-1.5 w-16">
                               <div
                                 className={`h-full rounded-full transition-all ${
-                                  (lead.attempts || 0) >= (lead.max_attempts || 6)
+                                  (lead.attempts || 0) >= (lead.max_attempts || 5)
                                     ? 'bg-red-500'
-                                    : (lead.attempts || 0) > (lead.max_attempts || 6) / 2
+                                    : (lead.attempts || 0) > (lead.max_attempts || 5) / 2
                                     ? 'bg-yellow-500'
                                     : 'bg-green-500'
                                 }`}
-                                style={{ width: `${((lead.attempts || 0) / (lead.max_attempts || 6)) * 100}%` }}
+                                style={{ width: `${((lead.attempts || 0) / (lead.max_attempts || 5)) * 100}%` }}
                               />
                             </div>
                             <span className="text-gray-400 text-xs font-mono whitespace-nowrap">
-                              {lead.attempts || 0}/{lead.max_attempts || 6}
+                              {lead.attempts || 0}/{lead.max_attempts || 5}
                             </span>
                           </div>
                         </td>
@@ -3216,7 +3216,7 @@ export const AutoDialer = () => {
                     {expandedLead.attempts !== undefined && (
                       <div>
                         <span className="text-xs text-gray-500">Attempts</span>
-                        <p className="text-white mt-1">{expandedLead.attempts} / {expandedLead.max_attempts || 6}</p>
+                        <p className="text-white mt-1">{expandedLead.attempts} / {expandedLead.max_attempts || 5}</p>
                       </div>
                     )}
                     {expandedLead.last_call_at && (
