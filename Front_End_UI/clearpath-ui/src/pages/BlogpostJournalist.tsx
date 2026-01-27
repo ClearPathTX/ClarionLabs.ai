@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FileText, Sparkles, Download, Copy, Check, AlertCircle, Loader2, Upload, Save, FolderOpen, Globe } from 'lucide-react'
 import { Button } from '../components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_URL } from '../config'
 
@@ -465,7 +464,7 @@ ${generatedBlog}
   }
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
@@ -481,10 +480,10 @@ ${generatedBlog}
                 <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
               </div>
               <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-purple-100 to-pink-100 bg-clip-text text-transparent">
-                  Blogpost Journalist
+                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
+                  Blog Writer
                 </h1>
-                <p className="text-xs text-purple-500/70 font-medium">AI-Powered Content Generation</p>
+                <p className="text-xs text-cyan-500/70 font-medium">AI-Powered Content Generation</p>
               </div>
             </div>
             <ProfileButton />
@@ -499,13 +498,15 @@ ${generatedBlog}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Input Form */}
           <div className="space-y-6">
-            <Card>
-              <CardHeader>
+            <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden">
+              <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
                 <div className="flex items-center justify-between">
-                  <CardTitle className="flex items-center gap-2">
-                    <FileText className="w-5 h-5 text-purple-500" />
-                    Blog Configuration
-                  </CardTitle>
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                      <FileText className="w-5 h-5 text-cyan-400" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Blog Configuration</h3>
+                  </div>
                   <div className="flex gap-2">
                     <Button
                       variant="secondary"
@@ -534,8 +535,8 @@ ${generatedBlog}
                     </Button>
                   </div>
                 </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
+              </div>
+              <div className="p-6 space-y-4">
                 {/* Facility Name */}
                 <div>
                   <label className="block text-sm font-medium text-gray-300 mb-2">
@@ -819,19 +820,21 @@ ${generatedBlog}
                     </>
                   )}
                 </Button>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </div>
 
           {/* Output Preview */}
           <div className="space-y-6">
-            <Card className="h-full">
-              <CardHeader>
+            <div className="rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-purple-500/10 overflow-hidden h-full">
+              <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
                 <div className="flex items-center justify-between">
-                  <CardTitle className="flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-purple-500" />
-                    Generated Content
-                  </CardTitle>
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-purple-500/20 border border-purple-500/30">
+                      <Sparkles className="w-5 h-5 text-purple-400" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Generated Content</h3>
+                  </div>
                   {generatedBlog && (
                     <div className="flex gap-2">
                       <Button
@@ -870,8 +873,8 @@ ${generatedBlog}
                     </div>
                   )}
                 </div>
-              </CardHeader>
-              <CardContent>
+              </div>
+              <div className="p-6">
                 {/* Error State */}
                 {error && (
                   <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-4 mb-4 flex items-center gap-3">
@@ -931,8 +934,8 @@ ${generatedBlog}
                     </div>
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           </div>
         </div>
       </main>
