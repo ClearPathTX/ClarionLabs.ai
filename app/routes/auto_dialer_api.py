@@ -21,7 +21,7 @@ from sqlalchemy import func, Integer, text
 from pydantic import BaseModel
 
 import uuid
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal, set_rls_context
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal, get_rls_marketing_db
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -72,10 +72,7 @@ from app.services.auto_dialer_service import (
     RepDialerSessionManager,
     AutoDialerService,
 )
-from app.core.security import (
-    get_current_user, get_current_active_user,
-    get_current_organization, OrganizationContext
-)
+from app.core.security import get_current_user, get_current_active_user
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -1204,8 +1201,12 @@ async def assign_leads_to_rep(
     Options:
     - overwrite_existing=False: Only assign unassigned leads (default)
     - overwrite_existing=True: Reassign even if already assigned to another rep
+
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         query = db.query(PowerDialerLead)
 
         if request.lead_ids:
@@ -1244,6 +1245,8 @@ async def assign_leads_to_rep(
             assigned_count=assigned_count,
             skipped_count=skipped_count,
         )
+    finally:
+        db.close()
 
 
 @router.post("/admin/leads/unassign", response_model=UnassignLeadsResponse)
@@ -1258,8 +1261,12 @@ async def unassign_leads(
     - Individual leads by ID list
     - All leads from a facility
     - All leads assigned to a specific rep
+
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         query = db.query(PowerDialerLead)
 
         if request.lead_ids:
@@ -1288,6 +1295,8 @@ async def unassign_leads(
         logger.info(f"Admin {current_user.email} unassigned {unassigned_count} leads")
 
         return UnassignLeadsResponse(unassigned_count=unassigned_count)
+    finally:
+        db.close()
 
 
 @router.get("/admin/leads/unassigned", response_model=List[FacilityLeadSummary])
@@ -1298,8 +1307,11 @@ async def get_unassigned_leads_summary(
     Get summary of unassigned leads by facility.
 
     Returns count of unassigned leads per facility for assignment UI.
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         # Group unassigned leads by facility
         results = db.query(
             PowerDialerLead.facility_name,
@@ -1318,6 +1330,8 @@ async def get_unassigned_leads_summary(
             )
             for row in results
         ]
+    finally:
+        db.close()
 
 
 @router.get("/admin/leads/by-rep/{rep_id}", response_model=List[FacilityLeadSummary])
@@ -1327,8 +1341,11 @@ async def get_rep_lead_summary(
 ):
     """
     Get summary of leads assigned to a specific rep, grouped by facility.
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         results = db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('count')
@@ -1346,6 +1363,8 @@ async def get_rep_lead_summary(
             )
             for row in results
         ]
+    finally:
+        db.close()
 
 
 # =============================================================================
@@ -1459,8 +1478,11 @@ async def get_my_assigned_leads(
     Get leads assigned to the current rep.
 
     Shows combined view of all assigned facilities.
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         query = db.query(PowerDialerLead).filter(
             PowerDialerLead.assigned_rep_id == current_user.id
         )
@@ -1486,6 +1508,8 @@ async def get_my_assigned_leads(
             }
             for lead in leads
         ]
+    finally:
+        db.close()
 
 
 @router.get("/my/facilities")
@@ -1494,8 +1518,11 @@ async def get_my_facilities(
 ):
     """
     Get list of facilities with leads assigned to current rep.
+    RLS automatically filters to only show leads from the user's organization.
     """
-    with MarketingSessionLocal() as db:
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
         results = db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('total'),
@@ -1516,6 +1543,8 @@ async def get_my_facilities(
             }
             for row in results
         ]
+    finally:
+        db.close()
 
 
 # =============================================================================
@@ -1758,12 +1787,10 @@ async def get_my_dialer_debug(
 @router.post("/my/age-group")
 async def set_age_group_selection(
     request: AgeGroupSelectionRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Set the rep's selected age group for dialing."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.config.agent_cadences import VALID_AGE_GROUPS
 
     if request.age_group not in VALID_AGE_GROUPS:
@@ -1784,12 +1811,10 @@ async def set_age_group_selection(
 
 @router.get("/my/age-group")
 async def get_age_group_selection(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get the rep's current age group selection."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
     age_group = session.selected_age_group if session else "all"
     return {"age_group": age_group}
@@ -1797,12 +1822,10 @@ async def get_age_group_selection(
 
 @router.get("/my/age-group-stats")
 async def get_age_group_stats(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
     from datetime import datetime, timedelta
     from sqlalchemy import func, and_
@@ -1863,12 +1886,10 @@ async def get_age_group_stats(
 @router.post("/my/lead-decision")
 async def submit_lead_decision(
     request: LeadDecisionRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """Submit decision to claim or keep lead in dialer after connected call."""
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     from datetime import datetime
 
     if request.decision not in ['claim', 'keep_in_dialer']:
@@ -1948,10 +1969,19 @@ async def get_pending_decision(
 # FACILITY MANAGEMENT ENDPOINTS (Admin CRUD)
 # =============================================================================
 
-def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
-    """Helper to get lead stats for a facility from marketing database."""
+def _get_facility_lead_stats(db: Session, facility_name: str, current_user: User = None) -> dict:
+    """Helper to get lead stats for a facility from marketing database.
+
+    Uses RLS-aware session if current_user is provided.
+    """
     try:
-        with MarketingSessionLocal() as mkt_db:
+        # Use RLS-aware session if user provided, otherwise fall back to regular session
+        if current_user:
+            mkt_db = get_rls_marketing_db(current_user)
+        else:
+            mkt_db = MarketingSessionLocal()
+
+        try:
             # Get today's start timestamp (UTC)
             today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -1971,6 +2001,8 @@ def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
             ).scalar() or 0
 
             return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
+        finally:
+            mkt_db.close()
     except Exception as e:
         logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
         return {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
@@ -1979,9 +2011,14 @@ def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
 def _build_facility_response(
     facility: FacilityDB,
     db: Session,
-    include_stats: bool = True
+    include_stats: bool = True,
+    current_user: User = None
 ) -> FacilityResponse:
-    """Helper to build a FacilityResponse from a facility model."""
+    """Helper to build a FacilityResponse from a facility model.
+
+    Args:
+        current_user: If provided, uses RLS-aware session for lead stats.
+    """
     # Get assigned reps with user info
     assigned_reps = []
     for assignment in facility.rep_assignments:
@@ -2000,7 +2037,7 @@ def _build_facility_response(
     # Get lead stats if requested
     stats = {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
     if include_stats:
-        stats = _get_facility_lead_stats(db, facility.name)
+        stats = _get_facility_lead_stats(db, facility.name, current_user)
 
     return FacilityResponse(
         id=facility.id,
@@ -2039,7 +2076,7 @@ async def list_all_facilities(
 
     facilities = query.order_by(FacilityDB.name).all()
 
-    return [_build_facility_response(f, db, include_stats=True) for f in facilities]
+    return [_build_facility_response(f, db, include_stats=True, current_user=current_user) for f in facilities]
 
 
 @router.post("/facilities/create", response_model=FacilityResponse)
@@ -2077,7 +2114,7 @@ async def create_facility(
 
     logger.info(f"Facility '{facility.name}' created by user {current_user.id}")
 
-    return _build_facility_response(facility, db, include_stats=False)
+    return _build_facility_response(facility, db, include_stats=False, current_user=current_user)
 
 
 @router.put("/facilities/{facility_id}", response_model=FacilityResponse)
@@ -2124,7 +2161,7 @@ async def update_facility(
 
     logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
 
-    return _build_facility_response(facility, db, include_stats=True)
+    return _build_facility_response(facility, db, include_stats=True, current_user=current_user)
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)

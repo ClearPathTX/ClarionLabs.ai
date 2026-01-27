@@ -1,15 +1,8 @@
-from contextlib import contextmanager
-from typing import Optional, Generator, TYPE_CHECKING
-from uuid import UUID
-
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 from app.core.config import settings
-
-if TYPE_CHECKING:
-    from app.core.security import OrganizationContext
 
 # ============================================================================
 # Connection Pool Settings for Remote AWS RDS
@@ -45,19 +38,23 @@ def set_pg_session_options(dbapi_conn, connection_record):
     cursor.close()
 
 # ============================================================================
-# Unified Database Engine (clarion_postgres)
-# After Phase 6 consolidation, all tables live in a single database.
-# Both marketing and app data share the same connection pool.
+# Marketing Data Database (clarion_postgres)
+# Contains: google_ads_data, keyword_performance, call_level_data, crm_enhancement
 # ============================================================================
-engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
-event.listen(engine, "connect", set_pg_session_options)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+marketing_engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
+# Apply PostgreSQL session options to all connections
+event.listen(marketing_engine, "connect", set_pg_session_options)
+MarketingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=marketing_engine)
 
-# Backward compatibility aliases - both point to the same engine now
-marketing_engine = engine
-app_engine = engine
-MarketingSessionLocal = SessionLocal
-AppSessionLocal = SessionLocal
+# ============================================================================
+# Application Data Database (clearpath_app_db)
+# Contains: users, conversations, messages, user_email_preferences,
+#           campaign_alerts, notifications
+# ============================================================================
+app_engine = create_engine(settings.APP_DATABASE_URI, **POOL_SETTINGS)
+# Apply PostgreSQL session options to all connections
+event.listen(app_engine, "connect", set_pg_session_options)
+AppSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=app_engine)
 
 # Base for SQLAlchemy models
 Base = declarative_base()
@@ -66,172 +63,204 @@ Base = declarative_base()
 # Database Dependencies for FastAPI
 # ============================================================================
 
-def get_db():
+def get_marketing_db():
     """
-    Get a database session from the unified database (clarion_postgres).
+    Get marketing database session (clarion_postgres).
 
-    After Phase 6 consolidation, all tables live in one database.
-    This is the primary dependency for all routes.
+    Use this for routes that access:
+    - google_ads_data
+    - keyword_performance
+    - call_level_data
+    - crm_enhancement
+    - campaign_performance
+    - conversion_actions
 
     Example:
         @router.get("/data")
-        async def get_data(db: Session = Depends(get_db)):
-            return db.query(SomeModel).all()
+        async def get_data(db: Session = Depends(get_marketing_db)):
+            return db.query(GoogleAdsData).all()
     """
-    db = SessionLocal()
+    db = MarketingSessionLocal()
     try:
         yield db
     finally:
         db.close()
 
 
-# Backward compatibility aliases - all point to the same unified database
-get_marketing_db = get_db
-get_app_db = get_db
+def get_app_db():
+    """
+    Get application database session (clearpath_app_db).
+
+    Use this for routes that access:
+    - users
+    - conversations
+    - messages
+    - user_email_preferences
+    - campaign_alerts
+    - notifications
+
+    Example:
+        @router.post("/login")
+        async def login(db: Session = Depends(get_app_db)):
+            return db.query(User).filter_by(email=email).first()
+    """
+    db = AppSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# Backward compatibility - defaults to marketing DB
+def get_db():
+    """
+    [DEPRECATED] Use get_marketing_db() or get_app_db() instead.
+
+    This function is kept for backward compatibility and defaults to marketing database.
+    New code should explicitly use get_marketing_db() or get_app_db().
+    """
+    return get_marketing_db()
 
 
 # ============================================================================
-# Row Level Security (RLS) Context Management
-# ============================================================================
-# PostgreSQL RLS uses session variables to determine which organization's
-# data to show. These functions set those variables before queries run.
+# RLS-Aware Database Sessions (Multi-Tenant)
 # ============================================================================
 
-def set_rls_context(
-    db: Session,
-    organization_id: Optional[UUID] = None,
-    is_superadmin: bool = False
-) -> None:
+def set_rls_context(db, organization_id: str = None, is_superuser: bool = False):
     """
     Set PostgreSQL session variables for Row Level Security.
 
-    This function sets the 'app.current_org_id' and 'app.is_platform_superadmin'
-    session variables that our RLS policies check.
+    This must be called at the start of each request to set the org context
+    for RLS policies to work correctly.
 
     Args:
         db: SQLAlchemy session
-        organization_id: UUID of the current organization (None for system/admin operations)
-        is_superadmin: Whether the user is a platform superadmin (can see all data)
-
-    Example:
-        # In a route
-        set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-        results = db.query(SomeModel).all()  # Automatically filtered by RLS
+        organization_id: UUID string of the current user's organization
+        is_superuser: If True, bypasses RLS (sees all data)
     """
     if organization_id:
-        db.execute(text(f"SET LOCAL app.current_org_id = '{str(organization_id)}'"))
+        db.execute(text(f"SET app.current_org_id = '{organization_id}'"))
     else:
-        db.execute(text("SET LOCAL app.current_org_id = ''"))
+        db.execute(text("SET app.current_org_id = ''"))
 
-    db.execute(text(f"SET LOCAL app.is_platform_superadmin = '{str(is_superadmin).lower()}'"))
+    db.execute(text(f"SET app.is_superuser = '{str(is_superuser).lower()}'"))
 
 
-def clear_rls_context(db: Session) -> None:
+def get_marketing_db_with_rls(organization_id: str = None, is_superuser: bool = False):
     """
-    Clear RLS session variables.
+    Get marketing database session with RLS context set.
 
-    Call this when you need to reset the RLS context, such as
-    when switching organizations or ending a request.
+    Usage:
+        @router.get("/leads")
+        async def get_leads(
+            current_user: User = Depends(get_current_user),
+            db: Session = Depends(lambda: get_marketing_db_with_rls(
+                current_user.organization_id,
+                current_user.is_superuser
+            ))
+        ):
+            return db.query(PowerDialerLead).all()  # RLS filters automatically
     """
-    db.execute(text("SET LOCAL app.current_org_id = ''"))
-    db.execute(text("SET LOCAL app.is_platform_superadmin = 'false'"))
-
-
-@contextmanager
-def rls_context(
-    db: Session,
-    organization_id: Optional[UUID] = None,
-    is_superadmin: bool = False
-) -> Generator[Session, None, None]:
-    """
-    Context manager for RLS-protected database operations.
-
-    Sets RLS variables, yields the session, then clears variables.
-
-    Example:
-        with rls_context(db, org.organization_id, org.is_platform_superadmin) as session:
-            results = session.query(SomeModel).all()
-    """
+    db = MarketingSessionLocal()
     try:
-        set_rls_context(db, organization_id, is_superadmin)
+        set_rls_context(db, organization_id, is_superuser)
         yield db
     finally:
-        clear_rls_context(db)
+        db.close()
 
 
-def get_app_db_with_rls(org_context: "OrganizationContext"):
+def get_app_db_with_rls(organization_id: str = None, is_superuser: bool = False):
     """
-    FastAPI dependency that provides an app database session with RLS context set.
+    Get application database session with RLS context set.
+    """
+    db = AppSessionLocal()
+    try:
+        set_rls_context(db, organization_id, is_superuser)
+        yield db
+    finally:
+        db.close()
 
-    This is a factory function that creates a dependency with the organization
-    context baked in. Use it when you want RLS automatically applied.
+
+# ============================================================================
+# FastAPI Dependencies for RLS-Aware Sessions
+# ============================================================================
+
+class RLSMarketingDB:
+    """
+    FastAPI dependency that provides an RLS-aware marketing database session.
+
+    Usage in routes:
+        from app.db.session import RLSMarketingDB
+        from app.core.security import get_current_user
+
+        @router.get("/leads")
+        async def get_leads(
+            current_user: User = Depends(get_current_user),
+            rls_db: RLSMarketingDB = Depends()
+        ):
+            db = rls_db.get_session(current_user)
+            try:
+                return db.query(PowerDialerLead).all()
+            finally:
+                db.close()
+    """
+
+    def get_session(self, user):
+        """
+        Get a database session with RLS context set for the given user.
+
+        Args:
+            user: Authenticated user object with organization_id and is_superuser attributes
+        """
+        db = MarketingSessionLocal()
+        org_id = str(user.organization_id) if user.organization_id else None
+        is_superuser = getattr(user, 'is_superuser', False)
+        set_rls_context(db, org_id, is_superuser)
+        return db
+
+
+class RLSAppDB:
+    """
+    FastAPI dependency that provides an RLS-aware application database session.
+    """
+
+    def get_session(self, user):
+        """
+        Get a database session with RLS context set for the given user.
+        """
+        db = AppSessionLocal()
+        org_id = str(user.organization_id) if user.organization_id else None
+        is_superuser = getattr(user, 'is_superuser', False)
+        set_rls_context(db, org_id, is_superuser)
+        return db
+
+
+def get_rls_marketing_db(current_user):
+    """
+    Convenience function to get RLS-aware marketing DB session.
 
     Usage:
-        @router.get("/items")
-        async def get_items(
-            org: OrganizationContext = Depends(get_current_organization),
-            db: Session = Depends(lambda: get_app_db_with_rls(org))  # Won't work directly
-        ):
-            ...
-
-    Note: Due to how FastAPI dependencies work, this is better used with
-    the set_rls_context function directly in the route, or use the
-    combined dependency pattern below.
+        @router.get("/leads")
+        async def get_leads(current_user: User = Depends(get_current_user)):
+            db = get_rls_marketing_db(current_user)
+            try:
+                return db.query(PowerDialerLead).all()
+            finally:
+                db.close()
     """
-    def _get_db_with_rls():
-        db = SessionLocal()
-        try:
-            set_rls_context(db, org_context.organization_id, org_context.is_platform_superadmin)
-            yield db
-        finally:
-            db.close()
-    return _get_db_with_rls
+    db = MarketingSessionLocal()
+    org_id = str(current_user.organization_id) if current_user.organization_id else None
+    is_superuser = getattr(current_user, 'is_superuser', False)
+    set_rls_context(db, org_id, is_superuser)
+    return db
 
 
-# ============================================================================
-# Combined Dependencies for RLS
-# ============================================================================
-# These provide a simpler API for routes that need both org context and RLS.
-# ============================================================================
-
-from fastapi import Depends
-
-def get_app_db_rls():
+def get_rls_app_db(current_user):
     """
-    Get app database session with RLS context set from the current organization.
-
-    This dependency automatically:
-    1. Authenticates the user
-    2. Gets their organization context
-    3. Sets RLS session variables
-    4. Returns the database session
-
-    Usage:
-        from app.db.session import get_app_db_rls
-        from app.core.security import OrganizationContext
-
-        @router.get("/my-data")
-        async def get_my_data(
-            db: Session = Depends(get_app_db_rls)
-        ):
-            # RLS is already set! Queries automatically filter by org
-            return db.query(MyModel).all()
-
-    Note: This dependency includes user authentication internally.
-    If you also need the user or org context object, use the separate
-    dependencies instead.
+    Convenience function to get RLS-aware app DB session.
     """
-    # Import here to avoid circular imports
-    from app.core.security import get_current_organization
-
-    async def _inner(
-        org: "OrganizationContext" = Depends(get_current_organization)
-    ):
-        db = SessionLocal()
-        try:
-            set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-            yield db
-        finally:
-            db.close()
-
-    return _inner
+    db = AppSessionLocal()
+    org_id = str(current_user.organization_id) if current_user.organization_id else None
+    is_superuser = getattr(current_user, 'is_superuser', False)
+    set_rls_context(db, org_id, is_superuser)
+    return db

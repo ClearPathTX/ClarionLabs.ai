@@ -29,8 +29,9 @@ def upgrade() -> None:
         'recommendation_feedback',
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('user_id', sa.Integer(), sa.ForeignKey('users.id', ondelete='CASCADE'), nullable=False),
-        sa.Column('conversation_id', sa.Integer(), sa.ForeignKey('conversations.id', ondelete='CASCADE'), nullable=True),
-        sa.Column('message_id', sa.Integer(), sa.ForeignKey('messages.id', ondelete='SET NULL'), nullable=True),
+        # Note: FK to conversations and messages removed - tables created later
+        sa.Column('conversation_id', sa.Integer(), nullable=True),
+        sa.Column('message_id', sa.Integer(), nullable=True),
         sa.Column('campaign_id', sa.BigInteger(), nullable=False),
         sa.Column('campaign_name', sa.String(255), nullable=True),
         sa.Column('recommendation_type', sa.String(50), nullable=False),  # 'bid_adjustment', 'keyword_pause', 'budget_shift', etc.

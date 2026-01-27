@@ -18,8 +18,8 @@ from sqlalchemy import func
 
 import uuid
 
-from app.db.session import get_marketing_db, AppSessionLocal, set_rls_context
-from app.core.security import verify_zapier_webhook, get_current_active_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, AppSessionLocal, get_rls_marketing_db
+from app.core.security import verify_zapier_webhook, get_current_active_user
 from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
     ZapierLeadPayload,
@@ -406,252 +406,285 @@ async def list_leads(
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Get paginated list of power dialer leads (requires authentication)."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+    """Get paginated list of power dialer leads (requires authentication).
+
+    RLS automatically filters to only show leads from the user's organization.
+    """
     from datetime import datetime, timedelta
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
 
-    query = db.query(PowerDialerLead)
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        query = db.query(PowerDialerLead)
 
-    if not include_duplicates:
-        query = query.filter(PowerDialerLead.is_duplicate == False)
+        if not include_duplicates:
+            query = query.filter(PowerDialerLead.is_duplicate == False)
 
-    # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
-        assigned_facilities = get_rep_facility_names(current_user.id, db)
-        if not assigned_facilities:
-            logger.warning(f"Rep {current_user.id} ({current_user.email}) has no facility assignments")
-            return []
-        query = query.filter(PowerDialerLead.facility_name.in_(assigned_facilities))
-        logger.debug(f"Rep {current_user.id} filtered to facilities: {assigned_facilities}")
+        # Apply facility-based access control for non-admin users
+        if not is_admin_user(current_user):
+            assigned_facilities = get_rep_facility_names(current_user.id, db)
+            if not assigned_facilities:
+                logger.warning(f"Rep {current_user.id} ({current_user.email}) has no facility assignments")
+                return []
+            query = query.filter(PowerDialerLead.facility_name.in_(assigned_facilities))
+            logger.debug(f"Rep {current_user.id} filtered to facilities: {assigned_facilities}")
 
-    if status:
-        query = query.filter(PowerDialerLead.dialer_status == status)
-    if facility:
-        query = query.filter(PowerDialerLead.facility_name.ilike(f"%{facility}%"))
-    if sheet_name:
-        query = query.filter(PowerDialerLead.sheet_name == sheet_name)
+        if status:
+            query = query.filter(PowerDialerLead.dialer_status == status)
+        if facility:
+            query = query.filter(PowerDialerLead.facility_name.ilike(f"%{facility}%"))
+        if sheet_name:
+            query = query.filter(PowerDialerLead.sheet_name == sheet_name)
 
-    # Use created_time (Meta Ads submission) with fallback to created_at for ordering/filtering
-    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+        # Use created_time (Meta Ads submission) with fallback to created_at for ordering/filtering
+        effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-    # Filter by age group if specified
-    if age_group and age_group != 'all':
-        config = AGE_GROUP_CONFIGS.get(age_group)
-        if config:
-            now = datetime.utcnow()
-            min_age_hours = config["age_min_hours"]
-            max_age_hours = config["age_max_hours"]
+        # Filter by age group if specified
+        if age_group and age_group != 'all':
+            config = AGE_GROUP_CONFIGS.get(age_group)
+            if config:
+                now = datetime.utcnow()
+                min_age_hours = config["age_min_hours"]
+                max_age_hours = config["age_max_hours"]
 
-            # Filter for leads within the age group's time range
-            if max_age_hours != float('inf'):
-                min_created = now - timedelta(hours=max_age_hours)
-                query = query.filter(effective_created >= min_created)
+                # Filter for leads within the age group's time range
+                if max_age_hours != float('inf'):
+                    min_created = now - timedelta(hours=max_age_hours)
+                    query = query.filter(effective_created >= min_created)
 
-            max_created = now - timedelta(hours=min_age_hours)
-            query = query.filter(effective_created < max_created)
+                max_created = now - timedelta(hours=min_age_hours)
+                query = query.filter(effective_created < max_created)
 
-    # Order by created_time (actual lead submission time), not created_at (DB insert time)
-    # This fixes the issue where backfilled leads with recent created_at push out newer leads
-    leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
+        # Order by created_time (actual lead submission time), not created_at (DB insert time)
+        # This fixes the issue where backfilled leads with recent created_at push out newer leads
+        leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
 
-    return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
+        return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
+    finally:
+        db.close()
 
 
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Get statistics about power dialer leads."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    """Get statistics about power dialer leads.
 
-    # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
-        assigned_facilities = get_rep_facility_names(current_user.id, db)
-        if not assigned_facilities:
-            return LeadStatsResponse(by_status={}, by_facility={}, today=0, total=0)
-        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+    RLS automatically filters to only show leads from the user's organization.
+    """
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        # Create base filter list
+        base_filter = [PowerDialerLead.is_duplicate == False]
 
-    # Total counts by status
-    status_counts = db.query(
-        PowerDialerLead.dialer_status,
-        func.count(PowerDialerLead.id)
-    ).filter(
-        *base_filter
-    ).group_by(PowerDialerLead.dialer_status).all()
+        # Apply facility-based access control for non-admin users
+        if not is_admin_user(current_user):
+            assigned_facilities = get_rep_facility_names(current_user.id, db)
+            if not assigned_facilities:
+                return LeadStatsResponse(by_status={}, by_facility={}, today=0, total=0)
+            base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
 
-    # Counts by facility
-    facility_counts = db.query(
-        PowerDialerLead.facility_name,
-        func.count(PowerDialerLead.id)
-    ).filter(
-        *base_filter
-    ).group_by(PowerDialerLead.facility_name).all()
+        # Total counts by status
+        status_counts = db.query(
+            PowerDialerLead.dialer_status,
+            func.count(PowerDialerLead.id)
+        ).filter(
+            *base_filter
+        ).group_by(PowerDialerLead.dialer_status).all()
 
-    # Today's leads
-    today_count = db.query(func.count(PowerDialerLead.id)).filter(
-        *base_filter,
-        func.date(PowerDialerLead.created_at) == func.current_date()
-    ).scalar() or 0
+        # Counts by facility
+        facility_counts = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id)
+        ).filter(
+            *base_filter
+        ).group_by(PowerDialerLead.facility_name).all()
 
-    return LeadStatsResponse(
-        by_status={status: count for status, count in status_counts},
-        by_facility={facility or "Unknown": count for facility, count in facility_counts},
-        today=today_count,
-        total=sum(count for _, count in status_counts)
-    )
+        # Today's leads
+        today_count = db.query(func.count(PowerDialerLead.id)).filter(
+            *base_filter,
+            func.date(PowerDialerLead.created_at) == func.current_date()
+        ).scalar() or 0
+
+        return LeadStatsResponse(
+            by_status={status: count for status, count in status_counts},
+            by_facility={facility or "Unknown": count for facility, count in facility_counts},
+            today=today_count,
+            total=sum(count for _, count in status_counts)
+        )
+    finally:
+        db.close()
 
 
 @router.get("/{lead_id}", response_model=PowerDialerLeadResponse)
 async def get_lead(
     lead_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Get a single lead by ID."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+    """Get a single lead by ID.
 
-    # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
-        assigned_facilities = get_rep_facility_names(current_user.id, db)
-        if lead.facility_name not in assigned_facilities:
-            raise HTTPException(
-                status_code=403,
-                detail="You do not have access to leads from this facility"
-            )
+    RLS automatically filters to only show leads from the user's organization.
+    """
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
 
-    return PowerDialerLeadResponse.model_validate(lead)
+        # Check facility-based access control for non-admin users
+        if not is_admin_user(current_user):
+            assigned_facilities = get_rep_facility_names(current_user.id, db)
+            if lead.facility_name not in assigned_facilities:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have access to leads from this facility"
+                )
+
+        return PowerDialerLeadResponse.model_validate(lead)
+    finally:
+        db.close()
 
 
 @router.patch("/{lead_id}/status")
 async def update_lead_status(
     lead_id: int,
     status_update: LeadStatusUpdate,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Update lead dialer status."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+    """Update lead dialer status.
 
-    lead.dialer_status = status_update.status.value
-    lead.updated_at = datetime.utcnow()
-    db.commit()
+    RLS automatically filters to only allow updates to leads from the user's organization.
+    """
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
 
-    return {"success": True, "lead_id": lead_id, "status": status_update.status.value}
+        lead.dialer_status = status_update.status.value
+        lead.updated_at = datetime.utcnow()
+        db.commit()
+
+        return {"success": True, "lead_id": lead_id, "status": status_update.status.value}
+    finally:
+        db.close()
 
 
 @router.patch("/{lead_id}", response_model=PowerDialerLeadResponse)
 async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Update a lead with CRM enhancement fields.
 
+    RLS automatically filters to only allow updates to leads from the user's organization.
     Only fields provided in the request body will be updated.
     All fields are optional.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
 
-    # Check facility-based access control for non-admin users
-    if not is_admin_user(current_user):
-        assigned_facilities = get_rep_facility_names(current_user.id, db)
-        if lead.facility_name not in assigned_facilities:
-            raise HTTPException(
-                status_code=403,
-                detail="You do not have access to leads from this facility"
-            )
+        # Check facility-based access control for non-admin users
+        if not is_admin_user(current_user):
+            assigned_facilities = get_rep_facility_names(current_user.id, db)
+            if lead.facility_name not in assigned_facilities:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have access to leads from this facility"
+                )
 
-    # Update only provided fields
-    update_dict = update_data.model_dump(exclude_unset=True)
-    for field, value in update_dict.items():
-        if hasattr(lead, field):
-            setattr(lead, field, value)
+        # Update only provided fields
+        update_dict = update_data.model_dump(exclude_unset=True)
+        for field, value in update_dict.items():
+            if hasattr(lead, field):
+                setattr(lead, field, value)
 
-    lead.updated_at = datetime.utcnow()
-    db.commit()
-    db.refresh(lead)
+        lead.updated_at = datetime.utcnow()
+        db.commit()
+        db.refresh(lead)
 
-    return PowerDialerLeadResponse.model_validate(lead)
+        return PowerDialerLeadResponse.model_validate(lead)
+    finally:
+        db.close()
 
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
 async def list_facilities(
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Get list of all facilities/sheet names with lead counts."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    """Get list of all facilities/sheet names with lead counts.
 
-    # Apply facility-based access control for non-admin users
-    if not is_admin_user(current_user):
-        assigned_facilities = get_rep_facility_names(current_user.id, db)
-        if not assigned_facilities:
-            return []
-        base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+    RLS automatically filters to only show facilities from the user's organization.
+    """
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        # Create base filter list
+        base_filter = [PowerDialerLead.is_duplicate == False]
 
-    results = db.query(
-        PowerDialerLead.facility_name,
-        PowerDialerLead.sheet_name,
-        func.count(PowerDialerLead.id).label('lead_count'),
-        func.count(PowerDialerLead.id).filter(PowerDialerLead.dialer_status == 'new').label('new_count')
-    ).filter(
-        *base_filter
-    ).group_by(
-        PowerDialerLead.facility_name,
-        PowerDialerLead.sheet_name
-    ).all()
+        # Apply facility-based access control for non-admin users
+        if not is_admin_user(current_user):
+            assigned_facilities = get_rep_facility_names(current_user.id, db)
+            if not assigned_facilities:
+                return []
+            base_filter.append(PowerDialerLead.facility_name.in_(assigned_facilities))
 
-    return [
-        FacilityLeadCount(
-            facility_name=r.facility_name,
-            sheet_name=r.sheet_name,
-            total_leads=r.lead_count,
-            new_leads=r.new_count or 0
-        )
-        for r in results
-    ]
+        results = db.query(
+            PowerDialerLead.facility_name,
+            PowerDialerLead.sheet_name,
+            func.count(PowerDialerLead.id).label('lead_count'),
+            func.count(PowerDialerLead.id).filter(PowerDialerLead.dialer_status == 'new').label('new_count')
+        ).filter(
+            *base_filter
+        ).group_by(
+            PowerDialerLead.facility_name,
+            PowerDialerLead.sheet_name
+        ).all()
+
+        return [
+            FacilityLeadCount(
+                facility_name=r.facility_name,
+                sheet_name=r.sheet_name,
+                total_leads=r.lead_count,
+                new_leads=r.new_count or 0
+            )
+            for r in results
+        ]
+    finally:
+        db.close()
 
 
 @router.delete("/{lead_id}")
 async def delete_lead(
     lead_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
-    db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    """Delete a lead by ID."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-    if not lead:
-        raise HTTPException(status_code=404, detail="Lead not found")
+    """Delete a lead by ID.
 
-    db.delete(lead)
-    db.commit()
+    RLS automatically filters to only allow deletion of leads from the user's organization.
+    """
+    # Use RLS-aware session - automatically filters by organization
+    db = get_rls_marketing_db(current_user)
+    try:
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
 
-    return {"success": True, "message": f"Lead {lead_id} deleted"}
+        db.delete(lead)
+        db.commit()
+
+        return {"success": True, "message": f"Lead {lead_id} deleted"}
+    finally:
+        db.close()
