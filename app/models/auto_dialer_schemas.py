@@ -91,7 +91,7 @@ class DialerLead(BaseModel):
     custom_data: Optional[Dict[str, Any]] = None
     status: LeadStatus = LeadStatus.PENDING
     attempts: int = 0
-    max_attempts: int = 7  # Max retry attempts (dynamic based on lead age, 7 is max for new leads)
+    max_attempts: int = 5  # Max retry attempts (dynamic based on lead age, 5 is max for new leads)
     last_attempt: Optional[datetime] = None
     last_outcome: Optional[CallOutcome] = None
     next_retry_at: Optional[datetime] = None  # Scheduled retry time
@@ -219,9 +219,9 @@ class DialerConfig(BaseModel):
     enable_local_presence: bool = True  # Enable area code matching
 
     # Retry Cadence Settings (per the spec)
-    # Attempt 1: Initial, 2: +15min, 3: +1hr, 4: +4hr, 5: +1day, 6: +2days
-    retry_cadence_minutes: List[int] = [15, 60, 240, 1440, 2880]  # Minutes after no-answer
-    max_attempts: int = 6  # Maximum call attempts per lead
+    # Attempt 1: Initial, 2: +2min, 3: +2hr, 4: +2hr, 5: +2hr
+    retry_cadence_minutes: List[int] = [2, 120, 120, 120]  # Minutes after no-answer
+    max_attempts: int = 5  # Maximum call attempts per lead
 
 
     # Queue settings
