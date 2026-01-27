@@ -20,6 +20,20 @@ export interface LeadListItem {
   admitted: boolean
   lead_created_at: string | null
   last_contacted_at: string | null
+  notes: string | null
+  // New fields (Feature 1.7)
+  contact_name: string | null
+  contact_phone: string | null
+  lead_score: number
+  assigned_to_user_id: number | null
+  next_follow_up_at: string | null
+  is_manual_entry: boolean
+  // Salesforce-like fields
+  lead_status_flag: string | null  // none, red, yellow, green
+  disposition: string | null
+  facility_name: string | null
+  is_hotlist: boolean
+  last_activity_at: string | null
 }
 
 export interface LeadsListResponse {
@@ -43,6 +57,9 @@ export interface LeadsFilters {
   sort_order?: 'asc' | 'desc'
   date_from?: string
   date_to?: string
+  // New filters (Feature 1.7)
+  assigned_to?: number
+  include_deleted?: boolean
 }
 
 export interface LeadDetail {
@@ -64,6 +81,204 @@ export interface LeadDetail {
   lead_created_at: string | null
   last_contacted_at: string | null
   notes: string | null
+  created_at: string | null
+  updated_at: string | null
+  vob_status: string | null
+  // Contact Information (Feature 1.7)
+  contact_name: string | null
+  contact_phone: string | null
+  contact_email: string | null
+  contact_address: string | null
+  contact_city: string | null
+  contact_state: string | null
+  contact_zip: string | null
+  // Assignment & Follow-up (Feature 1.7)
+  assigned_to_user_id: number | null
+  next_follow_up_at: string | null
+  follow_up_notes: string | null
+  // Custom Fields (Feature 1.7)
+  custom_fields: Record<string, unknown> | null
+  // Manual Entry (Feature 1.1)
+  is_manual_entry: boolean
+  created_by_user_id: number | null
+  // Soft Delete (Feature 1.3)
+  is_deleted: boolean
+  deleted_at: string | null
+  // Lead Scoring (Feature 1.5)
+  lead_score: number
+  score_breakdown: Record<string, number> | null
+  // Salesforce-like Fields
+  closer_user_id: number | null
+  lead_owner_user_id: number | null
+  call_note: string | null
+  chat_id: string | null
+  last_activity_at: string | null
+  lead_status_flag: string | null  // none, red, yellow, green
+  disposition: string | null
+  facility_id: number | null
+  facility_name: string | null
+  referred_by: string | null
+  referral_source: string | null
+  hotlist_note: string | null
+  is_hotlist: boolean
+  alumni_followup_stage: string | null
+  is_form: boolean
+  form_name: string | null
+  email_opt_in: boolean
+
+  // =========================================================================
+  // PHASE 2: Full Salesforce Parity Fields
+  // =========================================================================
+
+  // Patient Information (Extended)
+  caller_is_patient: boolean
+  patient_gender: string | null
+  patient_dob: string | null
+  patient_age: number | null
+  patient_email_opt_in: boolean
+  patient_name: string | null
+
+  // Emergency Contacts
+  ec1_name: string | null
+  ec1_phone: string | null
+  ec1_email: string | null
+  ec1_relationship: string | null
+  ec2_name: string | null
+  ec2_phone: string | null
+  ec2_email: string | null
+  ec2_relationship: string | null
+
+  // Insurance Information
+  verify_tx_link: string | null
+  insurance_name: string | null
+  insurance_picklist: string | null
+  policy_number: string | null
+  group_id: string | null
+  primary_subscriber: string | null
+  subscriber_dob: string | null
+  subscriber_employer: string | null
+
+  // VOB Per Facility
+  live_vob_maple_moon: boolean
+  live_vob_momentous: boolean
+  live_vob_quest2recovery: boolean
+  live_vob_spark_to_recovery: boolean
+  live_vob_simonds: boolean
+  live_vob_quest_bh: boolean
+  live_vob_forward_recovery: boolean
+  live_vob_new_beginnings: boolean
+  live_vob_bright_mission: boolean
+  live_vob_golden_road: boolean
+  live_vob_nectar: boolean
+  live_vob_pathways: boolean
+  live_vob_wellness_haven: boolean
+  live_vob_flagler: boolean
+  live_vob_prism: boolean
+  assessment_status: string | null
+
+  // Financials
+  deductible: number | null
+  deductible_met: number | null
+  deductible_remaining: number | null
+  coinsurance_percent: number | null
+  copay: number | null
+  out_of_pocket_max: number | null
+  oop_met: number | null
+  oop_remaining: number | null
+  funds_collected: number | null
+  financial_notes: string | null
+
+  // Travel Information
+  travel_type: string | null
+  airport_location: string | null
+  departure_datetime: string | null
+  arrival_datetime: string | null
+  airline_flight: string | null
+  flight_route: string | null
+  appearance_description: string | null
+  travel_notes: string | null
+  flight_cost: number | null
+  airline_name: string | null
+  flight_number: string | null
+  flight_confirmation: string | null
+  arrival_city_state: string | null
+  departure_city_state: string | null
+
+  // Admit Alert
+  first_name_last_initial: string | null
+  projected_admit_datetime: string | null
+  projected_discharge_plan: string | null
+  discussed_treatment_plan: string | null
+  how_pt_remaining_insured: string | null
+  needs_fmla_cobra: string | null
+  special_notes: string | null
+
+  // Clinical Info
+  substance_usage: string | null
+  prior_treatment: string | null
+  medical_issues: string | null
+  psych_issues: string | null
+  current_medications: string | null
+  current_legal_issues: string | null
+
+  // Admit Alert Per Facility
+  admit_alert_maple_moon: boolean
+  admit_alert_momentous: boolean
+  admit_alert_quest2recovery: boolean
+  admit_alert_spark_to_recovery: boolean
+  admit_alert_simonds: boolean
+  admit_alert_quest_bh: boolean
+  admit_alert_forward_recovery: boolean
+  admit_alert_new_beginnings: boolean
+  admit_alert_nectar: boolean
+  admit_alert_pathways: boolean
+  admit_alert_wellness_haven: boolean
+  admit_alert_flagler: boolean
+  admit_alert_prism: boolean
+  admit_alert_golden_road: boolean
+  admit_alert_west_hollywood: boolean
+  admit_alert_mindfree: boolean
+  admit_alert_bright_mission: boolean
+
+  // Business Development
+  reason_for_refer_out: string | null
+  referred_to: string | null
+  facility_buckets: string | null
+  did_pt_admit: boolean | null
+
+  // Marketing Data / UTM Tracking
+  marketing_phone: string | null
+  conversion_time: string | null
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  campid: string | null
+  adgid: string | null
+  utm_term: string | null
+  utm_content: string | null
+
+  // Click IDs
+  gbraid: string | null
+  wbraid: string | null
+  facebook_lead_id: string | null
+  facebook_click_id: string | null
+
+  // Call Tracking
+  missed_call: boolean
+  last_missed_call_datetime: string | null
+  landing_url_ctm: string | null
+  meta_chat_url: string | null
+
+  // Additional Information
+  ctm_call_id: string | null
+
+  // System Information
+  company: string | null
+  lead_record_type: string | null
+  ad_campaign_name: string | null
+  ad_group_assignment: string | null
+  last_modified_by_user_id: number | null
+  last_modified_at: string | null
 }
 
 export interface CallRecord {
@@ -185,13 +400,324 @@ export interface GeographicAnalytics {
   total_cities: number
 }
 
+// B.E.N. Eligibility Integration
+export interface BenEligibilityData {
+  has_eligibility: boolean
+  patient_id: string | null
+  patient_name: string | null
+  latest_check_id: string | null
+  latest_check_date: string | null
+  is_active: boolean | null
+  coverage_status: string | null
+  payer_name: string | null
+  plan_name: string | null
+  plan_type: string | null
+  member_id: string | null
+  group_number: string | null
+  // Deductibles
+  ind_deductible_total: number | null
+  ind_deductible_remaining: number | null
+  // Out of Pocket
+  ind_oop_max: number | null
+  ind_oop_remaining: number | null
+  // Cost sharing
+  copay_amount: number | null
+  coinsurance_percent: number | null
+  // Mental Health / Substance Abuse specifics
+  mh_copay: number | null
+  mh_coinsurance_percent: number | null
+  mh_inpatient_days_remaining: number | null
+  sa_copay: number | null
+  sa_coinsurance_percent: number | null
+  sa_detox_days_remaining: number | null
+  residential_days_remaining: number | null
+  // Auth requirements
+  prior_auth_required: boolean | null
+  prior_auth_phone: string | null
+  // Additional info
+  payer_contact_info: string | null
+  payer_notes: string | null
+  // Checks history count
+  total_checks: number
+}
+
+// Run VOB Check from CRM Lead
+export interface RunVobCheckRequest {
+  // Patient info
+  first_name: string
+  last_name: string
+  date_of_birth: string  // YYYY-MM-DD
+  gender?: string  // M, F, U
+  // Insurance info
+  payer_id: string
+  payer_name: string
+  member_id: string
+  group_number?: string
+  // Subscriber info (if different from patient)
+  subscriber_first_name?: string
+  subscriber_last_name?: string
+  subscriber_dob?: string
+  subscriber_relationship?: string  // self, spouse, child, other
+}
+
+export interface RunVobCheckResponse {
+  success: boolean
+  patient_id: string
+  check_id: string
+  is_active?: boolean
+  coverage_status?: string
+  payer_name?: string
+  plan_name?: string
+  ind_deductible_remaining?: number
+  ind_oop_remaining?: number
+  copay_amount?: number
+  coinsurance_percent?: number
+  prior_auth_required?: boolean
+  error_message?: string
+}
+
 export interface LeadUpdateRequest {
+  // Original fields
   status?: string
   vob_verified?: boolean
   admitted?: boolean
   vob_status?: string
   rate?: number
   notes?: string
+  // Contact Information (Feature 1.7)
+  contact_name?: string
+  contact_phone?: string
+  contact_email?: string
+  contact_address?: string
+  contact_city?: string
+  contact_state?: string
+  contact_zip?: string
+  // Assignment & Follow-up (Feature 1.7)
+  assigned_to_user_id?: number
+  next_follow_up_at?: string
+  follow_up_notes?: string
+  // Custom Fields (Feature 1.7)
+  custom_fields?: Record<string, unknown>
+  // Salesforce-like fields
+  closer_user_id?: number
+  lead_owner_user_id?: number
+  call_note?: string
+  chat_id?: string
+  lead_status_flag?: string
+  disposition?: string
+  facility_id?: number
+  facility_name?: string
+  referred_by?: string
+  referral_source?: string
+  hotlist_note?: string
+  is_hotlist?: boolean
+  alumni_followup_stage?: string
+  is_form?: boolean
+  form_name?: string
+  email_opt_in?: boolean
+
+  // =========================================================================
+  // PHASE 2: Full Salesforce Parity Fields
+  // =========================================================================
+
+  // Patient Information
+  caller_is_patient?: boolean
+  patient_gender?: string
+  patient_dob?: string
+  patient_age?: number
+  patient_email_opt_in?: boolean
+  patient_name?: string
+
+  // Emergency Contacts
+  ec1_name?: string
+  ec1_phone?: string
+  ec1_email?: string
+  ec1_relationship?: string
+  ec2_name?: string
+  ec2_phone?: string
+  ec2_email?: string
+  ec2_relationship?: string
+
+  // Insurance Information
+  verify_tx_link?: string
+  insurance_name?: string
+  insurance_picklist?: string
+  policy_number?: string
+  group_id?: string
+  primary_subscriber?: string
+  subscriber_dob?: string
+  subscriber_employer?: string
+
+  // VOB Per Facility
+  live_vob_maple_moon?: boolean
+  live_vob_momentous?: boolean
+  live_vob_quest2recovery?: boolean
+  live_vob_spark_to_recovery?: boolean
+  live_vob_simonds?: boolean
+  live_vob_quest_bh?: boolean
+  live_vob_forward_recovery?: boolean
+  live_vob_new_beginnings?: boolean
+  live_vob_bright_mission?: boolean
+  live_vob_golden_road?: boolean
+  live_vob_nectar?: boolean
+  live_vob_pathways?: boolean
+  live_vob_wellness_haven?: boolean
+  live_vob_flagler?: boolean
+  live_vob_prism?: boolean
+  assessment_status?: string
+
+  // Financials
+  deductible?: number
+  deductible_met?: number
+  deductible_remaining?: number
+  coinsurance_percent?: number
+  copay?: number
+  out_of_pocket_max?: number
+  oop_met?: number
+  oop_remaining?: number
+  funds_collected?: number
+  financial_notes?: string
+
+  // Travel Information
+  travel_type?: string
+  airport_location?: string
+  departure_datetime?: string
+  arrival_datetime?: string
+  airline_flight?: string
+  flight_route?: string
+  appearance_description?: string
+  travel_notes?: string
+  flight_cost?: number
+  airline_name?: string
+  flight_number?: string
+  flight_confirmation?: string
+  arrival_city_state?: string
+  departure_city_state?: string
+
+  // Admit Alert
+  first_name_last_initial?: string
+  projected_admit_datetime?: string
+  projected_discharge_plan?: string
+  discussed_treatment_plan?: string
+  how_pt_remaining_insured?: string
+  needs_fmla_cobra?: string
+  special_notes?: string
+
+  // Clinical Info
+  substance_usage?: string
+  prior_treatment?: string
+  medical_issues?: string
+  psych_issues?: string
+  current_medications?: string
+  current_legal_issues?: string
+
+  // Admit Alert Per Facility
+  admit_alert_maple_moon?: boolean
+  admit_alert_momentous?: boolean
+  admit_alert_quest2recovery?: boolean
+  admit_alert_spark_to_recovery?: boolean
+  admit_alert_simonds?: boolean
+  admit_alert_quest_bh?: boolean
+  admit_alert_forward_recovery?: boolean
+  admit_alert_new_beginnings?: boolean
+  admit_alert_nectar?: boolean
+  admit_alert_pathways?: boolean
+  admit_alert_wellness_haven?: boolean
+  admit_alert_flagler?: boolean
+  admit_alert_prism?: boolean
+  admit_alert_golden_road?: boolean
+  admit_alert_west_hollywood?: boolean
+  admit_alert_mindfree?: boolean
+  admit_alert_bright_mission?: boolean
+
+  // Business Development
+  reason_for_refer_out?: string
+  referred_to?: string
+  facility_buckets?: string
+  did_pt_admit?: boolean
+
+  // Marketing Data
+  marketing_phone?: string
+  conversion_time?: string
+  utm_source?: string
+  utm_medium?: string
+  utm_campaign?: string
+  campid?: string
+  adgid?: string
+  utm_term?: string
+  utm_content?: string
+
+  // Click IDs
+  gbraid?: string
+  wbraid?: string
+  facebook_lead_id?: string
+  facebook_click_id?: string
+
+  // Call Tracking
+  missed_call?: boolean
+  last_missed_call_datetime?: string
+  landing_url_ctm?: string
+  meta_chat_url?: string
+
+  // Additional / System
+  ctm_call_id?: string
+  company?: string
+  lead_record_type?: string
+  ad_campaign_name?: string
+  ad_group_assignment?: string
+}
+
+// Request to create a new lead manually (Feature 1.1)
+export interface LeadCreateRequest {
+  lead_source: string
+  campaign_id?: number
+  campaign_name?: string
+  status?: string
+  contact_name?: string
+  contact_phone?: string
+  contact_email?: string
+  contact_address?: string
+  contact_city?: string
+  contact_state?: string
+  contact_zip?: string
+  notes?: string
+  // Salesforce-like fields
+  closer_user_id?: number
+  lead_owner_user_id?: number
+  call_note?: string
+  chat_id?: string
+  lead_status_flag?: string  // none, red, yellow, green
+  disposition?: string
+  facility_id?: number
+  facility_name?: string
+  referred_by?: string
+  referral_source?: string
+  hotlist_note?: string
+  is_hotlist?: boolean
+  alumni_followup_stage?: string
+  is_form?: boolean
+  form_name?: string
+  email_opt_in?: boolean
+}
+
+// Bulk update request (Feature 1.2)
+export interface BulkUpdateRequest {
+  lead_ids: number[]
+  updates: {
+    status?: string
+    vob_verified?: boolean
+    admitted?: boolean
+    rate?: number
+    assigned_to_user_id?: number
+    add_note?: string
+  }
+}
+
+// Bulk update response (Feature 1.2)
+export interface BulkUpdateResponse {
+  updated_count: number
+  failed_ids: number[]
+  errors: string[]
 }
 
 class CRMApiService {
@@ -227,6 +753,9 @@ class CRMApiService {
     if (filters.sort_order) params.append('sort_order', filters.sort_order)
     if (filters.date_from) params.append('date_from', filters.date_from)
     if (filters.date_to) params.append('date_to', filters.date_to)
+    // New filters (Feature 1.7)
+    if (filters.assigned_to) params.append('assigned_to', filters.assigned_to.toString())
+    if (filters.include_deleted) params.append('include_deleted', filters.include_deleted.toString())
 
     const response = await fetch(`${this.baseUrl}/leads?${params.toString()}`, {
       headers: this.getHeaders(),
@@ -234,6 +763,89 @@ class CRMApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch leads')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Create a new lead manually (Feature 1.1)
+   */
+  async createLead(data: LeadCreateRequest): Promise<LeadDetail> {
+    const response = await fetch(`${this.baseUrl}/leads`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create lead' }))
+      throw new Error(error.detail || 'Failed to create lead')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Bulk update multiple leads (Feature 1.2)
+   */
+  async bulkUpdate(data: BulkUpdateRequest): Promise<BulkUpdateResponse> {
+    const response = await fetch(`${this.baseUrl}/leads/bulk-update`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(data),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to bulk update leads' }))
+      throw new Error(error.detail || 'Failed to bulk update leads')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Soft delete a lead (Feature 1.3)
+   */
+  async deleteLead(leadId: number): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/leads/${leadId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to delete lead')
+    }
+  }
+
+  /**
+   * Bulk delete multiple leads (Feature 1.3)
+   */
+  async bulkDelete(leadIds: number[]): Promise<BulkUpdateResponse> {
+    const response = await fetch(`${this.baseUrl}/leads/bulk`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ lead_ids: leadIds }),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to bulk delete leads')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Restore a soft-deleted lead (Feature 1.3)
+   */
+  async restoreLead(leadId: number): Promise<LeadDetail> {
+    const response = await fetch(`${this.baseUrl}/leads/${leadId}/restore`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to restore lead')
     }
 
     return response.json()
@@ -460,6 +1072,39 @@ class CRMApiService {
 
     if (!response.ok) {
       throw new Error('Failed to fetch geographic analytics')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Get B.E.N. eligibility data for a lead
+   */
+  async getLeadBenEligibility(leadId: number): Promise<BenEligibilityData> {
+    const response = await fetch(`${this.baseUrl}/leads/${leadId}/ben-eligibility`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch B.E.N. eligibility data')
+    }
+
+    return response.json()
+  }
+
+  /**
+   * Run VOB check directly from a CRM lead
+   */
+  async runVobCheck(leadId: number, request: RunVobCheckRequest): Promise<RunVobCheckResponse> {
+    const response = await fetch(`${this.baseUrl}/leads/${leadId}/run-vob-check`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(request),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to run VOB check' }))
+      throw new Error(error.detail || 'Failed to run VOB check')
     }
 
     return response.json()

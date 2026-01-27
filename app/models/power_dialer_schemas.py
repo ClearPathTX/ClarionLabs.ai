@@ -5,7 +5,8 @@ Pydantic models for the Power Dialer Lead ingestion API.
 Handles Zapier webhook payloads from Google Sheets with Meta Ads leads.
 """
 
-from datetime import datetime
+from datetime import datetime, date
+from decimal import Decimal
 from enum import Enum
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field, ConfigDict
@@ -152,6 +153,129 @@ class PowerDialerLeadResponse(BaseModel):
     next_retry_at: Optional[datetime] = None
     last_outcome: Optional[str] = None
 
+    # =========================================================================
+    # CRM Enhancement Fields
+    # =========================================================================
+
+    # Status tracking
+    status: Optional[str] = None
+    lead_source: Optional[str] = None
+    disposition: Optional[str] = None
+
+    # Contact Information
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_address: Optional[str] = None
+    contact_city: Optional[str] = None
+    contact_state: Optional[str] = None
+    contact_zip: Optional[str] = None
+
+    # Patient Information
+    patient_name: Optional[str] = None
+    patient_dob: Optional[date] = None
+    patient_gender: Optional[str] = None
+    patient_age: Optional[int] = None
+    caller_is_patient: Optional[bool] = None
+
+    # Emergency Contacts
+    ec1_name: Optional[str] = None
+    ec1_phone: Optional[str] = None
+    ec1_email: Optional[str] = None
+    ec1_relationship: Optional[str] = None
+    ec2_name: Optional[str] = None
+    ec2_phone: Optional[str] = None
+    ec2_email: Optional[str] = None
+    ec2_relationship: Optional[str] = None
+
+    # Insurance Information
+    insurance_name: Optional[str] = None
+    policy_number: Optional[str] = None
+    group_id: Optional[str] = None
+    primary_subscriber: Optional[str] = None
+    subscriber_dob: Optional[date] = None
+    verify_tx_link: Optional[str] = None
+
+    # VOB Per-Facility Checkboxes
+    live_vob_maple_moon: Optional[bool] = None
+    live_vob_momentous: Optional[bool] = None
+    live_vob_quest2recovery: Optional[bool] = None
+    live_vob_spark_to_recovery: Optional[bool] = None
+    live_vob_simonds: Optional[bool] = None
+    live_vob_quest_bh: Optional[bool] = None
+    live_vob_forward_recovery: Optional[bool] = None
+    live_vob_new_beginnings: Optional[bool] = None
+    live_vob_bright_mission: Optional[bool] = None
+    live_vob_golden_road: Optional[bool] = None
+    live_vob_nectar: Optional[bool] = None
+    live_vob_pathways: Optional[bool] = None
+    live_vob_wellness_haven: Optional[bool] = None
+    live_vob_flagler: Optional[bool] = None
+    live_vob_prism: Optional[bool] = None
+
+    # VOB Status
+    vob_verified: Optional[bool] = None
+    vob_status: Optional[str] = None
+    assessment_status: Optional[str] = None
+
+    # B.E.N. Integration
+    ben_patient_id: Optional[str] = None
+    ben_eligibility_check_id: Optional[str] = None
+    ben_payer_name: Optional[str] = None
+    ben_plan_name: Optional[str] = None
+    ben_coverage_status: Optional[str] = None
+    ben_is_active: Optional[bool] = None
+    ben_deductible_remaining: Optional[float] = None
+    ben_oop_remaining: Optional[float] = None
+    ben_copay_amount: Optional[float] = None
+    ben_coinsurance_percent: Optional[float] = None
+    ben_prior_auth_required: Optional[bool] = None
+    vob_checked_at: Optional[datetime] = None
+
+    # Financials
+    rate: Optional[float] = None
+    deductible: Optional[float] = None
+    deductible_met: Optional[float] = None
+    deductible_remaining: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    copay: Optional[float] = None
+    out_of_pocket_max: Optional[float] = None
+    oop_met: Optional[float] = None
+    oop_remaining: Optional[float] = None
+    funds_collected: Optional[float] = None
+    financial_notes: Optional[str] = None
+
+    # Admit Alert
+    admitted: Optional[bool] = None
+    projected_admit_datetime: Optional[datetime] = None
+    projected_discharge_plan: Optional[str] = None
+    special_notes: Optional[str] = None
+
+    # Admit Alert Per-Facility Checkboxes
+    admit_alert_maple_moon: Optional[bool] = None
+    admit_alert_momentous: Optional[bool] = None
+    admit_alert_quest2recovery: Optional[bool] = None
+    admit_alert_spark_to_recovery: Optional[bool] = None
+    admit_alert_simonds: Optional[bool] = None
+    admit_alert_quest_bh: Optional[bool] = None
+    admit_alert_forward_recovery: Optional[bool] = None
+    admit_alert_new_beginnings: Optional[bool] = None
+    admit_alert_nectar: Optional[bool] = None
+    admit_alert_pathways: Optional[bool] = None
+    admit_alert_wellness_haven: Optional[bool] = None
+    admit_alert_flagler: Optional[bool] = None
+    admit_alert_prism: Optional[bool] = None
+    admit_alert_golden_road: Optional[bool] = None
+    admit_alert_west_hollywood: Optional[bool] = None
+    admit_alert_mindfree: Optional[bool] = None
+    admit_alert_bright_mission: Optional[bool] = None
+
+    # Notes
+    notes: Optional[str] = None
+    call_note: Optional[str] = None
+    hotlist_note: Optional[str] = None
+    is_hotlist: Optional[bool] = None
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -192,3 +316,131 @@ class FacilityLeadCount(BaseModel):
 class LeadStatusUpdate(BaseModel):
     """Request to update lead status."""
     status: DialerLeadStatus
+
+
+class PowerDialerLeadUpdate(BaseModel):
+    """
+    Request schema for updating a PowerDialerLead with CRM fields.
+    All fields are optional - only provided fields will be updated.
+    """
+    # Status tracking
+    dialer_status: Optional[str] = None
+    status: Optional[str] = None
+    lead_source: Optional[str] = None
+    disposition: Optional[str] = None
+
+    # Contact Information
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_address: Optional[str] = None
+    contact_city: Optional[str] = None
+    contact_state: Optional[str] = None
+    contact_zip: Optional[str] = None
+
+    # Patient Information
+    patient_name: Optional[str] = None
+    patient_dob: Optional[date] = None
+    patient_gender: Optional[str] = None
+    patient_age: Optional[int] = None
+    caller_is_patient: Optional[bool] = None
+
+    # Emergency Contacts
+    ec1_name: Optional[str] = None
+    ec1_phone: Optional[str] = None
+    ec1_email: Optional[str] = None
+    ec1_relationship: Optional[str] = None
+    ec2_name: Optional[str] = None
+    ec2_phone: Optional[str] = None
+    ec2_email: Optional[str] = None
+    ec2_relationship: Optional[str] = None
+
+    # Insurance Information
+    insurance_name: Optional[str] = None
+    policy_number: Optional[str] = None
+    group_id: Optional[str] = None
+    primary_subscriber: Optional[str] = None
+    subscriber_dob: Optional[date] = None
+    verify_tx_link: Optional[str] = None
+
+    # VOB Per-Facility Checkboxes
+    live_vob_maple_moon: Optional[bool] = None
+    live_vob_momentous: Optional[bool] = None
+    live_vob_quest2recovery: Optional[bool] = None
+    live_vob_spark_to_recovery: Optional[bool] = None
+    live_vob_simonds: Optional[bool] = None
+    live_vob_quest_bh: Optional[bool] = None
+    live_vob_forward_recovery: Optional[bool] = None
+    live_vob_new_beginnings: Optional[bool] = None
+    live_vob_bright_mission: Optional[bool] = None
+    live_vob_golden_road: Optional[bool] = None
+    live_vob_nectar: Optional[bool] = None
+    live_vob_pathways: Optional[bool] = None
+    live_vob_wellness_haven: Optional[bool] = None
+    live_vob_flagler: Optional[bool] = None
+    live_vob_prism: Optional[bool] = None
+
+    # VOB Status
+    vob_verified: Optional[bool] = None
+    vob_status: Optional[str] = None
+    assessment_status: Optional[str] = None
+
+    # B.E.N. Integration
+    ben_patient_id: Optional[str] = None
+    ben_eligibility_check_id: Optional[str] = None
+    ben_payer_name: Optional[str] = None
+    ben_plan_name: Optional[str] = None
+    ben_coverage_status: Optional[str] = None
+    ben_is_active: Optional[bool] = None
+    ben_deductible_remaining: Optional[float] = None
+    ben_oop_remaining: Optional[float] = None
+    ben_copay_amount: Optional[float] = None
+    ben_coinsurance_percent: Optional[float] = None
+    ben_prior_auth_required: Optional[bool] = None
+    vob_checked_at: Optional[datetime] = None
+
+    # Financials
+    rate: Optional[float] = None
+    deductible: Optional[float] = None
+    deductible_met: Optional[float] = None
+    deductible_remaining: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    copay: Optional[float] = None
+    out_of_pocket_max: Optional[float] = None
+    oop_met: Optional[float] = None
+    oop_remaining: Optional[float] = None
+    funds_collected: Optional[float] = None
+    financial_notes: Optional[str] = None
+
+    # Admit Alert
+    admitted: Optional[bool] = None
+    projected_admit_datetime: Optional[datetime] = None
+    projected_discharge_plan: Optional[str] = None
+    special_notes: Optional[str] = None
+
+    # Admit Alert Per-Facility Checkboxes
+    admit_alert_maple_moon: Optional[bool] = None
+    admit_alert_momentous: Optional[bool] = None
+    admit_alert_quest2recovery: Optional[bool] = None
+    admit_alert_spark_to_recovery: Optional[bool] = None
+    admit_alert_simonds: Optional[bool] = None
+    admit_alert_quest_bh: Optional[bool] = None
+    admit_alert_forward_recovery: Optional[bool] = None
+    admit_alert_new_beginnings: Optional[bool] = None
+    admit_alert_nectar: Optional[bool] = None
+    admit_alert_pathways: Optional[bool] = None
+    admit_alert_wellness_haven: Optional[bool] = None
+    admit_alert_flagler: Optional[bool] = None
+    admit_alert_prism: Optional[bool] = None
+    admit_alert_golden_road: Optional[bool] = None
+    admit_alert_west_hollywood: Optional[bool] = None
+    admit_alert_mindfree: Optional[bool] = None
+    admit_alert_bright_mission: Optional[bool] = None
+
+    # Notes
+    notes: Optional[str] = None
+    call_note: Optional[str] = None
+    hotlist_note: Optional[str] = None
+    is_hotlist: Optional[bool] = None
+
+    model_config = ConfigDict(extra="forbid")

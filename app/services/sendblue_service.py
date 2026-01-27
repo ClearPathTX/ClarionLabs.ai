@@ -164,7 +164,7 @@ async def send_lead_welcome_message(
     facility_name: Optional[str] = None,
     form_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    from app.models.sqlalchemy_models import MessageTemplate, PowerDialerLead
+    from app.models.sqlalchemy_models import MessageTemplate, PowerDialerLead, LeadMessage
     from app.db.session import AppSessionLocal
     from app.models.sqlalchemy_models import Facility
 
@@ -239,6 +239,25 @@ async def send_lead_welcome_message(
             lead.welcome_message_sent_at = datetime.utcnow()
             lead.welcome_message_status = result.get("status", "sent")
             db.commit()
+
+        # Also store in lead_messages table for conversation history in UI
+        try:
+            with AppSessionLocal() as app_db:
+                lead_message = LeadMessage(
+                    lead_id=lead_id,
+                    direction="outbound",
+                    content=message_content,
+                    media_url=template_media_url,
+                    sendblue_message_id=result.get("message_handle"),
+                    status=result.get("status", "sent"),
+                    to_phone=phone_number,
+                    sent_by_user_id=None,  # Auto-welcome, not sent by a user
+                )
+                app_db.add(lead_message)
+                app_db.commit()
+                logger.info(f"LeadMessage created for welcome message to lead {lead_id}")
+        except Exception as e:
+            logger.error(f"Failed to create LeadMessage for lead {lead_id}: {e}")
 
         logger.info(f"Welcome message sent to lead {lead_id}: {result.get('message_handle')}")
         return result
