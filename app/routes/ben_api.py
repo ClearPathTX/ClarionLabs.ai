@@ -21,6 +21,7 @@ from app.models.sqlalchemy_models import (
     BenCheckHistory,
     BenCheckNote,
     User,
+    CRMEnhancement,  # For VOB sync to CRM
 )
 from app.core.security import get_current_user_optional
 from app.models.ben_schemas import (
@@ -798,6 +799,46 @@ async def check_eligibility(
         db.refresh(db_check)
 
         logger.info(f"Eligibility check complete: {check_id}, active={db_check.is_active}")
+
+        # ====================================================================
+        # CRM SYNC: Update CRM lead if patient has a linked lead_id
+        # ====================================================================
+        if patient.lead_id:
+            try:
+                crm_lead = db.query(CRMEnhancement).filter(
+                    CRMEnhancement.lead_id == patient.lead_id
+                ).first()
+
+                if crm_lead:
+                    # Update VOB fields
+                    crm_lead.vob_verified = db_check.is_active or False
+                    crm_lead.vob_status = db_check.coverage_status or "checked"
+                    crm_lead.vob_checked_at = datetime.utcnow()
+
+                    # Link to B.E.N. records
+                    crm_lead.ben_patient_id = patient.id
+                    crm_lead.ben_eligibility_check_id = check_id
+                    crm_lead.ben_payer_name = policy.payer_name
+                    crm_lead.ben_plan_name = db_check.plan_name
+                    crm_lead.ben_coverage_status = db_check.coverage_status
+                    crm_lead.ben_is_active = db_check.is_active
+
+                    # Sync financial details
+                    crm_lead.ben_deductible_remaining = db_check.ind_deductible_remaining
+                    crm_lead.ben_oop_remaining = db_check.ind_oop_remaining
+                    crm_lead.ben_copay_amount = db_check.copay_amount
+                    crm_lead.ben_coinsurance_percent = db_check.coinsurance_percent
+                    crm_lead.ben_prior_auth_required = db_check.prior_auth_required
+                    crm_lead.ben_last_sync_at = datetime.utcnow()
+
+                    db.commit()
+                    logger.info(f"CRM lead {patient.lead_id} synced with B.E.N. check {check_id}, vob_verified={crm_lead.vob_verified}")
+                else:
+                    logger.warning(f"CRM lead {patient.lead_id} not found for B.E.N. patient {patient.id}")
+
+            except Exception as sync_error:
+                # Don't fail the whole check if CRM sync fails
+                logger.error(f"Failed to sync VOB to CRM lead {patient.lead_id}: {sync_error}")
 
     except Exception as e:
         logger.error(f"Eligibility check failed: {e}")

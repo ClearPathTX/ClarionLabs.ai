@@ -1,0 +1,607 @@
+import React, { useState, useEffect } from 'react'
+import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2 } from 'lucide-react'
+import { crmApi } from '../../services/crmApi'
+import type { LeadDetail, RunVobCheckRequest, RunVobCheckResponse } from '../../services/crmApi'
+
+interface Payer {
+  id: string
+  name: string
+  states?: string[]
+  aliases?: string[]
+}
+
+interface RunVobCheckModalProps {
+  isOpen: boolean
+  onClose: () => void
+  lead: LeadDetail
+  onSuccess: () => void  // Called after successful VOB check to refresh data
+}
+
+export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
+  isOpen,
+  onClose,
+  lead,
+  onSuccess
+}) => {
+  // Form state - pre-filled from lead
+  const [firstName, setFirstName] = useState('')
+  const [lastName, setLastName] = useState('')
+  const [dateOfBirth, setDateOfBirth] = useState('')
+  const [gender, setGender] = useState<string>('')
+
+  // Insurance info
+  const [payerSearch, setPayerSearch] = useState('')
+  const [payers, setPayers] = useState<Payer[]>([])
+  const [selectedPayer, setSelectedPayer] = useState<Payer | null>(null)
+  const [memberId, setMemberId] = useState('')
+  const [groupNumber, setGroupNumber] = useState('')
+
+  // Subscriber info
+  const [isSubscriber, setIsSubscriber] = useState(true)
+  const [subscriberFirstName, setSubscriberFirstName] = useState('')
+  const [subscriberLastName, setSubscriberLastName] = useState('')
+  const [subscriberDob, setSubscriberDob] = useState('')
+  const [relationship, setRelationship] = useState('self')
+
+  // UI state
+  const [isSearching, setIsSearching] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [result, setResult] = useState<RunVobCheckResponse | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [step, setStep] = useState<'form' | 'result'>('form')
+
+  // Pre-fill from lead data - check multiple sources for each field
+  useEffect(() => {
+    if (isOpen && lead) {
+      // Reset form state first
+      setFirstName('')
+      setLastName('')
+      setDateOfBirth('')
+      setGender('')
+      setPayerSearch('')
+      setMemberId('')
+      setGroupNumber('')
+      setIsSubscriber(true)
+      setRelationship('self')
+      setSubscriberFirstName('')
+      setSubscriberLastName('')
+      setSubscriberDob('')
+      setStep('form')
+      setResult(null)
+      setError(null)
+      setSelectedPayer(null)
+
+      // Try multiple sources for patient name
+      let name = lead.contact_name || lead.patient_name || ''
+
+      // If no name yet, try first_name_last_initial (e.g., "John D")
+      if (!name && lead.first_name_last_initial) {
+        name = lead.first_name_last_initial
+      }
+
+      // If no name yet, try lead_id if it looks like a name (not a generated ID)
+      if (!name && lead.lead_id && !lead.lead_id.startsWith('MANUAL-') && !lead.lead_id.includes('NaN')) {
+        // Check if lead_id might be a name (contains letters and spaces, no numbers)
+        if (/^[a-zA-Z\s]+$/.test(lead.lead_id.trim())) {
+          name = lead.lead_id.trim()
+        }
+      }
+
+      // Parse name into first/last
+      if (name) {
+        const nameParts = name.trim().split(' ')
+        setFirstName(nameParts[0] || '')
+        setLastName(nameParts.slice(1).join(' ') || '')
+      }
+
+      // Try to get DOB from lead - check multiple fields
+      const dob = lead.patient_dob || lead.subscriber_dob
+      if (dob) {
+        setDateOfBirth(dob.split('T')[0])
+      }
+
+      // Try to get gender
+      if (lead.patient_gender) {
+        // Map common values to API format (M, F, U)
+        const genderLower = lead.patient_gender.toLowerCase()
+        if (genderLower === 'male' || genderLower === 'm') {
+          setGender('M')
+        } else if (genderLower === 'female' || genderLower === 'f') {
+          setGender('F')
+        } else {
+          setGender('U')
+        }
+      }
+
+      // Pre-fill insurance info - check multiple sources
+      const insuranceName = lead.insurance_name || lead.insurance_picklist || ''
+      if (insuranceName) {
+        setPayerSearch(insuranceName)
+      }
+
+      // Member ID can be in policy_number
+      if (lead.policy_number) {
+        setMemberId(lead.policy_number)
+      }
+
+      // Group number
+      if (lead.group_id) {
+        setGroupNumber(lead.group_id)
+      }
+
+      // Check if patient is dependent based on primary_subscriber
+      if (lead.primary_subscriber && lead.primary_subscriber.toLowerCase() !== 'self') {
+        setIsSubscriber(false)
+        setRelationship(lead.primary_subscriber.toLowerCase())
+      }
+
+      // Log what we found for debugging
+      console.log('VOB Modal pre-fill:', {
+        name,
+        dob: lead.patient_dob || lead.subscriber_dob,
+        insurance: lead.insurance_name,
+        policy: lead.policy_number,
+        group: lead.group_id,
+        lead
+      })
+    }
+  }, [isOpen, lead])
+
+  // Search payers
+  useEffect(() => {
+    const searchPayers = async () => {
+      if (payerSearch.length < 2) {
+        setPayers([])
+        return
+      }
+
+      setIsSearching(true)
+      try {
+        const response = await fetch(
+          `${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/ben/payers/search?q=${encodeURIComponent(payerSearch)}&limit=10`,
+          {
+            headers: {
+              'Authorization': `Bearer ${localStorage.getItem('token')}`,
+            },
+          }
+        )
+        if (response.ok) {
+          const data = await response.json()
+          setPayers(data.payers || [])
+        }
+      } catch (err) {
+        console.error('Error searching payers:', err)
+      } finally {
+        setIsSearching(false)
+      }
+    }
+
+    const debounce = setTimeout(searchPayers, 300)
+    return () => clearTimeout(debounce)
+  }, [payerSearch])
+
+  const handleSelectPayer = (payer: Payer) => {
+    setSelectedPayer(payer)
+    setPayerSearch(payer.name)
+    setPayers([])
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+
+    if (!selectedPayer) {
+      setError('Please select an insurance payer')
+      return
+    }
+    if (!memberId) {
+      setError('Please enter a member ID')
+      return
+    }
+    if (!firstName || !lastName) {
+      setError('Please enter patient name')
+      return
+    }
+    if (!dateOfBirth) {
+      setError('Please enter date of birth')
+      return
+    }
+
+    setIsSubmitting(true)
+    setError(null)
+
+    try {
+      const request: RunVobCheckRequest = {
+        first_name: firstName,
+        last_name: lastName,
+        date_of_birth: dateOfBirth,
+        gender: gender || undefined,
+        payer_id: selectedPayer.id,
+        payer_name: selectedPayer.name,
+        member_id: memberId,
+        group_number: groupNumber || undefined,
+      }
+
+      if (!isSubscriber) {
+        request.subscriber_first_name = subscriberFirstName
+        request.subscriber_last_name = subscriberLastName
+        request.subscriber_dob = subscriberDob || undefined
+        request.subscriber_relationship = relationship
+      }
+
+      const response = await crmApi.runVobCheck(lead.id, request)
+      setResult(response)
+      setStep('result')
+
+      if (response.success) {
+        onSuccess()
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to run VOB check')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  if (!isOpen) return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      {/* Backdrop */}
+      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+
+      {/* Modal */}
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900 rounded-2xl border-2 border-cyan-500/30 shadow-2xl shadow-cyan-500/10">
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-center justify-between px-6 py-4 bg-navy-900/90 backdrop-blur border-b border-cyan-500/20">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-500/10 border border-green-500/30">
+              <Shield className="w-5 h-5 text-green-400" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">Run VOB Check</h2>
+              <p className="text-xs text-gray-400">Verify insurance eligibility via Stedi</p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-lg hover:bg-navy-700/50 text-gray-400 hover:text-white transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="p-6">
+          {step === 'form' ? (
+            <form onSubmit={handleSubmit} className="space-y-6">
+              {/* Patient Information */}
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-cyan-400 uppercase tracking-wider">Patient Information</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">First Name *</label>
+                    <input
+                      type="text"
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Last Name *</label>
+                    <input
+                      type="text"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Date of Birth *</label>
+                    <input
+                      type="date"
+                      value={dateOfBirth}
+                      onChange={(e) => setDateOfBirth(e.target.value)}
+                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-1">Gender</label>
+                    <select
+                      value={gender}
+                      onChange={(e) => setGender(e.target.value)}
+                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                    >
+                      <option value="">Select...</option>
+                      <option value="M">Male</option>
+                      <option value="F">Female</option>
+                      <option value="U">Unknown</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Insurance Information */}
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-cyan-400 uppercase tracking-wider">Insurance Information</h3>
+                <div className="space-y-4">
+                  {/* Payer Search */}
+                  <div className="relative">
+                    <label className="block text-xs text-gray-400 mb-1">Insurance Payer *</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={payerSearch}
+                        onChange={(e) => {
+                          setPayerSearch(e.target.value)
+                          if (selectedPayer && e.target.value !== selectedPayer.name) {
+                            setSelectedPayer(null)
+                          }
+                        }}
+                        placeholder="Search for insurance payer..."
+                        className="w-full px-3 py-2 pl-9 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      />
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                      {isSearching && (
+                        <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-500 animate-spin" />
+                      )}
+                    </div>
+                    {selectedPayer && (
+                      <p className="mt-1 text-xs text-green-400 flex items-center gap-1">
+                        <CheckCircle className="w-3 h-3" /> {selectedPayer.name} selected
+                      </p>
+                    )}
+                    {/* Payer dropdown */}
+                    {payers.length > 0 && !selectedPayer && (
+                      <div className="absolute z-20 w-full mt-1 bg-navy-800 border border-navy-600/50 rounded-xl shadow-xl max-h-48 overflow-y-auto">
+                        {payers.map((payer) => (
+                          <button
+                            key={payer.id}
+                            type="button"
+                            onClick={() => handleSelectPayer(payer)}
+                            className="w-full px-3 py-2 text-left text-sm text-gray-300 hover:bg-navy-700/50 hover:text-white transition-colors first:rounded-t-xl last:rounded-b-xl"
+                          >
+                            {payer.name}
+                            {payer.states && payer.states.length > 0 && (
+                              <span className="text-xs text-gray-500 ml-2">({payer.states.slice(0, 3).join(', ')})</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs text-gray-400 mb-1">Member ID *</label>
+                      <input
+                        type="text"
+                        value={memberId}
+                        onChange={(e) => setMemberId(e.target.value)}
+                        placeholder="Policy/Member ID"
+                        className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-gray-400 mb-1">Group Number</label>
+                      <input
+                        type="text"
+                        value={groupNumber}
+                        onChange={(e) => setGroupNumber(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Subscriber Toggle */}
+              <div className="space-y-4">
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={!isSubscriber}
+                    onChange={(e) => setIsSubscriber(!e.target.checked)}
+                    className="w-4 h-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+                  />
+                  <span className="text-sm text-gray-300">Patient is not the subscriber (dependent)</span>
+                </label>
+
+                {!isSubscriber && (
+                  <div className="p-4 bg-navy-800/40 rounded-xl border border-navy-600/30 space-y-4">
+                    <h4 className="text-sm font-semibold text-gray-300">Subscriber Information</h4>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs text-gray-400 mb-1">Subscriber First Name</label>
+                        <input
+                          type="text"
+                          value={subscriberFirstName}
+                          onChange={(e) => setSubscriberFirstName(e.target.value)}
+                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-400 mb-1">Subscriber Last Name</label>
+                        <input
+                          type="text"
+                          value={subscriberLastName}
+                          onChange={(e) => setSubscriberLastName(e.target.value)}
+                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-400 mb-1">Subscriber DOB</label>
+                        <input
+                          type="date"
+                          value={subscriberDob}
+                          onChange={(e) => setSubscriberDob(e.target.value)}
+                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-gray-400 mb-1">Relationship</label>
+                        <select
+                          value={relationship}
+                          onChange={(e) => setRelationship(e.target.value)}
+                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
+                        >
+                          <option value="spouse">Spouse</option>
+                          <option value="child">Child</option>
+                          <option value="other">Other</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Error */}
+              {error && (
+                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  {error}
+                </div>
+              )}
+
+              {/* Submit */}
+              <div className="flex justify-end gap-3 pt-4 border-t border-navy-700/50">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-2 px-6 py-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-semibold rounded-xl shadow-lg shadow-green-500/25 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Checking...
+                    </>
+                  ) : (
+                    <>
+                      <Shield className="w-4 h-4" />
+                      Run VOB Check
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          ) : (
+            /* Result View */
+            <div className="space-y-6">
+              {result?.success ? (
+                <>
+                  {/* Success Banner */}
+                  <div className={`rounded-xl p-4 border-2 ${
+                    result.is_active
+                      ? 'bg-gradient-to-r from-green-500/20 to-emerald-500/10 border-green-500/30'
+                      : 'bg-gradient-to-r from-red-500/20 to-orange-500/10 border-red-500/30'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      {result.is_active ? (
+                        <CheckCircle className="w-8 h-8 text-green-400" />
+                      ) : (
+                        <XCircle className="w-8 h-8 text-red-400" />
+                      )}
+                      <div>
+                        <p className={`text-xl font-bold ${result.is_active ? 'text-green-400' : 'text-red-400'}`}>
+                          {result.is_active ? 'Active Coverage' : 'Inactive Coverage'}
+                        </p>
+                        <p className="text-sm text-gray-400">
+                          {result.payer_name} • {result.plan_name || 'Plan'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Benefits Summary */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Deductible Remaining</p>
+                      <p className="text-2xl font-bold text-cyan-400">
+                        {result.ind_deductible_remaining != null ? `$${result.ind_deductible_remaining.toLocaleString()}` : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">OOP Remaining</p>
+                      <p className="text-2xl font-bold text-purple-400">
+                        {result.ind_oop_remaining != null ? `$${result.ind_oop_remaining.toLocaleString()}` : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Copay</p>
+                      <p className="text-2xl font-bold text-green-400">
+                        {result.copay_amount != null ? `$${result.copay_amount.toLocaleString()}` : '—'}
+                      </p>
+                    </div>
+                    <div className="bg-navy-800/60 rounded-xl p-4 border border-navy-600/30">
+                      <p className="text-xs text-gray-500 uppercase tracking-wider mb-1">Coinsurance</p>
+                      <p className="text-2xl font-bold text-amber-400">
+                        {result.coinsurance_percent != null ? `${result.coinsurance_percent}%` : '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Prior Auth */}
+                  {result.prior_auth_required !== null && (
+                    <div className={`p-4 rounded-xl border ${
+                      result.prior_auth_required
+                        ? 'bg-amber-500/10 border-amber-500/30'
+                        : 'bg-green-500/10 border-green-500/30'
+                    }`}>
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className={`w-5 h-5 ${result.prior_auth_required ? 'text-amber-400' : 'text-green-400'}`} />
+                        <span className={`font-semibold ${result.prior_auth_required ? 'text-amber-400' : 'text-green-400'}`}>
+                          Prior Authorization: {result.prior_auth_required ? 'Required' : 'Not Required'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-xs text-gray-500 text-center">
+                    VOB data has been synced to this lead. The B.E.N. Eligibility section will now show this information.
+                  </p>
+                </>
+              ) : (
+                /* Error Result */
+                <div className="text-center py-8">
+                  <XCircle className="w-16 h-16 text-red-400 mx-auto mb-4" />
+                  <h3 className="text-xl font-bold text-red-400 mb-2">VOB Check Failed</h3>
+                  <p className="text-gray-400 mb-4">{result?.error_message || 'An error occurred while running the VOB check'}</p>
+                  <button
+                    onClick={() => setStep('form')}
+                    className="px-4 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-xl transition-colors"
+                  >
+                    Try Again
+                  </button>
+                </div>
+              )}
+
+              {/* Close Button */}
+              <div className="flex justify-center pt-4 border-t border-navy-700/50">
+                <button
+                  onClick={onClose}
+                  className="px-6 py-2 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 border border-cyan-500/30 text-cyan-400 font-medium rounded-xl hover:border-cyan-400/50 transition-all"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default RunVobCheckModal

@@ -1,0 +1,661 @@
+import React, { useState, useEffect } from 'react'
+import { X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lucide-react'
+import { crmApi } from '../../services/crmApi'
+import type { LeadCreateRequest, LeadDetail } from '../../services/crmApi'
+
+interface Campaign {
+  id: number
+  name: string
+}
+
+interface CreateLeadModalProps {
+  isOpen: boolean
+  onClose: () => void
+  onSuccess: (lead: LeadDetail) => void
+  campaigns?: Campaign[]
+}
+
+const US_STATES = [
+  { code: 'AL', name: 'Alabama' }, { code: 'AK', name: 'Alaska' }, { code: 'AZ', name: 'Arizona' },
+  { code: 'AR', name: 'Arkansas' }, { code: 'CA', name: 'California' }, { code: 'CO', name: 'Colorado' },
+  { code: 'CT', name: 'Connecticut' }, { code: 'DE', name: 'Delaware' }, { code: 'FL', name: 'Florida' },
+  { code: 'GA', name: 'Georgia' }, { code: 'HI', name: 'Hawaii' }, { code: 'ID', name: 'Idaho' },
+  { code: 'IL', name: 'Illinois' }, { code: 'IN', name: 'Indiana' }, { code: 'IA', name: 'Iowa' },
+  { code: 'KS', name: 'Kansas' }, { code: 'KY', name: 'Kentucky' }, { code: 'LA', name: 'Louisiana' },
+  { code: 'ME', name: 'Maine' }, { code: 'MD', name: 'Maryland' }, { code: 'MA', name: 'Massachusetts' },
+  { code: 'MI', name: 'Michigan' }, { code: 'MN', name: 'Minnesota' }, { code: 'MS', name: 'Mississippi' },
+  { code: 'MO', name: 'Missouri' }, { code: 'MT', name: 'Montana' }, { code: 'NE', name: 'Nebraska' },
+  { code: 'NV', name: 'Nevada' }, { code: 'NH', name: 'New Hampshire' }, { code: 'NJ', name: 'New Jersey' },
+  { code: 'NM', name: 'New Mexico' }, { code: 'NY', name: 'New York' }, { code: 'NC', name: 'North Carolina' },
+  { code: 'ND', name: 'North Dakota' }, { code: 'OH', name: 'Ohio' }, { code: 'OK', name: 'Oklahoma' },
+  { code: 'OR', name: 'Oregon' }, { code: 'PA', name: 'Pennsylvania' }, { code: 'RI', name: 'Rhode Island' },
+  { code: 'SC', name: 'South Carolina' }, { code: 'SD', name: 'South Dakota' }, { code: 'TN', name: 'Tennessee' },
+  { code: 'TX', name: 'Texas' }, { code: 'UT', name: 'Utah' }, { code: 'VT', name: 'Vermont' },
+  { code: 'VA', name: 'Virginia' }, { code: 'WA', name: 'Washington' }, { code: 'WV', name: 'West Virginia' },
+  { code: 'WI', name: 'Wisconsin' }, { code: 'WY', name: 'Wyoming' }
+]
+
+const LEAD_SOURCES = [
+  { value: 'manual', label: 'Manual Entry' },
+  { value: 'referral', label: 'Referral' },
+  { value: 'phone_call', label: 'Phone Call' },
+  { value: 'walk_in', label: 'Walk-In' },
+  { value: 'website', label: 'Website Form' },
+  { value: 'social_media', label: 'Social Media' },
+  { value: 'google_ads', label: 'Google Ads' },
+  { value: 'meta_ads', label: 'Meta/Facebook Ads' },
+  { value: 'other', label: 'Other' },
+]
+
+const LEAD_STATUSES = [
+  { value: 'new', label: 'New' },
+  { value: 'open', label: 'Open' },
+  { value: 'contacted', label: 'Contacted' },
+  { value: 'qualified', label: 'Qualified' },
+  { value: 'vob', label: 'VOB' },
+  { value: 'admitted', label: 'Admitted' },
+  { value: 'lost', label: 'Lost' },
+]
+
+const DISPOSITIONS = [
+  { value: '', label: '--None--' },
+  { value: 'no_answer', label: 'No Answer' },
+  { value: 'left_voicemail', label: 'Left Voicemail' },
+  { value: 'callback_scheduled', label: 'Callback Scheduled' },
+  { value: 'not_interested', label: 'Not Interested' },
+  { value: 'wrong_number', label: 'Wrong Number' },
+  { value: 'qualified', label: 'Qualified' },
+  { value: 'appointment_set', label: 'Appointment Set' },
+  { value: 'admitted', label: 'Admitted' },
+]
+
+const REFERRAL_SOURCES = [
+  { value: '', label: '--None--' },
+  { value: 'family', label: 'Family Member' },
+  { value: 'friend', label: 'Friend' },
+  { value: 'professional', label: 'Professional Referral' },
+  { value: 'alumni', label: 'Alumni' },
+  { value: 'healthcare', label: 'Healthcare Provider' },
+  { value: 'therapist', label: 'Therapist/Counselor' },
+  { value: 'insurance', label: 'Insurance Company' },
+  { value: 'other', label: 'Other' },
+]
+
+const ALUMNI_STAGES = [
+  { value: '', label: '--None--' },
+  { value: 'active', label: 'Active Alumni' },
+  { value: '30_day', label: '30-Day Follow-up' },
+  { value: '60_day', label: '60-Day Follow-up' },
+  { value: '90_day', label: '90-Day Follow-up' },
+  { value: '6_month', label: '6-Month Follow-up' },
+  { value: '1_year', label: '1-Year Follow-up' },
+  { value: 'inactive', label: 'Inactive' },
+]
+
+const FACILITIES = [
+  { value: '', label: '--None--' },
+  { value: 'forward_recovery', label: 'Forward Recovery' },
+  { value: 'spark_recovery', label: 'Spark to Recovery' },
+  { value: 'flagler_health', label: 'Flagler Health' },
+  { value: 'maple_moon', label: 'Maple Moon Recovery' },
+  { value: 'stone_river', label: 'Stone River' },
+  { value: 'crossroads', label: 'Crossroads' },
+  { value: 'cliffside', label: 'Cliffside' },
+  { value: 'new_beginnings', label: 'New Beginnings' },
+  { value: 'quest', label: 'Quest Behavioral Health' },
+  { value: 'la_wellness', label: 'LA Wellness Haven' },
+  { value: 'golden_road', label: 'Golden Road Recovery' },
+]
+
+const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
+  isOpen,
+  onClose,
+  onSuccess,
+  campaigns = [],
+}) => {
+  // Lead Information
+  const [leadSource, setLeadSource] = useState('manual')
+  const [status, setStatus] = useState('open')
+  const [leadStatusFlag, setLeadStatusFlag] = useState<'none' | 'red' | 'yellow' | 'green'>('none')
+  const [disposition, setDisposition] = useState('')
+  const [facility, setFacility] = useState('')
+  const [referredBy, setReferredBy] = useState('')
+  const [alumniStage, setAlumniStage] = useState('')
+  const [campaignId, setCampaignId] = useState<string>('')
+
+  // Call/Chat Info
+  const [callNote, setCallNote] = useState('')
+  const [chatId, setChatId] = useState('')
+  const [hotlistNote, setHotlistNote] = useState('')
+  const [isHotlist, setIsHotlist] = useState(false)
+
+  // Form Tracking
+  const [isForm, setIsForm] = useState(false)
+  const [formName, setFormName] = useState('')
+
+  // Opt-in
+  const [emailOptIn, setEmailOptIn] = useState(false)
+
+  // Contact Information
+  const [contactName, setContactName] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
+  const [contactAddress, setContactAddress] = useState('')
+  const [contactCity, setContactCity] = useState('')
+  const [contactState, setContactState] = useState('')
+  const [contactZip, setContactZip] = useState('')
+  const [notes, setNotes] = useState('')
+
+  // UI state
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // Reset form when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setLeadSource('manual')
+      setStatus('open')
+      setLeadStatusFlag('none')
+      setDisposition('')
+      setFacility('')
+      setReferredBy('')
+      setAlumniStage('')
+      setCampaignId('')
+      setCallNote('')
+      setChatId('')
+      setHotlistNote('')
+      setIsHotlist(false)
+      setIsForm(false)
+      setFormName('')
+      setEmailOptIn(false)
+      setContactName('')
+      setContactPhone('')
+      setContactEmail('')
+      setContactAddress('')
+      setContactCity('')
+      setContactState('')
+      setContactZip('')
+      setNotes('')
+      setError(null)
+    }
+  }, [isOpen])
+
+  if (!isOpen) return null
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setError(null)
+
+    // Validation
+    if (!contactName && !contactPhone && !contactEmail) {
+      setError('Please provide at least a name, phone number, or email')
+      return
+    }
+
+    setLoading(true)
+    try {
+      const selectedCampaign = campaigns.find(c => c.id === Number(campaignId))
+      const selectedFacility = FACILITIES.find(f => f.value === facility)
+
+      const leadData: LeadCreateRequest = {
+        lead_source: leadSource,
+        campaign_id: campaignId ? Number(campaignId) : undefined,
+        campaign_name: selectedCampaign?.name,
+        status,
+        contact_name: contactName || undefined,
+        contact_phone: contactPhone || undefined,
+        contact_email: contactEmail || undefined,
+        contact_address: contactAddress || undefined,
+        contact_city: contactCity || undefined,
+        contact_state: contactState || undefined,
+        contact_zip: contactZip || undefined,
+        notes: notes || undefined,
+        // Salesforce-like fields
+        lead_status_flag: leadStatusFlag,
+        disposition: disposition || undefined,
+        facility_name: selectedFacility?.label || undefined,
+        referred_by: referredBy || undefined,
+        referral_source: referredBy || undefined,
+        alumni_followup_stage: alumniStage || undefined,
+        call_note: callNote || undefined,
+        chat_id: chatId || undefined,
+        hotlist_note: hotlistNote || undefined,
+        is_hotlist: isHotlist,
+        is_form: isForm,
+        form_name: formName || undefined,
+        email_opt_in: emailOptIn,
+      }
+
+      const newLead = await crmApi.createLead(leadData)
+      onSuccess(newLead)
+      onClose()
+    } catch (err) {
+      console.error('Error creating lead:', err)
+      setError(err instanceof Error ? err.message : 'Failed to create lead')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50">
+      <div className="bg-navy-900/95 backdrop-blur-xl rounded-lg border border-cyan-500/30 shadow-2xl shadow-cyan-500/20 w-full max-w-4xl max-h-[90vh] overflow-y-auto">
+        {/* Header */}
+        <div className="flex items-center justify-between p-6 border-b border-navy-700/50 sticky top-0 bg-navy-900/95 backdrop-blur-xl z-10">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-cyan-500/20 rounded-lg">
+              <UserPlus className="h-5 w-5 text-cyan-400" />
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-white">New Lead: CRM Lead</h2>
+              <p className="text-xs text-red-400">* = Required Information</p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-navy-700/50 rounded-lg transition-colors"
+          >
+            <X className="h-5 w-5 text-gray-400" />
+          </button>
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+          {/* Error display */}
+          {error && (
+            <div className="p-4 bg-red-500/20 border border-red-500/50 rounded-lg">
+              <p className="text-red-400 text-sm">{error}</p>
+            </div>
+          )}
+
+          {/* Lead Information Section */}
+          <div className="bg-navy-800/30 rounded-lg p-4 border border-navy-700/50">
+            <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+              <FileText className="h-4 w-4 text-cyan-400" />
+              Lead Information
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Left Column */}
+              <div className="space-y-4">
+                {/* Lead Source */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Lead Source
+                  </label>
+                  <select
+                    value={leadSource}
+                    onChange={(e) => setLeadSource(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {LEAD_SOURCES.map((source) => (
+                      <option key={source.value} value={source.value}>
+                        {source.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Call Note */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Call Note
+                  </label>
+                  <textarea
+                    value={callNote}
+                    onChange={(e) => setCallNote(e.target.value)}
+                    rows={2}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+                    placeholder="Notes from calls..."
+                  />
+                </div>
+
+                {/* Chat ID */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Chat ID
+                  </label>
+                  <input
+                    type="text"
+                    value={chatId}
+                    onChange={(e) => setChatId(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                    placeholder="Chat/Conversation ID"
+                  />
+                </div>
+
+                {/* Lead Status Flag */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Lead Status (Flag)
+                  </label>
+                  <div className="flex items-center gap-3 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => setLeadStatusFlag('red')}
+                      className={`w-6 h-6 rounded-full bg-red-500 border-2 ${leadStatusFlag === 'red' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLeadStatusFlag('yellow')}
+                      className={`w-6 h-6 rounded-full bg-yellow-500 border-2 ${leadStatusFlag === 'yellow' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLeadStatusFlag('green')}
+                      className={`w-6 h-6 rounded-full bg-green-500 border-2 ${leadStatusFlag === 'green' ? 'border-white scale-110' : 'border-transparent'} transition-all`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLeadStatusFlag('none')}
+                      className={`px-2 py-1 text-xs rounded ${leadStatusFlag === 'none' ? 'bg-gray-600 text-white' : 'bg-gray-700/50 text-gray-400'}`}
+                    >
+                      None
+                    </button>
+                  </div>
+                </div>
+
+                {/* Opt-in to email */}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="emailOptIn"
+                    checked={emailOptIn}
+                    onChange={(e) => setEmailOptIn(e.target.checked)}
+                    className="h-4 w-4 rounded border-gray-500 text-cyan-500 focus:ring-cyan-500"
+                  />
+                  <label htmlFor="emailOptIn" className="text-sm text-gray-300">
+                    Opt-in to email communications
+                  </label>
+                </div>
+              </div>
+
+              {/* Right Column */}
+              <div className="space-y-4">
+                {/* Lead Status */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    <span className="text-red-400">*</span> Lead Status
+                  </label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {LEAD_STATUSES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Disposition */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Disposition
+                  </label>
+                  <select
+                    value={disposition}
+                    onChange={(e) => setDisposition(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {DISPOSITIONS.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Facility */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    <Building2 className="h-4 w-4 inline mr-1" />
+                    Facility
+                  </label>
+                  <select
+                    value={facility}
+                    onChange={(e) => setFacility(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {FACILITIES.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Referred By */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Referred By
+                  </label>
+                  <select
+                    value={referredBy}
+                    onChange={(e) => setReferredBy(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {REFERRAL_SOURCES.map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Hotlist Note */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Hotlist Note
+                  </label>
+                  <textarea
+                    value={hotlistNote}
+                    onChange={(e) => setHotlistNote(e.target.value)}
+                    rows={2}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+                    placeholder="Priority lead notes..."
+                  />
+                </div>
+
+                {/* Alumni F/U Stage */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    Alumni F/U Stage
+                  </label>
+                  <select
+                    value={alumniStage}
+                    onChange={(e) => setAlumniStage(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    {ALUMNI_STAGES.map((a) => (
+                      <option key={a.value} value={a.value}>
+                        {a.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Patient/Contact Information Section */}
+          <div className="bg-navy-800/30 rounded-lg p-4 border border-navy-700/50">
+            <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
+              <Users className="h-4 w-4 text-cyan-400" />
+              Patient Information
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  placeholder="John Smith"
+                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <Phone className="h-4 w-4 inline mr-1" />
+                  Phone Number
+                </label>
+                <input
+                  type="tel"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  placeholder="(555) 123-4567"
+                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <Mail className="h-4 w-4 inline mr-1" />
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder="john@example.com"
+                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                />
+              </div>
+            </div>
+
+            {/* Address Section */}
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">
+                  <MapPin className="h-4 w-4 inline mr-1" />
+                  Street Address
+                </label>
+                <input
+                  type="text"
+                  value={contactAddress}
+                  onChange={(e) => setContactAddress(e.target.value)}
+                  placeholder="123 Main St"
+                  className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="col-span-2">
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    City
+                  </label>
+                  <input
+                    type="text"
+                    value={contactCity}
+                    onChange={(e) => setContactCity(e.target.value)}
+                    placeholder="City"
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    State
+                  </label>
+                  <select
+                    value={contactState}
+                    onChange={(e) => setContactState(e.target.value)}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  >
+                    <option value="">--</option>
+                    {US_STATES.map((state) => (
+                      <option key={state.code} value={state.code}>
+                        {state.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
+                    ZIP Code
+                  </label>
+                  <input
+                    type="text"
+                    value={contactZip}
+                    onChange={(e) => setContactZip(e.target.value)}
+                    placeholder="12345"
+                    maxLength={10}
+                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Notes */}
+            <div className="mt-4">
+              <label className="block text-sm font-medium text-gray-300 mb-1">
+                Additional Notes
+              </label>
+              <textarea
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Add any additional notes about this lead..."
+                rows={3}
+                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 resize-none"
+              />
+            </div>
+          </div>
+
+          {/* Actions */}
+          <div className="flex justify-end gap-3 pt-4 border-t border-navy-700/50 sticky bottom-0 bg-navy-900/95 pb-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={loading}
+              className="px-5 py-2.5 text-gray-300 hover:text-white hover:bg-navy-700/50 rounded-lg transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                handleSubmit(e as any).then(() => {
+                  // Reset form for new entry
+                  setContactName('')
+                  setContactPhone('')
+                  setContactEmail('')
+                })
+              }}
+              disabled={loading}
+              className="px-5 py-2.5 bg-navy-700 hover:bg-navy-600 text-white font-medium rounded-lg transition-all"
+            >
+              Save & New
+            </button>
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 text-white font-medium rounded-lg transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? (
+                <>
+                  <div className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Creating...
+                </>
+              ) : (
+                <>
+                  <UserPlus className="h-4 w-4" />
+                  Save
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  )
+}
+
+export default CreateLeadModal
