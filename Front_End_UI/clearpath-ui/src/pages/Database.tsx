@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Download, ChevronRight, Calendar, Database as DatabaseIcon, AlertCircle, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
+import { Download, ChevronRight, Calendar, Database as DatabaseIcon, AlertCircle, ArrowUpDown, ArrowUp, ArrowDown, Search, Filter, X, Table2, Columns, Rows3, HardDrive } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { ProfileButton } from '../components/ProfileButton'
@@ -143,31 +143,52 @@ export const Database = () => {
 
   const handleRowClick = async (row: any) => {
     setSelectedRow(row)
+  }
 
-    // Optionally fetch full row details from API if needed
-    // This is useful for large text fields that might be truncated
-    // const rowId = row.id || row.call_id
-    // if (rowId) {
-    //   const details = await databaseApi.getRowDetails(selectedTable, rowId)
-    //   setSelectedRow(details)
-    // }
+  // Calculate active filters count
+  const activeFiltersCount = useMemo(() => {
+    let count = 0
+    if (searchQuery) count++
+    if (dateRange !== 'all') count++
+    if (customStartDate || customEndDate) count++
+    return count
+  }, [searchQuery, dateRange, customStartDate, customEndDate])
+
+  // Clear all filters
+  const clearAllFilters = () => {
+    setSearchQuery('')
+    setDateRange('all')
+    setCustomStartDate('')
+    setCustomEndDate('')
+    setCurrentPage(0)
   }
 
   const totalPages = tableData ? Math.ceil(tableData.filtered_rows / pageSize) : 0
 
+  // Get selected table info
+  const selectedTableInfo = tables.find(t => t.name === selectedTable)
+
+  // Calculate total rows across all tables
+  const totalRowsAllTables = tables.reduce((sum, t) => sum + t.row_count, 0)
+
   return (
-    <div className="min-h-screen flex hexagon-bg">
+    <div className="min-h-screen flex bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Sidebar */}
-      <aside className="w-64 bg-surface border-r border-navy-500/30 p-4 overflow-y-auto">
-        <h3 className="text-xs font-semibold text-gray-400 uppercase mb-3 tracking-wider flex items-center gap-2">
-          <DatabaseIcon className="w-4 h-4" />
-          AWS RDS Tables
-        </h3>
+      <aside className="w-72 bg-navy-900/80 border-r border-cyan-500/20 p-4 overflow-y-auto backdrop-blur-xl">
+        <div className="flex items-center gap-2 mb-4 pb-3 border-b border-navy-500/30">
+          <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+            <DatabaseIcon className="w-4 h-4 text-cyan-400" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-white">AWS RDS Tables</h3>
+            <p className="text-xs text-cyan-400/60">{tables.length} tables available</p>
+          </div>
+        </div>
 
         {isLoading && tables.length === 0 ? (
-          <div className="text-sm text-gray-400">Loading tables...</div>
+          <div className="text-sm text-gray-400 text-center py-4">Loading tables...</div>
         ) : error && tables.length === 0 ? (
-          <div className="text-sm text-red-400">{error}</div>
+          <div className="text-sm text-red-400 text-center py-4">{error}</div>
         ) : (
           <div className="space-y-1">
             {tables.map((table) => (
@@ -178,20 +199,26 @@ export const Database = () => {
                   setSelectedRow(null)
                   setCurrentPage(0)
                 }}
-                className={`w-full text-left px-3 py-2 text-sm rounded-brand transition-base ${
+                className={`w-full text-left px-3 py-2.5 text-sm rounded-xl transition-all ${
                   selectedTable === table.name
-                    ? 'bg-gradient-to-r from-primary-500 to-cyan-500 text-white shadow-glow'
-                    : 'text-gray-400 hover:bg-surface-light hover:text-white'
+                    ? 'bg-gradient-to-r from-cyan-500/30 to-blue-500/30 text-white border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                    : 'text-gray-400 hover:bg-navy-700/50 hover:text-white border-2 border-transparent'
                 }`}
                 title={table.description}
               >
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <span className="font-medium">{table.display_name}</span>
-                    <span className="text-xs opacity-75">{table.row_count.toLocaleString()}</span>
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${
+                      selectedTable === table.name
+                        ? 'bg-cyan-500/30 text-cyan-300'
+                        : 'bg-navy-700/50 text-gray-500'
+                    }`}>
+                      {table.row_count.toLocaleString()}
+                    </span>
                   </div>
                   {selectedTable === table.name && (
-                    <div className="text-xs opacity-75 line-clamp-2">{table.description}</div>
+                    <div className="text-xs text-cyan-400/70 line-clamp-2">{table.description}</div>
                   )}
                 </div>
               </button>
@@ -232,48 +259,132 @@ export const Database = () => {
 
         <div className="flex-1 overflow-auto p-6">
           <div className="max-w-full">
-
-          {/* Toolbar */}
-          <div className="bg-surface rounded-brand-lg p-4 mb-4 border border-navy-500/30">
-            <div className="flex flex-col md:flex-row items-start md:items-center gap-4">
-              <div className="flex-1 w-full md:w-auto">
-                <Input
-                  placeholder="Search table..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full"
-                  disabled={!selectedTable}
-                />
+            {/* KPI Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+              {/* Total Tables */}
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-cyan-500/20 via-blue-500/10 to-navy-800/50 border-cyan-500/30 shadow-lg shadow-cyan-500/10 hover:border-cyan-400/50">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-cyan-500/20 border border-cyan-500/30">
+                    <Table2 className="w-5 h-5 text-cyan-400" />
+                  </div>
+                  <span className="text-sm font-medium text-cyan-300/80">Total Tables</span>
+                </div>
+                <div className="text-3xl font-bold text-white mb-1">{tables.length}</div>
+                <p className="text-xs text-cyan-400/60">Available in database</p>
               </div>
 
-              {/* Date Range Picker */}
-              <div className="flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-cyan-500" />
-                <select
-                  value={dateRange}
-                  onChange={(e) => {
-                    setDateRange(e.target.value)
-                    if (e.target.value !== 'custom') {
-                      setCustomStartDate('')
-                      setCustomEndDate('')
-                    }
-                    setCurrentPage(0)
-                  }}
-                  className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm"
-                  disabled={!selectedTable}
+              {/* Total Rows */}
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-blue-500/20 via-indigo-500/10 to-navy-800/50 border-blue-500/30 shadow-lg shadow-blue-500/10 hover:border-blue-400/50">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-blue-500/20 border border-blue-500/30">
+                    <Rows3 className="w-5 h-5 text-blue-400" />
+                  </div>
+                  <span className="text-sm font-medium text-blue-300/80">Total Rows</span>
+                </div>
+                <div className="text-3xl font-bold text-blue-400 mb-1">{totalRowsAllTables.toLocaleString()}</div>
+                <p className="text-xs text-blue-400/60">Across all tables</p>
+              </div>
+
+              {/* Selected Table Rows */}
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-green-500/20 via-emerald-500/10 to-navy-800/50 border-green-500/30 shadow-lg shadow-green-500/10 hover:border-green-400/50">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-green-500/20 border border-green-500/30">
+                    <HardDrive className="w-5 h-5 text-green-400" />
+                  </div>
+                  <span className="text-sm font-medium text-green-300/80">Table Rows</span>
+                </div>
+                <div className="text-3xl font-bold text-green-400 mb-1">
+                  {tableData ? tableData.filtered_rows.toLocaleString() : '—'}
+                </div>
+                <p className="text-xs text-green-400/60">{selectedTableInfo?.display_name || 'Select a table'}</p>
+              </div>
+
+              {/* Columns */}
+              <div className="p-5 rounded-2xl border-2 transition-all bg-gradient-to-br from-purple-500/20 via-violet-500/10 to-navy-800/50 border-purple-500/30 shadow-lg shadow-purple-500/10 hover:border-purple-400/50">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="p-2.5 rounded-xl bg-purple-500/20 border border-purple-500/30">
+                    <Columns className="w-5 h-5 text-purple-400" />
+                  </div>
+                  <span className="text-sm font-medium text-purple-300/80">Columns</span>
+                </div>
+                <div className="text-3xl font-bold text-purple-400 mb-1">
+                  {tableData ? tableData.columns.length : '—'}
+                </div>
+                <p className="text-xs text-purple-400/60">In current table</p>
+              </div>
+            </div>
+
+            {/* Filters and Search */}
+            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50"></div>
+
+              <div className="flex items-center gap-2 mb-4">
+                <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                  <Filter className="w-4 h-4 text-cyan-400" />
+                </div>
+                <span className="text-sm font-semibold text-white">Search & Filter</span>
+                {activeFiltersCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-medium border border-cyan-500/30">
+                    {activeFiltersCount} active
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+                <div className="lg:col-span-2">
+                  <div className="relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
+                    <Input
+                      placeholder="Search table data..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="pl-10 bg-navy-900/50 border-navy-500/50 focus:border-cyan-500/50 focus:ring-cyan-500/20"
+                      disabled={!selectedTable}
+                    />
+                  </div>
+                </div>
+
+                {/* Date Range Picker */}
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-cyan-500 flex-shrink-0" />
+                  <select
+                    value={dateRange}
+                    onChange={(e) => {
+                      setDateRange(e.target.value)
+                      if (e.target.value !== 'custom') {
+                        setCustomStartDate('')
+                        setCustomEndDate('')
+                      }
+                      setCurrentPage(0)
+                    }}
+                    className="flex-1 px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all text-sm"
+                    disabled={!selectedTable}
+                  >
+                    <option value="all">All Time</option>
+                    <option value="today">Today</option>
+                    <option value="7days">Last 7 Days</option>
+                    <option value="30days">Last 30 Days</option>
+                    <option value="90days">Last 90 Days</option>
+                    <option value="custom">Custom Range</option>
+                  </select>
+                </div>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleExport}
+                  disabled={!tableData || tableData.data.length === 0}
+                  className="h-[42px]"
                 >
-                  <option value="all">All Time</option>
-                  <option value="today">Today</option>
-                  <option value="7days">Last 7 Days</option>
-                  <option value="30days">Last 30 Days</option>
-                  <option value="90days">Last 90 Days</option>
-                  <option value="custom">Custom Range</option>
-                </select>
+                  <Download className="w-4 h-4 mr-2" />
+                  Export CSV
+                </Button>
               </div>
 
               {/* Custom Date Range Inputs */}
               {dateRange === 'custom' && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3 mb-4 p-3 bg-navy-900/30 rounded-xl border border-navy-500/30">
+                  <Calendar className="w-4 h-4 text-cyan-400" />
                   <input
                     type="date"
                     value={customStartDate}
@@ -281,7 +392,7 @@ export const Database = () => {
                       setCustomStartDate(e.target.value)
                       setCurrentPage(0)
                     }}
-                    className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm"
+                    className="px-3 py-2 bg-navy-800 border border-navy-500/50 text-white rounded-lg focus:border-cyan-500/50 focus:outline-none text-sm"
                     placeholder="Start Date"
                     disabled={!selectedTable}
                   />
@@ -293,196 +404,316 @@ export const Database = () => {
                       setCustomEndDate(e.target.value)
                       setCurrentPage(0)
                     }}
-                    className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm"
+                    className="px-3 py-2 bg-navy-800 border border-navy-500/50 text-white rounded-lg focus:border-cyan-500/50 focus:outline-none text-sm"
                     placeholder="End Date"
                     disabled={!selectedTable}
                   />
                 </div>
               )}
 
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleExport}
-                disabled={!tableData || tableData.data.length === 0}
-              >
-                <Download className="w-4 h-4 mr-2" />
-                Export CSV
-              </Button>
+              {/* Active Filters */}
+              {activeFiltersCount > 0 && (
+                <div className="flex items-center justify-between pt-4 border-t border-navy-500/30">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs text-gray-400 flex items-center gap-1">
+                      <Filter className="w-3 h-3" />
+                      Active filters:
+                    </span>
+                    {searchQuery && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 text-xs font-medium border border-cyan-500/30">
+                        Search: "{searchQuery.substring(0, 20)}{searchQuery.length > 20 ? '...' : ''}"
+                        <button
+                          onClick={() => setSearchQuery('')}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {dateRange !== 'all' && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 text-xs font-medium border border-amber-500/30">
+                        <Calendar className="w-3 h-3" />
+                        {dateRange === 'today' ? 'Today' :
+                         dateRange === '7days' ? 'Last 7 days' :
+                         dateRange === '30days' ? 'Last 30 days' :
+                         dateRange === '90days' ? 'Last 90 days' : 'Custom range'}
+                        <button
+                          onClick={() => {
+                            setDateRange('all')
+                            setCustomStartDate('')
+                            setCustomEndDate('')
+                          }}
+                          className="ml-1 hover:text-red-400 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={clearAllFilters}
+                    className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 text-xs font-medium border border-red-500/30 hover:bg-red-500/30 transition-all"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Info Bar */}
-            {tableData && (
-              <div className="mt-3 pt-3 border-t border-navy-500/30 flex items-center justify-between">
-                <p className="text-xs text-gray-400">
-                  {searchQuery && (
-                    <>
-                      <span className="text-cyan-400 font-medium">Filtered:</span> {tableData.filtered_rows.toLocaleString()} of {tableData.total_rows.toLocaleString()} rows
-                    </>
-                  )}
-                  {!searchQuery && dateRange !== 'all' && (
-                    <>
-                      <span className="text-cyan-400 font-medium">Showing:</span> {dateRange === 'today' ? "Today's" : dateRange === '7days' ? 'Last 7 days' : dateRange === '30days' ? 'Last 30 days' : 'Last 90 days'} data
-                    </>
-                  )}
-                </p>
+            {/* Error State */}
+            {error && (
+              <div className="mb-6 rounded-2xl border-2 border-red-500/40 bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 p-6 shadow-lg shadow-red-500/10">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-red-500/20 border border-red-500/30">
+                    <AlertCircle className="w-5 h-5 text-red-400" />
+                  </div>
+                  <div>
+                    <p className="text-red-400 font-medium">Error Loading Data</p>
+                    <p className="text-red-400/70 text-sm">{error}</p>
+                  </div>
+                  <Button variant="tertiary" size="sm" onClick={loadTableData} className="ml-auto">
+                    Try Again
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Loading State */}
+            {isLoading && (
+              <div className="mb-6 rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-cyan-500/10 via-blue-500/5 to-navy-900/80 p-12 shadow-lg shadow-cyan-500/10">
+                <div className="text-center">
+                  <div className="relative inline-block mb-4">
+                    <div className="w-12 h-12 rounded-full border-4 border-cyan-500/30 border-t-cyan-400 animate-spin"></div>
+                    <div className="absolute inset-0 w-12 h-12 rounded-full border-4 border-transparent border-b-blue-500/50 animate-spin" style={{ animationDirection: 'reverse', animationDuration: '1.5s' }}></div>
+                  </div>
+                  <p className="text-cyan-300 font-medium">Loading data...</p>
+                  <p className="text-cyan-400/50 text-sm mt-1">Please wait while we fetch your data</p>
+                </div>
+              </div>
+            )}
+
+            {/* Table */}
+            {!isLoading && tableData && tableData.data.length > 0 && (
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg overflow-hidden">
+                {/* Table Header */}
+                <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                        <DatabaseIcon className="w-4 h-4 text-cyan-400" />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-semibold text-white">{selectedTableInfo?.display_name || selectedTable}</h3>
+                        <p className="text-xs text-cyan-400/70">
+                          Showing {(currentPage * pageSize + 1).toLocaleString()}-{Math.min((currentPage + 1) * pageSize, tableData.filtered_rows).toLocaleString()} of {tableData.filtered_rows.toLocaleString()} rows
+                        </p>
+                      </div>
+                    </div>
+                    {totalPages > 1 && (
+                      <div className="px-3 py-1.5 rounded-lg bg-navy-700/50 border border-navy-500/40">
+                        <span className="text-sm text-gray-300">
+                          Page <span className="text-cyan-400 font-medium">{currentPage + 1}</span> of <span className="text-cyan-400 font-medium">{totalPages}</span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead className="bg-gradient-to-r from-navy-800/80 to-navy-700/80 border-b border-navy-500/40">
+                      <tr>
+                        {tableData.columns.map((column) => (
+                          <th
+                            key={column}
+                            className="px-4 py-4 text-left text-xs font-bold text-cyan-400 uppercase tracking-wider whitespace-nowrap cursor-pointer hover:bg-navy-700/50 transition-colors select-none"
+                            onClick={() => handleColumnSort(column)}
+                          >
+                            <div className="flex items-center gap-1">
+                              {column.replace(/_/g, ' ')}
+                              {sortBy === column ? (
+                                sortOrder === 'asc' ? (
+                                  <ArrowUp className="w-3 h-3" />
+                                ) : (
+                                  <ArrowDown className="w-3 h-3" />
+                                )
+                              ) : (
+                                <ArrowUpDown className="w-3 h-3 opacity-30" />
+                              )}
+                            </div>
+                          </th>
+                        ))}
+                        <th className="px-4 py-4 w-10"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navy-500/20">
+                      {tableData.data.map((row: any, idx: number) => (
+                        <tr
+                          key={idx}
+                          className={`
+                            transition-all duration-200 cursor-pointer
+                            ${idx % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
+                            ${selectedRow === row ? 'bg-cyan-500/10 border-l-4 border-cyan-500' : 'border-l-4 border-transparent'}
+                            hover:bg-gradient-to-r hover:from-cyan-500/10 hover:to-blue-500/10
+                            hover:border-cyan-500/70
+                            group
+                          `}
+                          onClick={() => handleRowClick(row)}
+                        >
+                          {tableData.columns.map((column: string) => {
+                            const value = row[column]
+                            return (
+                              <td key={column} className="px-4 py-3 text-sm text-gray-300 whitespace-nowrap group-hover:text-white transition-colors">
+                                {value === '' || value === null || value === undefined
+                                  ? <span className="text-gray-600">—</span>
+                                  : typeof value === 'number'
+                                  ? value.toLocaleString()
+                                  : String(value).length > 50
+                                  ? String(value).substring(0, 50) + '...'
+                                  : String(value)}
+                              </td>
+                            )
+                          })}
+                          <td className="px-4 py-3">
+                            <ChevronRight className="w-4 h-4 text-gray-500 group-hover:text-cyan-400 transition-colors" />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination */}
                 {totalPages > 1 && (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="tertiary"
-                      size="sm"
+                  <div className="px-6 py-4 border-t border-navy-500/30 bg-gradient-to-r from-navy-800/50 to-navy-700/50 flex items-center justify-between">
+                    <button
                       onClick={() => setCurrentPage(Math.max(0, currentPage - 1))}
                       disabled={currentPage === 0 || isLoading}
+                      className={`
+                        px-4 py-2 rounded-xl text-sm font-medium transition-all
+                        ${currentPage === 0 || isLoading
+                          ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                          : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/50 hover:shadow-lg hover:shadow-cyan-500/10'
+                        }
+                      `}
                     >
-                      Previous
-                    </Button>
-                    <span className="text-xs text-gray-400">
-                      Page {currentPage + 1} of {totalPages}
-                    </span>
-                    <Button
-                      variant="tertiary"
-                      size="sm"
+                      ← Previous
+                    </button>
+                    <div className="flex items-center gap-2">
+                      {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
+                        let pageNum
+                        if (totalPages <= 5) {
+                          pageNum = i
+                        } else if (currentPage <= 2) {
+                          pageNum = i
+                        } else if (currentPage >= totalPages - 3) {
+                          pageNum = totalPages - 5 + i
+                        } else {
+                          pageNum = currentPage - 2 + i
+                        }
+                        return (
+                          <button
+                            key={pageNum}
+                            onClick={() => setCurrentPage(pageNum)}
+                            disabled={isLoading}
+                            className={`
+                              w-10 h-10 rounded-xl text-sm font-medium transition-all
+                              ${currentPage === pageNum
+                                ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/20'
+                                : 'bg-navy-700/30 text-gray-400 border border-navy-500/30 hover:border-cyan-500/30 hover:text-cyan-300'
+                              }
+                            `}
+                          >
+                            {pageNum + 1}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
                       onClick={() => setCurrentPage(Math.min(totalPages - 1, currentPage + 1))}
                       disabled={currentPage >= totalPages - 1 || isLoading}
+                      className={`
+                        px-4 py-2 rounded-xl text-sm font-medium transition-all
+                        ${currentPage >= totalPages - 1 || isLoading
+                          ? 'bg-navy-700/30 text-gray-500 cursor-not-allowed border border-navy-500/30'
+                          : 'bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/50 hover:shadow-lg hover:shadow-cyan-500/10'
+                        }
+                      `}
                     >
-                      Next
-                    </Button>
+                      Next →
+                    </button>
                   </div>
                 )}
               </div>
             )}
-          </div>
 
-          {/* Error State */}
-          {error && (
-            <div className="bg-red-500/10 border border-red-500/30 rounded-brand-lg p-4 mb-4 flex items-center gap-3">
-              <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-              <div>
-                <p className="text-red-400 font-medium">Error Loading Data</p>
-                <p className="text-red-300 text-sm mt-1">{error}</p>
-                <Button variant="tertiary" size="sm" onClick={loadTableData} className="mt-2">
-                  Try Again
-                </Button>
+            {/* Empty State */}
+            {!isLoading && tableData && tableData.data.length === 0 && (
+              <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-12 shadow-lg">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border-2 border-cyan-500/30 mb-4">
+                    <DatabaseIcon className="w-8 h-8 text-cyan-400" />
+                  </div>
+                  <p className="text-white text-lg font-medium mb-1">No data found</p>
+                  <p className="text-gray-400 text-sm">
+                    {searchQuery ? 'Try adjusting your search query' : 'This table is empty'}
+                  </p>
+                  {activeFiltersCount > 0 && (
+                    <button
+                      onClick={clearAllFilters}
+                      className="mt-4 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-300 text-sm font-medium border border-cyan-500/30 hover:border-cyan-400/50 transition-all"
+                    >
+                      Clear all filters
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-
-          {/* Loading State */}
-          {isLoading && (
-            <div className="bg-surface rounded-brand-lg shadow-glow p-12 border border-navy-500/30 text-center">
-              <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500 mb-3"></div>
-              <p className="text-gray-400">Loading data...</p>
-            </div>
-          )}
-
-          {/* Table */}
-          {!isLoading && tableData && tableData.data.length > 0 && (
-            <div className="bg-surface rounded-brand-lg shadow-glow overflow-hidden border border-navy-500/30">
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-navy-700/50 border-b border-navy-500/50">
-                    <tr>
-                      {tableData.columns.map((column) => (
-                        <th
-                          key={column}
-                          className="px-4 py-3 text-left text-xs font-semibold text-cyan-400 uppercase tracking-wider whitespace-nowrap cursor-pointer hover:bg-navy-700/70 transition-colors select-none"
-                          onClick={() => handleColumnSort(column)}
-                        >
-                          <div className="flex items-center gap-1">
-                            {column.replace(/_/g, ' ')}
-                            {sortBy === column ? (
-                              sortOrder === 'asc' ? (
-                                <ArrowUp className="w-3 h-3" />
-                              ) : (
-                                <ArrowDown className="w-3 h-3" />
-                              )
-                            ) : (
-                              <ArrowUpDown className="w-3 h-3 opacity-30" />
-                            )}
-                          </div>
-                        </th>
-                      ))}
-                      <th className="px-4 py-3 w-10"></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-navy-500/30">
-                    {tableData.data.map((row: any, idx: number) => (
-                      <tr
-                        key={idx}
-                        className="hover:bg-navy-700/30 transition-colors cursor-pointer"
-                        onClick={() => handleRowClick(row)}
-                      >
-                        {tableData.columns.map((column: string) => {
-                          const value = row[column]
-                          return (
-                            <td key={column} className="px-4 py-3 text-sm text-gray-300 whitespace-nowrap">
-                              {value === '' || value === null || value === undefined
-                                ? '-'
-                                : typeof value === 'number'
-                                ? value.toLocaleString()
-                                : String(value).length > 50
-                                ? String(value).substring(0, 50) + '...'
-                                : String(value)}
-                            </td>
-                          )
-                        })}
-                        <td className="px-4 py-3">
-                          <ChevronRight className="w-4 h-4 text-gray-500" />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="px-4 py-3 bg-navy-700/30 border-t border-navy-500/30 text-sm text-gray-400">
-                Showing {tableData.data.length} rows
-                {tableData.filtered_rows > tableData.data.length &&
-                  ` of ${tableData.filtered_rows.toLocaleString()} filtered`}
-              </div>
-            </div>
-          )}
-
-          {/* Empty State */}
-          {!isLoading && tableData && tableData.data.length === 0 && (
-            <div className="bg-surface rounded-brand-lg shadow-glow p-12 border border-navy-500/30 text-center">
-              <DatabaseIcon className="w-12 h-12 text-gray-600 mx-auto mb-3" />
-              <p className="text-gray-400">No data found</p>
-              <p className="text-gray-500 text-sm mt-1">
-                {searchQuery ? 'Try adjusting your search query' : 'This table is empty'}
-              </p>
-            </div>
-          )}
+            )}
           </div>
         </div>
       </main>
 
       {/* Row Drawer */}
       {selectedRow && (
-        <aside className="w-96 bg-surface border-l border-navy-500/30 p-6 overflow-y-auto">
-          <div className="flex items-center justify-between mb-6">
-            <h3 className="text-lg font-semibold text-white">Row Details</h3>
-            <button
-              onClick={() => setSelectedRow(null)}
-              className="text-gray-400 hover:text-white transition-colors text-xl leading-none"
-            >
-              ×
-            </button>
+        <aside className="w-[420px] bg-gradient-to-br from-navy-900/95 via-navy-800/95 to-navy-900/95 border-l border-cyan-500/20 overflow-y-auto backdrop-blur-xl">
+          <div className="sticky top-0 z-10 px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-navy-800/90 to-navy-700/90 backdrop-blur-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                  <DatabaseIcon className="w-4 h-4 text-cyan-400" />
+                </div>
+                <h3 className="text-lg font-semibold text-white">Row Details</h3>
+              </div>
+              <button
+                onClick={() => setSelectedRow(null)}
+                className="p-2 rounded-lg bg-navy-700/50 hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-all border border-navy-500/30 hover:border-red-500/30"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="space-y-4">
+          <div className="p-6 space-y-4">
             {Object.entries(selectedRow).map(([key, value]) => (
-              <div key={key}>
-                <label className="block text-xs font-medium text-cyan-400 uppercase mb-1 tracking-wider">
+              <div key={key} className="p-4 rounded-xl bg-navy-800/50 border border-navy-500/30 hover:border-cyan-500/30 transition-colors">
+                <label className="block text-xs font-medium text-cyan-400 uppercase mb-2 tracking-wider">
                   {key.replace(/_/g, ' ')}
                 </label>
-                <div className="text-sm text-white bg-background px-3 py-2 rounded-brand border border-navy-500/30 break-words">
+                <div className="text-sm text-white break-words">
                   {value === '' || value === null || value === undefined
-                    ? '-'
+                    ? <span className="text-gray-500 italic">—</span>
                     : typeof value === 'number'
                     ? value.toLocaleString()
                     : typeof value === 'boolean'
-                    ? value ? 'Yes' : 'No'
+                    ? (
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                        value
+                          ? 'bg-green-500/20 text-green-300 border-green-500/30'
+                          : 'bg-gray-500/20 text-gray-300 border-gray-500/30'
+                      }`}>
+                        {value ? 'Yes' : 'No'}
+                      </span>
+                    )
                     : String(value)}
                 </div>
               </div>

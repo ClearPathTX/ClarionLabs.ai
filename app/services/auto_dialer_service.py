@@ -313,7 +313,10 @@ class AutoDialerService:
         self._on_call_update: Optional[Callable] = None  # Callback for UI updates
 
         # Database session for power_dialer_leads table
-        self._db_session: Optional[Session] = None
+        # NOTE: We no longer use a persistent session (_db_session) because it causes
+        # "idle in transaction" locks that block ALTER TABLE and other DDL operations.
+        # All database access now uses _db_session_scope() context manager which
+        # properly commits and closes connections after each operation.
 
         # DNC/Blocked list - phone numbers that should never be called
         self._blocked_numbers: Dict[str, str] = {}  # {phone: reason}
@@ -516,18 +519,6 @@ class AutoDialerService:
                 settings.TWILIO_AUTH_TOKEN
             )
         return self._twilio_client
-
-    def _get_db_session(self) -> Session:
-        """Get or create database session for power_dialer_leads table."""
-        if self._db_session is None:
-            self._db_session = MarketingSessionLocal()
-        return self._db_session
-
-    def _close_db_session(self):
-        """Close the database session."""
-        if self._db_session is not None:
-            self._db_session.close()
-            self._db_session = None
 
     @contextmanager
     def _db_session_scope(self):
@@ -783,8 +774,6 @@ class AutoDialerService:
             True if successful, False otherwise
         """
         try:
-            db = self._get_db_session()
-
             # Convert lead_id to integer
             try:
                 lead_id_int = int(lead_id)
@@ -792,25 +781,22 @@ class AutoDialerService:
                 logger.error(f"Invalid lead_id format: {lead_id}")
                 return False
 
-            db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+            with self._db_session_scope() as db:
+                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
 
-            if not db_lead:
-                logger.warning(f"Lead {lead_id} not found in database")
-                return False
+                if not db_lead:
+                    logger.warning(f"Lead {lead_id} not found in database")
+                    return False
 
-            db_lead.dialer_status = dialer_status
-            db_lead.updated_at = datetime.utcnow()
+                db_lead.dialer_status = dialer_status
+                db_lead.updated_at = datetime.utcnow()
+                # commit happens automatically in context manager
 
-            db.commit()
             logger.info(f"Updated lead {lead_id} status to: {dialer_status}")
             return True
 
         except Exception as e:
             logger.error(f"Failed to update lead {lead_id} in database: {e}")
-            try:
-                self._db_session.rollback()
-            except Exception:
-                pass  # Session may not exist
             return False
 
     def _update_lead_in_db(
@@ -839,8 +825,6 @@ class AutoDialerService:
             True if successful, False otherwise
         """
         try:
-            db = self._get_db_session()
-
             # Convert lead_id to integer
             try:
                 lead_id_int = int(lead_id)
@@ -848,41 +832,43 @@ class AutoDialerService:
                 logger.error(f"Invalid lead_id format: {lead_id}")
                 return False
 
-            db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+            attempts_value = None  # Track for logging outside context
+            with self._db_session_scope() as db:
+                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
 
-            if not db_lead:
-                logger.warning(f"Lead {lead_id} not found in database")
-                return False
+                if not db_lead:
+                    logger.warning(f"Lead {lead_id} not found in database")
+                    return False
 
-            # Update status
-            if dialer_status:
-                db_lead.dialer_status = dialer_status
+                # Update status
+                if dialer_status:
+                    db_lead.dialer_status = dialer_status
 
-            # Update outcome
-            if outcome:
-                db_lead.last_outcome = outcome
+                # Update outcome
+                if outcome:
+                    db_lead.last_outcome = outcome
 
-            # Increment attempts
-            if increment_attempts:
-                db_lead.attempts = (db_lead.attempts or 0) + 1
-                db_lead.last_call_at = datetime.utcnow()
+                # Increment attempts
+                if increment_attempts:
+                    db_lead.attempts = (db_lead.attempts or 0) + 1
+                    db_lead.last_call_at = datetime.utcnow()
 
-            # Set retry schedule
-            if next_retry_at is not None:
-                db_lead.next_retry_at = next_retry_at
-            elif next_retry_at is None and increment_attempts:
-                # Clear retry if not explicitly set
-                db_lead.next_retry_at = None
+                # Set retry schedule
+                if next_retry_at is not None:
+                    db_lead.next_retry_at = next_retry_at
+                elif next_retry_at is None and increment_attempts:
+                    # Clear retry if not explicitly set
+                    db_lead.next_retry_at = None
 
-            # Mark as blocked
-            if blocked:
-                db_lead.blocked_at = datetime.utcnow()
-                if blocked_reason:
-                    db_lead.blocked_reason = blocked_reason
+                # Mark as blocked
+                if blocked:
+                    db_lead.blocked_at = datetime.utcnow()
+                    if blocked_reason:
+                        db_lead.blocked_reason = blocked_reason
 
-            db_lead.updated_at = datetime.utcnow()
-
-            db.commit()
+                db_lead.updated_at = datetime.utcnow()
+                attempts_value = db_lead.attempts
+                # commit happens automatically in context manager
 
             log_parts = [f"Updated lead {lead_id}"]
             if dialer_status:
@@ -890,7 +876,7 @@ class AutoDialerService:
             if outcome:
                 log_parts.append(f"outcome={outcome}")
             if increment_attempts:
-                log_parts.append(f"attempts={db_lead.attempts}")
+                log_parts.append(f"attempts={attempts_value}")
             if next_retry_at:
                 log_parts.append(f"retry={next_retry_at.strftime('%H:%M:%S')}")
 
@@ -899,10 +885,6 @@ class AutoDialerService:
 
         except Exception as e:
             logger.error(f"Failed to update lead {lead_id} in database: {e}")
-            try:
-                self._db_session.rollback()
-            except Exception:
-                pass  # Session may not exist
             return False
 
     def _claim_lead_atomically(self, lead_id: str) -> bool:
@@ -920,8 +902,6 @@ class AutoDialerService:
             True if successfully claimed, False if already claimed by another rep
         """
         try:
-            db = self._get_db_session()
-
             # Convert lead_id to integer
             try:
                 lead_id_int = int(lead_id)
@@ -929,34 +909,33 @@ class AutoDialerService:
                 logger.error(f"Invalid lead_id format for claim: {lead_id}")
                 return False
 
-            # Atomic UPDATE with WHERE clause - only succeeds if lead is still claimable
-            # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
-            result = db.execute(
-                update(PowerDialerLead)
-                .where(
-                    PowerDialerLead.id == lead_id_int,
-                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled'])
+            with self._db_session_scope() as db:
+                # Atomic UPDATE with WHERE clause - only succeeds if lead is still claimable
+                # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
+                result = db.execute(
+                    update(PowerDialerLead)
+                    .where(
+                        PowerDialerLead.id == lead_id_int,
+                        PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled'])
+                    )
+                    .values(
+                        dialer_status='calling',
+                        last_connected_rep_id=self._rep_id,
+                        updated_at=datetime.utcnow()
+                    )
                 )
-                .values(
-                    dialer_status='calling',
-                    updated_at=datetime.utcnow()
-                )
-            )
-            db.commit()
+                # commit happens automatically in context manager
+                rowcount = result.rowcount
 
-            if result.rowcount == 1:
+            if rowcount == 1:
                 logger.info(f"[CLAIM] Successfully claimed lead {lead_id} for calling")
                 return True
             else:
-                logger.info(f"[CLAIM] Lead {lead_id} already claimed by another rep (rowcount={result.rowcount})")
+                logger.info(f"[CLAIM] Lead {lead_id} already claimed by another rep (rowcount={rowcount})")
                 return False
 
         except Exception as e:
             logger.error(f"[CLAIM] Failed to claim lead {lead_id}: {e}")
-            try:
-                self._db_session.rollback()
-            except Exception:
-                pass
             return False
 
     def get_next_leads_from_db(self, count: int = 1) -> List[DialerLead]:
@@ -979,176 +958,177 @@ class AutoDialerService:
         leads = []
 
         try:
-            db = self._get_db_session()
             now = datetime.utcnow()
 
-            # Get max attempts based on selected age group
-            age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
+            with self._db_session_scope() as db:
+                # Get max attempts based on selected age group
+                age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
 
-            # Fetch extra leads to account for timezone/blocked filtering
-            fetch_count = count * 10
+                # Fetch extra leads to account for timezone/blocked filtering
+                fetch_count = count * 10
 
-            # Use created_time (from Meta Ads) with fallback to created_at for age calculation
-            effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
-            lead_age_hours = func.extract('epoch', now - effective_created) / 3600
-
-            # Dynamic max_attempts based on lead age (CUMULATIVE caps):
-            # - New (0-24h): 7 cumulative attempts
-            # - Recent (24-72h): 10 cumulative attempts (7 + 3)
-            # - Older (72-168h): 13 cumulative attempts (10 + 3)
-            # - Stale (168h+): 15 cumulative attempts (13 + 2)
-            dynamic_max_attempts = case(
-                (lead_age_hours < 24, 7),       # New leads: 7 cumulative
-                (lead_age_hours < 72, 10),      # Recent leads: 10 cumulative
-                (lead_age_hours < 168, 13),     # Older leads: 13 cumulative
-                else_=15                        # Stale leads: 15 cumulative
-            )
-
-            # Build base filters
-            base_filters = [
-                # Must be callable status:
-                # - 'new' or 'retry' are immediately callable
-                # - 'scheduled' leads are callable when their next_retry_at time has passed
-                or_(
-                    PowerDialerLead.dialer_status.in_(['new', 'retry']),
-                    and_(
-                        PowerDialerLead.dialer_status == 'scheduled',
-                        PowerDialerLead.next_retry_at <= now
-                    )
-                ),
-
-                # Must be ready to call (for new/retry leads)
-                or_(
-                    PowerDialerLead.attempts == 0,  # Reset leads are always ready
-                    PowerDialerLead.next_retry_at.is_(None),
-                    PowerDialerLead.next_retry_at <= now
-                ),
-
-                # Must not have exhausted attempts - use dynamic max based on lead age
-                or_(
-                    PowerDialerLead.attempts < dynamic_max_attempts,
-                    PowerDialerLead.attempts.is_(None)
-                ),
-
-                # Filter for leads still in dialer
-                PowerDialerLead.keep_in_dialer == True,
-            ]
-
-            # Filter by selected age group if not 'all'
-            # Use created_time (Meta Ads submission time) for age calculation,
-            # falling back to created_at (DB insert time) if created_time is null.
-            # This matches the stats endpoint logic for consistency.
-            if self._selected_age_group != 'all' and age_group_config:
-                group_age_min_hours = age_group_config["age_min_hours"]
-                group_age_max_hours = age_group_config["age_max_hours"]
-
-                # Calculate time boundaries
-                if group_age_max_hours != float('inf'):
-                    min_created = now - timedelta(hours=group_age_max_hours)
-                else:
-                    min_created = datetime.min
-                max_created = now - timedelta(hours=group_age_min_hours)
-
-                # Use created_time (from Meta Ads) with fallback to created_at
+                # Use created_time (from Meta Ads) with fallback to created_at for age calculation
                 effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
-                base_filters.append(effective_created >= min_created)
-                base_filters.append(effective_created < max_created)
-                logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}' using created_time")
+                lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
-            # Per-rep filtering: Only get leads from rep's assigned facilities
-            if self._rep_id:
-                assigned_facilities = self.get_facilities_for_rep(self._rep_id)
+                # Dynamic max_attempts based on lead age (CUMULATIVE caps):
+                # - New (0-24h): 5 cumulative attempts
+                # - Recent (24-72h): 8 cumulative attempts (5 + 3)
+                # - Older (72-168h): 11 cumulative attempts (8 + 3)
+                # - Stale (168h+): 13 cumulative attempts (11 + 2)
+                dynamic_max_attempts = case(
+                    (lead_age_hours < 24, 5),       # New leads: 5 cumulative
+                    (lead_age_hours < 72, 8),       # Recent leads: 8 cumulative
+                    (lead_age_hours < 168, 11),     # Older leads: 11 cumulative
+                    else_=13                        # Stale leads: 13 cumulative
+                )
 
-                if assigned_facilities:
-                    base_filters.append(
-                        PowerDialerLead.facility_name.in_(assigned_facilities)
-                    )
-                else:
-                    logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
-                    raise ValueError(
-                        f"Rep {self._rep_id} has no facilities assigned. "
-                        "Please contact your administrator to assign facilities before dialing."
-                    )
-
-                # Filter by lead assignment (assigned to this rep OR unassigned)
-                base_filters.append(
+                # Build base filters
+                base_filters = [
+                    # Must be callable status:
+                    # - 'new' or 'retry' are immediately callable
+                    # - 'scheduled' leads are callable when their next_retry_at time has passed
                     or_(
-                        PowerDialerLead.assigned_rep_id == self._rep_id,
-                        PowerDialerLead.assigned_rep_id.is_(None)
+                        PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                        and_(
+                            PowerDialerLead.dialer_status == 'scheduled',
+                            PowerDialerLead.next_retry_at <= now
+                        )
+                    ),
+
+                    # Must be ready to call (for new/retry leads)
+                    or_(
+                        PowerDialerLead.attempts == 0,  # Reset leads are always ready
+                        PowerDialerLead.next_retry_at.is_(None),
+                        PowerDialerLead.next_retry_at <= now
+                    ),
+
+                    # Must not have exhausted attempts - use dynamic max based on lead age
+                    or_(
+                        PowerDialerLead.attempts < dynamic_max_attempts,
+                        PowerDialerLead.attempts.is_(None)
+                    ),
+
+                    # Filter for leads still in dialer
+                    PowerDialerLead.keep_in_dialer == True,
+                ]
+
+                # Filter by selected age group if not 'all'
+                # Use created_time (Meta Ads submission time) for age calculation,
+                # falling back to created_at (DB insert time) if created_time is null.
+                # This matches the stats endpoint logic for consistency.
+                if self._selected_age_group != 'all' and age_group_config:
+                    group_age_min_hours = age_group_config["age_min_hours"]
+                    group_age_max_hours = age_group_config["age_max_hours"]
+
+                    # Calculate time boundaries
+                    if group_age_max_hours != float('inf'):
+                        min_created = now - timedelta(hours=group_age_max_hours)
+                    else:
+                        min_created = datetime.min
+                    max_created = now - timedelta(hours=group_age_min_hours)
+
+                    # Use created_time (from Meta Ads) with fallback to created_at
+                    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+                    base_filters.append(effective_created >= min_created)
+                    base_filters.append(effective_created < max_created)
+                    logger.info(f"[DIALER] Filtering by age group '{self._selected_age_group}' using created_time")
+
+                # Per-rep filtering: Only get leads from rep's assigned facilities
+                if self._rep_id:
+                    assigned_facilities = self.get_facilities_for_rep(self._rep_id)
+
+                    if assigned_facilities:
+                        base_filters.append(
+                            PowerDialerLead.facility_name.in_(assigned_facilities)
+                        )
+                    else:
+                        logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
+                        raise ValueError(
+                            f"Rep {self._rep_id} has no facilities assigned. "
+                            "Please contact your administrator to assign facilities before dialing."
+                        )
+
+                    # Filter by lead assignment (assigned to this rep OR unassigned)
+                    base_filters.append(
+                        or_(
+                            PowerDialerLead.assigned_rep_id == self._rep_id,
+                            PowerDialerLead.assigned_rep_id.is_(None)
+                        )
                     )
-                )
 
-            # Query leads with row-level locking
-            db_leads = db.query(PowerDialerLead).filter(
-                and_(*base_filters)
-            ).order_by(
-                # Prioritize assigned leads over unassigned
-                case(
-                    (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
-                    else_=1
-                ),
-                # Prioritize immediate retries (next_retry_at in the past) over new leads
-                case(
-                    (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
-                    else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
-                ).asc(),
-                # Then newest first
-                PowerDialerLead.created_at.desc()
-            ).with_for_update(skip_locked=True).limit(fetch_count).all()
+                # Use created_time (Meta Ads submission) with fallback to created_at for sorting
+                effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-            if db_leads:
-                logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
-            else:
-                logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
+                # Query leads with row-level locking
+                db_leads = db.query(PowerDialerLead).filter(
+                    and_(*base_filters)
+                ).order_by(
+                    # Prioritize assigned leads over unassigned
+                    case(
+                        (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
+                        else_=1
+                    ),
+                    # Prioritize immediate retries (next_retry_at in the past) over new leads
+                    case(
+                        (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
+                        else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
+                    ).asc(),
+                    # Then newest first by ACTUAL lead age (created_time), not DB insert time
+                    effective_created.desc()
+                ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
-            # DON'T mark all fetched leads as 'queued' upfront - only mark the ones we return
-            # This fixes a critical bug where extra leads got stuck in 'queued' status forever
+                if db_leads:
+                    logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
+                else:
+                    logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
 
-            # Convert and validate each lead - collect IDs of leads we'll actually use
-            leads_to_claim = []
-            for db_lead in db_leads:
-                if len(leads) >= count:
-                    break
+                # DON'T mark all fetched leads as 'queued' upfront - only mark the ones we return
+                # This fixes a critical bug where extra leads got stuck in 'queued' status forever
 
-                # Skip the lead we just called if other options exist
-                # This prevents calling the same lead back-to-back
-                if (self._last_called_lead_id and
-                    db_lead.id == self._last_called_lead_id and
-                    len(db_leads) > len(leads) + 1):
-                    logger.debug(f"Skipping last-called lead {db_lead.id} - round-robin rotation")
-                    continue
+                # Convert and validate each lead - collect IDs of leads we'll actually use
+                leads_to_claim = []
+                for db_lead in db_leads:
+                    if len(leads) >= count:
+                        break
 
-                # Skip blocked numbers (but don't persist the block - just skip)
-                # This prevents one blocked lead from cascading to block all leads with same phone
-                if db_lead.phone_number in self._blocked_numbers:
-                    logger.debug(f"Skipping blocked number: {db_lead.phone_number} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
-                    continue
+                    # Skip the lead we just called if other options exist
+                    # This prevents calling the same lead back-to-back
+                    if (self._last_called_lead_id and
+                        db_lead.id == self._last_called_lead_id and
+                        len(db_leads) > len(leads) + 1):
+                        logger.debug(f"Skipping last-called lead {db_lead.id} - round-robin rotation")
+                        continue
 
-                # Check calling hours compliance
-                calling_info = get_calling_hours_info(db_lead.state)
-                if not calling_info['can_call']:
-                    logger.debug(
-                        f"[TIMEZONE] Skipping lead {db_lead.phone_number} - {calling_info['reason']}"
+                    # Skip blocked numbers (but don't persist the block - just skip)
+                    # This prevents one blocked lead from cascading to block all leads with same phone
+                    if db_lead.phone_number in self._blocked_numbers:
+                        logger.debug(f"Skipping blocked number: {db_lead.phone_number} (reason: {self._blocked_numbers.get(db_lead.phone_number)})")
+                        continue
+
+                    # Check calling hours compliance
+                    calling_info = get_calling_hours_info(db_lead.state)
+                    if not calling_info['can_call']:
+                        logger.debug(
+                            f"[TIMEZONE] Skipping lead {db_lead.phone_number} - {calling_info['reason']}"
+                        )
+                        continue
+
+                    # This lead is valid - add to list and convert
+                    leads_to_claim.append(db_lead.id)
+                    dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
+                    leads.append(dialer_lead)
+
+                # NOW mark only the leads we're actually returning as 'queued'
+                if leads_to_claim:
+                    db.query(PowerDialerLead).filter(
+                        PowerDialerLead.id.in_(leads_to_claim)
+                    ).update(
+                        {"dialer_status": "queued", "updated_at": datetime.utcnow()},
+                        synchronize_session=False
                     )
-                    continue
-
-                # This lead is valid - add to list and convert
-                leads_to_claim.append(db_lead.id)
-                dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
-                leads.append(dialer_lead)
-                # CRITICAL: Store in lookup for status updates later (voicemail retry, etc.)
-                self._lead_lookup[dialer_lead.id] = dialer_lead
-
-            # NOW mark only the leads we're actually returning as 'queued'
-            if leads_to_claim:
-                db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id.in_(leads_to_claim)
-                ).update(
-                    {"dialer_status": "queued", "updated_at": datetime.utcnow()},
-                    synchronize_session=False
-                )
-                db.flush()
-                logger.info(f"[DIALER] Claimed {len(leads_to_claim)} leads: {leads_to_claim}")
+                    # commit happens automatically in context manager
+                    logger.info(f"[DIALER] Claimed {len(leads_to_claim)} leads: {leads_to_claim}")
 
             return leads
 
@@ -1166,11 +1146,10 @@ class AutoDialerService:
         - Leads must be ready to call (next_retry_at <= NOW or NULL)
 
         Agent Assignment by Age:
-        - Agent 1 (Day 1):  0-24 hours,   7 attempts max
-        - Agent 2 (Day 2):  24-48 hours,  3 attempts max
-        - Agent 3 (Day 3):  48-72 hours,  3 attempts max
-        - Agents 4-7:       72-168 hours, 3 attempts max each
-        - Agent 8 (Stale):  168+ hours,   2 attempts max
+        - New:    0-24 hours,   5 attempts max
+        - Recent: 24-72 hours,  8 cumulative attempts
+        - Older:  72-168 hours, 11 cumulative attempts
+        - Stale:  168+ hours,   13 cumulative attempts
 
         Excludes:
         - Leads already contacted, blocked, or invalid
@@ -1178,170 +1157,150 @@ class AutoDialerService:
         - Phone numbers in DNC/blocked list
         """
         try:
-            db = self._get_db_session()
             now = datetime.utcnow()
 
-            # Calculate lead age in hours for filtering
-            lead_age_hours = func.extract('epoch', now - PowerDialerLead.created_at) / 3600
+            with self._db_session_scope() as db:
+                # Use created_time (Meta Ads submission) with fallback to created_at
+                effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-            # Build dynamic max_attempts based on age (CUMULATIVE caps)
-            # New (0-24h): 7, Recent (24-72h): 10, Older (72-168h): 13, Stale (168h+): 15
-            max_attempts_for_age = case(
-                (lead_age_hours < 24, 7),       # New: 7 cumulative
-                (lead_age_hours < 72, 10),      # Recent: 10 cumulative
-                (lead_age_hours < 168, 13),     # Older: 13 cumulative
-                else_=15                        # Stale: 15 cumulative
-            )
+                lead_age_hours = func.extract('epoch', now - effective_created) / 3600
 
-            # Build filters for query
-            # NOTE: 'queued' is EXCLUDED - once a lead is claimed, it should not be grabbed again
-            filters = [
-                # Must be callable status (new or retry only - NOT queued!)
-                PowerDialerLead.dialer_status.in_(['new', 'retry']),
+                # Build dynamic max_attempts based on age (CUMULATIVE caps)
+                # New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
+                max_attempts_for_age = case(
+                    (lead_age_hours < 24, 5),       # New: 5 cumulative
+                    (lead_age_hours < 72, 8),       # Recent: 8 cumulative
+                    (lead_age_hours < 168, 11),     # Older: 11 cumulative
+                    else_=13                        # Stale: 13 cumulative
+                )
 
-                # Must be ready to call (retry time passed or never called)
-                # Special case: If attempts=0 (reset lead), ignore next_retry_at completely
-                or_(
-                    PowerDialerLead.attempts == 0,  # Reset leads are always ready
-                    PowerDialerLead.next_retry_at.is_(None),
-                    PowerDialerLead.next_retry_at <= now
-                ),
+                # Build filters for query
+                # NOTE: 'queued' is EXCLUDED - once a lead is claimed, it should not be grabbed again
+                filters = [
+                    # Must be callable status (new or retry only - NOT queued!)
+                    PowerDialerLead.dialer_status.in_(['new', 'retry']),
 
-                # Must not have exhausted attempts for current age bracket
-                or_(
-                    PowerDialerLead.attempts < max_attempts_for_age,
-                    PowerDialerLead.attempts.is_(None)
-                ),
+                    # Must be ready to call (retry time passed or never called)
+                    # Special case: If attempts=0 (reset lead), ignore next_retry_at completely
+                    or_(
+                        PowerDialerLead.attempts == 0,  # Reset leads are always ready
+                        PowerDialerLead.next_retry_at.is_(None),
+                        PowerDialerLead.next_retry_at <= now
+                    ),
 
-                # ← REMOVED: blocked_at filter (dialer_status is source of truth)
+                    # Must not have exhausted attempts for current age bracket
+                    or_(
+                        PowerDialerLead.attempts < max_attempts_for_age,
+                        PowerDialerLead.attempts.is_(None)
+                    ),
 
-                # Filter for leads still in dialer (not removed by rep)
-                PowerDialerLead.keep_in_dialer == True
-            ]
+                    # Filter for leads still in dialer (not removed by rep)
+                    PowerDialerLead.keep_in_dialer == True
+                ]
 
-            # Per-rep filtering: Only get leads from rep's assigned facilities
-            if self._rep_id:
-                assigned_facilities = self.get_facilities_for_rep(self._rep_id)
-                if assigned_facilities:
-                    filters.append(PowerDialerLead.facility_name.in_(assigned_facilities))
-                    filters.append(
-                        or_(
-                            PowerDialerLead.assigned_rep_id == self._rep_id,
-                            PowerDialerLead.assigned_rep_id.is_(None)
+                # Per-rep filtering: Only get leads from rep's assigned facilities
+                if self._rep_id:
+                    assigned_facilities = self.get_facilities_for_rep(self._rep_id)
+                    if assigned_facilities:
+                        filters.append(PowerDialerLead.facility_name.in_(assigned_facilities))
+                        filters.append(
+                            or_(
+                                PowerDialerLead.assigned_rep_id == self._rep_id,
+                                PowerDialerLead.assigned_rep_id.is_(None)
+                            )
                         )
-                    )
-                    logger.debug(f"Rep {self._rep_id} filtering leads from facilities: {assigned_facilities}")
-                else:
-                    # Rep has no facilities assigned - raise explicit error
-                    logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
-                    raise ValueError(
-                        f"Rep {self._rep_id} has no facilities assigned. "
-                        "Please contact your administrator to assign facilities before dialing."
-                    )
-
-            # Query with priority: NEWEST FIRST
-            # Use FOR UPDATE SKIP LOCKED to prevent race condition
-            # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
-            db_leads = db.query(PowerDialerLead).filter(
-                and_(*filters)
-            ).order_by(
-                # PRIMARY SORT: Newest first (highest priority)
-                PowerDialerLead.created_at.desc()
-            ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
-
-            if not db_leads:
-                return None
-
-            # Find first lead that passes all checks (blocked, timezone, attempts)
-            db_lead = None
-            for candidate in db_leads:
-                # Check if phone number is blocked (but don't persist - just skip)
-                # This prevents one blocked lead from cascading to block all leads with same phone
-                if candidate.phone_number in self._blocked_numbers:
-                    logger.debug(f"Skipping blocked number from DB: {candidate.phone_number} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
-                    continue
-
-                # ========== CALLING HOURS COMPLIANCE CHECK ==========
-                # Check if lead is within calling hours based on their timezone
-                calling_info = get_calling_hours_info(candidate.state)
-                if not calling_info['can_call']:
-                    logger.debug(
-                        f"[TIMEZONE] Skipping lead {candidate.phone_number} - {calling_info['reason']} "
-                        f"(state: {candidate.state}, local time: {calling_info['local_hour']}:00 {calling_info['timezone']})"
-                    )
-                    # Don't change status - just skip for now, will be callable later
-                    continue
-
-                # This lead passes all checks
-                db_lead = candidate
-                break
-
-            if not db_lead:
-                # No leads available within calling hours
-                logger.info("[TIMEZONE] No leads available within calling hours for any timezone")
-                return None
-
-            # ========== ATOMIC LEAD CLAIMING (CRITICAL) ==========
-            # Immediately claim this lead BEFORE processing to prevent race conditions
-            db.query(PowerDialerLead).filter(
-                PowerDialerLead.id == db_lead.id
-            ).update(
-                {"dialer_status": "queued", "updated_at": datetime.utcnow()},
-                synchronize_session=False
-            )
-            db.flush()  # CRITICAL: Make visible immediately
-
-            # Calculate actual age for this lead
-            lead_age_hours_actual = (now - db_lead.created_at).total_seconds() / 3600
-            max_for_age = self._get_max_attempts_for_age(lead_age_hours_actual)
-            age_group = self._get_age_group_for_lead(lead_age_hours_actual)
-
-            # Check if max attempts exceeded for current age
-            ULTIMATE_MAX_ATTEMPTS = 15  # Cumulative cap for Stale age group
-
-            if db_lead.attempts and db_lead.attempts >= max_for_age:
-                if db_lead.attempts >= ULTIMATE_MAX_ATTEMPTS:
-                    # Truly exhausted - no more attempts ever
-                    logger.info(
-                        f"Lead {db_lead.phone_number} PERMANENTLY exhausted "
-                        f"(age: {lead_age_hours_actual:.1f}h, attempts: {db_lead.attempts}/{ULTIMATE_MAX_ATTEMPTS})"
-                    )
-                    self._update_lead_status_in_db(str(db_lead.id), 'not_interested')
-                else:
-                    # Exhausted for current age group but will have more when lead ages
-                    # Calculate time until lead ages into next group
-                    if age_group == "new":
-                        hours_until_next = 24 - lead_age_hours_actual
-                    elif age_group == "recent":
-                        hours_until_next = 72 - lead_age_hours_actual
-                    elif age_group == "older":
-                        hours_until_next = 168 - lead_age_hours_actual
+                        logger.debug(f"Rep {self._rep_id} filtering leads from facilities: {assigned_facilities}")
                     else:
-                        hours_until_next = 0
+                        # Rep has no facilities assigned - raise explicit error
+                        logger.error(f"Rep {self._rep_id} has no facilities assigned - cannot dial")
+                        raise ValueError(
+                            f"Rep {self._rep_id} has no facilities assigned. "
+                            "Please contact your administrator to assign facilities before dialing."
+                        )
 
-                    delay_minutes = max(60, int(hours_until_next * 60) + 30)
-                    retry_at = datetime.utcnow() + timedelta(minutes=delay_minutes)
+                # Query with priority: NEWEST FIRST
+                # Use FOR UPDATE SKIP LOCKED to prevent race condition
+                # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
+                db_leads = db.query(PowerDialerLead).filter(
+                    and_(*filters)
+                ).order_by(
+                    # PRIMARY SORT: Newest first (highest priority)
+                    PowerDialerLead.created_at.desc()
+                ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
+                if not db_leads:
+                    return None
+
+                # Find first lead that passes all checks (blocked, timezone, attempts)
+                db_lead = None
+                for candidate in db_leads:
+                    # Check if phone number is blocked (but don't persist - just skip)
+                    # This prevents one blocked lead from cascading to block all leads with same phone
+                    if candidate.phone_number in self._blocked_numbers:
+                        logger.debug(f"Skipping blocked number from DB: {candidate.phone_number} (reason: {self._blocked_numbers.get(candidate.phone_number)})")
+                        continue
+
+                    # ========== CALLING HOURS COMPLIANCE CHECK ==========
+                    # Check if lead is within calling hours based on their timezone
+                    calling_info = get_calling_hours_info(candidate.state)
+                    if not calling_info['can_call']:
+                        logger.debug(
+                            f"[TIMEZONE] Skipping lead {candidate.phone_number} - {calling_info['reason']} "
+                            f"(state: {candidate.state}, local time: {calling_info['local_hour']}:00 {calling_info['timezone']})"
+                        )
+                        # Don't change status - just skip for now, will be callable later
+                        continue
+
+                    # This lead passes all checks
+                    db_lead = candidate
+                    break
+
+                if not db_lead:
+                    # No leads available within calling hours
+                    logger.info("[TIMEZONE] No leads available within calling hours for any timezone")
+                    return None
+
+                # ========== ATOMIC LEAD CLAIMING (CRITICAL) ==========
+                # Immediately claim this lead BEFORE processing to prevent race conditions
+                db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id == db_lead.id
+                ).update(
+                    {"dialer_status": "queued", "updated_at": datetime.utcnow()},
+                    synchronize_session=False
+                )
+                # commit happens automatically in context manager
+
+                # Calculate actual age for this lead
+                lead_age_hours_actual = (now - db_lead.created_at).total_seconds() / 3600
+                max_for_age = self._get_max_attempts_for_age(lead_age_hours_actual)
+                age_group = self._get_age_group_for_lead(lead_age_hours_actual)
+
+                # Check if max attempts exceeded for current age
+                if db_lead.attempts and db_lead.attempts >= max_for_age:
                     logger.info(
-                        f"Lead {db_lead.phone_number} exhausted for {age_group} "
-                        f"({db_lead.attempts}/{max_for_age}), scheduling retry in {delay_minutes} min"
+                        f"Lead {db_lead.phone_number} exhausted for age group {age_group} "
+                        f"(age: {lead_age_hours_actual:.1f}h, attempts: {db_lead.attempts}/{max_for_age})"
                     )
-                    self._update_lead_in_db(
-                        str(db_lead.id),
-                        dialer_status='scheduled',
-                        next_retry_at=retry_at
-                    )
+                    # Mark as not_interested (gave up for now)
+                    # Note: This call uses its own session scope
+                    pass  # Will be handled after context exits
+
+                # Convert to DialerLead (capture data before context exits)
+                dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
+                lead_attempts = db_lead.attempts
+                lead_phone = db_lead.phone_number
+
+            # Handle max attempts exceeded case (outside of context manager)
+            if db_lead and db_lead.attempts and db_lead.attempts >= max_for_age:
+                self._update_lead_status_in_db(str(db_lead.id), 'not_interested')
                 # Recursively get next lead
                 return self.get_next_lead_from_db()
 
-            # Convert to DialerLead
-            dialer_lead = self._convert_db_lead_to_dialer_lead(db_lead)
-
             # NOTE: Status already set to 'queued' atomically above
             logger.info(
-                f"[{age_group.upper()}] Retrieved lead {db_lead.phone_number} "
+                f"[{age_group.upper()}] Retrieved lead {lead_phone} "
                 f"(age: {lead_age_hours_actual:.1f}h, "
-                f"attempts: {db_lead.attempts or 0}/{max_for_age})"
+                f"attempts: {lead_attempts or 0}/{max_for_age})"
             )
             return dialer_lead
 
@@ -1462,62 +1421,61 @@ class AutoDialerService:
         Returns:
             Number of leads reset
         """
+        import sys
         try:
-            db = self._get_db_session()
             now = datetime.utcnow()
             cutoff_time = now - timedelta(minutes=5)
 
-            # Find leads stuck in 'calling' status for more than 5 minutes
-            stuck_calling = db.query(PowerDialerLead).filter(
-                and_(
-                    PowerDialerLead.dialer_status == 'calling',
-                    PowerDialerLead.updated_at < cutoff_time
-                )
-            ).all()
+            with self._db_session_scope() as db:
+                # Find leads stuck in 'calling' status for more than 5 minutes
+                stuck_calling = db.query(PowerDialerLead).filter(
+                    and_(
+                        PowerDialerLead.dialer_status == 'calling',
+                        PowerDialerLead.updated_at < cutoff_time
+                    )
+                ).all()
 
-            # Also find 'scheduled' leads whose retry time has passed (in case async task was lost on restart)
-            stuck_scheduled = db.query(PowerDialerLead).filter(
-                and_(
-                    PowerDialerLead.dialer_status == 'scheduled',
-                    PowerDialerLead.next_retry_at <= now
-                )
-            ).all()
+                # Also find 'scheduled' leads whose retry time has passed (in case async task was lost on restart)
+                stuck_scheduled = db.query(PowerDialerLead).filter(
+                    and_(
+                        PowerDialerLead.dialer_status == 'scheduled',
+                        PowerDialerLead.next_retry_at <= now
+                    )
+                ).all()
 
-            # Find leads stuck in 'queued' status for more than 5 minutes
-            # (queued but never claimed/called due to crash between queue and call)
-            stuck_queued = db.query(PowerDialerLead).filter(
-                and_(
-                    PowerDialerLead.dialer_status == 'queued',
-                    PowerDialerLead.updated_at < cutoff_time
-                )
-            ).all()
+                # Find leads stuck in 'queued' status for more than 5 minutes
+                # (queued but never claimed/called due to crash between queue and call)
+                stuck_queued = db.query(PowerDialerLead).filter(
+                    and_(
+                        PowerDialerLead.dialer_status == 'queued',
+                        PowerDialerLead.updated_at < cutoff_time
+                    )
+                ).all()
 
-            stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
+                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
 
-            if not stuck_leads:
-                import sys
-                sys.stderr.write("[CLEANUP] No stuck leads found\n")
+                if not stuck_leads:
+                    sys.stderr.write("[CLEANUP] No stuck leads found\n")
+                    sys.stderr.flush()
+                    logger.info("[STARTUP] No stuck leads found")
+                    return 0
+
+                # Reset each stuck lead
+                sys.stderr.write(f"[CLEANUP] Found {len(stuck_leads)} stuck leads - resetting to 'new'\n")
                 sys.stderr.flush()
-                logger.info("[STARTUP] No stuck leads found")
-                return 0
 
-            # Reset each stuck lead
-            import sys
-            sys.stderr.write(f"[CLEANUP] Found {len(stuck_leads)} stuck leads - resetting to 'new'\n")
-            sys.stderr.flush()
+                reset_count = 0
+                for lead in stuck_leads:
+                    old_status = lead.dialer_status
+                    lead.dialer_status = 'new'
+                    lead.updated_at = now
+                    reset_count += 1
+                    logger.info(
+                        f"[STARTUP] Reset stuck lead {lead.phone_number} "
+                        f"(was '{old_status}' since {lead.updated_at}, attempts: {lead.attempts})"
+                    )
+                # commit happens automatically in context manager
 
-            reset_count = 0
-            for lead in stuck_leads:
-                old_status = lead.dialer_status
-                lead.dialer_status = 'new'
-                lead.updated_at = now
-                reset_count += 1
-                logger.info(
-                    f"[STARTUP] Reset stuck lead {lead.phone_number} "
-                    f"(was '{old_status}' since {lead.updated_at}, attempts: {lead.attempts})"
-                )
-
-            db.commit()
             sys.stderr.write(f"[CLEANUP] Successfully reset {reset_count} stuck leads to 'new' status\n")
             sys.stderr.flush()
             logger.info(f"[STARTUP] Reset {reset_count} stuck leads to 'new' status")
@@ -1525,10 +1483,6 @@ class AutoDialerService:
 
         except Exception as e:
             logger.error(f"[STARTUP] Failed to cleanup stuck leads: {e}")
-            try:
-                self._db_session.rollback()
-            except Exception:
-                pass
             return 0
 
     async def start(self, config: Optional[DialerConfig] = None) -> DialerState:
@@ -2798,36 +2752,36 @@ class AutoDialerService:
                 phone_number = twilio_call.to
 
                 # Look up lead in database by phone number
-                db = self._get_db_session()
-                from app.models.sqlalchemy_models import PowerDialerLead
-                db_lead = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.phone_number == phone_number,
-                    PowerDialerLead.dialer_status.in_(['calling', 'new'])
-                ).first()
+                with self._db_session_scope() as db:
+                    from app.models.sqlalchemy_models import PowerDialerLead
+                    db_lead = db.query(PowerDialerLead).filter(
+                        PowerDialerLead.phone_number == phone_number,
+                        PowerDialerLead.dialer_status.in_(['calling', 'new'])
+                    ).first()
 
-                if db_lead:
-                    logger.info(f"Found lead in database: {db_lead.id} ({phone_number})")
-                    # Create a temporary lead object for processing
-                    # IMPORTANT: Include attempts from DB to ensure correct retry cadence
-                    lead = DialerLead(
-                        id=str(db_lead.id),
-                        phone_number=db_lead.phone_number,
-                        name=db_lead.full_name,
-                        attempts=db_lead.attempts or 0,  # FIX: Include attempts from DB
-                        created_at=db_lead.created_at or datetime.utcnow(),  # FIX: Include created_at for age calculation
-                    )
-                    # Create temporary call record
-                    call = DialerCall(
-                        id=str(uuid.uuid4()),
-                        lead_id=str(db_lead.id),
-                        call_sid=call_sid,
-                        from_number="",
-                        to_number=phone_number,
-                        status=CallOutcome.DIALING,
-                    )
-                else:
-                    logger.warning(f"Could not find lead for phone {phone_number}")
-                    return
+                    if db_lead:
+                        logger.info(f"Found lead in database: {db_lead.id} ({phone_number})")
+                        # Create a temporary lead object for processing
+                        # IMPORTANT: Include attempts from DB to ensure correct retry cadence
+                        lead = DialerLead(
+                            id=str(db_lead.id),
+                            phone_number=db_lead.phone_number,
+                            name=db_lead.full_name,
+                            attempts=db_lead.attempts or 0,  # FIX: Include attempts from DB
+                            created_at=db_lead.created_at or datetime.utcnow(),  # FIX: Include created_at for age calculation
+                        )
+                        # Create temporary call record
+                        call = DialerCall(
+                            id=str(uuid.uuid4()),
+                            lead_id=str(db_lead.id),
+                            call_sid=call_sid,
+                            from_number="",
+                            to_number=phone_number,
+                            status=CallOutcome.DIALING,
+                        )
+                    else:
+                        logger.warning(f"Could not find lead for phone {phone_number}")
+                        return
             except Exception as e:
                 logger.error(f"Failed to lookup call from Twilio: {e}")
                 return
@@ -3212,9 +3166,9 @@ class AutoDialerService:
             f"age_group={age_group}, cadence={retry_cadence}, attempts={lead.attempts}"
         )
 
-        # Check if exhausted - only permanently exhaust if at ULTIMATE cap (15 attempts)
-        # With cumulative model: New=7, Recent=10, Older=13, Stale=15
-        ULTIMATE_MAX_ATTEMPTS = 15
+        # Check if exhausted - only permanently exhaust if at ULTIMATE cap (13 attempts)
+        # With cumulative model: New=5, Recent=8, Older=11, Stale=13
+        ULTIMATE_MAX_ATTEMPTS = 13
 
         if lead.attempts >= ULTIMATE_MAX_ATTEMPTS:
             # Truly exhausted - no more attempts ever
@@ -3328,17 +3282,17 @@ class AutoDialerService:
         if not lead:
             # Lead not in memory - query database directly
             try:
-                db = self._get_db_session()
-                lead_id_int = int(lead_id)
-                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+                with self._db_session_scope() as db:
+                    lead_id_int = int(lead_id)
+                    db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
 
-                if not db_lead:
-                    logger.warning(f"Lead {lead_id} not found in database for blocking")
-                    return False
+                    if not db_lead:
+                        logger.warning(f"Lead {lead_id} not found in database for blocking")
+                        return False
 
-                # Get phone number from database
-                phone_number = db_lead.phone_number
-                logger.info(f"Found lead {lead_id} in database (not in memory), phone: {phone_number}")
+                    # Get phone number from database
+                    phone_number = db_lead.phone_number
+                    logger.info(f"Found lead {lead_id} in database (not in memory), phone: {phone_number}")
 
             except Exception as e:
                 logger.error(f"Error querying database for lead {lead_id}: {e}")
@@ -3385,66 +3339,61 @@ class AutoDialerService:
         # Update database: find lead by phone number and reset all blocked fields
         # Try multiple phone number formats to handle different storage formats
         try:
-            db = self._get_db_session()
+            with self._db_session_scope() as db:
+                # Build list of possible phone formats to search
+                digits = ''.join(filter(str.isdigit, phone_number))
+                phone_formats = [phone_number]  # Original format
 
-            # Build list of possible phone formats to search
-            digits = ''.join(filter(str.isdigit, phone_number))
-            phone_formats = [phone_number]  # Original format
+                if len(digits) == 10:
+                    phone_formats.extend([
+                        f"+1{digits}",      # E.164 format
+                        digits,              # Just digits
+                        f"1{digits}",        # With country code, no +
+                    ])
+                elif len(digits) == 11 and digits.startswith("1"):
+                    phone_formats.extend([
+                        f"+{digits}",        # E.164 format
+                        digits,              # Just digits
+                        digits[1:],          # Without country code
+                        f"+1{digits[1:]}",   # E.164 without leading 1
+                    ])
 
-            if len(digits) == 10:
-                phone_formats.extend([
-                    f"+1{digits}",      # E.164 format
-                    digits,              # Just digits
-                    f"1{digits}",        # With country code, no +
-                ])
-            elif len(digits) == 11 and digits.startswith("1"):
-                phone_formats.extend([
-                    f"+{digits}",        # E.164 format
-                    digits,              # Just digits
-                    digits[1:],          # Without country code
-                    f"+1{digits[1:]}",   # E.164 without leading 1
-                ])
-
-            sys.stderr.write(f"[UNBLOCK] Searching for phone formats: {phone_formats}\n")
-            sys.stderr.flush()
-
-            # Search for lead with any of these formats
-            from sqlalchemy import or_
-            db_lead = db.query(PowerDialerLead).filter(
-                or_(*[PowerDialerLead.phone_number == fmt for fmt in phone_formats])
-            ).first()
-
-            if db_lead:
-                sys.stderr.write(f"[UNBLOCK] Found lead ID {db_lead.id} with phone {db_lead.phone_number}, current status: {db_lead.dialer_status}\n")
+                sys.stderr.write(f"[UNBLOCK] Searching for phone formats: {phone_formats}\n")
                 sys.stderr.flush()
 
-                db_lead.dialer_status = 'new'
-                db_lead.blocked_at = None  # Clear blocked timestamp
-                db_lead.blocked_reason = None  # Clear blocked reason
-                db_lead.attempts = 0  # Reset attempts so lead gets fresh start
-                db_lead.next_retry_at = None  # Clear any scheduled retry
-                db_lead.last_outcome = None  # Clear last outcome
-                db_lead.updated_at = datetime.utcnow()
-                db.commit()
+                # Search for lead with any of these formats
+                from sqlalchemy import or_
+                db_lead = db.query(PowerDialerLead).filter(
+                    or_(*[PowerDialerLead.phone_number == fmt for fmt in phone_formats])
+                ).first()
 
-                sys.stderr.write(f"[UNBLOCK] ✅ Successfully unblocked lead {db_lead.id}, new status: new\n")
-                sys.stderr.flush()
-                logger.info(f"Unblocked phone: {phone_number} (DB status reset to 'new', cleared blocked fields)")
-                return True
-            else:
-                sys.stderr.write(f"[UNBLOCK] ❌ No lead found with phone {phone_number} in any format\n")
-                sys.stderr.flush()
-                logger.warning(f"Unblock: No lead found for phone {phone_number}")
-                return True  # Still return True since we may have removed from in-memory
+                if db_lead:
+                    sys.stderr.write(f"[UNBLOCK] Found lead ID {db_lead.id} with phone {db_lead.phone_number}, current status: {db_lead.dialer_status}\n")
+                    sys.stderr.flush()
+
+                    db_lead.dialer_status = 'new'
+                    db_lead.blocked_at = None  # Clear blocked timestamp
+                    db_lead.blocked_reason = None  # Clear blocked reason
+                    db_lead.attempts = 0  # Reset attempts so lead gets fresh start
+                    db_lead.next_retry_at = None  # Clear any scheduled retry
+                    db_lead.last_outcome = None  # Clear last outcome
+                    db_lead.updated_at = datetime.utcnow()
+                    # commit happens automatically in context manager
+
+                    sys.stderr.write(f"[UNBLOCK] Successfully unblocked lead {db_lead.id}, new status: new\n")
+                    sys.stderr.flush()
+                    logger.info(f"Unblocked phone: {phone_number} (DB status reset to 'new', cleared blocked fields)")
+                    return True
+                else:
+                    sys.stderr.write(f"[UNBLOCK] No lead found with phone {phone_number} in any format\n")
+                    sys.stderr.flush()
+                    logger.warning(f"Unblock: No lead found for phone {phone_number}")
+                    return True  # Still return True since we may have removed from in-memory
 
         except Exception as e:
             sys.stderr.write(f"[UNBLOCK] ❌ Exception: {e}\n")
             sys.stderr.flush()
             logger.error(f"Failed to unblock {phone_number} in database: {e}")
-            try:
-                db.rollback()
-            except:
-                pass
             # Still return True since we removed from in-memory list
             return True
 
@@ -3473,33 +3422,32 @@ class AutoDialerService:
             True if successful, False otherwise
         """
         try:
-            db = self._get_db_session()
-            db_lead = db.query(PowerDialerLead).filter(
-                PowerDialerLead.id == lead_id
-            ).first()
+            with self._db_session_scope() as db:
+                db_lead = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id == lead_id
+                ).first()
 
-            if not db_lead:
-                logger.warning(f"Reset failed: Lead {lead_id} not found")
-                return False
+                if not db_lead:
+                    logger.warning(f"Reset failed: Lead {lead_id} not found")
+                    return False
 
-            # Reset attempts and clear retry scheduling
-            db_lead.attempts = 0
-            db_lead.next_retry_at = None
-            db_lead.dialer_status = 'new'
-            db_lead.last_outcome = None
-            db_lead.updated_at = datetime.utcnow()
-
-            db.commit()
+                # Reset attempts and clear retry scheduling
+                db_lead.attempts = 0
+                db_lead.next_retry_at = None
+                db_lead.dialer_status = 'new'
+                db_lead.last_outcome = None
+                db_lead.updated_at = datetime.utcnow()
+                phone_number = db_lead.phone_number
+                # commit happens automatically in context manager
 
             logger.info(
-                f"Reset lead {lead_id} ({db_lead.phone_number}): "
+                f"Reset lead {lead_id} ({phone_number}): "
                 f"attempts=0, status=new, next_retry_at=NULL"
             )
             return True
 
         except Exception as e:
             logger.error(f"Failed to reset lead {lead_id}: {e}")
-            db.rollback()
             return False
 
     # =========================================================================

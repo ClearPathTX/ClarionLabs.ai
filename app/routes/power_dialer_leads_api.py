@@ -31,7 +31,9 @@ from app.models.power_dialer_schemas import (
     FacilityLeadCount,
     LeadStatusUpdate,
     DialerLeadStatus,
+    PowerDialerLeadUpdate,
 )
+from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.sendblue_service import send_lead_welcome_message
 
@@ -60,6 +62,22 @@ def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
         FacilityRepAssignmentDB.is_active == True
     ).all()
     return [a.facility_name for a in assignments]
+
+
+def _compute_dynamic_max_attempts(lead) -> int:
+    """Compute max_attempts dynamically based on lead age, matching dialer service logic."""
+    now = datetime.utcnow()
+    effective_created = lead.created_time or lead.created_at
+    if effective_created is None:
+        age_hours = 9999.0
+    else:
+        # Handle timezone-aware datetimes
+        if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+            effective_created = effective_created.replace(tzinfo=None)
+        age_hours = (now - effective_created).total_seconds() / 3600
+
+    age_group = get_age_group_for_lead(age_hours)
+    return get_max_attempts_for_age_group(age_group)
 
 
 def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
@@ -248,17 +266,16 @@ async def ingest_lead_webhook(
         db.commit()
         db.refresh(new_lead)
 
-        # Auto-send welcome message via SendBlue (DISABLED - enable when ready)
-        # To enable: uncomment the block below
-        # if not existing_by_phone:  # Only send for non-duplicate leads
-        #     background_tasks.add_task(
-        #         _send_welcome_message_background,
-        #         lead_id=new_lead.id,
-        #         phone_number=new_lead.phone_number,
-        #         full_name=new_lead.full_name,
-        #         facility_name=new_lead.facility_name,
-        #         form_id=new_lead.form_id,
-        #     )
+        # Auto-send welcome message via SendBlue
+        if not existing_by_phone:  # Only send for non-duplicate leads
+            background_tasks.add_task(
+                _send_welcome_message_background,
+                lead_id=new_lead.id,
+                phone_number=new_lead.phone_number,
+                full_name=new_lead.full_name,
+                facility_name=new_lead.facility_name,
+                form_id=new_lead.form_id,
+            )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)
         ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
@@ -402,6 +419,7 @@ async def list_leads(
     status: Optional[str] = Query(None, description="Filter by dialer_status"),
     facility: Optional[str] = Query(None, description="Filter by facility name"),
     sheet_name: Optional[str] = Query(None, description="Filter by sheet name"),
+    age_group: Optional[str] = Query(None, description="Filter by age group: new, recent, older, stale"),
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -409,6 +427,9 @@ async def list_leads(
     current_user: User = Depends(get_current_active_user)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
+    from datetime import datetime, timedelta
+    from app.config.agent_cadences import AGE_GROUP_CONFIGS
+
     query = db.query(PowerDialerLead)
 
     if not include_duplicates:
@@ -430,9 +451,36 @@ async def list_leads(
     if sheet_name:
         query = query.filter(PowerDialerLead.sheet_name == sheet_name)
 
-    leads = query.order_by(PowerDialerLead.created_at.desc()).offset(offset).limit(limit).all()
+    # Use created_time (Meta Ads submission) with fallback to created_at for ordering/filtering
+    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
 
-    return [PowerDialerLeadResponse.model_validate(lead) for lead in leads]
+    # Filter by age group if specified
+    if age_group and age_group != 'all':
+        config = AGE_GROUP_CONFIGS.get(age_group)
+        if config:
+            now = datetime.utcnow()
+            min_age_hours = config["age_min_hours"]
+            max_age_hours = config["age_max_hours"]
+
+            # Filter for leads within the age group's time range
+            if max_age_hours != float('inf'):
+                min_created = now - timedelta(hours=max_age_hours)
+                query = query.filter(effective_created >= min_created)
+
+            max_created = now - timedelta(hours=min_age_hours)
+            query = query.filter(effective_created < max_created)
+
+    # Order by created_time (actual lead submission time), not created_at (DB insert time)
+    # This fixes the issue where backfilled leads with recent created_at push out newer leads
+    leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
+
+    # Override max_attempts with dynamic value based on lead age
+    results = []
+    for lead in leads:
+        response = PowerDialerLeadResponse.model_validate(lead)
+        response.max_attempts = _compute_dynamic_max_attempts(lead)
+        results.append(response)
+    return results
 
 
 @router.get("/stats", response_model=LeadStatsResponse)
@@ -501,7 +549,9 @@ async def get_lead(
                 detail="You do not have access to leads from this facility"
             )
 
-    return PowerDialerLeadResponse.model_validate(lead)
+    response = PowerDialerLeadResponse.model_validate(lead)
+    response.max_attempts = _compute_dynamic_max_attempts(lead)
+    return response
 
 
 @router.patch("/{lead_id}/status")
@@ -521,6 +571,45 @@ async def update_lead_status(
     db.commit()
 
     return {"success": True, "lead_id": lead_id, "status": status_update.status.value}
+
+
+@router.patch("/{lead_id}", response_model=PowerDialerLeadResponse)
+async def update_lead(
+    lead_id: int,
+    update_data: PowerDialerLeadUpdate,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Update a lead with CRM enhancement fields.
+
+    Only fields provided in the request body will be updated.
+    All fields are optional.
+    """
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if lead.facility_name not in assigned_facilities:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads from this facility"
+            )
+
+    # Update only provided fields
+    update_dict = update_data.model_dump(exclude_unset=True)
+    for field, value in update_dict.items():
+        if hasattr(lead, field):
+            setattr(lead, field, value)
+
+    lead.updated_at = datetime.utcnow()
+    db.commit()
+    db.refresh(lead)
+
+    return PowerDialerLeadResponse.model_validate(lead)
 
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])

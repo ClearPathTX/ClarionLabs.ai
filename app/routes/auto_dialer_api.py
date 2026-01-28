@@ -14,10 +14,10 @@ Endpoints for:
 import logging
 from typing import List, Optional
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Request, Form, Depends
+from fastapi import APIRouter, HTTPException, Request, Form, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
-from sqlalchemy import func, Integer, text
+from sqlalchemy import func, Integer, text, or_, and_
 from pydantic import BaseModel
 
 import uuid
@@ -219,16 +219,12 @@ async def webhook_call_answered(
             sys.stderr.write(f"[AMD] Updated call status to 'voicemail' for UI\n")
             sys.stderr.flush()
 
-        # CRITICAL: Clear any decision flags BEFORE marking as no-answer
-        # This prevents the dialer from getting stuck if decision was set earlier
-        service.clear_pending_decision()
-        service._state.rep_available = True
-
-        # Update the call record to mark as no-answer (for retry logic)
-        # Pass "no-answer" to handle_call_status so retry scheduling works correctly
+        # Let handle_call_status handle cleanup (rep_available, clear_pending_decision)
+        # Pass "voicemail" so the lead's last_outcome is correctly set to VOICEMAIL
+        # and the frontend displays the correct status
         await service.handle_call_status(
             call_sid=CallSid,
-            status="no-answer",  # Treat machine as no-answer for retry
+            status="voicemail",
             duration=0,
         )
 
@@ -1661,6 +1657,85 @@ async def get_my_dialer_stats(
     return session.get_stats()
 
 
+@router.get("/my/history")
+async def get_my_call_history(
+    current_user: User = Depends(get_current_active_user),
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
+):
+    """
+    Get call history for the current rep — leads assigned to them
+    that have been dialed (attempts > 0), ordered by most recently called.
+    """
+    from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
+    from app.models.power_dialer_schemas import PowerDialerLeadResponse
+
+    with MarketingSessionLocal() as db:
+        # Primary filter: leads this rep actually dialed (last_connected_rep_id is
+        # stamped at call time).  For historical leads dialed before this field was
+        # populated, fall back to the rep's assigned facilities.
+        from app.db.session import AppSessionLocal
+        with AppSessionLocal() as app_db:
+            assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
+                FacilityRepAssignmentDB.rep_id == current_user.id,
+                FacilityRepAssignmentDB.is_active == True
+            ).all()
+            assigned_facilities = [a.facility_name for a in assignments]
+
+        rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
+        if assigned_facilities:
+            rep_filter = or_(
+                rep_filter,
+                and_(
+                    PowerDialerLead.last_connected_rep_id.is_(None),
+                    PowerDialerLead.facility_name.in_(assigned_facilities),
+                )
+            )
+
+        query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.attempts > 0,
+            PowerDialerLead.is_duplicate == False,
+            rep_filter,
+        )
+
+        # Optional filters
+        if outcome:
+            query = query.filter(PowerDialerLead.last_outcome == outcome)
+
+        # Get total count
+        total = query.count()
+
+        # Get paginated results, most recently called first
+        leads = query.order_by(
+            PowerDialerLead.last_call_at.desc().nullslast()
+        ).offset(offset).limit(limit).all()
+
+        # Build response with dynamic max_attempts
+        now = datetime.utcnow()
+        results = []
+        for lead in leads:
+            response = PowerDialerLeadResponse.model_validate(lead)
+            # Compute dynamic max_attempts based on lead age
+            effective_created = lead.created_time or lead.created_at
+            if effective_created is None:
+                age_hours = 9999.0
+            else:
+                if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+                    effective_created = effective_created.replace(tzinfo=None)
+                age_hours = (now - effective_created).total_seconds() / 3600
+            age_group = get_age_group_for_lead(age_hours)
+            response.max_attempts = get_max_attempts_for_age_group(age_group)
+            results.append(response)
+
+        return {
+            "leads": results,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+
 @router.get("/my/debug")
 async def get_my_dialer_debug(
     current_user: User = Depends(get_current_active_user),
@@ -1822,13 +1897,10 @@ async def submit_lead_decision(
         lead.dialer_status = 'claimed'
         lead.blocked_at = datetime.utcnow()
         lead.blocked_reason = 'claimed'
-        if service:
-            service.clear_pending_decision()
-            # CRITICAL: Also set rep available and clear active calls
-            # This ensures the dialer can proceed after claiming
-            service._state.rep_available = True
-            # Clear any lingering active calls for this lead
-            await _clear_active_calls_for_lead(service, request.lead_id)
+        # NOTE: Do NOT clear pending decision, set rep_available, or clear active calls here.
+        # The call may still be in progress. Those cleanups happen naturally when
+        # the Twilio call ends via handle_call_status webhook.
+        # Claiming only updates the lead's DB record.
     else:  # keep_in_dialer
         lead.keep_in_dialer = True
         lead.last_connected_rep_id = current_user.id

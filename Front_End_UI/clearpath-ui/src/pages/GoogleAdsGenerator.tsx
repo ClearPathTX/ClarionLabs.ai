@@ -459,13 +459,13 @@ export const GoogleAdsGenerator = () => {
   }
 
   return (
-    <div className="min-h-screen hexagon-bg">
+    <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
       <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
         <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
 
         <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-4">
               <div
                 className="relative group cursor-pointer"
@@ -475,13 +475,50 @@ export const GoogleAdsGenerator = () => {
                 <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
               </div>
               <div className="flex flex-col">
-                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-blue-100 to-cyan-100 bg-clip-text text-transparent">
+                <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
                   Google Ads Generator
                 </h1>
-                <p className="text-xs text-blue-500/70 font-medium">AI-Powered Ad Content Creation</p>
+                <p className="text-xs text-cyan-500/70 font-medium">AI-Powered Ad Content Creation</p>
               </div>
             </div>
             <ProfileButton />
+          </div>
+
+          {/* Tabs - Inside Header like MetaDashboard */}
+          <div className="flex gap-2 bg-navy-800/50 p-1 rounded-2xl border border-cyan-500/20 w-fit">
+            <button
+              onClick={() => setActiveTab('headlines')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-all ${
+                activeTab === 'headlines'
+                  ? 'bg-gradient-to-r from-cyan-500/30 to-blue-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
+              }`}
+            >
+              <Megaphone className="w-4 h-4" />
+              <span>Headlines</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('descriptions')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-all ${
+                activeTab === 'descriptions'
+                  ? 'bg-gradient-to-r from-cyan-500/30 to-blue-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Descriptions</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('sitelinks')}
+              className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold transition-all ${
+                activeTab === 'sitelinks'
+                  ? 'bg-gradient-to-r from-cyan-500/30 to-blue-500/30 text-cyan-300 border-2 border-cyan-500/40 shadow-lg shadow-cyan-500/10'
+                  : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border-2 border-transparent'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Sitelinks</span>
+            </button>
           </div>
         </div>
 
@@ -489,50 +526,14 @@ export const GoogleAdsGenerator = () => {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-6 py-8">
-        {/* Tabs */}
-        <div className="flex gap-4 mb-6">
-          <button
-            onClick={() => setActiveTab('headlines')}
-            className={`px-6 py-3 rounded-brand font-medium transition-all ${
-              activeTab === 'headlines'
-                ? 'bg-gradient-to-r from-blue-500 to-cyan-500 text-white shadow-glow'
-                : 'bg-navy-800 text-gray-400 hover:text-white border border-navy-600'
-            }`}
-          >
-            <Megaphone className="w-4 h-4 inline mr-2" />
-            Headlines
-          </button>
-          <button
-            onClick={() => setActiveTab('descriptions')}
-            className={`px-6 py-3 rounded-brand font-medium transition-all ${
-              activeTab === 'descriptions'
-                ? 'bg-gradient-to-r from-blue-500 to-cyan-500 text-white shadow-glow'
-                : 'bg-navy-800 text-gray-400 hover:text-white border border-navy-600'
-            }`}
-          >
-            <Sparkles className="w-4 h-4 inline mr-2" />
-            Descriptions
-          </button>
-          <button
-            onClick={() => setActiveTab('sitelinks')}
-            className={`px-6 py-3 rounded-brand font-medium transition-all ${
-              activeTab === 'sitelinks'
-                ? 'bg-gradient-to-r from-blue-500 to-cyan-500 text-white shadow-glow'
-                : 'bg-navy-800 text-gray-400 hover:text-white border border-navy-600'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 inline mr-2" />
-            Sitelinks
-          </button>
-        </div>
+      <main className="max-w-7xl mx-auto px-6 py-6">
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Input Form */}
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-blue-500" />
+                <MessageSquare className="w-5 h-5 text-cyan-500" />
                 {activeTab === 'headlines' ? 'Headline Configuration' :
                  activeTab === 'descriptions' ? 'Description Configuration' : 'Sitelink Configuration'}
               </CardTitle>

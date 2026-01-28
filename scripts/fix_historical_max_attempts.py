@@ -8,10 +8,10 @@ This script:
 3. Revives leads incorrectly marked as 'not_interested' due to old per-group logic
 
 CUMULATIVE MAX ATTEMPTS:
-- New (0-24h): 7 attempts
-- Recent (24-72h): 10 attempts (7 + 3)
-- Older (72-168h): 13 attempts (10 + 3)
-- Stale (168h+): 15 attempts (13 + 2)
+- New (0-24h): 5 attempts
+- Recent (24-72h): 8 attempts (5 + 3)
+- Older (72-168h): 11 attempts (8 + 3)
+- Stale (168h+): 13 attempts (11 + 2)
 
 Usage:
     python scripts/fix_historical_max_attempts.py [--dry-run]
@@ -45,13 +45,13 @@ db_url = f"postgresql://{db_user}:{db_password}@{db_server}:{db_port}/{db_name}"
 def get_cumulative_max_attempts(age_hours: float) -> int:
     """Get cumulative max attempts based on lead age."""
     if age_hours < 24:
-        return 7   # New: 7 attempts
+        return 5   # New: 5 attempts
     elif age_hours < 72:
-        return 10  # Recent: 7 + 3 = 10 attempts
+        return 8   # Recent: 5 + 3 = 8 attempts
     elif age_hours < 168:
-        return 13  # Older: 10 + 3 = 13 attempts
+        return 11  # Older: 8 + 3 = 11 attempts
     else:
-        return 15  # Stale: 13 + 2 = 15 attempts
+        return 13  # Stale: 11 + 2 = 13 attempts
 
 
 def get_age_group_name(age_hours: float) -> str:
