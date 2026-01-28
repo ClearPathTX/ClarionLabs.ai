@@ -56,6 +56,7 @@ import { API_BASE_URL } from '../config'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { useToast } from '../components/ui/Toast'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
 // Call Timer Component - shows elapsed time since call started
 const CallTimer = ({ startTime }: { startTime: string }) => {
@@ -3476,20 +3477,24 @@ export const AutoDialer = () => {
               </div>
               <div className="flex items-center gap-2">
                 <Filter className="w-4 h-4 text-gray-400" />
-                <select
+                <Select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
+                  onValueChange={(val) => setStatusFilter(val)}
                 >
-                  <option value="all">All Status</option>
-                  <option value="new">New</option>
-                  <option value="queued">Queued</option>
-                  <option value="calling">Calling</option>
-                  <option value="contacted">Contacted</option>
-                  <option value="blocked">Blocked</option>
-                  <option value="qualified">Qualified</option>
-                  <option value="not_interested">Not Interested</option>
-                </select>
+                  <SelectTrigger className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500">
+                    <SelectValue placeholder="All Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="new">New</SelectItem>
+                    <SelectItem value="queued">Queued</SelectItem>
+                    <SelectItem value="calling">Calling</SelectItem>
+                    <SelectItem value="contacted">Contacted</SelectItem>
+                    <SelectItem value="blocked">Blocked</SelectItem>
+                    <SelectItem value="qualified">Qualified</SelectItem>
+                    <SelectItem value="not_interested">Not Interested</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -3499,15 +3504,19 @@ export const AutoDialer = () => {
                 {/* Left: Page size selector */}
                 <div className="flex items-center gap-2">
                   <span className="text-sm text-gray-400">Show</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
-                    className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  <Select
+                    value={pageSize.toString()}
+                    onValueChange={(val) => { setPageSize(Number(val)); setCurrentPage(1); }}
                   >
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                  </select>
+                    <SelectTrigger className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="25" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="25">25</SelectItem>
+                      <SelectItem value="50">50</SelectItem>
+                      <SelectItem value="100">100</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <span className="text-sm text-gray-400">per page</span>
                 </div>
 
@@ -4146,15 +4155,19 @@ export const AutoDialer = () => {
                 </div>
 
                 {/* Filter Dropdown */}
-                <select
+                <Select
                   value={facilityFilter}
-                  onChange={(e) => setFacilityFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                  className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors"
+                  onValueChange={(val) => setFacilityFilter(val as 'all' | 'active' | 'inactive')}
                 >
-                  <option value="all">All Status</option>
-                  <option value="active">Active Only</option>
-                  <option value="inactive">Inactive Only</option>
-                </select>
+                  <SelectTrigger className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors">
+                    <SelectValue placeholder="All Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="active">Active Only</SelectItem>
+                    <SelectItem value="inactive">Inactive Only</SelectItem>
+                  </SelectContent>
+                </Select>
 
                 {/* Refresh Button */}
                 <button
@@ -4920,16 +4933,20 @@ export const AutoDialer = () => {
               {leadSourceTab === 'crm' && (
                 <div>
                   <div className="flex items-center gap-4 mb-4">
-                    <select
+                    <Select
                       value={crmFilter}
-                      onChange={(e) => setCrmFilter(e.target.value)}
-                      className="px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500"
+                      onValueChange={(val) => setCrmFilter(val)}
                     >
-                      <option value="all">All Leads</option>
-                      <option value="new">New</option>
-                      <option value="contacted">Contacted</option>
-                      <option value="qualified">Qualified</option>
-                    </select>
+                      <SelectTrigger className="px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500">
+                        <SelectValue placeholder="All Leads" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Leads</SelectItem>
+                        <SelectItem value="new">New</SelectItem>
+                        <SelectItem value="contacted">Contacted</SelectItem>
+                        <SelectItem value="qualified">Qualified</SelectItem>
+                      </SelectContent>
+                    </Select>
                     <button
                       onClick={handleLoadCrmLeads}
                       disabled={crmLoading}
@@ -5791,18 +5808,22 @@ export const AutoDialer = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4">
-                          <select
-                            value={selectedRepForAssign || ''}
-                            onChange={(e) => setSelectedRepForAssign(e.target.value ? parseInt(e.target.value) : null)}
-                            className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:border-cyan-500"
+                          <Select
+                            value={selectedRepForAssign?.toString() || '__none__'}
+                            onValueChange={(val) => setSelectedRepForAssign(val === '__none__' ? null : parseInt(val))}
                           >
-                            <option value="">Select Rep...</option>
-                            {reps.map((rep) => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.email}
-                              </option>
-                            ))}
-                          </select>
+                            <SelectTrigger className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:border-cyan-500">
+                              <SelectValue placeholder="Select Rep..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Select Rep...</SelectItem>
+                              {reps.map((rep) => (
+                                <SelectItem key={rep.id} value={rep.id.toString()}>
+                                  {rep.full_name || rep.email}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
 
                           <label className="flex items-center gap-2 text-sm text-gray-400">
                             <input

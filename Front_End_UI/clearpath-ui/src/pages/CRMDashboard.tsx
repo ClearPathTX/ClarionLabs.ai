@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { crmApi } from '../services/crmApi'
 import {
@@ -89,17 +90,17 @@ export const CRMDashboard = () => {
             <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
               <Calendar className="w-4 h-4 text-cyan-400" />
             </div>
-            <select
-              value={dateRange}
-              onChange={(e) => setDateRange(Number(e.target.value))}
-              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
-              disabled={isLoading}
-            >
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-              <option value={365}>Last 365 days</option>
-            </select>
+            <Select value={dateRange.toString()} onValueChange={(val) => setDateRange(Number(val))} disabled={isLoading}>
+              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
+                <SelectValue placeholder="Last 30 days" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="7">Last 7 days</SelectItem>
+                <SelectItem value="30">Last 30 days</SelectItem>
+                <SelectItem value="90">Last 90 days</SelectItem>
+                <SelectItem value="365">Last 365 days</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 

@@ -4,6 +4,7 @@ import { ArrowLeft, User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, T
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { authApi } from '../services/authApi'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
@@ -1075,31 +1076,33 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Default Date Range
                     </label>
-                    <select
-                      value={defaultDateRange}
-                      onChange={(e) => setDefaultDateRange(e.target.value)}
-                      className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
-                    >
-                      <option value="7">Last 7 days</option>
-                      <option value="30">Last 30 days</option>
-                      <option value="90">Last 90 days</option>
-                      <option value="365">Last year</option>
-                    </select>
+                    <Select value={defaultDateRange} onValueChange={setDefaultDateRange}>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue placeholder="Select date range" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="7">Last 7 days</SelectItem>
+                        <SelectItem value="30">Last 30 days</SelectItem>
+                        <SelectItem value="90">Last 90 days</SelectItem>
+                        <SelectItem value="365">Last year</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div>
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Export Format
                     </label>
-                    <select
-                      value={exportFormat}
-                      onChange={(e) => setExportFormat(e.target.value)}
-                      className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
-                    >
-                      <option value="csv">CSV</option>
-                      <option value="excel">Excel</option>
-                      <option value="json">JSON</option>
-                    </select>
+                    <Select value={exportFormat} onValueChange={setExportFormat}>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue placeholder="Select format" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="csv">CSV</SelectItem>
+                        <SelectItem value="excel">Excel</SelectItem>
+                        <SelectItem value="json">JSON</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="flex items-center justify-between p-4 bg-navy-800/50 rounded-lg">
@@ -1262,10 +1265,10 @@ export const Settings = () => {
                         <label className="block text-sm font-medium text-gray-300 mb-2">
                           Campaign <span className="text-red-400">*</span>
                         </label>
-                        <select
-                          value={newAlert.campaign_id}
-                          onChange={(e) => {
-                            const campaignId = parseInt(e.target.value)
+                        <Select
+                          value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()}
+                          onValueChange={(val) => {
+                            const campaignId = val === '__none__' ? 0 : parseInt(val)
                             const campaign = availableCampaigns.find(c => c.campaign_id === campaignId)
                             setNewAlert({
                               ...newAlert,
@@ -1273,15 +1276,19 @@ export const Settings = () => {
                               campaign_name: campaign?.campaign_name || ''
                             })
                           }}
-                          className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
                         >
-                          <option value={0}>Select a campaign</option>
-                          {availableCampaigns.map((campaign) => (
-                            <option key={campaign.campaign_id} value={campaign.campaign_id}>
-                              {campaign.campaign_name} ({campaign.total_records} records)
-                            </option>
-                          ))}
-                        </select>
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectValue placeholder="Select a campaign" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__none__">Select a campaign</SelectItem>
+                            {availableCampaigns.map((campaign) => (
+                              <SelectItem key={campaign.campaign_id} value={campaign.campaign_id.toString()}>
+                                {campaign.campaign_name} ({campaign.total_records} records)
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                         <p className="text-xs text-gray-400 mt-1">
                           Select the campaign you want to monitor
                         </p>
@@ -1292,35 +1299,37 @@ export const Settings = () => {
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Metric
                           </label>
-                          <select
-                            value={newAlert.alert_type}
-                            onChange={(e) => setNewAlert({ ...newAlert, alert_type: e.target.value })}
-                            className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
-                          >
-                            <option value="cost">Cost</option>
-                            <option value="conversions">Conversions</option>
-                            <option value="ctr">CTR</option>
-                            <option value="roas">ROAS</option>
-                            <option value="clicks">Clicks</option>
-                            <option value="impressions">Impressions</option>
-                            <option value="cpc">CPC</option>
-                          </select>
+                          <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                              <SelectValue placeholder="Select metric" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="cost">Cost</SelectItem>
+                              <SelectItem value="conversions">Conversions</SelectItem>
+                              <SelectItem value="ctr">CTR</SelectItem>
+                              <SelectItem value="roas">ROAS</SelectItem>
+                              <SelectItem value="clicks">Clicks</SelectItem>
+                              <SelectItem value="impressions">Impressions</SelectItem>
+                              <SelectItem value="cpc">CPC</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
 
                         <div>
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Condition
                           </label>
-                          <select
-                            value={newAlert.comparison_operator}
-                            onChange={(e) => setNewAlert({ ...newAlert, comparison_operator: e.target.value })}
-                            className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
-                          >
-                            <option value=">">Greater than</option>
-                            <option value="<">Less than</option>
-                            <option value=">=">Greater than or equal</option>
-                            <option value="<=">Less than or equal</option>
-                          </select>
+                          <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                              <SelectValue placeholder="Select condition" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value=">">Greater than</SelectItem>
+                              <SelectItem value="<">Less than</SelectItem>
+                              <SelectItem value=">=">Greater than or equal</SelectItem>
+                              <SelectItem value="<=">Less than or equal</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
 
@@ -1336,15 +1345,16 @@ export const Settings = () => {
                         <label className="block text-sm font-medium text-gray-300 mb-2">
                           Notification Method
                         </label>
-                        <select
-                          value={newAlert.notification_method}
-                          onChange={(e) => setNewAlert({ ...newAlert, notification_method: e.target.value })}
-                          className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring"
-                        >
-                          <option value="both">Email & In-App</option>
-                          <option value="email">Email Only</option>
-                          <option value="in_app">In-App Only</option>
-                        </select>
+                        <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectValue placeholder="Select method" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="both">Email & In-App</SelectItem>
+                            <SelectItem value="email">Email Only</SelectItem>
+                            <SelectItem value="in_app">In-App Only</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       <div className="flex gap-2">

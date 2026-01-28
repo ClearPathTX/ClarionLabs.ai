@@ -31,8 +31,9 @@ from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, AppSessionLocal, set_rls_context
+from app.db.session import get_marketing_db, AppSessionLocal, MarketingSessionLocal, set_rls_context
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
+from app.services.sendblue_service import send_lead_welcome_message
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -47,6 +48,37 @@ META_APP_SECRET = os.getenv("META_APP_SECRET", "")
 META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "clearpath_meta_leads_webhook_2024")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+
+# =============================================================================
+# Background Task: Send Welcome Message
+# =============================================================================
+
+async def _send_welcome_message_background(
+    lead_id: int,
+    phone_number: str,
+    full_name: str = None,
+    facility_name: str = None,
+    form_id: str = None,
+):
+    """
+    Background task to send welcome message via SendBlue.
+    Uses a new DB session since background tasks run after response is sent.
+    """
+    db = MarketingSessionLocal()
+    try:
+        await send_lead_welcome_message(
+            db=db,
+            lead_id=lead_id,
+            phone_number=phone_number,
+            full_name=full_name,
+            facility_name=facility_name,
+            form_id=form_id,
+        )
+    except Exception as e:
+        logger.error(f"Background task failed to send welcome message for lead {lead_id}: {e}")
+    finally:
+        db.close()
 
 
 # =============================================================================
@@ -380,6 +412,16 @@ async def receive_webhook(
 
                     # Ensure facility exists
                     background_tasks.add_task(ensure_facility_exists, facility_name)
+
+                    # Auto-send welcome message via SendBlue
+                    background_tasks.add_task(
+                        _send_welcome_message_background,
+                        lead_id=new_lead.id,
+                        phone_number=new_lead.phone_number,
+                        full_name=new_lead.full_name,
+                        facility_name=new_lead.facility_name,
+                        form_id=new_lead.form_id,
+                    )
 
                     leads_processed += 1
                     logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
