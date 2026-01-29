@@ -147,7 +147,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    # command: override removed - uses Dockerfile default (single worker, required for in-memory dialer state)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s

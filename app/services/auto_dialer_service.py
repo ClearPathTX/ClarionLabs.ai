@@ -364,6 +364,7 @@ class AutoDialerService:
         # Last-called lead tracking for round-robin behavior
         self._last_called_lead_id: Optional[int] = None
         self._last_call_time: Optional[datetime] = None
+        self._consecutive_failures: int = 0
 
         # Load facility rep assignments from database on initialization
         try:
@@ -1059,12 +1060,14 @@ class AutoDialerService:
                         (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
                         else_=1
                     ),
-                    # Prioritize immediate retries (next_retry_at in the past) over new leads
+                    # Group into two tiers: ready-now (tier 0) vs not-yet-ready (tier 1)
+                    # Ready-now includes: new leads (NULL next_retry_at) AND retries whose time has passed
                     case(
-                        (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
-                        else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
-                    ).asc(),
-                    # Then newest first by ACTUAL lead age (created_time), not DB insert time
+                        (PowerDialerLead.next_retry_at.is_(None), 0),        # New leads = ready now
+                        (PowerDialerLead.next_retry_at <= now, 0),           # Past retries = ready now
+                        else_=1                                               # Future retries (shouldn't appear due to filters, but safe fallback)
+                    ),
+                    # Within the ready-now tier, newest leads first by ACTUAL lead age (created_time)
                     effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
@@ -1214,8 +1217,8 @@ class AutoDialerService:
                 db_leads = db.query(PowerDialerLead).filter(
                     and_(*filters)
                 ).order_by(
-                    # PRIMARY SORT: Newest first (highest priority)
-                    PowerDialerLead.created_at.desc()
+                    # PRIMARY SORT: Newest first by ACTUAL lead age (created_time), not DB insert time
+                    effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
                 if not db_leads:
@@ -1691,10 +1694,13 @@ class AutoDialerService:
                 if result:
                     print(f"[DIALER] Call placed successfully - waiting for completion...", flush=True)
                     logger.info(f"Call placed successfully to {lead.phone_number}")
+                    self._consecutive_failures = 0
                 else:
-                    print(f"[DIALER] Failed to place call - will retry...", flush=True)
-                    logger.warning(f"Failed to place call to {lead.phone_number}")
-                    await asyncio.sleep(2)
+                    self._consecutive_failures = getattr(self, '_consecutive_failures', 0) + 1
+                    backoff = min(2 ** self._consecutive_failures, 30)  # Exponential backoff, max 30s
+                    print(f"[DIALER] Failed to place call (consecutive failures: {self._consecutive_failures}) - backing off {backoff}s...", flush=True)
+                    logger.warning(f"Failed to place call to {lead.phone_number} (consecutive failures: {self._consecutive_failures})")
+                    await asyncio.sleep(backoff)
 
                 # Small delay before next iteration
                 await asyncio.sleep(0.5)
@@ -1956,12 +1962,30 @@ class AutoDialerService:
             lead.status = LeadStatus.FAILED
             lead.last_outcome = CallOutcome.FAILED
 
-            # Update database: mark as failed, but can retry later
-            self._update_lead_in_db(
-                lead.id,
-                dialer_status='new',
-                outcome='failed'
-            )
+            # Check if this is a permanent failure (invalid number) vs transient error
+            error_str = str(e).lower()
+            is_invalid_number = any(phrase in error_str for phrase in [
+                'not valid', 'invalid', 'is not a valid phone',
+                'unallocated number', 'not a mobile number',
+            ])
+
+            if is_invalid_number:
+                # Permanent failure: mark as invalid so it's never retried
+                print(f"[PLACE_CALL] Invalid phone number detected - marking lead {lead.id} as invalid")
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='invalid',
+                    outcome='failed'
+                )
+                # Add to blocked numbers to prevent re-selection this session
+                self._blocked_numbers[lead.phone_number] = 'invalid_number'
+            else:
+                # Transient failure: mark as failed, can retry later
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='new',
+                    outcome='failed'
+                )
 
             return None
 
