@@ -1674,6 +1674,8 @@ class AutoDialerService:
                     continue
 
                 lead = leads[0]
+                # Store in lookup so webhook handlers can find the lead object
+                self._lead_lookup[lead.id] = lead
                 # Log lead selection details for debugging
                 if self._last_called_lead_id:
                     logger.debug(
