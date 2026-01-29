@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
-import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
+import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, SalesforceStageBar, SALESFORCE_STAGES } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import type { LeadDetail, LeadUpdateRequest, BenEligibilityData } from '../services/crmApi'
 
@@ -187,6 +187,48 @@ export const LeadDetailSalesforce = () => {
     const fieldKey = `admit_alert_${facilityKey}` as keyof LeadUpdateRequest
     await handleFieldSave(fieldKey, checked)
   }, [handleFieldSave])
+
+  // Map lead status to Salesforce stage
+  const getCurrentStage = (): string => {
+    if (!lead) return 'open'
+    if (lead.admitted) return 'admitted'
+
+    const statusToStage: Record<string, string> = {
+      'new': 'open',
+      'contacted': 'pending_vob',
+      'vob': 'viable_vob_responsive',
+      'qualified': 'pitched',
+      'pending_admit': 'pending_admit',
+      'admitted': 'admitted',
+      'lost': 'open',
+    }
+    return statusToStage[lead.status || 'new'] || 'open'
+  }
+
+  // Handle stage change from SalesforceStageBar
+  const handleStageChange = useCallback(async (newStage: string) => {
+    if (!leadId || !lead) return
+
+    const stageToUpdates: Record<string, LeadUpdateRequest> = {
+      'open': { status: 'new', vob_verified: false, admitted: false },
+      'pending_vob': { status: 'contacted', vob_verified: false, admitted: false },
+      'viable_vob_unresponsive': { status: 'vob', vob_verified: true, admitted: false },
+      'viable_vob_responsive': { status: 'vob', vob_verified: true, admitted: false },
+      'pitched': { status: 'qualified', vob_verified: true, admitted: false },
+      'pending_admit': { status: 'qualified', vob_verified: true, admitted: false },
+      'admitted': { status: 'admitted', vob_verified: true, admitted: true },
+    }
+
+    const updates = stageToUpdates[newStage]
+    if (updates) {
+      try {
+        const updatedLead = await crmApi.updateLeadStatus(parseInt(leadId), updates)
+        setLead(updatedLead)
+      } catch (err) {
+        console.error('Failed to update stage:', err)
+      }
+    }
+  }, [leadId, lead])
 
   if (isLoading) {
     return (
@@ -370,6 +412,16 @@ export const LeadDetailSalesforce = () => {
             </div>
             <p className="text-2xl font-bold text-cyan-400">{lead.lead_score || 0}</p>
           </div>
+        </div>
+
+        {/* Salesforce-style Stage Progress Bar */}
+        <div className="mb-6">
+          <SalesforceStageBar
+            stages={SALESFORCE_STAGES}
+            currentStage={getCurrentStage()}
+            onStageChange={handleStageChange}
+            isLoading={isLoading}
+          />
         </div>
 
         {/* Tabs */}

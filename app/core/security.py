@@ -348,7 +348,7 @@ async def get_current_organization(
     # Find user's organization membership
     membership = db.query(OrganizationMember).filter(
         OrganizationMember.user_id == current_user.id,
-        OrganizationMember.is_active == True
+        OrganizationMember.status == 'active'
     ).first()
 
     if not membership:
@@ -370,7 +370,7 @@ async def get_current_organization(
             detail="Organization not found"
         )
 
-    if not organization.is_active:
+    if organization.status != 'active':
         logger.warning(f"User {current_user.id} tried to access inactive organization {organization.id}")
         raise HTTPException(
             status_code=403,
@@ -414,7 +414,7 @@ async def get_current_organization_optional(
         # Reuse the main function logic
         membership = db.query(OrganizationMember).filter(
             OrganizationMember.user_id == current_user.id,
-            OrganizationMember.is_active == True
+            OrganizationMember.status == 'active'
         ).first()
 
         if not membership:
@@ -424,7 +424,7 @@ async def get_current_organization_optional(
             Organization.id == membership.organization_id
         ).first()
 
-        if not organization or not organization.is_active:
+        if not organization or organization.status != 'active':
             return None
 
         is_superadmin = (

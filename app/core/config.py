@@ -224,6 +224,20 @@ class Settings(BaseSettings):
     SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
     SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
 
+    # ==========================================================================
+    # IMESSAGE MAC MINI FLEET - Self-Hosted iMessage System
+    # ==========================================================================
+    # Feature flag to enable iMessage fleet (default: false, uses SendBlue)
+    USE_IMESSAGE_FLEET: bool = os.getenv("USE_IMESSAGE_FLEET", "false").lower() == "true"
+
+    # Message pacing settings
+    IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY: int = int(os.getenv("IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY", "50"))
+    IMESSAGE_QUEUE_BATCH_SIZE: int = int(os.getenv("IMESSAGE_QUEUE_BATCH_SIZE", "20"))
+
+    # Polling intervals (in minutes) - configured via Celery beat schedule
+    IMESSAGE_INBOUND_POLL_INTERVAL: int = int(os.getenv("IMESSAGE_INBOUND_POLL_INTERVAL", "2"))
+    IMESSAGE_HEALTH_CHECK_INTERVAL: int = int(os.getenv("IMESSAGE_HEALTH_CHECK_INTERVAL", "5"))
+
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file
     GOOGLE_SHEETS_CREDENTIALS_PATH: Optional[str] = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH")

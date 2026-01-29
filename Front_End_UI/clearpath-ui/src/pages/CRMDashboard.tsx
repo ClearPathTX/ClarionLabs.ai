@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, X } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -12,6 +12,17 @@ import {
   formatDuration,
 } from '../lib/utils'
 import type { CallAnalytics, GeographicAnalytics } from '../services/crmApi'
+import { USMapChart } from '../components/USMapChart'
+import type { StatePerformance } from '../services/metaAdsApi'
+
+// Valid US state codes (50 states + DC)
+const VALID_US_STATES = new Set([
+  'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'DC', 'FL',
+  'GA', 'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME',
+  'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH',
+  'NJ', 'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI',
+  'SC', 'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY'
+])
 
 export const CRMDashboard = () => {
   const navigate = useNavigate()
@@ -21,10 +32,55 @@ export const CRMDashboard = () => {
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectedState, setSelectedState] = useState<string | null>(null)
 
   useEffect(() => {
     loadDashboardData()
   }, [dateRange])
+
+  // Transform geographic data for map component (filter to valid US states only)
+  const mapData: StatePerformance[] = useMemo(() => {
+    if (!geoAnalytics?.states) return []
+
+    // Filter to only valid US states
+    const validStates = geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state))
+    const totalLeads = validStates.reduce((sum, s) => sum + s.total_leads, 0)
+
+    return validStates.map(s => ({
+      state_code: s.state,
+      state_name: s.state_name,
+      leads: s.total_leads,
+      spend: 0, // Not available in CRM geo data
+      cpl: 0,
+      impressions: s.total_calls,
+      percentage: totalLeads > 0 ? (s.total_leads / totalLeads) * 100 : 0,
+    }))
+  }, [geoAnalytics])
+
+  // Count of valid US states with data
+  const validStateCount = useMemo(() => {
+    if (!geoAnalytics?.states) return 0
+    return geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state)).length
+  }, [geoAnalytics])
+
+  // Filter states and cities based on selected state (only valid US states)
+  const filteredStates = useMemo(() => {
+    if (!geoAnalytics?.states) return []
+    const validStates = geoAnalytics.states.filter(s => VALID_US_STATES.has(s.state))
+    if (!selectedState) return validStates
+    return validStates.filter(s => s.state === selectedState)
+  }, [geoAnalytics, selectedState])
+
+  const filteredCities = useMemo(() => {
+    if (!geoAnalytics?.top_cities) return []
+    if (!selectedState) return geoAnalytics.top_cities
+    return geoAnalytics.top_cities.filter(c => c.state === selectedState)
+  }, [geoAnalytics, selectedState])
+
+  // Handle state click on map
+  const handleStateClick = (stateCode: string) => {
+    setSelectedState(prev => prev === stateCode ? null : stateCode)
+  }
 
   const loadDashboardData = async () => {
     setIsLoading(true)
@@ -342,7 +398,7 @@ export const CRMDashboard = () => {
                       </div>
                       <span className="text-sm font-medium text-purple-300/80">States with Calls</span>
                     </div>
-                    <div className="text-3xl font-bold text-white mb-1">{geoAnalytics.total_states}</div>
+                    <div className="text-3xl font-bold text-white mb-1">{validStateCount}</div>
                     <p className="text-xs text-purple-400/60">Geographic reach</p>
                   </div>
 
@@ -375,6 +431,47 @@ export const CRMDashboard = () => {
                   </div>
                 </div>
 
+                {/* US Map */}
+                <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden mb-6">
+                  <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
+                          <Globe className="w-4 h-4 text-cyan-400" />
+                        </div>
+                        <div>
+                          <h3 className="text-lg font-semibold text-white">Lead Distribution by State</h3>
+                          <p className="text-xs text-cyan-400/70">Click on a state to filter the data below</p>
+                        </div>
+                      </div>
+                      {selectedState && (
+                        <button
+                          onClick={() => setSelectedState(null)}
+                          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 text-sm font-medium border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Clear filter ({selectedState})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="p-6">
+                    {mapData.length > 0 ? (
+                      <USMapChart
+                        data={mapData}
+                        metric="leads"
+                        onStateClick={handleStateClick}
+                        selectedState={selectedState}
+                      />
+                    ) : (
+                      <div className="text-center py-12">
+                        <Globe className="w-12 h-12 text-gray-500 mx-auto mb-3 opacity-50" />
+                        <p className="text-gray-400">No geographic data available</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {/* States Table */}
                 <div className="rounded-2xl border-2 border-purple-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-purple-500/10 overflow-hidden mb-6">
                   <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
@@ -400,7 +497,7 @@ export const CRMDashboard = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-navy-500/20">
-                        {geoAnalytics.states.slice(0, 20).map((state, index) => (
+                        {filteredStates.slice(0, 20).map((state, index) => (
                           <tr
                             key={state.state}
                             className={`
@@ -458,7 +555,7 @@ export const CRMDashboard = () => {
                 </div>
 
                 {/* Top Cities Table */}
-                {geoAnalytics.top_cities.length > 0 && (
+                {filteredCities.length > 0 && (
                   <div className="rounded-2xl border-2 border-cyan-500/30 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 shadow-lg shadow-cyan-500/10 overflow-hidden">
                     <div className="px-6 py-4 border-b border-navy-500/30 bg-gradient-to-r from-cyan-500/10 to-blue-500/10">
                       <div className="flex items-center gap-3">
@@ -480,7 +577,7 @@ export const CRMDashboard = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-navy-500/20">
-                          {geoAnalytics.top_cities.map((city, index) => (
+                          {filteredCities.map((city, index) => (
                             <tr
                               key={`${city.state}-${city.city}`}
                               className={`

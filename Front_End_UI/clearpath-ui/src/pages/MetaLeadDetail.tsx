@@ -23,7 +23,7 @@ import {
   Settings
 } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
-import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal } from '../components/crm'
+import { CollapsibleSection, EditableField, FacilityCheckboxGrid, RunVobCheckModal, AdDetailModal, SalesforceStageBar, SALESFORCE_STAGES } from '../components/crm'
 import { powerDialerLeadsApi, type MetaLead } from '../services/powerDialerLeadsApi'
 import type { BenEligibilityData, LeadDetail } from '../services/crmApi'
 
@@ -214,6 +214,12 @@ export const MetaLeadDetail = () => {
   const [_benLoading, _setBenLoading] = useState(false)
   const [_isSaving, setIsSaving] = useState(false)
 
+  // Ad Detail Modal state
+  const [showAdModal, setShowAdModal] = useState(false)
+  const [adImageUrl, setAdImageUrl] = useState<string | null>(null)
+  const [adImageLoading, setAdImageLoading] = useState(false)
+  const [adImageDebug, setAdImageDebug] = useState<string | null>(null)
+
   // Convert MetaLead to LeadDetail format for VOB modal
   const getLeadDetailForVob = (): Partial<LeadDetail> | null => {
     if (!lead) return null
@@ -281,6 +287,28 @@ export const MetaLeadDetail = () => {
     }
   }, [leadId, lead])
 
+  // Handler to open Ad Detail modal and fetch image URL
+  const handleOpenAdModal = useCallback(async () => {
+    if (!leadId) return
+    setShowAdModal(true)
+    setAdImageUrl(null)
+    setAdImageDebug(null)
+    setAdImageLoading(true)
+
+    try {
+      const result = await powerDialerLeadsApi.getAdImageUrl(parseInt(leadId))
+      setAdImageUrl(result.image_url)
+      if (!result.image_url && result.message) {
+        setAdImageDebug(result.message)
+      }
+    } catch (err) {
+      console.error('Failed to fetch ad image URL:', err)
+      setAdImageDebug('Failed to fetch ad image')
+    } finally {
+      setAdImageLoading(false)
+    }
+  }, [leadId])
+
   const handleVobToggle = useCallback(async (facilityKey: string, checked: boolean) => {
     if (!leadId) return
     const fieldKey = `live_vob_${facilityKey}` as keyof MetaLead
@@ -314,6 +342,52 @@ export const MetaLeadDetail = () => {
   const handleVobCheckSuccess = () => {
     // Reload data after successful VOB check
   }
+
+  // Map lead status to Salesforce stage
+  const getCurrentStage = (): string => {
+    if (!lead) return 'open'
+    if (lead.admitted) return 'admitted'
+
+    const statusToStage: Record<string, string> = {
+      'new': 'open',
+      'in_progress': 'pending_vob',
+      'attempted': 'pending_vob',
+      'connected': 'viable_vob_responsive',
+      'qualified': 'pitched',
+      'not_qualified': 'open',
+      'callback': 'pending_vob',
+      'do_not_call': 'open',
+    }
+    return statusToStage[lead.dialer_status || 'new'] || 'open'
+  }
+
+  // Handle stage change from SalesforceStageBar
+  const handleStageChange = useCallback(async (newStage: string) => {
+    if (!leadId || !lead) return
+
+    const stageToUpdates: Record<string, { dialer_status: string; vob_verified?: boolean; admitted?: boolean }> = {
+      'open': { dialer_status: 'new', vob_verified: false, admitted: false },
+      'pending_vob': { dialer_status: 'in_progress', vob_verified: false, admitted: false },
+      'viable_vob_unresponsive': { dialer_status: 'connected', vob_verified: true, admitted: false },
+      'viable_vob_responsive': { dialer_status: 'connected', vob_verified: true, admitted: false },
+      'pitched': { dialer_status: 'qualified', vob_verified: true, admitted: false },
+      'pending_admit': { dialer_status: 'qualified', vob_verified: true, admitted: false },
+      'admitted': { dialer_status: 'qualified', vob_verified: true, admitted: true },
+    }
+
+    const updates = stageToUpdates[newStage]
+    if (updates) {
+      setIsSaving(true)
+      try {
+        const updatedLead = await powerDialerLeadsApi.updateLead(parseInt(leadId), updates)
+        setLead(prev => prev ? { ...prev, ...updatedLead } as ExtendedLeadData : null)
+      } catch (err) {
+        console.error('Failed to update stage:', err)
+      } finally {
+        setIsSaving(false)
+      }
+    }
+  }, [leadId, lead])
 
   if (isLoading) {
     return (
@@ -483,6 +557,16 @@ export const MetaLeadDetail = () => {
             </div>
             <p className="text-xl font-bold text-white capitalize">{lead.dialer_status?.replace(/_/g, ' ') || 'New'}</p>
           </div>
+        </div>
+
+        {/* Salesforce-style Stage Progress Bar */}
+        <div className="mb-6">
+          <SalesforceStageBar
+            stages={SALESFORCE_STAGES}
+            currentStage={getCurrentStage()}
+            onStageChange={handleStageChange}
+            isLoading={isLoading}
+          />
         </div>
 
         {/* Tabs */}
@@ -678,7 +762,21 @@ export const MetaLeadDetail = () => {
                 <EditableField label="Campaign ID" value={lead.campaign_id} fieldKey="campaign_id" onSave={async () => {}} disabled />
                 <EditableField label="Ad Set" value={lead.adset_name} fieldKey="adset_name" onSave={async () => {}} disabled />
                 <EditableField label="Ad Set ID" value={lead.adset_id} fieldKey="adset_id" onSave={async () => {}} disabled />
-                <EditableField label="Ad" value={lead.ad_name} fieldKey="ad_name" onSave={async () => {}} disabled />
+                {/* Clickable Ad Name - Opens Ad Detail Modal */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-gray-400 uppercase tracking-wider">Ad</label>
+                  <button
+                    onClick={handleOpenAdModal}
+                    className="w-full text-left px-3 py-2 bg-navy-800/50 border border-navy-600/50 rounded-lg text-white hover:bg-purple-500/20 hover:border-purple-500/30 transition-colors group"
+                  >
+                    <span className="group-hover:text-purple-300 transition-colors">
+                      {lead.ad_name || '—'}
+                    </span>
+                    <span className="ml-2 text-xs text-purple-400 opacity-0 group-hover:opacity-100 transition-opacity">
+                      (click to view ad)
+                    </span>
+                  </button>
+                </div>
                 <EditableField label="Ad ID" value={lead.ad_id} fieldKey="ad_id" onSave={async () => {}} disabled />
                 <EditableField label="Form Name" value={lead.form_name} fieldKey="form_name" onSave={async () => {}} disabled />
                 <EditableField label="Form ID" value={lead.form_id} fieldKey="form_id" onSave={async () => {}} disabled />
@@ -723,6 +821,27 @@ export const MetaLeadDetail = () => {
           onClose={() => setShowVobModal(false)}
           lead={getLeadDetailForVob() as LeadDetail}
           onSuccess={handleVobCheckSuccess}
+        />
+      )}
+
+      {/* Ad Detail Modal */}
+      {lead && (
+        <AdDetailModal
+          isOpen={showAdModal}
+          onClose={() => setShowAdModal(false)}
+          adDetails={{
+            ad_name: lead.ad_name,
+            ad_id: lead.ad_id,
+            campaign_name: lead.campaign_name,
+            campaign_id: lead.campaign_id,
+            adset_name: lead.adset_name,
+            adset_id: lead.adset_id,
+            form_name: lead.form_name,
+            form_id: lead.form_id,
+            ad_image_url: adImageUrl,
+          }}
+          isLoading={adImageLoading}
+          debugMessage={adImageDebug}
         />
       )}
     </div>

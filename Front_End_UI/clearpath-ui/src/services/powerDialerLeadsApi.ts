@@ -304,6 +304,22 @@ class PowerDialerLeadsApiService {
   getDialerStatuses(): string[] {
     return ['new', 'in_progress', 'attempted', 'connected', 'qualified', 'not_qualified', 'callback', 'do_not_call']
   }
+
+  /**
+   * Get the ad creative image URL for a lead
+   * Returns presigned S3 URL if available
+   */
+  async getAdImageUrl(leadId: number): Promise<{ image_url: string | null; message?: string }> {
+    const response = await fetch(`${this.baseUrl}/${leadId}/ad-image`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch ad image URL')
+    }
+
+    return response.json()
+  }
 }
 
 // Export singleton instance

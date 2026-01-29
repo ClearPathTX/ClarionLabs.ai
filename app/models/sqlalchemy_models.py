@@ -1839,6 +1839,9 @@ class PowerDialerLead(Base):
     welcome_message_status = Column(String(50), nullable=True)  # sent, delivered, failed
     welcome_message_error = Column(Text, nullable=True)  # Error message if failed
 
+    # iMessage phone assignment (self-hosted Mac Mini fleet)
+    imessage_phone_id = Column(String(36), ForeignKey('imessage_phones.id', ondelete='SET NULL'), nullable=True, index=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -2049,8 +2052,10 @@ class LeadMessage(Base):
     content = Column(Text, nullable=False)
     media_url = Column(String(500), nullable=True)
 
-    # SendBlue tracking
+    # Message provider tracking
+    provider = Column(String(20), default='sendblue', nullable=False, index=True)  # 'sendblue' or 'imessage'
     sendblue_message_id = Column(String(100), nullable=True, index=True)  # message_handle from SendBlue
+    imessage_phone_id = Column(String(36), nullable=True)  # Which Mac Mini sent/received (for iMessage)
     status = Column(String(50), default='pending', nullable=False, index=True)  # pending, sent, delivered, failed, received
     error_message = Column(Text, nullable=True)
 
@@ -3476,4 +3481,112 @@ class AuditLog(Base):
         Index('ix_audit_log_user_created', 'user_id', 'created_at'),
         Index('ix_audit_log_action_resource', 'action', 'resource_type'),
         Index('ix_audit_log_resource_type_id', 'resource_type', 'resource_id'),
+    )
+
+
+# =============================================================================
+# IMESSAGE MAC MINI FLEET (SELF-HOSTED SMS/IMESSAGE)
+# =============================================================================
+
+class IMessagePhone(Base):
+    """
+    Mac Mini phone registry for self-hosted iMessage messaging.
+
+    Each Mac Mini has one phone number with daily message limits.
+    Phones are assigned permanently to leads for conversation continuity.
+
+    6 phones x 50 messages/day = 300 leads/day capacity.
+    """
+    __tablename__ = "imessage_phones"
+
+    id = Column(String(36), primary_key=True)  # UUID
+
+    # Mac Mini identification
+    hostname = Column(String(100), nullable=False, unique=True)  # e.g., "mac-mini-01.local"
+    api_url = Column(String(255), nullable=False)  # e.g., "http://192.168.1.101:8080"
+    phone_number = Column(String(20), nullable=False, unique=True)  # E.164 format
+
+    # Daily limits (50 messages per phone per day)
+    messages_today = Column(Integer, default=0, nullable=False)
+    max_messages_per_day = Column(Integer, default=50, nullable=False)
+    last_reset_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+
+    # Health tracking
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    is_healthy = Column(Boolean, default=True, nullable=False)
+    last_health_check = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    consecutive_failures = Column(Integer, default=0, nullable=False)
+
+    # Usage statistics
+    messages_total = Column(Integer, default=0, nullable=False)
+    leads_assigned = Column(Integer, default=0, nullable=False)  # Count of leads using this phone
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    # Relationships
+    assigned_leads = relationship("PowerDialerLead", backref="imessage_phone", foreign_keys="PowerDialerLead.imessage_phone_id")
+    message_queue = relationship("IMessageQueue", back_populates="phone")
+
+    __table_args__ = (
+        Index('ix_imessage_phones_active_healthy', 'is_active', 'is_healthy'),
+    )
+
+
+class IMessageQueue(Base):
+    """
+    Message queue for paced iMessage sending.
+
+    Messages are queued here and processed by Celery workers.
+    This enables:
+    - Paced sending (not instant) to avoid detection
+    - Scheduling for timezone-appropriate delivery
+    - Retry logic for failed messages
+    - Daily limit enforcement per phone
+    """
+    __tablename__ = "imessage_queue"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+
+    # Message relationships
+    lead_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='CASCADE'), nullable=False, index=True)
+    phone_id = Column(String(36), ForeignKey('imessage_phones.id', ondelete='SET NULL'), nullable=True, index=True)
+
+    # Message content
+    content = Column(Text, nullable=False)
+    media_url = Column(String(500), nullable=True)
+    to_phone = Column(String(50), nullable=False)  # Lead's phone number
+
+    # Queue management
+    status = Column(String(20), default='queued', nullable=False, index=True)
+    # status: queued, processing, sent, delivered, failed, cancelled
+    priority = Column(Integer, default=0, nullable=False)  # Higher = sent first
+
+    # Scheduling
+    scheduled_for = Column(DateTime(timezone=True), nullable=True)  # NULL = send ASAP
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+    processed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Retry tracking
+    attempt_count = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=3, nullable=False)
+    error_message = Column(Text, nullable=True)
+
+    # Link to LeadMessage once sent
+    lead_message_id = Column(Integer, ForeignKey('lead_messages.id', ondelete='SET NULL'), nullable=True)
+
+    # Metadata
+    triggered_by = Column(String(50), nullable=True)  # 'welcome', 'manual', 'template'
+    sent_by_user_id = Column(Integer, nullable=True)
+
+    # Relationships
+    lead = relationship("PowerDialerLead")
+    phone = relationship("IMessagePhone", back_populates="message_queue")
+    lead_message = relationship("LeadMessage")
+
+    __table_args__ = (
+        Index('ix_imessage_queue_status_scheduled', 'status', 'scheduled_for'),
+        Index('ix_imessage_queue_phone_status', 'phone_id', 'status'),
     )

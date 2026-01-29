@@ -17,17 +17,16 @@ const getApiBaseUrl = () => {
   const port = window.location.port;
   const hostname = window.location.hostname;
 
-  // Local development (localhost ports)
+  // Local Vite development (localhost ports without nginx)
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     if (port === '3001' || port === '3002' || port === '5173' || port === '5174' || port === '5175') {
       return 'http://localhost:8000';
     }
   }
 
-  // AWS/Production - use same origin (nginx handles routing to backend)
-  // Covers both port 3002 and port 80 (empty string)
+  // Docker/nginx - use same origin (nginx handles routing to backend)
+  // Port 3002 is the Docker nginx frontend (non-localhost)
   if (port === '3002' || port === '' || port === '80') {
-    // Use same origin - nginx routes API calls to backend
     return window.location.origin;
   }
 
