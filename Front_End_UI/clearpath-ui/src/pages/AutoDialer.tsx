@@ -2384,8 +2384,12 @@ export const AutoDialer = () => {
 
   // Calculate scheduled calls queue for the selected age group
   const scheduledCalls = useMemo(() => {
-    // Start with filtered leads from selected age group
-    const queueLeads = filteredLeads
+    // Only show leads the dialer can actually call
+    // Exclude claimed, contacted, blocked, invalid, connected, duplicate statuses
+    const callableStatuses = ['new', 'retry', 'scheduled', 'queued']
+    const queueLeads = filteredLeads.filter(lead =>
+      callableStatuses.includes(lead.status || 'new')
+    )
 
     // Sort by scheduling priority - NEWEST LEADS FIRST within ready-now group
     const sorted = [...queueLeads].sort((a, b) => {

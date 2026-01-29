@@ -956,7 +956,7 @@ class AutoDialerService:
                 age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
 
                 # Fetch extra leads to account for timezone/blocked filtering
-                fetch_count = count * 10
+                fetch_count = count * 20
 
                 # Use created_time (from Meta Ads) with fallback to created_at for age calculation
                 effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
@@ -1000,8 +1000,8 @@ class AutoDialerService:
                         PowerDialerLead.attempts.is_(None)
                     ),
 
-                    # Filter for leads still in dialer
-                    PowerDialerLead.keep_in_dialer == True,
+                    # Filter for leads still in dialer (treat NULL as True - default for new leads)
+                    or_(PowerDialerLead.keep_in_dialer == True, PowerDialerLead.keep_in_dialer.is_(None)),
                 ]
 
                 # Filter by selected age group if not 'all'
@@ -1072,7 +1072,21 @@ class AutoDialerService:
                 ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
                 if db_leads:
-                    logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
+                    status_counts = {}
+                    zero_attempt_count = 0
+                    for l in db_leads:
+                        status_counts[l.dialer_status] = status_counts.get(l.dialer_status, 0) + 1
+                        if (l.attempts or 0) == 0:
+                            zero_attempt_count += 1
+                    logger.info(
+                        f"[DIALER] Found {len(db_leads)} candidate leads (need {count}): "
+                        f"statuses={status_counts}, zero_attempts={zero_attempt_count}"
+                    )
+                    print(
+                        f"[DIALER] Query returned {len(db_leads)} leads: "
+                        f"statuses={status_counts}, zero_attempts={zero_attempt_count}",
+                        flush=True
+                    )
                 else:
                     logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
 
@@ -1187,8 +1201,8 @@ class AutoDialerService:
                         PowerDialerLead.attempts.is_(None)
                     ),
 
-                    # Filter for leads still in dialer (not removed by rep)
-                    PowerDialerLead.keep_in_dialer == True
+                    # Filter for leads still in dialer (treat NULL as True - default for new leads)
+                    or_(PowerDialerLead.keep_in_dialer == True, PowerDialerLead.keep_in_dialer.is_(None))
                 ]
 
                 # Per-rep filtering: Only get leads from rep's assigned facilities
@@ -1445,7 +1459,16 @@ class AutoDialerService:
                     )
                 ).all()
 
-                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
+                # Find leads stuck in 'connected' status for more than 5 minutes
+                # (call reached in-progress but no further webhook arrived)
+                stuck_connected = db.query(PowerDialerLead).filter(
+                    and_(
+                        PowerDialerLead.dialer_status == 'connected',
+                        PowerDialerLead.updated_at < cutoff_time
+                    )
+                ).all()
+
+                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued + stuck_connected
 
                 if not stuck_leads:
                     sys.stderr.write("[CLEANUP] No stuck leads found\n")

@@ -257,6 +257,7 @@ async def ingest_lead_webhook(
             facility_transfer_number=mapped_data.get('facility_transfer_number'),
             meta_lead_status=mapped_data.get('meta_lead_status'),
             dialer_status='new',
+            max_attempts=5,
             form_responses=mapped_data.get('form_responses'),  # Custom form questions
             is_duplicate=existing_by_phone is not None,
             duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
@@ -376,6 +377,7 @@ async def ingest_leads_bulk(
                 facility_transfer_number=mapped_data.get('facility_transfer_number'),
                 meta_lead_status=mapped_data.get('meta_lead_status'),
                 dialer_status='new',
+                max_attempts=5,
                 form_responses=mapped_data.get('form_responses'),  # Custom form questions
                 is_duplicate=existing_by_phone is not None,
                 duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
