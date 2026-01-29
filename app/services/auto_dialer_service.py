@@ -2768,7 +2768,9 @@ class AutoDialerService:
                     lead.status = LeadStatus.CONTACTED
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = "contacted"
-                    self._blocked_numbers[lead.phone_number] = "contacted"
+                    # Note: Do NOT add to _blocked_numbers by phone - other lead records
+                    # with the same phone number should still be callable. The SQL query
+                    # filters by dialer_status per-lead, so this lead won't be returned again.
 
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
@@ -3259,8 +3261,9 @@ class AutoDialerService:
             # Remove from scheduled retries
             self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
-        # Add to blocked numbers (in-memory DNC list)
-        self._blocked_numbers[phone_number] = reason
+        # Note: Do NOT add to _blocked_numbers by phone - blocking is per-lead, not per-phone.
+        # Other lead records with the same phone number should still be callable.
+        # The SQL query filters by dialer_status per-lead, so this lead won't be returned again.
 
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
@@ -3431,43 +3434,38 @@ class AutoDialerService:
 
     def _load_blocked_numbers_from_db(self):
         """
-        Load all blocked/DNC phone numbers from database into memory cache.
+        Load only truly invalid phone numbers from database into memory cache.
 
-        Loads numbers where:
-        - blocked_at IS NOT NULL (explicitly blocked)
-        - dialer_status = 'do_not_call' (marked as DNC)
-        - dialer_status = 'contacted' (successfully contacted - auto-DNC)
+        Only loads numbers where the blocked_reason indicates the number itself
+        is invalid (not reachable), NOT numbers blocked because another lead
+        with the same phone was contacted or marked DNC.
 
-        This ensures the DNC list persists across server restarts.
+        Per-lead status filtering (contacted, DNC, etc.) is handled by the SQL
+        query's dialer_status filter - a lead with status 'new' should be callable
+        even if another lead record with the same phone was previously contacted.
         """
         try:
             with self._db_session_scope() as db:
-                # Query for blocked leads
+                # Only load numbers that are genuinely invalid/unreachable
+                # Do NOT block by contacted/DNC status - that's per-lead, not per-phone
                 blocked_leads = db.query(PowerDialerLead).filter(
-                    or_(
+                    and_(
                         PowerDialerLead.blocked_at.isnot(None),
-                        PowerDialerLead.dialer_status == 'do_not_call',
-                        PowerDialerLead.dialer_status == 'contacted'
+                        PowerDialerLead.blocked_reason.in_([
+                            'invalid_number',
+                            'invalid_phone_format',
+                            'undeliverable',
+                        ])
                     )
                 ).all()
 
                 loaded_count = 0
                 for lead in blocked_leads:
                     if lead.phone_number and lead.phone_number not in self._blocked_numbers:
-                        # Determine reason based on status
-                        if lead.blocked_reason:
-                            reason = lead.blocked_reason
-                        elif lead.dialer_status == 'contacted':
-                            reason = 'contacted'
-                        elif lead.dialer_status == 'do_not_call':
-                            reason = 'do_not_call'
-                        else:
-                            reason = 'blocked'
-
-                        self._blocked_numbers[lead.phone_number] = reason
+                        self._blocked_numbers[lead.phone_number] = lead.blocked_reason or 'invalid_number'
                         loaded_count += 1
 
-                logger.info(f"Loaded {loaded_count} blocked/DNC numbers from database")
+                logger.info(f"Loaded {loaded_count} invalid phone numbers from database")
         except Exception as e:
             logger.error(f"Failed to load blocked numbers from database: {e}")
 
