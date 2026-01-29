@@ -2391,19 +2391,21 @@ export const AutoDialer = () => {
       callableStatuses.includes(lead.status || 'new')
     )
 
-    // Sort by scheduling priority - NEWEST LEADS FIRST within ready-now group
+    // Sort matching backend dialer priority: ready-now first, then fewest attempts, then newest
     const sorted = [...queueLeads].sort((a, b) => {
       // Priority 1: NULL next_retry_at (ready now) comes first
       if (!a.next_retry_at && b.next_retry_at) return -1
       if (a.next_retry_at && !b.next_retry_at) return 1
       if (!a.next_retry_at && !b.next_retry_at) {
-        // Both ready now - prioritize NEWER leads (smaller age = newer = higher priority)
+        // Both ready now - prioritize FEWER ATTEMPTS first (matches backend ORDER BY)
+        const aAttempts = a.attempts || 0
+        const bAttempts = b.attempts || 0
+        if (aAttempts !== bAttempts) return aAttempts - bAttempts
+
+        // Tie-breaker: newer leads first (smaller age = newer)
         const aAge = getLeadAge(a).hours
         const bAge = getLeadAge(b).hours
-        if (aAge !== bAge) return aAge - bAge  // Smaller age first (newer leads)
-
-        // Tie-breaker: fewer attempts first
-        return (a.attempts || 0) - (b.attempts || 0)
+        return aAge - bAge
       }
 
       // Priority 2: Sort by next_retry_at (soonest first)
@@ -2411,11 +2413,13 @@ export const AutoDialer = () => {
       const bTime = new Date(b.next_retry_at!).getTime()
       if (aTime !== bTime) return aTime - bTime
 
-      // Priority 3: Tie-breaker - newer leads first, then fewer attempts
+      // Priority 3: Tie-breaker - fewer attempts first, then newer leads
+      const aAttempts = a.attempts || 0
+      const bAttempts = b.attempts || 0
+      if (aAttempts !== bAttempts) return aAttempts - bAttempts
       const aAge = getLeadAge(a).hours
       const bAge = getLeadAge(b).hours
-      if (aAge !== bAge) return aAge - bAge
-      return (a.attempts || 0) - (b.attempts || 0)
+      return aAge - bAge
     })
 
     // Limit to next 20 calls

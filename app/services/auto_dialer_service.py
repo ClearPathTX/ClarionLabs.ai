@@ -1067,7 +1067,9 @@ class AutoDialerService:
                         (PowerDialerLead.next_retry_at <= now, 0),           # Past retries = ready now
                         else_=1                                               # Future retries (shouldn't appear due to filters, but safe fallback)
                     ),
-                    # Within the ready-now tier, newest leads first by ACTUAL lead age (created_time)
+                    # Prioritize leads with fewer attempts (0-attempt leads first)
+                    func.coalesce(PowerDialerLead.attempts, 0).asc(),
+                    # Within same attempt count, newest leads first by ACTUAL lead age (created_time)
                     effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
@@ -1225,13 +1227,15 @@ class AutoDialerService:
                             "Please contact your administrator to assign facilities before dialing."
                         )
 
-                # Query with priority: NEWEST FIRST
+                # Query with priority: fewest attempts first, then newest
                 # Use FOR UPDATE SKIP LOCKED to prevent race condition
                 # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
                 db_leads = db.query(PowerDialerLead).filter(
                     and_(*filters)
                 ).order_by(
-                    # PRIMARY SORT: Newest first by ACTUAL lead age (created_time), not DB insert time
+                    # PRIMARY SORT: Fewest attempts first (0-attempt leads prioritized)
+                    func.coalesce(PowerDialerLead.attempts, 0).asc(),
+                    # SECONDARY SORT: Newest first by ACTUAL lead age (created_time), not DB insert time
                     effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
