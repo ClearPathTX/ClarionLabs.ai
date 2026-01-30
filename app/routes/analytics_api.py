@@ -347,6 +347,8 @@ async def get_facilities(
 async def get_kpis(
     days: int = Query(default=30, description="Number of days for current period"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD) for custom range"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD) for custom range"),
     org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
@@ -354,9 +356,9 @@ async def get_kpis(
     """
     Get KPI metrics with trends.
     Filtered by user permissions if authenticated via JWT.
+    Supports custom date ranges via start_date and end_date parameters.
     """
     set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    logger.info(f"Fetching KPIs for last {days} days")
 
     try:
         # Parse campaign IDs if provided
@@ -364,11 +366,21 @@ async def get_kpis(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-        # Calculate date ranges
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=days)
-        prev_end_date = start_date
-        prev_start_date = prev_end_date - timedelta(days=days)
+        # Calculate date ranges - support custom date range or days
+        if start_date and end_date:
+            # Parse custom date range
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+            date_range_days = (end_dt - start_dt).days
+            logger.info(f"Fetching KPIs for custom range: {start_date} to {end_date}")
+        else:
+            end_dt = datetime.now()
+            start_dt = end_dt - timedelta(days=days)
+            date_range_days = days
+            logger.info(f"Fetching KPIs for last {days} days")
+
+        prev_end_dt = start_dt
+        prev_start_dt = prev_end_dt - timedelta(days=date_range_days)
 
         # Helper to build campaign filter
         def add_campaign_filter(query, model):
@@ -378,31 +390,31 @@ async def get_kpis(
 
         # Get leads from CRM
         leads_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date
+            CRMEnhancement.lead_created_at >= start_dt,
+            CRMEnhancement.lead_created_at <= end_dt
         )
         leads_query = add_campaign_filter(leads_query, CRMEnhancement)
         leads_current = leads_query.scalar() or 0
 
         leads_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date
+            CRMEnhancement.lead_created_at >= prev_start_dt,
+            CRMEnhancement.lead_created_at < prev_end_dt
         )
         leads_prev_query = add_campaign_filter(leads_prev_query, CRMEnhancement)
         leads_prev = leads_prev_query.scalar() or 1
 
         # Get VOB verified
         vob_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.lead_created_at >= start_dt,
+            CRMEnhancement.lead_created_at <= end_dt,
             CRMEnhancement.vob_verified == True
         )
         vob_query = add_campaign_filter(vob_query, CRMEnhancement)
         vob_current = vob_query.scalar() or 0
 
         vob_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date,
+            CRMEnhancement.lead_created_at >= prev_start_dt,
+            CRMEnhancement.lead_created_at < prev_end_dt,
             CRMEnhancement.vob_verified == True
         )
         vob_prev_query = add_campaign_filter(vob_prev_query, CRMEnhancement)
@@ -410,16 +422,16 @@ async def get_kpis(
 
         # Get admissions
         admissions_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date,
+            CRMEnhancement.lead_created_at >= start_dt,
+            CRMEnhancement.lead_created_at <= end_dt,
             CRMEnhancement.admitted == True
         )
         admissions_query = add_campaign_filter(admissions_query, CRMEnhancement)
         admissions_current = admissions_query.scalar() or 0
 
         admissions_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date,
+            CRMEnhancement.lead_created_at >= prev_start_dt,
+            CRMEnhancement.lead_created_at < prev_end_dt,
             CRMEnhancement.admitted == True
         )
         admissions_prev_query = add_campaign_filter(admissions_prev_query, CRMEnhancement)
@@ -432,8 +444,8 @@ async def get_kpis(
             func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
             func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
         ).filter(
-            GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date
+            GoogleAdsData.date >= start_dt,
+            GoogleAdsData.date <= end_dt
         )
         ads_query = add_campaign_filter(ads_query, GoogleAdsData)
         ads_current = ads_query.first()
@@ -442,8 +454,8 @@ async def get_kpis(
             func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
             func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
         ).filter(
-            GoogleAdsData.date >= prev_start_date,
-            GoogleAdsData.date < prev_end_date
+            GoogleAdsData.date >= prev_start_dt,
+            GoogleAdsData.date < prev_end_dt
         )
         ads_prev_query = add_campaign_filter(ads_prev_query, GoogleAdsData)
         ads_prev = ads_prev_query.first()
@@ -463,13 +475,13 @@ async def get_kpis(
         click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.01
 
         # Get trend data (last 7 days)
-        trend_days = min(days, 7)
+        trend_days = min(date_range_days, 7)
         trends = {}
 
         for metric in ['leads', 'vob', 'admissions']:
             trend_data = []
             for i in range(trend_days):
-                day_start = end_date - timedelta(days=trend_days - i)
+                day_start = end_dt - timedelta(days=trend_days - i)
                 day_end = day_start + timedelta(days=1)
 
                 if metric == 'leads':
@@ -499,7 +511,7 @@ async def get_kpis(
         for metric in ['cost_per_conversion', 'roas']:
             trend_data = []
             for i in range(trend_days):
-                day_start = end_date - timedelta(days=trend_days - i)
+                day_start = end_dt - timedelta(days=trend_days - i)
                 day_end = day_start + timedelta(days=1)
 
                 q = db.query(
@@ -517,7 +529,7 @@ async def get_kpis(
         # Click-to-lead rate trend
         click_to_lead_trend = []
         for i in range(trend_days):
-            day_start = end_date - timedelta(days=trend_days - i)
+            day_start = end_dt - timedelta(days=trend_days - i)
             day_end = day_start + timedelta(days=1)
 
             # Get leads for this day
@@ -588,6 +600,8 @@ async def get_kpis(
 async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD) for custom range"),
+    end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD) for custom range"),
     org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
@@ -595,9 +609,9 @@ async def get_campaigns(
     """
     Get campaign performance summaries.
     Filtered by user permissions if authenticated via JWT.
+    Supports custom date ranges via start_date and end_date parameters.
     """
     set_rls_context(db, org.organization_id, org.is_platform_superadmin)
-    logger.info(f"Fetching campaigns for last {days} days")
 
     try:
         # Parse campaign IDs
@@ -605,17 +619,22 @@ async def get_campaigns(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-        # Date range - use full calendar days, not hours
-        # If days > 3650 (10 years), treat as "all time" with no date filter
-        if days > 3650:
+        # Date range - support custom date range or days
+        if start_date and end_date:
+            # Parse custom date range
+            start_dt = datetime.strptime(start_date, "%Y-%m-%d").replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+            logger.info(f"Fetching campaigns for custom range: {start_date} to {end_date}")
+        elif days > 3650:
             # No date filter for "all time"
-            start_date = None
-            end_date = None
+            start_dt = None
+            end_dt = None
             logger.info(f"Fetching ALL campaigns (no date filter)")
         else:
             # "Last N days" means the N most recent complete days, excluding today
-            end_date = (datetime.now() - timedelta(days=1)).replace(hour=23, minute=59, second=59, microsecond=999999)
-            start_date = (end_date - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            end_dt = (datetime.now() - timedelta(days=1)).replace(hour=23, minute=59, second=59, microsecond=999999)
+            start_dt = (end_dt - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            logger.info(f"Fetching campaigns for last {days} days")
 
         # Aggregate from CampaignPerformance (more comprehensive than GoogleAdsData)
         query = db.query(
@@ -630,10 +649,10 @@ async def get_campaigns(
         )
 
         # Only apply date filter if dates are set
-        if start_date and end_date:
+        if start_dt and end_dt:
             query = query.filter(
-                CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
+                CampaignPerformance.date >= start_dt,
+                CampaignPerformance.date <= end_dt
             )
 
         if campaign_id_list:

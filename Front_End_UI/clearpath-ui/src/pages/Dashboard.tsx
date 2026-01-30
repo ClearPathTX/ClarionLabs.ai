@@ -49,8 +49,6 @@ export const Dashboard = () => {
       const endStr = end.toISOString().split('T')[0]
       const startStr = start.toISOString().split('T')[0]
 
-      console.log('Setting custom date range:', { startStr, endStr })
-
       setCustomEndDate(endStr)
       setCustomStartDate(startStr)
 
@@ -291,7 +289,7 @@ export const Dashboard = () => {
                         <SelectValue placeholder="Year" />
                       </SelectTrigger>
                       <SelectContent>
-                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        {Array.from({length: 7}, (_, i) => new Date().getFullYear() - i).map(year => (
                           <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
                         ))}
                       </SelectContent>
@@ -310,7 +308,7 @@ export const Dashboard = () => {
                     <Select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
                       onValueChange={(val) => {
-                        const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
+                        const [year, , day] = customEndDate ? customEndDate.split('-') : [String(new Date().getFullYear()), '01', '01']
                         setCustomEndDate(`${year}-${val}-${day}`)
                       }}
                       disabled={isLoading}
@@ -336,7 +334,7 @@ export const Dashboard = () => {
                     <Select
                       value={customEndDate ? customEndDate.split('-')[2] : '01'}
                       onValueChange={(val) => {
-                        const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
+                        const [year, month] = customEndDate ? customEndDate.split('-') : [String(new Date().getFullYear()), '01']
                         setCustomEndDate(`${year}-${month}-${val}`)
                       }}
                       disabled={isLoading}
@@ -353,7 +351,7 @@ export const Dashboard = () => {
                     <Select
                       value={customEndDate ? customEndDate.split('-')[0] : '2025'}
                       onValueChange={(val) => {
-                        const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
+                        const [, month, day] = customEndDate ? customEndDate.split('-') : [String(new Date().getFullYear()), '01', '01']
                         setCustomEndDate(`${val}-${month}-${day}`)
                       }}
                       disabled={isLoading}
@@ -362,7 +360,7 @@ export const Dashboard = () => {
                         <SelectValue placeholder="Year" />
                       </SelectTrigger>
                       <SelectContent>
-                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        {Array.from({length: 7}, (_, i) => new Date().getFullYear() - i).map(year => (
                           <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
                         ))}
                       </SelectContent>
@@ -392,7 +390,7 @@ export const Dashboard = () => {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-app mx-auto px-6 py-6">
+      <main className="max-w-7xl mx-auto px-6 py-6">
         {/* Error State */}
         {error && (
           <div className="bg-gradient-to-br from-red-500/20 via-red-500/10 to-navy-900/80 backdrop-blur-xl rounded-2xl border-2 border-red-500/40 p-6 mb-6 shadow-lg shadow-red-500/10">

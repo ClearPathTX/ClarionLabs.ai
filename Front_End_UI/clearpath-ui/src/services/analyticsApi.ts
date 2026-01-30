@@ -49,6 +49,8 @@ export interface Facility {
 export interface AnalyticsApiOptions {
   days?: number
   campaign_ids?: number[]
+  start_date?: string
+  end_date?: string
 }
 
 class AnalyticsApiService {
@@ -104,7 +106,10 @@ class AnalyticsApiService {
     try {
       const params = new URLSearchParams()
 
-      if (options.days) {
+      if (options.start_date && options.end_date) {
+        params.append('start_date', options.start_date)
+        params.append('end_date', options.end_date)
+      } else if (options.days) {
         params.append('days', options.days.toString())
       }
 
@@ -140,7 +145,10 @@ class AnalyticsApiService {
     try {
       const params = new URLSearchParams()
 
-      if (options.days) {
+      if (options.start_date && options.end_date) {
+        params.append('start_date', options.start_date)
+        params.append('end_date', options.end_date)
+      } else if (options.days) {
         params.append('days', options.days.toString())
       }
 
