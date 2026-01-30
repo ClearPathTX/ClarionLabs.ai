@@ -147,10 +147,11 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # command: override removed - uses Dockerfile default (single worker, required for in-memory dialer state)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
-      timeout: 10s
+      timeout: 30s
       retries: 3
       start_period: 40s
     restart: unless-stopped

@@ -1808,7 +1808,7 @@ class PowerDialerLead(Base):
 
     # Auto Dialer tracking (added 2026-01-08)
     attempts = Column(Integer, default=0, nullable=True)  # Number of call attempts
-    max_attempts = Column(Integer, default=6, nullable=True)  # Max attempts before giving up
+    max_attempts = Column(Integer, default=5, nullable=True)  # Default 5 for new leads, adjusted dynamically based on lead age
     last_call_at = Column(DateTime(timezone=True), nullable=True)  # Last call timestamp
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
@@ -1830,7 +1830,7 @@ class PowerDialerLead(Base):
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     claimed_by_rep_id = Column(Integer, nullable=True, index=True)
     claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
-    keep_in_dialer = Column(Boolean, default=True, index=True)
+    keep_in_dialer = Column(Boolean, default=True, server_default='true', index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
     # SendBlue welcome message tracking

@@ -473,6 +473,7 @@ async def receive_webhook(
                         facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
+                        max_attempts=5,
                         form_responses=form_responses if form_responses else None,
                         is_duplicate=False,
                     )
@@ -668,6 +669,7 @@ async def sync_leads_from_form(
                     facility_name=request.facility_name,
                     meta_lead_status="CREATED",
                     dialer_status="new",
+                    max_attempts=5,
                     form_responses=form_responses if form_responses else None,
                     is_duplicate=False,
                 )
@@ -842,6 +844,7 @@ async def bulk_sync_all_leads(
                         facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
+                        max_attempts=5,
                         form_responses=form_responses if form_responses else None,
                         is_duplicate=False,
                     )

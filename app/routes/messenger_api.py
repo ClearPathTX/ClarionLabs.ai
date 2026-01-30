@@ -734,6 +734,7 @@ async def send_direct_message(
                 facility_name=facility_name,
                 sheet_name=f"Test - {facility_name}",  # Required field
                 dialer_status="pending",
+                max_attempts=5,
                 created_at=datetime.utcnow(),
             )
             marketing_db.add(lead)

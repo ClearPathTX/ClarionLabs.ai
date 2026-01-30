@@ -14,7 +14,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case, or_
 
 import uuid
 
@@ -34,6 +34,7 @@ from app.models.power_dialer_schemas import (
     DialerLeadStatus,
     PowerDialerLeadUpdate,
 )
+from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.sendblue_service import send_lead_welcome_message
 from app.services.s3_meta_media import get_image_url_cached
@@ -63,6 +64,22 @@ def get_rep_facility_names(rep_id: int, db: Session) -> List[str]:
         FacilityRepAssignmentDB.is_active == True
     ).all()
     return [a.facility_name for a in assignments]
+
+
+def _compute_dynamic_max_attempts(lead) -> int:
+    """Compute max_attempts dynamically based on lead age, matching dialer service logic."""
+    now = datetime.utcnow()
+    effective_created = lead.created_time or lead.created_at
+    if effective_created is None:
+        age_hours = 9999.0
+    else:
+        # Handle timezone-aware datetimes
+        if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+            effective_created = effective_created.replace(tzinfo=None)
+        age_hours = (now - effective_created).total_seconds() / 3600
+
+    age_group = get_age_group_for_lead(age_hours)
+    return get_max_attempts_for_age_group(age_group)
 
 
 def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
@@ -312,6 +329,7 @@ async def ingest_lead_webhook(
             facility_transfer_number=mapped_data.get('facility_transfer_number'),
             meta_lead_status=mapped_data.get('meta_lead_status'),
             dialer_status='new',
+            max_attempts=5,
             form_responses=mapped_data.get('form_responses'),  # Custom form questions
             is_duplicate=existing_by_phone is not None,
             duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
@@ -431,6 +449,7 @@ async def ingest_leads_bulk(
                 facility_transfer_number=mapped_data.get('facility_transfer_number'),
                 meta_lead_status=mapped_data.get('meta_lead_status'),
                 dialer_status='new',
+                max_attempts=5,
                 form_responses=mapped_data.get('form_responses'),  # Custom form questions
                 is_duplicate=existing_by_phone is not None,
                 duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
@@ -608,6 +627,25 @@ async def list_leads(
             except ImportError:
                 pass  # AGE_GROUP_CONFIGS not available
 
+        # Filter out exhausted leads (attempts >= dynamic max for their age group)
+        # This prevents the UI queue from showing leads that the dialer will never call
+        now_for_age = datetime.utcnow()
+        lead_age_hours = func.extract('epoch', now_for_age - effective_created) / 3600
+        dynamic_max_attempts = case(
+            (lead_age_hours < 24, 5),       # New: 5 cumulative
+            (lead_age_hours < 72, 8),       # Recent: 8 cumulative
+            (lead_age_hours < 168, 11),     # Older: 11 cumulative
+            else_=13                        # Stale: 13 cumulative
+        )
+        query = query.filter(
+            or_(
+                PowerDialerLead.attempts < dynamic_max_attempts,
+                PowerDialerLead.attempts.is_(None),
+                # Keep claimed/contacted/not_interested leads visible (they're already out of rotation)
+                PowerDialerLead.dialer_status.in_(['claimed', 'contacted', 'not_interested', 'invalid', 'duplicate'])
+            )
+        )
+
         # Get total count for pagination
         total_count = query.count()
         total_pages = (total_count + effective_page_size - 1) // effective_page_size if effective_page_size > 0 else 0
@@ -615,8 +653,15 @@ async def list_leads(
         # Order by created_time (actual lead submission time), not created_at (DB insert time)
         leads = query.order_by(effective_created.desc()).offset(effective_offset).limit(effective_limit).all()
 
+        # Override max_attempts with dynamic value based on lead age
+        results = []
+        for lead in leads:
+            response = PowerDialerLeadResponse.model_validate(lead)
+            response.max_attempts = _compute_dynamic_max_attempts(lead)
+            results.append(response)
+
         return PaginatedLeadsResponse(
-            leads=[PowerDialerLeadResponse.model_validate(lead) for lead in leads],
+            leads=results,
             total=total_count,
             page=effective_page,
             page_size=effective_page_size,
@@ -780,7 +825,9 @@ async def get_lead(
                     detail="You do not have access to leads from this facility"
                 )
 
-        return PowerDialerLeadResponse.model_validate(lead)
+        response = PowerDialerLeadResponse.model_validate(lead)
+        response.max_attempts = _compute_dynamic_max_attempts(lead)
+        return response
     finally:
         db.close()
 

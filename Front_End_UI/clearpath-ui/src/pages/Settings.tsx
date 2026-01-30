@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2 } from 'lucide-react'
+import { ArrowLeft, User, Lock, Bell, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Sliders } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
@@ -516,7 +516,7 @@ export const Settings = () => {
   const tabs = [
     { id: 'account' as TabType, label: 'Account', icon: User },
     { id: 'facility' as TabType, label: 'Facility / B.E.N.', icon: Building2 },
-    { id: 'preferences' as TabType, label: 'Preferences', icon: Database },
+    { id: 'preferences' as TabType, label: 'Preferences', icon: Sliders },
     { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
   ]
@@ -565,15 +565,15 @@ export const Settings = () => {
       <main className="max-w-6xl mx-auto px-6 py-8">
         {/* Success/Error Messages */}
         {successMessage && (
-          <div className="mb-6 p-4 bg-green-500/10 border border-green-500/30 rounded-lg text-green-400 flex items-center gap-2">
-            <Check className="w-5 h-5" />
+          <div className="mb-6 p-4 bg-green-500/10 border border-green-500/30 rounded-brand text-green-400 flex items-center gap-3 shadow-lg shadow-green-500/5">
+            <Check className="w-5 h-5 flex-shrink-0" />
             {successMessage}
           </div>
         )}
 
         {errorMessage && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 flex items-center gap-2">
-            <AlertCircle className="w-5 h-5" />
+          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-brand text-red-400 flex items-center gap-3 shadow-lg shadow-red-500/5">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
             {errorMessage}
           </div>
         )}
@@ -593,10 +593,10 @@ export const Settings = () => {
                           setActiveTab(tab.id)
                           clearMessages()
                         }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
+                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-brand transition-all duration-200 ${
                           activeTab === tab.id
-                            ? 'bg-primary-500/20 text-primary-400 border border-primary-500/30'
-                            : 'text-gray-400 hover:text-white hover:bg-navy-700'
+                            ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400 border border-cyan-500/30 shadow-lg shadow-cyan-500/10'
+                            : 'text-gray-400 hover:text-white hover:bg-navy-700/50 border border-transparent hover:border-navy-500/30'
                         }`}
                       >
                         <Icon className="w-5 h-5" />
@@ -616,7 +616,15 @@ export const Settings = () => {
               <>
                 <Card>
                   <CardHeader>
-                    <CardTitle>Profile Information</CardTitle>
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                        <User className="w-6 h-6 text-cyan-400" />
+                      </div>
+                      <div>
+                        <CardTitle>Profile Information</CardTitle>
+                        <p className="text-sm text-gray-400 mt-1">Manage your account details and preferences</p>
+                      </div>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <Input
@@ -649,7 +657,15 @@ export const Settings = () => {
 
                 <Card>
                   <CardHeader>
-                    <CardTitle>Change Password</CardTitle>
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                        <Lock className="w-6 h-6 text-cyan-400" />
+                      </div>
+                      <div>
+                        <CardTitle>Change Password</CardTitle>
+                        <p className="text-sm text-gray-400 mt-1">Update your password to keep your account secure</p>
+                      </div>
+                    </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
                     <Input
@@ -693,8 +709,8 @@ export const Settings = () => {
                 <Card>
                   <CardHeader>
                     <div className="flex items-center gap-3">
-                      <div className="p-2 bg-primary-500/20 rounded-lg">
-                        <Building2 className="w-6 h-6 text-primary-400" />
+                      <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                        <Building2 className="w-6 h-6 text-cyan-400" />
                       </div>
                       <div>
                         <CardTitle>Facility Configuration</CardTitle>
@@ -707,16 +723,16 @@ export const Settings = () => {
                   <CardContent className="space-y-6">
                     {/* Status Banner */}
                     {facilitySettings.is_configured ? (
-                      <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-lg flex items-center gap-3">
-                        <Shield className="w-5 h-5 text-green-400" />
+                      <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-brand flex items-center gap-3 shadow-lg shadow-green-500/5">
+                        <Shield className="w-5 h-5 text-green-400 flex-shrink-0" />
                         <div>
                           <p className="text-green-400 font-medium">Facility Configured</p>
                           <p className="text-sm text-gray-400">Your facility information is set up for insurance eligibility checks.</p>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-center gap-3">
-                        <AlertCircle className="w-5 h-5 text-yellow-400" />
+                      <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-brand flex items-center gap-3 shadow-lg shadow-yellow-500/5">
+                        <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0" />
                         <div>
                           <p className="text-yellow-400 font-medium">Configuration Required</p>
                           <p className="text-sm text-gray-400">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
@@ -740,7 +756,7 @@ export const Settings = () => {
                       />
                       <p className="text-xs text-gray-400 mt-1">
                         Your facility's 10-digit NPI number. Find it at{' '}
-                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-primary-400 hover:underline">
+                        <a href="https://npiregistry.cms.hhs.gov/" target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:text-cyan-300 hover:underline transition-colors">
                           NPI Registry
                         </a>
                       </p>
@@ -788,7 +804,7 @@ export const Settings = () => {
                         })}
                         placeholder="123 Main Street&#10;Suite 100&#10;City, State 12345"
                         rows={3}
-                        className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring resize-none"
+                        className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 resize-none placeholder:text-gray-500"
                       />
                     </div>
 
@@ -833,10 +849,10 @@ export const Settings = () => {
                               return (
                                 <label
                                   key={service.code}
-                                  className={`flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-all ${
+                                  className={`flex items-center gap-3 p-3 rounded-brand border cursor-pointer transition-all duration-200 ${
                                     isSelected
-                                      ? 'bg-primary-500/10 border-primary-500/50 text-white'
-                                      : 'bg-navy-800/50 border-navy-500/30 text-gray-400 hover:border-navy-400/50'
+                                      ? 'bg-gradient-to-r from-cyan-500/15 to-blue-500/10 border-cyan-500/40 text-white shadow-lg shadow-cyan-500/5'
+                                      : 'bg-surface border-navy-500/30 text-gray-400 hover:border-cyan-500/30 hover:bg-navy-800/50'
                                   }`}
                                 >
                                   <input
@@ -856,7 +872,7 @@ export const Settings = () => {
                                         })
                                       }
                                     }}
-                                    className="w-4 h-4 rounded border-gray-500 bg-navy-700 text-primary-500 focus:ring-primary-500 focus:ring-offset-0"
+                                    className="w-4 h-4 rounded border-navy-500 bg-navy-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-0 focus:ring-offset-transparent"
                                   />
                                   <div className="flex-1">
                                     <span className="text-sm">{service.label}</span>
@@ -891,7 +907,7 @@ export const Settings = () => {
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <div className="p-2 bg-green-500/20 rounded-lg">
+                        <div className="p-2.5 bg-gradient-to-br from-green-500/20 to-emerald-500/10 rounded-brand border border-green-500/20">
                           <DollarSign className="w-6 h-6 text-green-400" />
                         </div>
                         <div>
@@ -930,9 +946,9 @@ export const Settings = () => {
                         {serviceRates.map((service) => (
                           <div
                             key={service.id}
-                            className={`p-4 rounded-lg border transition-all ${
+                            className={`p-4 rounded-brand border transition-all duration-200 ${
                               service.is_active
-                                ? 'bg-navy-800/50 border-navy-500/30'
+                                ? 'bg-surface border-navy-500/30 hover:border-navy-400/50'
                                 : 'bg-navy-800/30 border-navy-500/20 opacity-60'
                             }`}
                           >
@@ -940,10 +956,10 @@ export const Settings = () => {
                               <div className="flex-1">
                                 <div className="flex items-center gap-2 mb-1">
                                   <span className="font-medium text-white">{service.service_name}</span>
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-cyan-500/20 text-cyan-400 rounded-md">
                                     {service.service_code}
                                   </span>
-                                  <span className="px-2 py-0.5 text-xs bg-navy-600 text-gray-300 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-navy-600 text-gray-300 rounded-md">
                                     {service.service_category}
                                   </span>
                                 </div>
@@ -960,7 +976,7 @@ export const Settings = () => {
                                       type="number"
                                       value={editingRate}
                                       onChange={(e) => setEditingRate(parseFloat(e.target.value) || 0)}
-                                      className="w-24 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right"
+                                      className="w-24 px-3 py-1.5 bg-surface border border-navy-500/30 rounded-brand text-white text-right focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50"
                                       placeholder="0.00"
                                     />
                                     <span className="text-sm text-gray-400">/day</span>
@@ -971,20 +987,20 @@ export const Settings = () => {
                                       type="number"
                                       value={editingStayDays}
                                       onChange={(e) => setEditingStayDays(parseInt(e.target.value) || 0)}
-                                      className="w-16 px-2 py-1 bg-navy-700 border border-navy-500 rounded text-white text-right"
+                                      className="w-16 px-3 py-1.5 bg-surface border border-navy-500/30 rounded-brand text-white text-right focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50"
                                       placeholder="30"
                                     />
                                     <span className="text-sm text-gray-400">days</span>
                                   </div>
                                   <button
                                     onClick={() => handleSaveServiceRate(service.id)}
-                                    className="p-1 text-green-400 hover:text-green-300"
+                                    className="p-2 text-green-400 hover:text-green-300 hover:bg-green-500/10 rounded-brand transition-colors"
                                   >
                                     <Check className="w-5 h-5" />
                                   </button>
                                   <button
                                     onClick={() => setEditingServiceId(null)}
-                                    className="p-1 text-gray-400 hover:text-gray-300"
+                                    className="p-2 text-gray-400 hover:text-gray-300 hover:bg-navy-700 rounded-brand transition-colors"
                                   >
                                     <X className="w-5 h-5" />
                                   </button>
@@ -1007,13 +1023,13 @@ export const Settings = () => {
                                       setEditingRate(service.daily_rate)
                                       setEditingStayDays(service.typical_stay_days || 30)
                                     }}
-                                    className="p-2 text-gray-400 hover:text-primary-400 hover:bg-primary-500/10 rounded transition-colors"
+                                    className="p-2 text-gray-400 hover:text-cyan-400 hover:bg-cyan-500/10 rounded-brand transition-colors"
                                   >
                                     <Edit2 className="w-4 h-4" />
                                   </button>
                                   <button
                                     onClick={() => handleDeleteService(service.id)}
-                                    className="p-2 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded transition-colors"
+                                    className="p-2 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded-brand transition-colors"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -1024,7 +1040,7 @@ export const Settings = () => {
                         ))}
 
                         {/* Summary */}
-                        <div className="mt-4 p-4 bg-green-500/10 border border-green-500/30 rounded-lg">
+                        <div className="mt-4 p-4 bg-green-500/10 border border-green-500/30 rounded-brand shadow-lg shadow-green-500/5">
                           <div className="flex items-center gap-2 mb-2">
                             <DollarSign className="w-5 h-5 text-green-400" />
                             <span className="font-medium text-green-400">Cost Estimation Ready</span>
@@ -1042,7 +1058,12 @@ export const Settings = () => {
                 {/* Info Card */}
                 <Card>
                   <CardHeader>
-                    <CardTitle className="text-base">Why is this needed?</CardTitle>
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-gradient-to-br from-blue-500/20 to-indigo-500/10 rounded-brand border border-blue-500/20">
+                        <AlertCircle className="w-5 h-5 text-blue-400" />
+                      </div>
+                      <CardTitle className="text-base">Why is this needed?</CardTitle>
+                    </div>
                   </CardHeader>
                   <CardContent>
                     <div className="space-y-3 text-sm text-gray-300">
@@ -1069,7 +1090,15 @@ export const Settings = () => {
             {activeTab === 'preferences' && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Dashboard Preferences</CardTitle>
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                      <Sliders className="w-6 h-6 text-cyan-400" />
+                    </div>
+                    <div>
+                      <CardTitle>Dashboard Preferences</CardTitle>
+                      <p className="text-sm text-gray-400 mt-1">Customize your dashboard experience and default settings</p>
+                    </div>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   <div>
@@ -1105,7 +1134,7 @@ export const Settings = () => {
                     </Select>
                   </div>
 
-                  <div className="flex items-center justify-between p-4 bg-navy-800/50 rounded-lg">
+                  <div className="flex items-center justify-between p-4 bg-surface rounded-brand border border-navy-500/30 hover:border-navy-400/50 transition-all duration-200">
                     <div>
                       <div className="text-sm font-medium text-white">Auto-refresh Data</div>
                       <div className="text-xs text-gray-400">Automatically refresh dashboard data every 5 minutes</div>
@@ -1117,7 +1146,7 @@ export const Settings = () => {
                         onChange={(e) => setAutoRefresh(e.target.checked)}
                         className="sr-only peer"
                       />
-                      <div className="w-11 h-6 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                      <div className="w-11 h-6 bg-navy-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-cyan-500/50 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-blue-500"></div>
                     </label>
                   </div>
 
@@ -1136,14 +1165,19 @@ export const Settings = () => {
             {activeTab === 'emails' && (
               <Card>
                 <CardHeader>
-                  <CardTitle>Email Management</CardTitle>
-                  <p className="text-sm text-gray-400 mt-2">
-                    Add and manage email addresses for receiving notifications
-                  </p>
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                      <Mail className="w-6 h-6 text-cyan-400" />
+                    </div>
+                    <div>
+                      <CardTitle>Email Management</CardTitle>
+                      <p className="text-sm text-gray-400 mt-1">Add and manage email addresses for receiving notifications</p>
+                    </div>
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-6">
                   {/* Add New Email */}
-                  <div className="p-4 bg-navy-800/50 rounded-lg border border-navy-500/30">
+                  <div className="p-4 bg-surface rounded-brand border border-navy-500/30 hover:border-navy-400/50 transition-all duration-200">
                     <div className="flex gap-2">
                       <Input
                         placeholder="Enter email address"
@@ -1175,45 +1209,45 @@ export const Settings = () => {
                       emailPreferences.map((emailPref) => (
                         <div
                           key={emailPref.id}
-                          className="p-4 bg-navy-800/50 rounded-lg border border-navy-500/30"
+                          className="p-4 bg-surface rounded-brand border border-navy-500/30 hover:border-navy-400/50 transition-all duration-200"
                         >
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-2">
-                                <Mail className="w-4 h-4 text-primary-400" />
+                                <Mail className="w-4 h-4 text-cyan-400" />
                                 <span className="font-medium text-white">{emailPref.email}</span>
                                 {emailPref.is_primary && (
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-cyan-500/20 text-cyan-400 rounded-md">
                                     Primary
                                   </span>
                                 )}
                               </div>
 
                               <div className="space-y-2 ml-6">
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer hover:text-white transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.email_notifications_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'email_notifications_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded border-navy-500 bg-navy-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-0"
                                     />
                                     Email Notifications
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer hover:text-white transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.campaign_alerts_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'campaign_alerts_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded border-navy-500 bg-navy-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-0"
                                     />
                                     Campaign Alerts
                                   </label>
-                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer hover:text-white transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={emailPref.weekly_digest_enabled}
                                       onChange={(e) => handleToggleEmailPref(emailPref.id, 'weekly_digest_enabled', e.target.checked)}
-                                      className="rounded text-primary-500 focus:ring-primary-500"
+                                      className="rounded border-navy-500 bg-navy-700 text-cyan-500 focus:ring-cyan-500 focus:ring-offset-0"
                                     />
                                     Weekly Digest
                                   </label>
@@ -1222,7 +1256,7 @@ export const Settings = () => {
 
                             <button
                               onClick={() => handleDeleteEmail(emailPref.id)}
-                              className="text-gray-400 hover:text-red-400 transition-colors"
+                              className="text-gray-400 hover:text-red-400 transition-colors p-2 hover:bg-red-500/10 rounded-brand"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -1240,11 +1274,14 @@ export const Settings = () => {
               <Card>
                 <CardHeader>
                   <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle>Campaign Alerts</CardTitle>
-                      <p className="text-sm text-gray-400 mt-2">
-                        Set up alerts for campaign performance thresholds
-                      </p>
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 bg-gradient-to-br from-cyan-500/20 to-blue-500/10 rounded-brand border border-cyan-500/20">
+                        <Bell className="w-6 h-6 text-cyan-400" />
+                      </div>
+                      <div>
+                        <CardTitle>Campaign Alerts</CardTitle>
+                        <p className="text-sm text-gray-400 mt-1">Set up alerts for campaign performance thresholds</p>
+                      </div>
                     </div>
                     <Button
                       onClick={() => setShowAlertForm(!showAlertForm)}
@@ -1258,7 +1295,7 @@ export const Settings = () => {
                 <CardContent className="space-y-6">
                   {/* Alert Creation Form */}
                   {showAlertForm && (
-                    <div className="p-4 bg-navy-800/50 rounded-lg border border-primary-500/30 space-y-4">
+                    <div className="p-5 bg-gradient-to-br from-cyan-500/10 to-blue-500/5 rounded-brand border border-cyan-500/30 space-y-4 shadow-lg shadow-cyan-500/5">
                       <h4 className="font-medium text-white">Create New Alert</h4>
 
                       <div>
@@ -1385,20 +1422,20 @@ export const Settings = () => {
                       campaignAlerts.map((alert) => (
                         <div
                           key={alert.id}
-                          className={`p-4 rounded-lg border transition-all ${
+                          className={`p-4 rounded-brand border transition-all duration-200 ${
                             alert.is_active
-                              ? 'bg-navy-800/50 border-navy-500/30'
+                              ? 'bg-surface border-navy-500/30 hover:border-navy-400/50'
                               : 'bg-navy-800/30 border-navy-500/20 opacity-60'
                           }`}
                         >
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-2">
-                                <TrendingUp className="w-4 h-4 text-primary-400" />
+                                <TrendingUp className="w-4 h-4 text-cyan-400" />
                                 <span className="font-medium text-white">
                                   {alert.campaign_name || 'All Campaigns'}
                                 </span>
-                                <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                <span className="px-2 py-0.5 text-xs bg-cyan-500/20 text-cyan-400 rounded-md">
                                   {alert.alert_type.toUpperCase()}
                                 </span>
                               </div>
@@ -1425,11 +1462,11 @@ export const Settings = () => {
                                   onChange={() => handleToggleAlert(alert.id, alert.is_active)}
                                   className="sr-only peer"
                                 />
-                                <div className="w-9 h-5 bg-gray-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-500 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-primary-500"></div>
+                                <div className="w-9 h-5 bg-navy-700 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-cyan-500/50 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-cyan-500 peer-checked:to-blue-500"></div>
                               </label>
                               <button
                                 onClick={() => handleDeleteAlert(alert.id)}
-                                className="text-gray-400 hover:text-red-400 transition-colors"
+                                className="text-gray-400 hover:text-red-400 transition-colors p-2 hover:bg-red-500/10 rounded-brand"
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
