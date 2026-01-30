@@ -29,6 +29,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_marketing_db, AppSessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
@@ -375,14 +376,20 @@ async def receive_webhook(
                     )
 
                     db.add(new_lead)
-                    db.commit()
-                    db.refresh(new_lead)
+                    try:
+                        db.commit()
+                        db.refresh(new_lead)
 
-                    # Ensure facility exists
-                    background_tasks.add_task(ensure_facility_exists, facility_name)
+                        # Ensure facility exists
+                        background_tasks.add_task(ensure_facility_exists, facility_name)
 
-                    leads_processed += 1
-                    logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
+                        leads_processed += 1
+                        logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
+                    except IntegrityError:
+                        # Race condition: another request inserted this lead first
+                        db.rollback()
+                        logger.info(f"Lead {leadgen_id} already exists (race condition), skipping")
+                        continue
 
                 except Exception as e:
                     logger.error(f"Error processing lead {leadgen_id}: {e}")
