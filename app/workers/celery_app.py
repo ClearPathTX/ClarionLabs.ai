@@ -24,6 +24,7 @@ celery_app = Celery(
         'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.meta_ml_tasks',
+        'app.workers.imessage_tasks',
     ]
 )
 
@@ -208,5 +209,33 @@ celery_app.conf.beat_schedule = {
         'task': 'check_meta_anomalies_daily',
         'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
         'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # IMESSAGE MAC MINI FLEET TASKS
+    # =========================================================================
+    # Process message queue every minute (paced sending)
+    'imessage-process-queue': {
+        'task': 'app.workers.imessage_tasks.process_imessage_queue',
+        'schedule': crontab(minute='*'),  # Every minute
+        'kwargs': {'batch_size': 20},
+        'options': {'expires': 60}  # 1 minute expiry
+    },
+    # Poll Mac Minis for inbound messages every 2 minutes
+    'imessage-poll-inbound': {
+        'task': 'app.workers.imessage_tasks.poll_inbound_messages',
+        'schedule': crontab(minute='*/2'),  # Every 2 minutes
+        'options': {'expires': 120}  # 2 minute expiry
+    },
+    # Reset daily message counts at midnight Eastern (5 AM UTC)
+    'imessage-reset-daily-counts': {
+        'task': 'app.workers.imessage_tasks.reset_daily_message_counts',
+        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Health check all Mac Minis every 5 minutes
+    'imessage-health-check': {
+        'task': 'app.workers.imessage_tasks.health_check_phones',
+        'schedule': crontab(minute='*/5'),  # Every 5 minutes
+        'options': {'expires': 300}  # 5 minute expiry
     },
 }

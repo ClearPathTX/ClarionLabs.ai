@@ -8,9 +8,9 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_, func
 
-from app.db.session import get_app_db
+from app.db.session import get_app_db, set_rls_context
 from app.models.sqlalchemy_models import Conversation, Message, User
-from app.core.security import get_current_active_user
+from app.core.security import get_current_active_user, get_current_organization, OrganizationContext
 from loguru import logger
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -82,6 +82,7 @@ def generate_title(content: str, max_length: int = 60) -> str:
 
 @router.get("/", response_model=List[ConversationResponse])
 async def get_conversations(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     include_archived: bool = False,
@@ -92,6 +93,7 @@ async def get_conversations(
     """
     Get list of conversations for the current authenticated user with optional filtering
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         query = db.query(
             Conversation,
@@ -144,12 +146,14 @@ async def get_conversations(
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)
 async def get_conversation(
     conversation_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Get a specific conversation with all its messages (only if owned by current user)
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         conversation = db.query(Conversation).filter(
             Conversation.id == conversation_id,
@@ -190,12 +194,14 @@ async def get_conversation(
 @router.post("/", response_model=ConversationDetailResponse)
 async def create_conversation(
     conversation_data: ConversationCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Create a new conversation with optional initial messages for the current user
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Auto-generate title if it's "New Conversation" and we have messages
         title = conversation_data.title
@@ -259,12 +265,14 @@ async def create_conversation(
 async def update_conversation(
     conversation_id: int,
     update_data: ConversationUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Update conversation metadata (title, pinned status, archived status, tags) for current user
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         conversation = db.query(Conversation).filter(
             Conversation.id == conversation_id,
@@ -319,12 +327,14 @@ async def update_conversation(
 @router.delete("/{conversation_id}")
 async def delete_conversation(
     conversation_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Delete a conversation and all its messages (only if owned by current user)
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         conversation = db.query(Conversation).filter(
             Conversation.id == conversation_id,
@@ -352,12 +362,14 @@ async def delete_conversation(
 async def add_message(
     conversation_id: int,
     message_data: MessageCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
     Add a new message to an existing conversation (only if owned by current user)
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Check if conversation exists and belongs to current user
         conversation = db.query(Conversation).filter(
@@ -397,6 +409,7 @@ async def add_message(
 @router.get("/search/messages")
 async def search_messages(
     query: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     limit: int = Query(20, le=100)
@@ -404,6 +417,7 @@ async def search_messages(
     """
     Search for messages across all conversations for the current user
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Build query - filter by current user's conversations only
         search_query = db.query(Message, Conversation).join(

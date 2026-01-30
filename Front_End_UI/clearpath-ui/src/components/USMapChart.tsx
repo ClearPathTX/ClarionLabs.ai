@@ -9,6 +9,8 @@ interface USMapChartProps {
   data: StatePerformance[]
   cityData?: CityPerformance[]
   metric?: 'leads' | 'cpl' | 'spend'
+  onStateClick?: (stateCode: string) => void
+  selectedState?: string | null
 }
 
 // FIPS code to state abbreviation mapping
@@ -35,7 +37,7 @@ type TooltipData =
   | { type: 'state'; x: number; y: number; data: StatePerformance }
   | { type: 'city'; x: number; y: number; data: CityPerformance }
 
-export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChartProps) {
+export function USMapChart({ data, cityData = [], metric = 'leads', onStateClick, selectedState }: USMapChartProps) {
   const [hoveredState, setHoveredState] = useState<string | null>(null)
   const [hoveredCity, setHoveredCity] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<TooltipData | null>(null)
@@ -160,7 +162,7 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden" style={{ minHeight: '300px', maxHeight: '400px' }}>
+    <div className="relative w-full overflow-visible" style={{ minHeight: '350px' }}>
       <svg viewBox="0 0 900 560" preserveAspectRatio="xMidYMid meet" className="w-full h-full block">
         {/* Render states */}
         {geoData.map((state) => {
@@ -171,17 +173,21 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
           const path = pathGenerator(state)
           if (!path) return null
 
+          const isSelected = selectedState === stateCode
+          const isHovered = hoveredState === stateCode
+
           return (
             <path
               key={state.id}
               d={path}
-              fill={getColor(stateCode)}
-              stroke={hoveredState === stateCode ? '#06b6d4' : '#1e293b'}
-              strokeWidth={hoveredState === stateCode ? 2 : 0.5}
+              fill={isSelected ? '#22d3ee' : getColor(stateCode)}
+              stroke={isSelected ? '#06b6d4' : isHovered ? '#06b6d4' : '#1e293b'}
+              strokeWidth={isSelected ? 3 : isHovered ? 2 : 0.5}
               className="cursor-pointer transition-all duration-150"
               onMouseEnter={(e) => handleStateMouseEnter(stateCode, e)}
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
+              onClick={() => onStateClick?.(stateCode)}
             />
           )
         })}

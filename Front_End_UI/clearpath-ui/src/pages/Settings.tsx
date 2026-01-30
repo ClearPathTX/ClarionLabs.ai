@@ -4,6 +4,7 @@ import { ArrowLeft, User, Lock, Bell, Save, AlertCircle, Mail, Plus, Trash2, Che
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { authApi } from '../services/authApi'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
@@ -1104,31 +1105,33 @@ export const Settings = () => {
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Default Date Range
                     </label>
-                    <select
-                      value={defaultDateRange}
-                      onChange={(e) => setDefaultDateRange(e.target.value)}
-                      className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
-                    >
-                      <option value="7">Last 7 days</option>
-                      <option value="30">Last 30 days</option>
-                      <option value="90">Last 90 days</option>
-                      <option value="365">Last year</option>
-                    </select>
+                    <Select value={defaultDateRange} onValueChange={setDefaultDateRange}>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue placeholder="Select date range" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="7">Last 7 days</SelectItem>
+                        <SelectItem value="30">Last 30 days</SelectItem>
+                        <SelectItem value="90">Last 90 days</SelectItem>
+                        <SelectItem value="365">Last year</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div>
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Export Format
                     </label>
-                    <select
-                      value={exportFormat}
-                      onChange={(e) => setExportFormat(e.target.value)}
-                      className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
-                    >
-                      <option value="csv">CSV</option>
-                      <option value="excel">Excel</option>
-                      <option value="json">JSON</option>
-                    </select>
+                    <Select value={exportFormat} onValueChange={setExportFormat}>
+                      <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                        <SelectValue placeholder="Select format" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="csv">CSV</SelectItem>
+                        <SelectItem value="excel">Excel</SelectItem>
+                        <SelectItem value="json">JSON</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div className="flex items-center justify-between p-4 bg-surface rounded-brand border border-navy-500/30 hover:border-navy-400/50 transition-all duration-200">
@@ -1299,10 +1302,10 @@ export const Settings = () => {
                         <label className="block text-sm font-medium text-gray-300 mb-2">
                           Campaign <span className="text-red-400">*</span>
                         </label>
-                        <select
-                          value={newAlert.campaign_id}
-                          onChange={(e) => {
-                            const campaignId = parseInt(e.target.value)
+                        <Select
+                          value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()}
+                          onValueChange={(val) => {
+                            const campaignId = val === '__none__' ? 0 : parseInt(val)
                             const campaign = availableCampaigns.find(c => c.campaign_id === campaignId)
                             setNewAlert({
                               ...newAlert,
@@ -1310,15 +1313,19 @@ export const Settings = () => {
                               campaign_name: campaign?.campaign_name || ''
                             })
                           }}
-                          className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
                         >
-                          <option value={0}>Select a campaign</option>
-                          {availableCampaigns.map((campaign) => (
-                            <option key={campaign.campaign_id} value={campaign.campaign_id}>
-                              {campaign.campaign_name} ({campaign.total_records} records)
-                            </option>
-                          ))}
-                        </select>
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectValue placeholder="Select a campaign" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__none__">Select a campaign</SelectItem>
+                            {availableCampaigns.map((campaign) => (
+                              <SelectItem key={campaign.campaign_id} value={campaign.campaign_id.toString()}>
+                                {campaign.campaign_name} ({campaign.total_records} records)
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                         <p className="text-xs text-gray-400 mt-1">
                           Select the campaign you want to monitor
                         </p>
@@ -1329,35 +1336,37 @@ export const Settings = () => {
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Metric
                           </label>
-                          <select
-                            value={newAlert.alert_type}
-                            onChange={(e) => setNewAlert({ ...newAlert, alert_type: e.target.value })}
-                            className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
-                          >
-                            <option value="cost">Cost</option>
-                            <option value="conversions">Conversions</option>
-                            <option value="ctr">CTR</option>
-                            <option value="roas">ROAS</option>
-                            <option value="clicks">Clicks</option>
-                            <option value="impressions">Impressions</option>
-                            <option value="cpc">CPC</option>
-                          </select>
+                          <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                              <SelectValue placeholder="Select metric" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="cost">Cost</SelectItem>
+                              <SelectItem value="conversions">Conversions</SelectItem>
+                              <SelectItem value="ctr">CTR</SelectItem>
+                              <SelectItem value="roas">ROAS</SelectItem>
+                              <SelectItem value="clicks">Clicks</SelectItem>
+                              <SelectItem value="impressions">Impressions</SelectItem>
+                              <SelectItem value="cpc">CPC</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
 
                         <div>
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Condition
                           </label>
-                          <select
-                            value={newAlert.comparison_operator}
-                            onChange={(e) => setNewAlert({ ...newAlert, comparison_operator: e.target.value })}
-                            className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
-                          >
-                            <option value=">">Greater than</option>
-                            <option value="<">Less than</option>
-                            <option value=">=">Greater than or equal</option>
-                            <option value="<=">Less than or equal</option>
-                          </select>
+                          <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
+                            <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                              <SelectValue placeholder="Select condition" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value=">">Greater than</SelectItem>
+                              <SelectItem value="<">Less than</SelectItem>
+                              <SelectItem value=">=">Greater than or equal</SelectItem>
+                              <SelectItem value="<=">Less than or equal</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
 
@@ -1373,15 +1382,16 @@ export const Settings = () => {
                         <label className="block text-sm font-medium text-gray-300 mb-2">
                           Notification Method
                         </label>
-                        <select
-                          value={newAlert.notification_method}
-                          onChange={(e) => setNewAlert({ ...newAlert, notification_method: e.target.value })}
-                          className="w-full px-4 py-3 bg-surface border border-navy-500/30 text-white rounded-brand focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50 transition-all duration-200 hover:border-navy-400/50 cursor-pointer appearance-none bg-[url('data:image/svg+xml;charset=UTF-8,%3csvg%20xmlns%3d%22http%3a%2f%2fwww.w3.org%2f2000%2fsvg%22%20width%3d%2224%22%20height%3d%2224%22%20viewBox%3d%220%200%2024%2024%22%20fill%3d%22none%22%20stroke%3d%22%239ca3af%22%20stroke-width%3d%222%22%20stroke-linecap%3d%22round%22%20stroke-linejoin%3d%22round%22%3e%3cpolyline%20points%3d%226%209%2012%2015%2018%209%22%3e%3c%2fpolyline%3e%3c%2fsvg%3e')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
-                        >
-                          <option value="both">Email & In-App</option>
-                          <option value="email">Email Only</option>
-                          <option value="in_app">In-App Only</option>
-                        </select>
+                        <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
+                          <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
+                            <SelectValue placeholder="Select method" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="both">Email & In-App</SelectItem>
+                            <SelectItem value="email">Email Only</SelectItem>
+                            <SelectItem value="in_app">In-App Only</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
 
                       <div className="flex gap-2">

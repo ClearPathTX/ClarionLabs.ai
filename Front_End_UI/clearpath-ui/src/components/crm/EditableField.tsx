@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { Pencil, Check, X } from 'lucide-react'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 
 interface EditableFieldProps {
   label: string
@@ -116,20 +117,22 @@ export const EditableField: React.FC<EditableFieldProps> = ({
 
     if (type === 'select') {
       return (
-        <select
-          ref={inputRef as React.RefObject<HTMLSelectElement>}
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onKeyDown={handleKeyDown}
-          className={baseInputClass}
+        <Select
+          value={editValue || '__none__'}
+          onValueChange={(val) => setEditValue(val === '__none__' ? '' : val)}
         >
-          <option value="">{placeholder || 'Select...'}</option>
-          {options.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger className={baseInputClass}>
+            <SelectValue placeholder={placeholder || 'Select...'} />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__none__">{placeholder || 'Select...'}</SelectItem>
+            {options.map((opt) => (
+              <SelectItem key={opt.value} value={opt.value || `__opt_${opt.label}__`}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )
     }
 

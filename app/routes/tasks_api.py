@@ -15,9 +15,9 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func, case
 from pydantic import BaseModel, Field
 
-from app.db.session import get_app_db
+from app.db.session import get_app_db, set_rls_context
 from app.models.sqlalchemy_models import Task, TaskTag, User
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_current_organization, OrganizationContext
 from app.services.fireflies_exceptions import FirefliesError
 
 logger = logging.getLogger(__name__)
@@ -134,10 +134,12 @@ def task_to_response(task: Task) -> TaskResponse:
 @router.post("", response_model=TaskResponse)
 async def create_task(
     task_data: TaskCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Create a new task"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = Task(
         user_id=current_user.id,
         task_text=task_data.task_text,
@@ -175,10 +177,12 @@ async def get_tasks(
     include_done: bool = False,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get tasks with optional filters"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
@@ -236,10 +240,12 @@ async def get_tasks(
 
 @router.get("/stats", response_model=TaskStats)
 async def get_task_stats(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get task statistics for the current user"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     base_query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
@@ -293,10 +299,12 @@ async def get_task_stats(
 
 @router.get("/by-bucket")
 async def get_tasks_by_bucket(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get tasks organized by bucket for the main view"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     base_query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
@@ -356,10 +364,12 @@ async def get_tasks_by_bucket(
 async def get_calendar_tasks(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get tasks for calendar view - grouped by date for a given month"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from calendar import monthrange
 
     # Get first and last day of month
@@ -419,10 +429,12 @@ async def get_calendar_tasks(
 @router.get("/calendar/day")
 async def get_day_tasks(
     date_str: str = Query(..., description="Date in YYYY-MM-DD format"),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get all tasks for a specific day"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         target_date = date.fromisoformat(date_str)
     except ValueError:
@@ -454,10 +466,12 @@ async def get_day_tasks(
 
 @router.get("/team-members")
 async def get_team_members(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get all team members who can be assigned tasks"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Get the domain from current user's email
     current_domain = current_user.email.split('@')[-1] if current_user.email else ''
 
@@ -480,10 +494,12 @@ async def get_team_members(
 
 @router.get("/overview")
 async def get_tasks_overview(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get comprehensive task overview including assigned tasks"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # My tasks (all tasks I created - whether for myself or assigned to others)
     my_tasks_query = db.query(Task).filter(
         Task.user_id == current_user.id,
@@ -594,10 +610,12 @@ async def get_tasks_overview(
 @router.get("/assigned-to-me")
 async def get_assigned_to_me(
     include_done: bool = False,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get tasks assigned to me by other users"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(Task).filter(
         Task.assignee_id == current_user.id,
         Task.user_id != current_user.id,
@@ -624,10 +642,12 @@ async def get_assigned_to_me(
 @router.get("/my-created")
 async def get_my_created(
     include_done: bool = False,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get tasks I created (including assigned to others)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
@@ -657,10 +677,12 @@ async def get_my_created(
 @router.get("/{task_id}", response_model=TaskResponse)
 async def get_task(
     task_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get a specific task (owner or assignee can view)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -677,10 +699,12 @@ async def get_task(
 async def update_task(
     task_id: int,
     task_data: TaskUpdate,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Update a task (owner or assignee can update)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -736,10 +760,12 @@ async def update_task(
 @router.post("/{task_id}/complete", response_model=TaskResponse)
 async def complete_task(
     task_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Quick action: Mark task as done (owner or assignee can complete)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -761,10 +787,12 @@ async def complete_task(
 @router.post("/{task_id}/uncomplete", response_model=TaskResponse)
 async def uncomplete_task(
     task_id: int,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Quick action: Undo completion (owner or assignee can uncomplete)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -787,10 +815,12 @@ async def uncomplete_task(
 async def activate_task(
     task_id: int,
     bucket: str = Query("today", pattern="^(today|upcoming|someday)$"),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Quick action: Move task from inbox to active (owner or assignee)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -813,10 +843,12 @@ async def activate_task(
 async def move_task(
     task_id: int,
     bucket: str = Query(..., pattern="^(today|upcoming|someday)$"),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Quick action: Move task to a different bucket (owner or assignee)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
@@ -838,10 +870,12 @@ async def move_task(
 async def delete_task(
     task_id: int,
     permanent: bool = False,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Delete a task (soft delete by default)"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     task = db.query(Task).filter(
         Task.id == task_id,
         Task.user_id == current_user.id
@@ -864,10 +898,12 @@ async def delete_task(
 @router.post("/bulk-action")
 async def bulk_action(
     request: BulkActionRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Perform bulk actions on multiple tasks"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     tasks = db.query(Task).filter(
         Task.id.in_(request.task_ids),
         Task.user_id == current_user.id,
@@ -907,10 +943,12 @@ async def bulk_action(
 
 @router.get("/tags/all")
 async def get_all_tags(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get all tags used by the current user"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     tags = db.query(TaskTag.tag_name, func.count(TaskTag.id).label('count'))\
         .join(Task)\
         .filter(Task.user_id == current_user.id, Task.is_deleted == False)\
@@ -929,10 +967,12 @@ async def get_all_tags(
 async def get_fireflies_transcripts(
     limit: int = Query(10, ge=1, le=50),
     skip: int = Query(0, ge=0),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get recent meeting transcripts from Fireflies.ai"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     result = await fireflies_service.get_transcripts(limit=limit, skip=skip)
@@ -942,10 +982,12 @@ async def get_fireflies_transcripts(
 @router.get("/fireflies/transcripts/{transcript_id}")
 async def get_fireflies_transcript(
     transcript_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get a specific Fireflies.ai transcript by ID"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     transcript = await fireflies_service.get_transcript_by_id(transcript_id)
@@ -958,10 +1000,12 @@ async def get_fireflies_transcript(
 @router.get("/fireflies/transcripts/{transcript_id}/action-items")
 async def get_transcript_action_items(
     transcript_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Extract action items from a Fireflies.ai transcript"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     action_items = await fireflies_service.extract_action_items(transcript_id)
@@ -977,6 +1021,7 @@ class TaskAssignmentRequest(BaseModel):
 async def import_tasks_from_transcript(
     transcript_id: str,
     request: Optional[TaskAssignmentRequest] = None,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -991,6 +1036,7 @@ async def import_tasks_from_transcript(
         }
     }
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     try:
@@ -1019,6 +1065,7 @@ async def import_tasks_from_transcript(
 @router.get("/fireflies/transcripts/{transcript_id}/suggest-assignments")
 async def suggest_task_assignments(
     transcript_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -1026,6 +1073,7 @@ async def suggest_task_assignments(
     Get AI-suggested task assignments based on names mentioned in action items
     Returns suggested assignees for each action item
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     try:
@@ -1076,10 +1124,12 @@ async def suggest_task_assignments(
 @router.get("/fireflies/recent-meetings")
 async def get_recent_meetings(
     days: int = Query(7, ge=1, le=30),
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get recent meetings from Fireflies.ai with action item counts"""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_service import fireflies_service
 
     meetings = await fireflies_service.get_recent_meetings(days=days)
@@ -1088,6 +1138,7 @@ async def get_recent_meetings(
 
 @router.post("/fireflies/sync")
 async def sync_fireflies_transcripts(
+    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -1095,6 +1146,7 @@ async def sync_fireflies_transcripts(
     Manually trigger Fireflies sync for current user
     Automatically creates tasks where user is mentioned
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.services.fireflies_sync import fireflies_sync_service
 
     try:

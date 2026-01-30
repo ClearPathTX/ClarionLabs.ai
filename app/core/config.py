@@ -22,20 +22,35 @@ class Settings(BaseSettings):
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
-    # Application Data Database (clearpath_app_db) - Users, Conversations, Notifications
-    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
-    APP_DB_USER: str = os.getenv("APP_DB_USER", "postgres")
-    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD")
-    APP_DB_NAME: str = os.getenv("APP_DB_NAME", "clearpath_app_db")
-    APP_DB_PORT: str = os.getenv("APP_DB_PORT", "5432")
+    # Application Data Database - NOW CONSOLIDATED into clarion_postgres (Phase 6)
+    # These env vars are kept for backward compatibility but default to marketing DB settings.
+    # After Phase 6 consolidation, both databases point to the same clarion_postgres instance.
+    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com"))
+    APP_DB_USER: str = os.getenv("APP_DB_USER", os.getenv("POSTGRES_USER", "postgres"))
+    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD", os.getenv("POSTGRES_PASSWORD", ""))
+    APP_DB_NAME: str = os.getenv("APP_DB_NAME", os.getenv("POSTGRES_DB", "clarion_postgres"))
+    APP_DB_PORT: str = os.getenv("APP_DB_PORT", os.getenv("POSTGRES_PORT", "5432"))
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # Validate that we're connecting to AWS database only
+
+        # Check if we're in local development mode
+        is_local_dev = self.ENVIRONMENT == "development" and (
+            "localhost" in self.POSTGRES_SERVER or
+            "127.0.0.1" in self.POSTGRES_SERVER
+        )
+
+        if is_local_dev:
+            # Local development mode - skip production validations
+            # This allows running against local PostgreSQL for migration testing
+            print("🔧 LOCAL DEVELOPMENT MODE - Using local database")
+            return
+
+        # Production validations (only run when not in local dev mode)
         if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
             raise ValueError(
-                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED.\n"
-                "This application requires AWS Clarion Postgres connection.\n"
+                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED IN PRODUCTION.\n"
+                "Set ENVIRONMENT=development in .env.local for local development.\n"
                 f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
             )
         if self.POSTGRES_DB != "clarion_postgres":
@@ -45,29 +60,33 @@ class Settings(BaseSettings):
                 f"Current POSTGRES_DB: {self.POSTGRES_DB}"
             )
 
-        # Validate app database configuration
-        if not self.APP_DB_SERVER or not self.APP_DB_PASSWORD:
-            raise ValueError(
-                "❌ APPLICATION DATABASE NOT CONFIGURED.\n"
-                "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
-                "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
-            )
-        if self.APP_DB_NAME != "clearpath_app_db":
-            raise ValueError(
-                "❌ INVALID APPLICATION DATABASE NAME.\n"
-                "This application requires connection to 'clearpath_app_db'.\n"
-                f"Current APP_DB_NAME: {self.APP_DB_NAME}"
-            )
+        # After Phase 6 consolidation, app DB defaults to marketing DB (clarion_postgres).
+        # The separate clearpath_app_db is no longer required.
+        if not self.APP_DB_PASSWORD:
+            # Fall back to marketing DB password if APP_DB_PASSWORD not explicitly set
+            self.APP_DB_PASSWORD = self.POSTGRES_PASSWORD
+
+    @property
+    def _is_local_dev(self) -> bool:
+        """Check if running in local development mode"""
+        return self.ENVIRONMENT == "development" and (
+            "localhost" in self.POSTGRES_SERVER or
+            "127.0.0.1" in self.POSTGRES_SERVER
+        )
 
     @property
     def DATABASE_URI(self) -> str:
-        """Marketing data database URI (clarion_postgres)"""
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode=require"
+        """Marketing data database URI (clarion_postgres or local)"""
+        # Skip SSL for local development
+        ssl_param = "" if self._is_local_dev else "?sslmode=require"
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}{ssl_param}"
 
     @property
     def APP_DATABASE_URI(self) -> str:
-        """Application data database URI (clearpath_app_db)"""
-        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}?sslmode=require"
+        """Application data database URI (clearpath_app_db or local)"""
+        # Skip SSL for local development
+        ssl_param = "" if self._is_local_dev else "?sslmode=require"
+        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}{ssl_param}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")
@@ -204,6 +223,20 @@ class Settings(BaseSettings):
     SENDBLUE_SECRET_KEY: Optional[str] = os.getenv("SENDBLUE_SECRET_KEY")
     SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
     SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
+
+    # ==========================================================================
+    # IMESSAGE MAC MINI FLEET - Self-Hosted iMessage System
+    # ==========================================================================
+    # Feature flag to enable iMessage fleet (default: false, uses SendBlue)
+    USE_IMESSAGE_FLEET: bool = os.getenv("USE_IMESSAGE_FLEET", "false").lower() == "true"
+
+    # Message pacing settings
+    IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY: int = int(os.getenv("IMESSAGE_MAX_MESSAGES_PER_PHONE_PER_DAY", "50"))
+    IMESSAGE_QUEUE_BATCH_SIZE: int = int(os.getenv("IMESSAGE_QUEUE_BATCH_SIZE", "20"))
+
+    # Polling intervals (in minutes) - configured via Celery beat schedule
+    IMESSAGE_INBOUND_POLL_INTERVAL: int = int(os.getenv("IMESSAGE_INBOUND_POLL_INTERVAL", "2"))
+    IMESSAGE_HEALTH_CHECK_INTERVAL: int = int(os.getenv("IMESSAGE_HEALTH_CHECK_INTERVAL", "5"))
 
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file

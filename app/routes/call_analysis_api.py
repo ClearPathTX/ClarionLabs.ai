@@ -20,10 +20,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from anthropic import Anthropic
 
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_current_organization, OrganizationContext
 from app.models.sqlalchemy_models import User
 from app.core.config import settings
-from app.db.session import get_marketing_db
+from app.db.session import get_marketing_db, set_rls_context
 from app.ml.call_prediction import (
     CallPredictionFeatureEngineer,
     CallPredictionModel,
@@ -208,6 +208,7 @@ def get_ml_model() -> CallPredictionModel:
 @router.post("/analyze", response_model=CallAnalysisResponse)
 async def analyze_campaign_performance(
     request: CallAnalysisRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -216,6 +217,7 @@ async def analyze_campaign_performance(
 
     Returns detailed analysis of what's working and what's not
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -242,6 +244,7 @@ async def analyze_campaign_performance(
 @router.post("/compare")
 async def compare_periods(
     request: ComparisonRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -250,6 +253,7 @@ async def compare_periods(
 
     Returns metrics comparison showing what improved and what declined
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -274,6 +278,7 @@ async def compare_periods(
 @router.post("/recommendations", response_model=RecommendationResponse)
 async def get_recommendations(
     request: RecommendationRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -282,6 +287,7 @@ async def get_recommendations(
 
     Returns actionable recommendations ranked by priority
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         model = get_ml_model()
         engine = CallOptimizationEngine(db, model)
@@ -308,9 +314,11 @@ async def get_recommendations(
 @router.post("/chat")
 async def chat_analysis(
     request: ChatRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_user)
 ):
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # RecommendationFeedback is now in clarion_postgres (marketing_db)
     """
     Natural language interface for call analysis

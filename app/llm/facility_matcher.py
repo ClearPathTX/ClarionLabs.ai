@@ -628,31 +628,38 @@ class FacilityMatcher:
         """
         Get list of all known Meta ad accounts.
 
-        Uses FacilityRegistry as the primary source, with database fallback.
+        Uses database as the PRIMARY source (for actual account names),
+        with FacilityRegistry as fallback.
+
+        IMPORTANT: Database returns actual account names (e.g., "Flagler Health")
+        which allows proper data isolation. Registry returns canonical names
+        (e.g., "Flagler" for all Flagler-related accounts) which breaks isolation.
 
         Returns:
-            List of Meta account dictionaries
+            List of Meta account dictionaries with actual account names
         """
-        try:
-            # Use FacilityRegistry as primary source
-            from app.llm.facility_registry import Platform
-            return self.registry.get_available_accounts_for_parser(Platform.META)
-        except Exception as e:
-            logger.warning(f"Error getting Meta accounts from registry: {e}")
-
-        # Fallback: Try database
+        # PRIMARY: Try database first - returns actual account names for data isolation
         try:
             accounts = self.db.query(MetaAdsAccount).all()
             if accounts:
+                logger.debug(f"Loaded {len(accounts)} Meta accounts from database")
                 return [
                     {
                         "account_id": acc.account_id,
-                        "name": acc.name
+                        "name": acc.name.strip()  # Ensure clean names
                     }
                     for acc in accounts
                 ]
         except Exception as e:
             logger.warning(f"Error fetching Meta accounts from DB: {e}")
+
+        # FALLBACK: Try FacilityRegistry (canonical names - less precise)
+        try:
+            from app.llm.facility_registry import Platform
+            logger.debug("Falling back to FacilityRegistry for Meta accounts")
+            return self.registry.get_available_accounts_for_parser(Platform.META)
+        except Exception as e:
+            logger.warning(f"Error getting Meta accounts from registry: {e}")
 
         # Final fallback to legacy hardcoded mappings
         seen_ids = set()

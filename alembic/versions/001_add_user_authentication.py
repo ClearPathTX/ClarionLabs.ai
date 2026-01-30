@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 
 # revision identifiers, used by Alembic.
 revision = '001_add_user_auth'
-down_revision = None
+down_revision = '000_create_base_tables'
 branch_labels = None
 depends_on = None
 

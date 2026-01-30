@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.core.security import get_current_organization, OrganizationContext
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal, set_rls_context
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (
     MessageCreate,
@@ -240,6 +241,7 @@ async def send_message(
     app_db: Session = Depends(get_app_db),
 ):
     """Send a message to a lead"""
+    from app.core.config import settings
 
     # Verify lead exists (in marketing database)
     lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
@@ -249,67 +251,128 @@ async def send_message(
     if not lead.phone_number:
         raise HTTPException(status_code=400, detail="Lead has no phone number")
 
-    # Create message record (in app database)
-    db_message = LeadMessage(
-        lead_id=lead_id,
-        direction='outbound',
-        content=message.content,
-        media_url=message.media_url,
-        status='pending',
-        to_phone=lead.phone_number,
-        created_at=datetime.utcnow(),
-    )
-    app_db.add(db_message)
-    app_db.commit()
-    app_db.refresh(db_message)
+    # Check if iMessage fleet is enabled
+    if settings.USE_IMESSAGE_FLEET:
+        # Use self-hosted iMessage via Mac Mini fleet
+        from app.services.imessage_service import get_imessage_service
+        from app.services.imessage_exceptions import IMessageError, IMessagePhoneUnavailableError
 
-    try:
-        # Send via SendBlue
-        service = get_sendblue_service()
-        result = await service.send_message(
-            to_phone=lead.phone_number,
+        try:
+            service = get_imessage_service(app_db)
+
+            # Queue the message (will be sent by Celery worker)
+            queue_entry = service.queue_message(
+                lead_id=lead_id,
+                content=message.content,
+                media_url=message.media_url,
+                triggered_by='manual',
+            )
+
+            # Create a pending message response (actual message will be created when sent)
+            # For now, return a "queued" status so the UI knows it's in progress
+            db_message = LeadMessage(
+                lead_id=lead_id,
+                direction='outbound',
+                content=message.content,
+                media_url=message.media_url,
+                provider='imessage',
+                status='queued',
+                to_phone=lead.phone_number,
+                created_at=datetime.utcnow(),
+            )
+            app_db.add(db_message)
+            app_db.commit()
+            app_db.refresh(db_message)
+
+            logger.info(f"Message queued for lead {lead_id} (queue_entry={queue_entry.id})")
+
+            return SendMessageResponse(
+                success=True,
+                message=MessageResponse.model_validate(db_message),
+            )
+
+        except IMessagePhoneUnavailableError as e:
+            logger.warning(f"No iMessage phone available for lead {lead_id}: {e.user_msg}")
+            return SendMessageResponse(
+                success=False,
+                error=e.user_msg,
+            )
+        except IMessageError as e:
+            logger.error(f"iMessage error for lead {lead_id}: {e.technical_msg}")
+            return SendMessageResponse(
+                success=False,
+                error=e.user_msg,
+            )
+        except Exception as e:
+            logger.error(f"Unexpected error queueing iMessage for lead {lead_id}: {e}")
+            return SendMessageResponse(
+                success=False,
+                error=str(e),
+            )
+    else:
+        # Use SendBlue
+        # Create message record (in app database)
+        db_message = LeadMessage(
+            lead_id=lead_id,
+            direction='outbound',
             content=message.content,
             media_url=message.media_url,
+            provider='sendblue',
+            status='pending',
+            to_phone=lead.phone_number,
+            created_at=datetime.utcnow(),
         )
-
-        # Update message with SendBlue response
-        db_message.sendblue_message_id = result.get('message_handle')
-        db_message.status = result.get('status', 'sent')
-        db_message.sent_at = datetime.utcnow()
+        app_db.add(db_message)
         app_db.commit()
         app_db.refresh(db_message)
 
-        logger.info(f"Message sent to lead {lead_id}: {result.get('message_handle')}")
+        try:
+            # Send via SendBlue
+            service = get_sendblue_service()
+            result = await service.send_message(
+                to_phone=lead.phone_number,
+                content=message.content,
+                media_url=message.media_url,
+            )
 
-        return SendMessageResponse(
-            success=True,
-            message=MessageResponse.model_validate(db_message),
-        )
+            # Update message with SendBlue response
+            db_message.sendblue_message_id = result.get('message_handle')
+            db_message.status = result.get('status', 'sent')
+            db_message.sent_at = datetime.utcnow()
+            app_db.commit()
+            app_db.refresh(db_message)
 
-    except SendBlueError as e:
-        db_message.status = 'failed'
-        db_message.error_message = e.user_msg
-        app_db.commit()
-        app_db.refresh(db_message)
+            logger.info(f"Message sent to lead {lead_id}: {result.get('message_handle')}")
 
-        logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
+            return SendMessageResponse(
+                success=True,
+                message=MessageResponse.model_validate(db_message),
+            )
 
-        return SendMessageResponse(
-            success=False,
-            message=MessageResponse.model_validate(db_message),
-            error=e.user_msg,
-        )
-    except Exception as e:
-        db_message.status = 'failed'
-        db_message.error_message = str(e)
-        app_db.commit()
+        except SendBlueError as e:
+            db_message.status = 'failed'
+            db_message.error_message = e.user_msg
+            app_db.commit()
+            app_db.refresh(db_message)
 
-        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}")
+            logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
 
-        return SendMessageResponse(
-            success=False,
-            error=str(e),
-        )
+            return SendMessageResponse(
+                success=False,
+                message=MessageResponse.model_validate(db_message),
+                error=e.user_msg,
+            )
+        except Exception as e:
+            db_message.status = 'failed'
+            db_message.error_message = str(e)
+            app_db.commit()
+
+            logger.error(f"Unexpected error sending message to lead {lead_id}: {e}")
+
+            return SendMessageResponse(
+                success=False,
+                error=str(e),
+            )
 
 
 @router.post("/conversations/{lead_id}/read")

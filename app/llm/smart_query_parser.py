@@ -84,8 +84,8 @@ class DateRange:
         if self.value and self.value in relative_mappings:
             return relative_mappings[self.value]
 
-        # Default to last 30 days
-        return (today - timedelta(days=30), today)
+        # Default to last 7 days
+        return (today - timedelta(days=7), today)
 
     def _get_last_week(self, today):
         days_since_monday = today.weekday()
@@ -281,7 +281,7 @@ JSON SCHEMA:
    - "last 30 days", "past 30 days", "past month" → value: "last_30_days"
    - "last 90 days", "past 90 days", "last quarter" → value: "last_90_days"
    - "recently", "lately" → value: "last_7_days"
-   - If NO date mentioned → value: "last_30_days"
+   - If NO date mentioned → value: "last_7_days"
 
    For specific dates like "January 1 to January 15":
    - type: "absolute", start_date: "YYYY-MM-DD", end_date: "YYYY-MM-DD"
@@ -310,7 +310,7 @@ JSON SCHEMA:
 EXAMPLES:
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
-- "How are all facilities doing?" → facilities: [], date_range.value: "last_30_days"
+- "How are all facilities doing?" → facilities: [], date_range.value: "last_7_days"
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "which facility has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"
@@ -365,9 +365,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 5.0
-    _timeout_min: float = 3.0
-    _timeout_max: float = 10.0
+    _timeout_base: float = 15.0  # Increased from 5s - Claude Haiku can be slow
+    _timeout_min: float = 8.0    # Increased from 3s - minimum viable timeout
+    _timeout_max: float = 30.0   # Increased from 10s - allow for slow responses
 
     def __init__(self, platform: str = "meta"):
         """
@@ -653,7 +653,7 @@ Parse this query and return ONLY the JSON:"""
         date_range_data = parsed.get("date_range", {})
         date_range = DateRange(
             type=date_range_data.get("type", "relative"),
-            value=date_range_data.get("value", "last_30_days"),
+            value=date_range_data.get("value", "last_7_days"),
             start_date=date_range_data.get("start_date"),
             end_date=date_range_data.get("end_date"),
         )
@@ -792,7 +792,7 @@ Parse this query and return ONLY the JSON:"""
             facilities=[],
             account_ids=[],
             metrics=[],
-            date_range=DateRange(type="relative", value="last_30_days"),
+            date_range=DateRange(type="relative", value="last_7_days"),
             intent="performance",
             confidence=0.5,
             ambiguity="timeout",
@@ -813,7 +813,7 @@ Parse this query and return ONLY the JSON:"""
             facilities=[],
             account_ids=[],
             metrics=[],
-            date_range=DateRange(type="relative", value="last_30_days"),
+            date_range=DateRange(type="relative", value="last_7_days"),
             intent="performance",
             confidence=0.4,
             ambiguity="error",
@@ -834,7 +834,7 @@ Parse this query and return ONLY the JSON:"""
             facilities=[],
             account_ids=[],
             metrics=[],
-            date_range=DateRange(type="relative", value="last_30_days"),
+            date_range=DateRange(type="relative", value="last_7_days"),
             intent="performance",
             confidence=0.5,
             ambiguity="parse_error",

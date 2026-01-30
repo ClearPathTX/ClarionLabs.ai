@@ -1,0 +1,72 @@
+# =============================================================================
+# LOCAL DEVELOPMENT ENVIRONMENT
+# =============================================================================
+# This docker-compose file provides a complete local development environment
+# for the multi-tenant migration work. It includes:
+# - PostgreSQL 14 (mimics AWS RDS)
+# - Redis (for Celery tasks and caching)
+#
+# USAGE:
+#   docker-compose -f docker-compose.local.yml up -d
+#
+# IMPORTANT:
+#   - Uses port 5433 to avoid conflicts with any local PostgreSQL
+#   - Creates both databases: clarion_postgres_local and clearpath_app_local
+#   - Data persists in Docker volumes between restarts
+#
+# To connect via psql:
+#   psql -h localhost -p 5433 -U postgres -d clarion_postgres_local
+# =============================================================================
+
+version: '3.8'
+
+services:
+  # PostgreSQL 15 - Local development database (matches production version)
+  postgres-local:
+    image: postgres:15-alpine
+    container_name: clearpath-postgres-local
+    ports:
+      - "5433:5432"  # Use 5433 to avoid conflicts with local PostgreSQL
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: localdev123
+      POSTGRES_DB: clarion_postgres_local
+    volumes:
+      - postgres_local_data:/var/lib/postgresql/data
+      - ./scripts/setup/init_local_postgres.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - clearpath-local-network
+
+  # Redis for Celery task queue and caching
+  redis-local:
+    image: redis:7-alpine
+    container_name: clearpath-redis-local
+    ports:
+      - "6380:6379"  # Use 6380 to avoid conflicts with local Redis
+    volumes:
+      - redis_local_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - clearpath-local-network
+
+volumes:
+  postgres_local_data:
+    driver: local
+  redis_local_data:
+    driver: local
+
+networks:
+  clearpath-local-network:
+    driver: bridge

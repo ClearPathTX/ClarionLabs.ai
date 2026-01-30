@@ -846,7 +846,7 @@ async def get_copy_pattern_weights(
     Weights < 1.0 indicate patterns that underperform.
     """
     try:
-        from app.db.session import MarketingSessionLocal
+        from app.db.session import MarketingSessionLocal, set_rls_context
         from sqlalchemy import text
 
         db = MarketingSessionLocal()

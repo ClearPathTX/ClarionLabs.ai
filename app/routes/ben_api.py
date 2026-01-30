@@ -11,7 +11,7 @@ from datetime import datetime, date
 import uuid
 from loguru import logger
 
-from app.db.session import get_marketing_db
+from app.db.session import get_marketing_db, set_rls_context
 from app.models.sqlalchemy_models import (
     BenPayer,
     BenPatient,
@@ -21,9 +21,11 @@ from app.models.sqlalchemy_models import (
     BenCheckHistory,
     BenCheckNote,
     User,
+    Organization,
+    OrganizationMember,
     CRMEnhancement,  # For VOB sync to CRM
 )
-from app.core.security import get_current_user_optional
+from app.core.security import get_current_user_optional, get_current_organization, OrganizationContext
 from app.models.ben_schemas import (
     PayerResponse,
     PayerListResponse,
@@ -65,6 +67,25 @@ from app.services.smart_payer_service import get_smart_payer_service
 
 
 router = APIRouter(prefix="/ben", tags=["B.E.N. Insurance Verification"])
+
+
+def _get_org_facility_info(db: Session, user_id: int) -> dict:
+    """Get facility info from user's Organization (Phase 7: moved from User model)."""
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user_id,
+        OrganizationMember.status == 'active'
+    ).first()
+    if not membership:
+        return {"name": None, "npi": None, "taxonomy": None, "service_codes": None}
+    org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
+    if not org:
+        return {"name": None, "npi": None, "taxonomy": None, "service_codes": None}
+    return {
+        "name": org.name,
+        "npi": org.npi,
+        "taxonomy": org.taxonomy_code,
+        "service_codes": (org.settings or {}).get('facility_service_codes'),
+    }
 
 
 # =============================================================================
@@ -458,6 +479,7 @@ async def delete_policy(
 @router.post("/eligibility/check", response_model=EligibilityCheckResponse)
 async def check_eligibility(
     request: EligibilityCheckRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -474,6 +496,7 @@ async def check_eligibility(
     If the user has configured their facility settings (NPI, name, taxonomy),
     those will be used in the eligibility request for accurate network status.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Get patient
     patient = db.query(BenPatient).filter(BenPatient.id == request.patient_id).first()
     if not patient:
@@ -488,16 +511,17 @@ async def check_eligibility(
     if policy.patient_id != patient.id:
         raise HTTPException(status_code=400, detail="Policy does not belong to this patient")
 
-    # Get user's facility info if available (before creating check record)
+    # Get facility info from user's Organization (Phase 7: moved from User model)
     provider_name = None
     provider_npi = None
     provider_taxonomy = None
     facility_service_codes = None
     if current_user:
-        provider_name = current_user.facility_name
-        provider_npi = current_user.facility_npi
-        provider_taxonomy = current_user.facility_taxonomy
-        facility_service_codes = current_user.facility_service_codes
+        facility_info = _get_org_facility_info(db, current_user.id)
+        provider_name = facility_info["name"]
+        provider_npi = facility_info["npi"]
+        provider_taxonomy = facility_info["taxonomy"]
+        facility_service_codes = facility_info["service_codes"]
 
     # Determine which service type codes to use:
     # 1. Use request.service_type_codes if explicitly provided
@@ -1012,6 +1036,7 @@ async def get_check_history(
 @router.post("/eligibility/batch", response_model=BatchEligibilityResponse)
 async def submit_batch_eligibility(
     request: BatchEligibilityRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -1026,10 +1051,12 @@ async def submit_batch_eligibility(
     - Periodic eligibility refresh for patient population
     - Pre-admission batch verification
     """
-    # Get user's facility info
-    provider_name = current_user.facility_name if current_user else None
-    provider_npi = current_user.facility_npi if current_user else None
-    provider_taxonomy = current_user.facility_taxonomy if current_user else None
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+    # Get facility info from Organization (Phase 7)
+    facility_info = _get_org_facility_info(db, current_user.id) if current_user else {}
+    provider_name = facility_info.get("name")
+    provider_npi = facility_info.get("npi")
+    provider_taxonomy = facility_info.get("taxonomy")
 
     # Build batch checks
     batch_checks = []
@@ -1119,6 +1146,7 @@ async def get_batch_status(
 @router.post("/insurance/discover", response_model=InsuranceDiscoveryResponse)
 async def discover_insurance(
     request: InsuranceDiscoveryRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -1130,6 +1158,7 @@ async def discover_insurance(
     - Verifying coverage exists before intake
     - Finding all active coverages for a patient
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Get patient info
     patient_name = None
     if request.patient_id:
@@ -1163,9 +1192,10 @@ async def discover_insurance(
             "zip": request.zip_code,
         } if request.address_line1 else None
 
-    # Get facility info
-    provider_name = current_user.facility_name if current_user else None
-    provider_npi = current_user.facility_npi if current_user else None
+    # Get facility info from Organization (Phase 7)
+    facility_info = _get_org_facility_info(db, current_user.id) if current_user else {}
+    provider_name = facility_info.get("name")
+    provider_npi = facility_info.get("npi")
 
     try:
         result = await stedi_service.discover_insurance(
@@ -1309,6 +1339,7 @@ async def get_cached_eligibility(
 @router.post("/eligibility/refresh/{patient_id}")
 async def refresh_eligibility(
     patient_id: str,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -1320,6 +1351,7 @@ async def refresh_eligibility(
     2. Performs a new eligibility check
     3. Returns the updated result
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
@@ -2057,10 +2089,12 @@ async def get_check_notes(
 async def add_check_note(
     check_id: str,
     note: CheckNoteCreate,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user = Depends(get_current_user_optional),
 ):
     """Add a note to an eligibility check."""
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")

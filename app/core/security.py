@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Optional, Union, List
-from fastapi import HTTPException, Security, Depends
+from typing import Optional, Union, List, TYPE_CHECKING
+from uuid import UUID
+from fastapi import HTTPException, Security, Depends, Request
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
@@ -9,7 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_app_db
-from app.models.sqlalchemy_models import User
+from app.models.sqlalchemy_models import User, Organization, OrganizationMember
+
+if TYPE_CHECKING:
+    pass
 
 
 # =============================================================================
@@ -29,15 +33,46 @@ class UnifiedUser:
     user_type: str  # "internal" or "saas"
     role: Optional[str] = None
 
-    # Internal user fields
-    allowed_campaign_ids: Optional[List[int]] = None
-    allowed_customer_ids: Optional[List[str]] = None
+    # NOTE: allowed_campaign_ids/allowed_customer_ids removed in Phase 7
+    # Access control is now handled by RLS + organization_id
 
     # SaaS user fields
     company_name: Optional[str] = None
     subscription_tier: Optional[str] = None
     subscription_status: Optional[str] = None
     saas_user_id: Optional[str] = None  # Original SaaS user UUID for DB lookups
+
+
+# =============================================================================
+# Organization Context for Multi-Tenant RLS
+# =============================================================================
+
+@dataclass
+class OrganizationContext:
+    """
+    Organization context for multi-tenant data access.
+
+    This context is used to:
+    1. Set PostgreSQL session variables for RLS (Row Level Security)
+    2. Provide organization info to routes that need it
+    3. Track superadmin status for RLS bypass
+    """
+    organization_id: UUID
+    organization_name: str
+    organization_slug: str
+    org_type: str  # 'platform_provider' or 'client'
+    member_role: str  # User's role in this organization
+    is_platform_superadmin: bool  # Can see all orgs' data
+
+    @property
+    def is_platform_provider(self) -> bool:
+        """Check if this is the ClearPath platform provider organization."""
+        return self.org_type == 'platform_provider'
+
+
+# ClearPath's fixed organization ID (assigned during migration)
+CLEARPATH_ORG_ID = UUID("11111111-1111-1111-1111-111111111111")
+
 
 # Password hashing - using bcrypt directly to avoid passlib version issues
 # pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -279,6 +314,136 @@ async def get_current_clearpath_employee(
     return current_user
 
 
+# =============================================================================
+# Multi-Tenant Organization Context
+# =============================================================================
+
+async def get_current_organization(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db),
+    x_organization_id: Optional[str] = None  # Header for org switching (future)
+) -> OrganizationContext:
+    """
+    Get the organization context for the current user.
+
+    This dependency:
+    1. Looks up the user's organization membership
+    2. Returns organization context for RLS filtering
+    3. Determines if user is a platform superadmin
+
+    For users in multiple organizations (future), the X-Organization-ID header
+    can be used to specify which organization context to use.
+
+    Usage:
+        @router.get("/data")
+        async def get_data(
+            org: OrganizationContext = Depends(get_current_organization),
+            db: Session = Depends(get_app_db)
+        ):
+            # RLS will automatically filter by org.organization_id
+            return db.query(SomeModel).all()
+    """
+    from loguru import logger
+
+    # Find user's organization membership
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == current_user.id,
+        OrganizationMember.status == 'active'
+    ).first()
+
+    if not membership:
+        logger.warning(f"User {current_user.id} has no active organization membership")
+        raise HTTPException(
+            status_code=403,
+            detail="No organization membership found. Please contact support."
+        )
+
+    # Get the organization
+    organization = db.query(Organization).filter(
+        Organization.id == membership.organization_id
+    ).first()
+
+    if not organization:
+        logger.error(f"Organization {membership.organization_id} not found for user {current_user.id}")
+        raise HTTPException(
+            status_code=500,
+            detail="Organization not found"
+        )
+
+    if organization.status != 'active':
+        logger.warning(f"User {current_user.id} tried to access inactive organization {organization.id}")
+        raise HTTPException(
+            status_code=403,
+            detail="Organization is inactive"
+        )
+
+    # Determine if user is a platform superadmin
+    # Superadmins are members of the platform_provider org with 'superadmin' role
+    is_superadmin = (
+        organization.org_type == 'platform_provider' and
+        membership.role == 'superadmin'
+    )
+
+    logger.debug(
+        f"Organization context: user={current_user.id}, org={organization.slug}, "
+        f"role={membership.role}, superadmin={is_superadmin}"
+    )
+
+    return OrganizationContext(
+        organization_id=organization.id,
+        organization_name=organization.name,
+        organization_slug=organization.slug,
+        org_type=organization.org_type,
+        member_role=membership.role,
+        is_platform_superadmin=is_superadmin
+    )
+
+
+async def get_current_organization_optional(
+    current_user: Optional[User] = Depends(get_current_user_optional),
+    db: Session = Depends(get_app_db)
+) -> Optional[OrganizationContext]:
+    """
+    Get organization context if user is authenticated, otherwise return None.
+    Use this for endpoints that work with or without authentication.
+    """
+    if not current_user:
+        return None
+
+    try:
+        # Reuse the main function logic
+        membership = db.query(OrganizationMember).filter(
+            OrganizationMember.user_id == current_user.id,
+            OrganizationMember.status == 'active'
+        ).first()
+
+        if not membership:
+            return None
+
+        organization = db.query(Organization).filter(
+            Organization.id == membership.organization_id
+        ).first()
+
+        if not organization or organization.status != 'active':
+            return None
+
+        is_superadmin = (
+            organization.org_type == 'platform_provider' and
+            membership.role == 'superadmin'
+        )
+
+        return OrganizationContext(
+            organization_id=organization.id,
+            organization_name=organization.name,
+            organization_slug=organization.slug,
+            org_type=organization.org_type,
+            member_role=membership.role,
+            is_platform_superadmin=is_superadmin
+        )
+    except Exception:
+        return None
+
+
 # Legacy API Key authentication (kept for backward compatibility)
 async def get_api_key(api_key: str = Security(api_key_header)):
     """
@@ -479,6 +644,5 @@ async def get_unified_current_user(
             is_active=user.is_active,
             user_type="internal",
             role=getattr(user, 'role', 'admin'),
-            allowed_campaign_ids=getattr(user, 'allowed_campaign_ids', None),
-            allowed_customer_ids=getattr(user, 'allowed_customer_ids', None)
+            # allowed_campaign_ids/allowed_customer_ids removed - RLS handles access control
         )

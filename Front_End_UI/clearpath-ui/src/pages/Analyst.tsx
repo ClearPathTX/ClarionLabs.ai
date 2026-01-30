@@ -630,9 +630,9 @@ export const Analyst = () => {
         assistantMessage = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: response.response,
+          content: response.response || 'No response generated',
           timestamp: new Date(),
-          data: {
+          data: response.data_summary ? {
             date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
             days_analyzed: response.data_summary.time_period_days,
             campaigns_analyzed: response.data_summary.campaigns_analyzed,
@@ -644,7 +644,7 @@ export const Analyst = () => {
               total_clicks: response.data_summary.total_clicks,
               overall_ctr: response.data_summary.overall_ctr,
             }
-          } as InsightResponse['data_summary'],
+          } as InsightResponse['data_summary'] : undefined,
         }
       } else {
         // Google Ads analysis (default) - using smart endpoint with clarification support
@@ -1021,7 +1021,7 @@ export const Analyst = () => {
                     </div>
 
                     {message.role === 'assistant' && !message.error ? (
-                      <div className="text-[15px] leading-relaxed prose prose-invert prose-base max-w-none
+                      <div className="text-[15px] leading-relaxed prose prose-invert prose-base max-w-none overflow-x-auto
                         prose-headings:text-cyan-300 prose-headings:font-bold prose-headings:tracking-tight
                         prose-h1:text-3xl prose-h1:mb-6 prose-h1:mt-8 prose-h1:border-b prose-h1:border-cyan-500/30 prose-h1:pb-3
                         prose-h2:text-2xl prose-h2:mb-4 prose-h2:mt-6 prose-h2:border-b prose-h2:border-cyan-500/20 prose-h2:pb-2
@@ -1035,7 +1035,7 @@ export const Analyst = () => {
                         prose-code:text-cyan-300 prose-code:bg-cyan-950/40 prose-code:px-2 prose-code:py-1 prose-code:rounded prose-code:text-sm prose-code:font-mono
                         prose-pre:bg-navy-800 prose-pre:border prose-pre:border-cyan-500/30 prose-pre:rounded-lg prose-pre:p-4 prose-pre:my-4
                         prose-blockquote:border-l-4 prose-blockquote:border-cyan-500 prose-blockquote:pl-4 prose-blockquote:italic prose-blockquote:text-gray-300 prose-blockquote:my-4
-                        prose-table:w-full prose-table:border-collapse prose-table:my-6 prose-table:shadow-lg prose-table:shadow-cyan-900/30 prose-table:rounded-lg prose-table:overflow-hidden prose-table:border prose-table:border-cyan-500/40
+                        prose-table:w-full prose-table:border-collapse prose-table:my-6 prose-table:shadow-lg prose-table:shadow-cyan-900/30 prose-table:rounded-lg prose-table:border prose-table:border-cyan-500/40
                         prose-thead:bg-gradient-to-r prose-thead:from-cyan-900/90 prose-thead:to-cyan-800/70 prose-thead:border-b-2 prose-thead:border-cyan-500/50
                         prose-th:text-cyan-200 prose-th:font-bold prose-th:text-left prose-th:px-4 prose-th:py-3 prose-th:border-r prose-th:border-cyan-500/40 prose-th:last:border-r-0 prose-th:text-sm prose-th:uppercase prose-th:tracking-wide
                         prose-tbody:bg-navy-900/50

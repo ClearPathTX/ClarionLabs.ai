@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, distinct, Integer, or_, and_, case
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.core.security import get_api_key, get_current_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, get_app_db, set_rls_context
 from app.models.sqlalchemy_models import (
     User,
+    Organization,
+    OrganizationMember,
     CRMEnhancement,
     CallLevelData,
     CampaignPerformance,
@@ -30,6 +32,7 @@ security = HTTPBearer(auto_error=False)
 
 # Helper function to get user from JWT or allow API key
 async def get_user_or_api_key(
+    org: OrganizationContext = Depends(get_current_organization),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_app_db)
 ) -> Optional[User]:
@@ -37,6 +40,7 @@ async def get_user_or_api_key(
     Accept either JWT token (for user auth) or API key (legacy).
     Returns User object if JWT is valid, None if API key is used.
     """
+    set_rls_context(app_db, org.organization_id, org.is_platform_superadmin)
     if credentials:
         try:
             # Try JWT authentication - use app_db for user lookup
@@ -736,6 +740,7 @@ async def get_leads(
     page_size: int = Query(50, ge=1, le=500, description="Items per page"),
     sort_by: str = Query("lead_created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -743,6 +748,7 @@ async def get_leads(
     Get paginated list of leads with filtering and search.
     By default, soft-deleted leads are excluded.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Build query
         query = db.query(CRMEnhancement)
@@ -822,6 +828,7 @@ async def get_leads(
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
     lead_id: int = Path(..., description="Lead database ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -831,6 +838,7 @@ async def get_lead_by_id(
     Handles legacy column mapping (name -> contact_name, phone -> contact_phone)
     and enriches from power_dialer_leads if needed.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
 
@@ -899,6 +907,7 @@ async def get_lead_by_id(
 @router.post("/leads", response_model=LeadDetail)
 async def create_lead(
     lead_data: LeadCreateRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -907,6 +916,7 @@ async def create_lead(
     Create a new lead manually (Feature 1.1).
     This allows users to add leads that weren't captured through Google Ads.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
@@ -970,6 +980,7 @@ async def create_lead(
 @router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
 async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -977,6 +988,7 @@ async def bulk_update_leads(
     Bulk update multiple leads at once (Feature 1.2).
     Maximum 100 leads per request.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk update")
@@ -1047,6 +1059,7 @@ async def bulk_update_leads(
 @router.delete("/leads/{lead_id}")
 async def delete_lead(
     lead_id: int = Path(..., description="Lead database ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1054,6 +1067,7 @@ async def delete_lead(
     Soft delete a lead (Feature 1.3).
     The lead is marked as deleted but not permanently removed.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
 
@@ -1085,6 +1099,7 @@ async def delete_lead(
 @router.delete("/leads/bulk", response_model=BulkUpdateResponse)
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1092,6 +1107,7 @@ async def bulk_delete_leads(
     Bulk soft delete multiple leads (Feature 1.3).
     Maximum 100 leads per request.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
@@ -1143,12 +1159,14 @@ async def bulk_delete_leads(
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
 async def restore_lead(
     lead_id: int = Path(..., description="Lead database ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Restore a soft-deleted lead (Feature 1.3).
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
 
@@ -1182,6 +1200,7 @@ async def restore_lead(
 async def get_deleted_leads(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1189,6 +1208,7 @@ async def get_deleted_leads(
     Get list of soft-deleted leads (Feature 1.3).
     Admin endpoint to view deleted leads for potential restoration.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         query = db.query(CRMEnhancement).filter(CRMEnhancement.is_deleted == True)
 
@@ -1218,6 +1238,7 @@ async def get_deleted_leads(
 async def update_lead_status(
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1225,6 +1246,7 @@ async def update_lead_status(
     Update lead status and related fields.
     Supports all editable fields including contact info, assignment, and custom fields.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
 
@@ -1299,6 +1321,7 @@ async def update_lead_status(
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
     lead_id: int = Path(..., description="Lead database ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1306,6 +1329,7 @@ async def get_lead_calls(
     Get all calls associated with a lead (matched by GCLID)
     Returns full call details including transcript, keyword, and landing page
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # First get the lead to find its GCLID
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
@@ -1378,6 +1402,7 @@ class BenEligibilityData(BaseModel):
 @router.get("/leads/{lead_id}/ben-eligibility", response_model=BenEligibilityData)
 async def get_lead_ben_eligibility(
     lead_id: int = Path(..., description="Lead database ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1386,6 +1411,7 @@ async def get_lead_ben_eligibility(
 
     Returns the latest eligibility check info if the lead is linked to a B.E.N. patient.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Get the lead
         lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
@@ -1520,6 +1546,7 @@ class RunVobCheckResponse(BaseModel):
 async def run_vob_check_from_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     request: RunVobCheckRequest = ...,
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -1532,6 +1559,7 @@ async def run_vob_check_from_lead(
     3. Runs the eligibility check via Stedi
     4. Auto-syncs results back to the CRM lead
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     import uuid
     from datetime import date as date_type
     from app.services.stedi_service import stedi_service
@@ -1613,10 +1641,21 @@ async def run_vob_check_from_lead(
         check_id = str(uuid.uuid4())
         from app.models.sqlalchemy_models import BenEligibilityCheck
 
-        # Get user's facility info if available
-        provider_name = user.facility_name if user else None
-        provider_npi = user.facility_npi if user else None
-        provider_taxonomy = user.facility_taxonomy if user else None
+        # Get facility info from Organization (Phase 7: moved from User model)
+        provider_name = None
+        provider_npi = None
+        provider_taxonomy = None
+        if user:
+            membership = db.query(OrganizationMember).filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == 'active'
+            ).first()
+            if membership:
+                org = db.query(Organization).filter(Organization.id == membership.organization_id).first()
+                if org:
+                    provider_name = org.name
+                    provider_npi = org.npi
+                    provider_taxonomy = org.taxonomy_code
 
         db_check = BenEligibilityCheck(
             id=check_id,
@@ -1735,12 +1774,14 @@ async def get_calls(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
     limit: int = Query(100, ge=1, le=500, description="Max results"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of calls with filtering
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         query = db.query(CallLevelData)
 
@@ -1768,12 +1809,14 @@ async def get_calls(
 @router.get("/calls/{call_id}", response_model=CallDetail)
 async def get_call_by_id(
     call_id: int = Path(..., description="Call ID"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get detailed information for a specific call including transcript
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         call = db.query(CallLevelData).filter(CallLevelData.call_id == call_id).first()
 
@@ -1793,12 +1836,14 @@ async def get_call_by_id(
 async def get_crm_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get CRM overview analytics
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Build base query
         query = db.query(CRMEnhancement)
@@ -1875,12 +1920,14 @@ async def get_crm_analytics(
 async def get_conversion_funnel(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get conversion funnel data
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         query = db.query(CRMEnhancement)
 
@@ -1923,12 +1970,14 @@ async def get_campaign_performance(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get all campaign performance metrics from campaign_performance table
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Calculate date range
         if days:
@@ -2010,12 +2059,14 @@ async def get_campaign_performance(
 
 @router.get("/filters/statuses", response_model=List[str])
 async def get_lead_statuses(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead statuses for filtering
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         statuses = db.query(distinct(CRMEnhancement.status)).filter(
             CRMEnhancement.status.isnot(None)
@@ -2030,12 +2081,14 @@ async def get_lead_statuses(
 
 @router.get("/filters/sources", response_model=List[str])
 async def get_lead_sources(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead sources for filtering
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         sources = db.query(distinct(CRMEnhancement.lead_source)).filter(
             CRMEnhancement.lead_source.isnot(None)
@@ -2050,12 +2103,14 @@ async def get_lead_sources(
 
 @router.get("/filters/call-outcomes", response_model=List[str])
 async def get_call_outcomes(
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique call outcomes for filtering
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         outcomes = db.query(distinct(CallLevelData.call_outcome)).filter(
             CallLevelData.call_outcome.isnot(None)
@@ -2072,6 +2127,7 @@ async def get_call_outcomes(
 async def get_call_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -2081,6 +2137,7 @@ async def get_call_analytics(
     - Call answer rate by hour of day
     - Correlation between call duration and admission rate
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Base query with date filters
         base_query = db.query(CallLevelData)
@@ -2203,6 +2260,7 @@ async def get_call_analytics(
 async def get_geographic_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -2210,6 +2268,7 @@ async def get_geographic_analytics(
     Get geographic analytics showing call and lead metrics by state and city.
     Includes call volume, answer rates, and admission rates by geographic location.
     """
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # US state abbreviation to full name mapping
         state_names = {

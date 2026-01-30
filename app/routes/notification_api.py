@@ -6,11 +6,11 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import desc, and_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db, get_marketing_db
+from app.db.session import get_app_db, get_marketing_db, set_rls_context
 from app.models.sqlalchemy_models import (
     User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData
 )
-from app.core.security import get_current_user
+from app.core.security import get_current_user, get_current_organization, OrganizationContext
 from loguru import logger
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -583,9 +583,13 @@ def get_notifications(
     unread_only: bool = False,
     notification_type: Optional[str] = None,
     current_user: User = Depends(get_current_user),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db)
 ):
     """Get notifications for the current user"""
+    # Set RLS context for tenant isolation
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+
     query = db.query(Notification).filter(
         Notification.user_id == current_user.id
     )
@@ -606,9 +610,13 @@ def get_notifications(
 @router.get("/stats", response_model=NotificationStats)
 def get_notification_stats(
     current_user: User = Depends(get_current_user),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db)
 ):
     """Get notification statistics"""
+    # Set RLS context for tenant isolation
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+
     notifications = db.query(Notification).filter(
         Notification.user_id == current_user.id
     ).all()
@@ -630,9 +638,13 @@ def get_notification_stats(
 def mark_notification_read(
     notification_id: int,
     current_user: User = Depends(get_current_user),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db)
 ):
     """Mark a notification as read"""
+    # Set RLS context for tenant isolation
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+
     notification = db.query(Notification).filter(
         and_(
             Notification.id == notification_id,
@@ -658,9 +670,13 @@ def mark_notification_read(
 @router.post("/mark-all-read")
 def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db)
 ):
     """Mark all notifications as read"""
+    # Set RLS context for tenant isolation
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+
     db.query(Notification).filter(
         and_(
             Notification.user_id == current_user.id,
@@ -680,9 +696,13 @@ def mark_all_notifications_read(
 def delete_notification(
     notification_id: int,
     current_user: User = Depends(get_current_user),
+    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db)
 ):
     """Delete a notification"""
+    # Set RLS context for tenant isolation
+    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
+
     notification = db.query(Notification).filter(
         and_(
             Notification.id == notification_id,
