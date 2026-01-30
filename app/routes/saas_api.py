@@ -20,6 +20,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.encryption import encrypt_token, decrypt_token
 from app.db.session import get_app_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection, SaaSRefreshToken
 from app.core.saas_security import (
@@ -581,8 +582,8 @@ async def salesforce_callback(
 
     if existing_connection:
         # Update existing connection
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
-        existing_connection.refresh_token_encrypted = refresh_token  # TODO: Encrypt with Fernet
+        existing_connection.access_token_encrypted = encrypt_token(access_token)
+        existing_connection.refresh_token_encrypted = encrypt_token(refresh_token) if refresh_token else None
         existing_connection.account_id = instance_url
         existing_connection.account_name = f"Salesforce ({username})" if username else "Salesforce"
         existing_connection.token_expires_at = None  # Refresh tokens don't expire (if configured correctly)
@@ -598,8 +599,8 @@ async def salesforce_callback(
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="salesforce",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
-            refresh_token_encrypted=refresh_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(access_token),
+            refresh_token_encrypted=encrypt_token(refresh_token) if refresh_token else None,
             account_id=instance_url,
             account_name=f"Salesforce ({username})" if username else "Salesforce",
             token_expires_at=None,  # Refresh tokens don't expire
@@ -750,8 +751,8 @@ async def connect_ctm(
 
     if existing:
         # Update existing
-        existing.access_token_encrypted = request.api_key  # TODO: Encrypt
-        existing.refresh_token_encrypted = request.api_secret  # TODO: Encrypt
+        existing.access_token_encrypted = encrypt_token(request.api_key)
+        existing.refresh_token_encrypted = encrypt_token(request.api_secret)
         existing.is_connected = True
         existing.is_healthy = True  # TODO: Verify credentials
         existing.connected_at = datetime.utcnow()
@@ -762,8 +763,8 @@ async def connect_ctm(
         connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="ctm",
-            access_token_encrypted=request.api_key,  # TODO: Encrypt
-            refresh_token_encrypted=request.api_secret,  # TODO: Encrypt
+            access_token_encrypted=encrypt_token(request.api_key),
+            refresh_token_encrypted=encrypt_token(request.api_secret),
             is_connected=True,
             is_healthy=True,
             connected_at=datetime.utcnow()
@@ -870,7 +871,7 @@ async def connect_meta_with_token(
 
     if existing:
         # Update existing connection
-        existing.access_token_encrypted = request.access_token  # TODO: Encrypt with Fernet
+        existing.access_token_encrypted = encrypt_token(request.access_token)
         existing.token_expires_at = None  # System User tokens don't expire
         existing.account_id = request.account_id
         existing.account_name = account_name
@@ -886,7 +887,7 @@ async def connect_meta_with_token(
         new_connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="meta_ads",
-            access_token_encrypted=request.access_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(request.access_token),
             token_expires_at=None,  # System User tokens don't expire
             account_id=request.account_id,
             account_name=account_name,
@@ -1093,7 +1094,7 @@ async def meta_ads_callback(
 
     if existing_connection:
         # Update existing connection (preserve existing account selection if any)
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
+        existing_connection.access_token_encrypted = encrypt_token(access_token)
         existing_connection.token_expires_at = token_expires_at
         existing_connection.scopes = settings.META_OAUTH_SCOPES.split(",")
         existing_connection.is_connected = True
@@ -1108,7 +1109,7 @@ async def meta_ads_callback(
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="meta_ads",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(access_token),
             token_expires_at=token_expires_at,
             account_id=None,  # User will select
             account_name=None,

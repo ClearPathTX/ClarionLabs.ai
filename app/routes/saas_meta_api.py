@@ -18,8 +18,13 @@ from sqlalchemy.orm import Session
 from app.db.session import get_app_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection
 from app.core.saas_security import get_current_saas_user
+from app.core.encryption import decrypt_token
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
+
+# Meta Graph API version - unified across all Meta API calls
+META_GRAPH_API_VERSION = "v21.0"
+META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 
 
 # =============================================================================
@@ -167,9 +172,9 @@ async def get_available_accounts(
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                "https://graph.facebook.com/v18.0/me/adaccounts",
+                f"{META_GRAPH_API_BASE}/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": decrypt_token(connection.access_token_encrypted),
                     "fields": "id,name,currency,business_name,account_status"
                 }
             )
@@ -219,9 +224,9 @@ async def get_kpis(
         # Fetch account insights from Meta API
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": decrypt_token(connection.access_token_encrypted),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,frequency,actions",
                     "level": "account"
@@ -292,9 +297,9 @@ async def get_campaigns(
         async with httpx.AsyncClient(timeout=30.0) as client:
             # First, get campaigns
             campaigns_response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/campaigns",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/campaigns",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": decrypt_token(connection.access_token_encrypted),
                     "fields": "id,name,status,objective",
                     "limit": 100
                 }
@@ -331,9 +336,9 @@ async def get_campaigns(
 
             # Get insights for campaigns
             insights_response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": decrypt_token(connection.access_token_encrypted),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
                     "level": "campaign",
@@ -425,9 +430,9 @@ async def get_daily_breakdown(
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": decrypt_token(connection.access_token_encrypted),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,actions",
                     "level": "account",
