@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom'
 import { Download, ChevronRight, Calendar, Database as DatabaseIcon, AlertCircle, ArrowUpDown, ArrowUp, ArrowDown, Search, Filter, X, Table2, Columns, Rows3, HardDrive } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { databaseApi } from '../services/databaseApi'
 import { authApi } from '../services/authApi'
@@ -348,30 +347,26 @@ export const Database = () => {
                 {/* Date Range Picker */}
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-cyan-500 flex-shrink-0" />
-                  <Select
+                  <select
                     value={dateRange}
-                    onValueChange={(val: string) => {
-                      setDateRange(val)
-                      if (val !== 'custom') {
+                    onChange={(e) => {
+                      setDateRange(e.target.value)
+                      if (e.target.value !== 'custom') {
                         setCustomStartDate('')
                         setCustomEndDate('')
                       }
                       setCurrentPage(0)
                     }}
+                    className="flex-1 px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all text-sm"
                     disabled={!selectedTable}
                   >
-                    <SelectTrigger className="flex-1 px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all text-sm">
-                      <SelectValue placeholder="All Time" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Time</SelectItem>
-                      <SelectItem value="today">Today</SelectItem>
-                      <SelectItem value="7days">Last 7 Days</SelectItem>
-                      <SelectItem value="30days">Last 30 Days</SelectItem>
-                      <SelectItem value="90days">Last 90 Days</SelectItem>
-                      <SelectItem value="custom">Custom Range</SelectItem>
-                    </SelectContent>
-                  </Select>
+                    <option value="all">All Time</option>
+                    <option value="today">Today</option>
+                    <option value="7days">Last 7 Days</option>
+                    <option value="30days">Last 30 Days</option>
+                    <option value="90days">Last 90 Days</option>
+                    <option value="custom">Custom Range</option>
+                  </select>
                 </div>
 
                 <Button

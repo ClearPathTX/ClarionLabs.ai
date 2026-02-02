@@ -1,12 +1,8 @@
 """
-DEPRECATED - Phase 7 Multi-Tenant Migration (2026-01-27)
+Update user permissions to grant access to campaigns/customers.
 
-This script is OBSOLETE. The allowed_campaign_ids and allowed_customer_ids
-columns have been removed from the users table. Access control is now
-handled by Row Level Security (RLS) via organization_id.
-
-To manage user access, use Organization membership via the organizations
-and organization_members tables instead.
+This script updates a user's allowed_campaign_ids and allowed_customer_ids
+to give them access to all data or specific campaigns/customers.
 """
 import sys
 from sqlalchemy import create_engine, text

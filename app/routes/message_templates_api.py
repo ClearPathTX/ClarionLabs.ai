@@ -9,8 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import get_app_db, set_rls_context
+from app.db.session import get_app_db
 from app.models.sqlalchemy_models import MessageTemplate
 from app.models.message_template_schemas import (
     MessageTemplateCreate,

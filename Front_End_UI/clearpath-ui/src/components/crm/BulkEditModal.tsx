@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import { X, Edit, AlertCircle } from 'lucide-react'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { BulkUpdateRequest, BulkUpdateResponse } from '../../services/crmApi'
 
@@ -140,23 +139,19 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               <label htmlFor="enableStatus" className="block text-sm font-medium text-gray-300 mb-2">
                 Status
               </label>
-              <Select
+              <select
                 value={status}
-                onValueChange={(val: string) => setStatus(val)}
+                onChange={(e) => setStatus(e.target.value)}
                 disabled={!enableStatus}
+                className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed">
-                  <SelectValue placeholder="Select status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="new">New</SelectItem>
-                  <SelectItem value="contacted">Contacted</SelectItem>
-                  <SelectItem value="qualified">Qualified</SelectItem>
-                  <SelectItem value="vob">VOB</SelectItem>
-                  <SelectItem value="admitted">Admitted</SelectItem>
-                  <SelectItem value="lost">Lost</SelectItem>
-                </SelectContent>
-              </Select>
+                <option value="new">New</option>
+                <option value="contacted">Contacted</option>
+                <option value="qualified">Qualified</option>
+                <option value="vob">VOB</option>
+                <option value="admitted">Admitted</option>
+                <option value="lost">Lost</option>
+              </select>
             </div>
           </div>
 

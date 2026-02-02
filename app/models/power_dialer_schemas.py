@@ -313,15 +313,6 @@ class FacilityLeadCount(BaseModel):
     new_leads: int
 
 
-class PaginatedLeadsResponse(BaseModel):
-    """Paginated response for leads listing."""
-    leads: List[PowerDialerLeadResponse]
-    total: int
-    page: int
-    page_size: int
-    total_pages: int
-
-
 class LeadStatusUpdate(BaseModel):
     """Request to update lead status."""
     status: DialerLeadStatus

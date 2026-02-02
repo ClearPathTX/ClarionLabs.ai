@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import {
   TrendingUp,
   TrendingDown,
@@ -345,61 +344,49 @@ export const MetaDashboard = ({
           {/* Filters Row - Account, Campaign & Date */}
           <div className="flex items-center gap-4 flex-wrap">
             {/* Account Filter */}
-            <Select
+            <select
               value={selectedAccountId || 'all'}
-              onValueChange={(val: string) => handleAccountChange(val)}
+              onChange={(e) => handleAccountChange(e.target.value)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
               disabled={isLoading}
             >
-              <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
-                <SelectValue placeholder="All Accounts" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Accounts</SelectItem>
-                {accounts.map((account) => (
-                  <SelectItem key={account.account_id} value={account.account_id}>
-                    {account.name} ({formatCurrency(account.total_spend)})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <option value="all">All Accounts</option>
+              {accounts.map((account) => (
+                <option key={account.account_id} value={account.account_id}>
+                  {account.name} ({formatCurrency(account.total_spend)})
+                </option>
+              ))}
+            </select>
 
             {/* Campaign Filter */}
-            <Select
-              value={selectedCampaignId || '__all__'}
-              onValueChange={(val: string) => setSelectedCampaignId(val === '__all__' ? null : val)}
+            <select
+              value={selectedCampaignId || ''}
+              onChange={(e) => setSelectedCampaignId(e.target.value || null)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
               disabled={isLoading}
             >
-              <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
-                <SelectValue placeholder={selectedAccountId ? 'All Campaigns' : 'Select Account First'} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">{selectedAccountId ? 'All Campaigns' : 'Select Account First'}</SelectItem>
-                {campaigns.map((campaign) => (
-                  <SelectItem key={campaign.campaign_id} value={campaign.campaign_id}>
-                    {campaign.campaign_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <option value="">{selectedAccountId ? 'All Campaigns' : 'Select Account First'}</option>
+              {campaigns.map((campaign) => (
+                <option key={campaign.campaign_id} value={campaign.campaign_id}>
+                  {campaign.campaign_name}
+                </option>
+              ))}
+            </select>
 
             {/* Date Range Filter */}
-            <Select
-              value={isCustomDateRange ? 'custom' : dateRange.toString()}
-              onValueChange={(val: string) => handleDateRangeChange(val)}
+            <select
+              value={isCustomDateRange ? 'custom' : dateRange}
+              onChange={(e) => handleDateRangeChange(e.target.value)}
+              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
               disabled={isLoading}
             >
-              <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
-                <SelectValue placeholder="Last 30 days" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="7">Last 7 days</SelectItem>
-                <SelectItem value="30">Last 30 days</SelectItem>
-                <SelectItem value="90">Last 90 days</SelectItem>
-                <SelectItem value="365">Last 12 months</SelectItem>
-                <SelectItem value="all">All time</SelectItem>
-                <SelectItem value="custom">Custom range</SelectItem>
-              </SelectContent>
-            </Select>
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={365}>Last 12 months</option>
+              <option value="all">All time</option>
+              <option value="custom">Custom range</option>
+            </select>
 
             {/* Custom Date Range Inputs */}
             {isCustomDateRange && (
@@ -407,66 +394,54 @@ export const MetaDashboard = ({
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-gray-400">Start Date</label>
                   <div className="flex gap-2">
-                    <Select
+                    <select
                       value={customStartDate ? customStartDate.split('-')[1] : '01'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
-                        setCustomStartDate(`${year}-${val}-${day}`)
+                        setCustomStartDate(`${year}-${e.target.value}-${day}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="Jan" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="01">Jan</SelectItem>
-                        <SelectItem value="02">Feb</SelectItem>
-                        <SelectItem value="03">Mar</SelectItem>
-                        <SelectItem value="04">Apr</SelectItem>
-                        <SelectItem value="05">May</SelectItem>
-                        <SelectItem value="06">Jun</SelectItem>
-                        <SelectItem value="07">Jul</SelectItem>
-                        <SelectItem value="08">Aug</SelectItem>
-                        <SelectItem value="09">Sep</SelectItem>
-                        <SelectItem value="10">Oct</SelectItem>
-                        <SelectItem value="11">Nov</SelectItem>
-                        <SelectItem value="12">Dec</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Select
+                      <option value="01">Jan</option>
+                      <option value="02">Feb</option>
+                      <option value="03">Mar</option>
+                      <option value="04">Apr</option>
+                      <option value="05">May</option>
+                      <option value="06">Jun</option>
+                      <option value="07">Jul</option>
+                      <option value="08">Aug</option>
+                      <option value="09">Sep</option>
+                      <option value="10">Oct</option>
+                      <option value="11">Nov</option>
+                      <option value="12">Dec</option>
+                    </select>
+                    <select
                       value={customStartDate ? customStartDate.split('-')[2] : '01'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
-                        setCustomStartDate(`${year}-${month}-${val}`)
+                        setCustomStartDate(`${year}-${month}-${e.target.value}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="1" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({length: 31}, (_, i) => i + 1).map(day => (
-                          <SelectItem key={day} value={day.toString().padStart(2, '0')}>{day}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Select
+                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
+                      ))}
+                    </select>
+                    <select
                       value={customStartDate ? customStartDate.split('-')[0] : '2020'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
-                        setCustomStartDate(`${val}-${month}-${day}`)
+                        setCustomStartDate(`${e.target.value}-${month}-${day}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="2020" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
-                          <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -475,66 +450,54 @@ export const MetaDashboard = ({
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-gray-400">End Date</label>
                   <div className="flex gap-2">
-                    <Select
+                    <select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
-                        setCustomEndDate(`${year}-${val}-${day}`)
+                        setCustomEndDate(`${year}-${e.target.value}-${day}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="Jan" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="01">Jan</SelectItem>
-                        <SelectItem value="02">Feb</SelectItem>
-                        <SelectItem value="03">Mar</SelectItem>
-                        <SelectItem value="04">Apr</SelectItem>
-                        <SelectItem value="05">May</SelectItem>
-                        <SelectItem value="06">Jun</SelectItem>
-                        <SelectItem value="07">Jul</SelectItem>
-                        <SelectItem value="08">Aug</SelectItem>
-                        <SelectItem value="09">Sep</SelectItem>
-                        <SelectItem value="10">Oct</SelectItem>
-                        <SelectItem value="11">Nov</SelectItem>
-                        <SelectItem value="12">Dec</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Select
+                      <option value="01">Jan</option>
+                      <option value="02">Feb</option>
+                      <option value="03">Mar</option>
+                      <option value="04">Apr</option>
+                      <option value="05">May</option>
+                      <option value="06">Jun</option>
+                      <option value="07">Jul</option>
+                      <option value="08">Aug</option>
+                      <option value="09">Sep</option>
+                      <option value="10">Oct</option>
+                      <option value="11">Nov</option>
+                      <option value="12">Dec</option>
+                    </select>
+                    <select
                       value={customEndDate ? customEndDate.split('-')[2] : '01'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
-                        setCustomEndDate(`${year}-${month}-${val}`)
+                        setCustomEndDate(`${year}-${month}-${e.target.value}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="1" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({length: 31}, (_, i) => i + 1).map(day => (
-                          <SelectItem key={day} value={day.toString().padStart(2, '0')}>{day}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <Select
+                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
+                      ))}
+                    </select>
+                    <select
                       value={customEndDate ? customEndDate.split('-')[0] : '2025'}
-                      onValueChange={(val: string) => {
+                      onChange={(e) => {
                         const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
-                        setCustomEndDate(`${val}-${month}-${day}`)
+                        setCustomEndDate(`${e.target.value}-${month}-${day}`)
                       }}
+                      className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring"
                       disabled={isLoading}
                     >
-                      <SelectTrigger className="px-2 py-2 bg-navy-900 border border-cyan-500/30 text-white text-sm rounded-brand focus-ring">
-                        <SelectValue placeholder="2025" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
-                          <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                        <option key={year} value={year}>{year}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -1491,7 +1454,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
 
               {/* Performance Data */}
               <div className="bg-navy-800/50 rounded-lg p-6">
-                <h3 className="text-xl font-semibold text-white mb-4">Aggregated Asset Performance</h3>
+                <h3 className="text-xl font-semibold text-white mb-4">Ad Performance</h3>
 
                 {performanceLoading ? (
                   <div className="flex items-center justify-center py-12">
@@ -1559,17 +1522,13 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
                   </>
                 ) : (
                   <div className="text-center py-8">
-                    <AlertCircle className="w-12 h-12 mx-auto mb-3 text-yellow-500 opacity-70" />
-                    <p className="text-yellow-400 font-semibold mb-2">Orphaned Image</p>
-                    <p className="text-gray-400 text-sm mb-4 max-w-sm mx-auto">
-                      This image exists in your media library but isn't linked to any active ads.
-                      It may be unused, from a paused campaign, or the creative data hasn't synced yet.
-                    </p>
+                    <AlertCircle className="w-12 h-12 mx-auto mb-3 text-yellow-500 opacity-50" />
+                    <p className="text-gray-400 mb-4">No direct ad performance data available</p>
 
                     {/* Show account context as fallback */}
                     {imagePerformance?.account_context && (
                       <div className="bg-navy-700/30 rounded-lg p-4 text-left">
-                        <h4 className="text-sm font-medium text-gray-400 mb-3">Account Averages (for reference)</h4>
+                        <h4 className="text-sm font-medium text-gray-400 mb-3">Account Average (for reference)</h4>
                         <div className="grid grid-cols-2 gap-3 text-sm">
                           <div>
                             <span className="text-gray-500">Avg CPL:</span>

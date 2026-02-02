@@ -23,8 +23,8 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_clearpath_employee, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.core.security import get_current_clearpath_employee
+from app.db.session import get_marketing_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage, WebsiteAsset, WebsiteDeployment
 from app.integrations.image_api_client import image_api_client
 
@@ -876,7 +876,6 @@ async def list_section_categories(
 @router.post("", response_model=WebsiteResponse)
 async def create_website(
     request: CreateWebsiteRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -885,7 +884,6 @@ async def create_website(
 
     Use template_id to start from a template, or 'blank' for empty canvas.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Creating website '{request.name}' for user {current_user.id}")
 
     # Get template
@@ -948,12 +946,10 @@ async def list_websites(
     status: Optional[str] = Query(None, description="Filter by status: draft, published, archived"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """List all websites for the current user"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(Website).filter(Website.user_id == current_user.id)
 
     if status:
@@ -987,12 +983,10 @@ async def list_websites(
 @router.get("/{website_id}", response_model=WebsiteResponse)
 async def get_website(
     website_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Get a website with all its pages, assets, and deployments"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1059,12 +1053,10 @@ async def get_website(
 async def update_website(
     website_id: int,
     request: UpdateWebsiteRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Update a website's settings"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1094,12 +1086,10 @@ async def update_website(
 @router.delete("/{website_id}")
 async def delete_website(
     website_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Delete a website and all its pages, assets, and deployments"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1126,12 +1116,10 @@ async def delete_website(
 async def create_page(
     website_id: int,
     request: CreatePageRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Add a new page to a website"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1198,12 +1186,10 @@ async def update_page(
     website_id: int,
     page_id: int,
     request: UpdatePageRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Update a page's content and settings"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     print(f"[UPDATE_PAGE] Called for website_id={website_id}, page_id={page_id}")
     print(f"[UPDATE_PAGE] request.sections is None: {request.sections is None}")
     if request.sections is not None:
@@ -1283,12 +1269,10 @@ async def update_page(
 async def delete_page(
     website_id: int,
     page_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Delete a page from a website"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1316,12 +1300,10 @@ async def delete_page(
 async def reorder_pages(
     website_id: int,
     page_ids: List[int],
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Reorder pages by providing ordered list of page IDs"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1354,12 +1336,10 @@ async def add_section(
     page_id: int,
     section: SectionConfig,
     position: Optional[int] = Query(None, description="Position to insert at (default: end)"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Add a section to a page"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1399,12 +1379,10 @@ async def remove_section(
     website_id: int,
     page_id: int,
     section_id: str,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Remove a section from a page"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1436,12 +1414,10 @@ async def remove_section(
 
 @router.get("/stats/summary")
 async def get_website_stats(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Get summary statistics for the user's websites"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     total_websites = db.query(Website).filter(Website.user_id == current_user.id).count()
     draft_websites = db.query(Website).filter(
         Website.user_id == current_user.id,
@@ -1531,7 +1507,6 @@ async def search_images(
 async def add_image_asset_from_url(
     website_id: int,
     request: AddImageAssetRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -1541,7 +1516,6 @@ async def add_image_asset_from_url(
     Use this to add images from Unsplash/Freepik or any direct URL.
     The image will be downloaded and stored locally.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1614,7 +1588,6 @@ async def add_image_asset_from_url(
 async def upload_image_asset(
     website_id: int,
     file: UploadFile = File(...),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -1624,7 +1597,6 @@ async def upload_image_asset(
     Accepts: PNG, JPG, GIF, WebP (max 10MB)
     Returns: Asset info with file_url for immediate use
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1759,12 +1731,10 @@ async def serve_asset_file(
 @router.get("/{website_id}/assets", response_model=List[AssetResponse])
 async def list_assets(
     website_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """List all assets for a website"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1797,12 +1767,10 @@ async def list_assets(
 async def delete_asset(
     website_id: int,
     asset_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Delete an asset from a website"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -1853,7 +1821,6 @@ class GenerateCodeRequest(BaseModel):
 async def generate_page_preview(
     website_id: int,
     page_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -1863,7 +1830,6 @@ async def generate_page_preview(
     Returns self-contained HTML that can be rendered in an iframe.
     Uses Tailwind CDN and inline styles for portability.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -2689,7 +2655,6 @@ async def get_website_preview(
 @router.post("/{website_id}/generate")
 async def generate_website_code(
     website_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -2698,7 +2663,6 @@ async def generate_website_code(
 
     Returns a ZIP file with all project files ready for deployment.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from fastapi.responses import StreamingResponse
     import zipfile
     import io
@@ -2964,7 +2928,6 @@ class DeploymentResponse(BaseModel):
 async def deploy_website(
     website_id: int,
     request: DeployRequest = None,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
@@ -2980,7 +2943,6 @@ async def deploy_website(
 
     Returns deployment details with preview URL.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.integrations.github_client import github_client
     from app.integrations.vercel_client import vercel_client
 
@@ -3131,12 +3093,10 @@ async def deploy_website(
 @router.get("/{website_id}/deployments", response_model=List[DeploymentResponse])
 async def list_deployments(
     website_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """List all deployments for a website."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     website = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
@@ -3165,12 +3125,10 @@ async def list_deployments(
 @router.get("/deployments/{deployment_id}/status", response_model=DeploymentResponse)
 async def get_deployment_status(
     deployment_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_clearpath_employee),
     db: Session = Depends(get_marketing_db)
 ):
     """Get the current status of a deployment."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.integrations.vercel_client import vercel_client
 
     deployment = db.query(WebsiteDeployment).join(Website).filter(

@@ -15,9 +15,9 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from loguru import logger
 
-from app.db.session import get_marketing_db, get_app_db, set_rls_context
+from app.db.session import get_marketing_db, get_app_db
 from app.llm.insights_generator import InsightsGenerator
-from app.core.security import get_unified_current_user, UnifiedUser, get_current_organization, OrganizationContext
+from app.core.security import get_unified_current_user, UnifiedUser
 from app.models.sqlalchemy_models import User, MetaAdsAccount
 from app.models.saas_models import SaaSoAuthConnection
 from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS

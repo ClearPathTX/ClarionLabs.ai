@@ -21,7 +21,6 @@ import {
   AlignRight,
   Layers,
 } from 'lucide-react'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import type {
   Section,
   WebsitePage,
@@ -406,16 +405,15 @@ export const PropertiesPanel = ({
                 )}
 
                 {field.type === 'select' && field.options && (
-                  <Select value={selectedSection.content[field.key] || field.options[0]?.value || ''} onValueChange={(val: string) => handleContentChange(field.key, val)}>
-                    <SelectTrigger className="w-full px-2.5 py-1.5 bg-gray-800/50 border border-gray-700/50 rounded text-sm focus:border-lime-500/50 focus:outline-none focus:bg-gray-800 transition-colors">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {field.options.map(opt => (
-                        <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.content[field.key] || ''}
+                    onChange={(e) => handleContentChange(field.key, e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-gray-800/50 border border-gray-700/50 rounded text-sm focus:border-lime-500/50 focus:outline-none focus:bg-gray-800 transition-colors"
+                  >
+                    {field.options.map(opt => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
                 )}
 
                 {field.type === 'url' && (
@@ -508,16 +506,15 @@ export const PropertiesPanel = ({
                   <Layers className="w-4 h-4 inline mr-1" />
                   Variant
                 </label>
-                <Select value={selectedSection.settings.variant || variants[0]?.id || 'default'} onValueChange={(val: string) => handleSettingsChange('variant', val)}>
-                  <SelectTrigger className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select variant..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {variants.map(v => (
-                      <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.variant || variants[0]?.id || 'default'}
+                  onChange={(e) => handleSettingsChange('variant', e.target.value)}
+                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  {variants.map(v => (
+                    <option key={v.id} value={v.id}>{v.name}</option>
+                  ))}
+                </select>
               </div>
             )}
 
@@ -527,18 +524,17 @@ export const PropertiesPanel = ({
                 <label className="block text-sm font-medium text-gray-400 mb-1">
                   Button Style
                 </label>
-                <Select value={selectedSection.settings.buttonVariant || 'default'} onValueChange={(val: string) => handleSettingsChange('buttonVariant', val as ButtonVariant)}>
-                  <SelectTrigger className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select style..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="default">Default</SelectItem>
-                    <SelectItem value="outline">Outline</SelectItem>
-                    <SelectItem value="ghost">Ghost</SelectItem>
-                    <SelectItem value="link">Link</SelectItem>
-                    <SelectItem value="gradient">Gradient</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.buttonVariant || 'default'}
+                  onChange={(e) => handleSettingsChange('buttonVariant', e.target.value as ButtonVariant)}
+                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="default">Default</option>
+                  <option value="outline">Outline</option>
+                  <option value="ghost">Ghost</option>
+                  <option value="link">Link</option>
+                  <option value="gradient">Gradient</option>
+                </select>
               </div>
             )}
 
@@ -552,19 +548,18 @@ export const PropertiesPanel = ({
               {/* Max Width */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Max Width</label>
-                <Select value={selectedSection.settings.maxWidth || 'full'} onValueChange={(val: string) => handleSettingsChange('maxWidth', val as MaxWidth)}>
-                  <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select width..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="sm">Small (640px)</SelectItem>
-                    <SelectItem value="md">Medium (768px)</SelectItem>
-                    <SelectItem value="lg">Large (1024px)</SelectItem>
-                    <SelectItem value="xl">XL (1280px)</SelectItem>
-                    <SelectItem value="2xl">2XL (1536px)</SelectItem>
-                    <SelectItem value="full">Full Width</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.maxWidth || 'full'}
+                  onChange={(e) => handleSettingsChange('maxWidth', e.target.value as MaxWidth)}
+                  className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="sm">Small (640px)</option>
+                  <option value="md">Medium (768px)</option>
+                  <option value="lg">Large (1024px)</option>
+                  <option value="xl">XL (1280px)</option>
+                  <option value="2xl">2XL (1536px)</option>
+                  <option value="full">Full Width</option>
+                </select>
               </div>
 
               {/* Content Alignment */}
@@ -595,37 +590,35 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Padding X</label>
-                  <Select value={selectedSection.settings.paddingX || 'md'} onValueChange={(val: string) => handleSettingsChange('paddingX', val as SpacingSize)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="xs">XS</SelectItem>
-                      <SelectItem value="sm">SM</SelectItem>
-                      <SelectItem value="md">MD</SelectItem>
-                      <SelectItem value="lg">LG</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                      <SelectItem value="2xl">2XL</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.paddingX || 'md'}
+                    onChange={(e) => handleSettingsChange('paddingX', e.target.value as SpacingSize)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="xs">XS</option>
+                    <option value="sm">SM</option>
+                    <option value="md">MD</option>
+                    <option value="lg">LG</option>
+                    <option value="xl">XL</option>
+                    <option value="2xl">2XL</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Padding Y</label>
-                  <Select value={selectedSection.settings.paddingY || 'md'} onValueChange={(val: string) => handleSettingsChange('paddingY', val as SpacingSize)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="xs">XS</SelectItem>
-                      <SelectItem value="sm">SM</SelectItem>
-                      <SelectItem value="md">MD</SelectItem>
-                      <SelectItem value="lg">LG</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                      <SelectItem value="2xl">2XL</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.paddingY || 'md'}
+                    onChange={(e) => handleSettingsChange('paddingY', e.target.value as SpacingSize)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="xs">XS</option>
+                    <option value="sm">SM</option>
+                    <option value="md">MD</option>
+                    <option value="lg">LG</option>
+                    <option value="xl">XL</option>
+                    <option value="2xl">2XL</option>
+                  </select>
                 </div>
               </div>
 
@@ -633,19 +626,18 @@ export const PropertiesPanel = ({
               {styleOptions.hasColumns && (
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Columns</label>
-                  <Select value={String(selectedSection.settings.columns || 3)} onValueChange={(val: string) => handleSettingsChange('columns', parseInt(val))}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="1">1 Column</SelectItem>
-                      <SelectItem value="2">2 Columns</SelectItem>
-                      <SelectItem value="3">3 Columns</SelectItem>
-                      <SelectItem value="4">4 Columns</SelectItem>
-                      <SelectItem value="5">5 Columns</SelectItem>
-                      <SelectItem value="6">6 Columns</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.columns || 3}
+                    onChange={(e) => handleSettingsChange('columns', parseInt(e.target.value))}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value={1}>1 Column</option>
+                    <option value={2}>2 Columns</option>
+                    <option value={3}>3 Columns</option>
+                    <option value={4}>4 Columns</option>
+                    <option value={5}>5 Columns</option>
+                    <option value={6}>6 Columns</option>
+                  </select>
                 </div>
               )}
             </div>
@@ -660,73 +652,69 @@ export const PropertiesPanel = ({
               {/* Font Family */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Font Family</label>
-                <Select value={selectedSection.settings.fontFamily || 'Inter'} onValueChange={(val: string) => handleSettingsChange('fontFamily', val as FontFamily)}>
-                  <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select font..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Inter">Inter</SelectItem>
-                    <SelectItem value="Roboto">Roboto</SelectItem>
-                    <SelectItem value="Open Sans">Open Sans</SelectItem>
-                    <SelectItem value="Lato">Lato</SelectItem>
-                    <SelectItem value="Montserrat">Montserrat</SelectItem>
-                    <SelectItem value="Poppins">Poppins</SelectItem>
-                    <SelectItem value="Playfair Display">Playfair Display</SelectItem>
-                    <SelectItem value="Merriweather">Merriweather</SelectItem>
-                    <SelectItem value="Source Sans Pro">Source Sans Pro</SelectItem>
-                    <SelectItem value="Raleway">Raleway</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.fontFamily || 'Inter'}
+                  onChange={(e) => handleSettingsChange('fontFamily', e.target.value as FontFamily)}
+                  className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="Inter">Inter</option>
+                  <option value="Roboto">Roboto</option>
+                  <option value="Open Sans">Open Sans</option>
+                  <option value="Lato">Lato</option>
+                  <option value="Montserrat">Montserrat</option>
+                  <option value="Poppins">Poppins</option>
+                  <option value="Playfair Display">Playfair Display</option>
+                  <option value="Merriweather">Merriweather</option>
+                  <option value="Source Sans Pro">Source Sans Pro</option>
+                  <option value="Raleway">Raleway</option>
+                </select>
               </div>
 
               {/* Heading Size */}
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Heading Size</label>
-                  <Select value={selectedSection.settings.headingSize || '2xl'} onValueChange={(val: string) => handleSettingsChange('headingSize', val as FontSize)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="lg">Large</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                      <SelectItem value="2xl">2XL</SelectItem>
-                      <SelectItem value="3xl">3XL</SelectItem>
-                      <SelectItem value="4xl">4XL</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.headingSize || '2xl'}
+                    onChange={(e) => handleSettingsChange('headingSize', e.target.value as FontSize)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="lg">Large</option>
+                    <option value="xl">XL</option>
+                    <option value="2xl">2XL</option>
+                    <option value="3xl">3XL</option>
+                    <option value="4xl">4XL</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Body Size</label>
-                  <Select value={selectedSection.settings.bodySize || 'base'} onValueChange={(val: string) => handleSettingsChange('bodySize', val as FontSize)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="xs">XS</SelectItem>
-                      <SelectItem value="sm">Small</SelectItem>
-                      <SelectItem value="base">Base</SelectItem>
-                      <SelectItem value="lg">Large</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.bodySize || 'base'}
+                    onChange={(e) => handleSettingsChange('bodySize', e.target.value as FontSize)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="xs">XS</option>
+                    <option value="sm">Small</option>
+                    <option value="base">Base</option>
+                    <option value="lg">Large</option>
+                    <option value="xl">XL</option>
+                  </select>
                 </div>
               </div>
 
               {/* Font Weight */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Font Weight</label>
-                <Select value={selectedSection.settings.fontWeight || 'normal'} onValueChange={(val: string) => handleSettingsChange('fontWeight', val as FontWeight)}>
-                  <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="normal">Normal</SelectItem>
-                    <SelectItem value="medium">Medium</SelectItem>
-                    <SelectItem value="semibold">Semibold</SelectItem>
-                    <SelectItem value="bold">Bold</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.fontWeight || 'normal'}
+                  onChange={(e) => handleSettingsChange('fontWeight', e.target.value as FontWeight)}
+                  className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="normal">Normal</option>
+                  <option value="medium">Medium</option>
+                  <option value="semibold">Semibold</option>
+                  <option value="bold">Bold</option>
+                </select>
               </div>
 
               {/* Text Alignment */}
@@ -800,52 +788,49 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Border Radius</label>
-                  <Select value={selectedSection.settings.borderRadius || 'none'} onValueChange={(val: string) => handleSettingsChange('borderRadius', val)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="sm">Small</SelectItem>
-                      <SelectItem value="md">Medium</SelectItem>
-                      <SelectItem value="lg">Large</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                      <SelectItem value="full">Full</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.borderRadius || 'none'}
+                    onChange={(e) => handleSettingsChange('borderRadius', e.target.value)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="sm">Small</option>
+                    <option value="md">Medium</option>
+                    <option value="lg">Large</option>
+                    <option value="xl">XL</option>
+                    <option value="full">Full</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Shadow</label>
-                  <Select value={selectedSection.settings.shadow || 'none'} onValueChange={(val: string) => handleSettingsChange('shadow', val)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="sm">Small</SelectItem>
-                      <SelectItem value="md">Medium</SelectItem>
-                      <SelectItem value="lg">Large</SelectItem>
-                      <SelectItem value="xl">XL</SelectItem>
-                      <SelectItem value="2xl">2XL</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.shadow || 'none'}
+                    onChange={(e) => handleSettingsChange('shadow', e.target.value)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="sm">Small</option>
+                    <option value="md">Medium</option>
+                    <option value="lg">Large</option>
+                    <option value="xl">XL</option>
+                    <option value="2xl">2XL</option>
+                  </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Border Width</label>
-                  <Select value={selectedSection.settings.borderWidth || 'none'} onValueChange={(val: string) => handleSettingsChange('borderWidth', val)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="1">1px</SelectItem>
-                      <SelectItem value="2">2px</SelectItem>
-                      <SelectItem value="4">4px</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.borderWidth || 'none'}
+                    onChange={(e) => handleSettingsChange('borderWidth', e.target.value)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="1">1px</option>
+                    <option value="2">2px</option>
+                    <option value="4">4px</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Border Color</label>
@@ -872,68 +857,64 @@ export const PropertiesPanel = ({
                 <div className="grid grid-cols-2 gap-2 mb-3">
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Object Fit</label>
-                    <Select value={selectedSection.settings.imageFit || 'cover'} onValueChange={(val: string) => handleSettingsChange('imageFit', val as ObjectFit)}>
-                      <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                        <SelectValue placeholder="Select..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="cover">Cover</SelectItem>
-                        <SelectItem value="contain">Contain</SelectItem>
-                        <SelectItem value="fill">Fill</SelectItem>
-                        <SelectItem value="none">None</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={selectedSection.settings.imageFit || 'cover'}
+                      onChange={(e) => handleSettingsChange('imageFit', e.target.value as ObjectFit)}
+                      className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                    >
+                      <option value="cover">Cover</option>
+                      <option value="contain">Contain</option>
+                      <option value="fill">Fill</option>
+                      <option value="none">None</option>
+                    </select>
                   </div>
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Position</label>
-                    <Select value={selectedSection.settings.imagePosition || 'center'} onValueChange={(val: string) => handleSettingsChange('imagePosition', val)}>
-                      <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                        <SelectValue placeholder="Select..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="center">Center</SelectItem>
-                        <SelectItem value="top">Top</SelectItem>
-                        <SelectItem value="bottom">Bottom</SelectItem>
-                        <SelectItem value="left">Left</SelectItem>
-                        <SelectItem value="right">Right</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={selectedSection.settings.imagePosition || 'center'}
+                      onChange={(e) => handleSettingsChange('imagePosition', e.target.value)}
+                      className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                    >
+                      <option value="center">Center</option>
+                      <option value="top">Top</option>
+                      <option value="bottom">Bottom</option>
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                    </select>
                   </div>
                 </div>
 
                 <div className="mb-3">
                   <label className="block text-xs text-gray-500 mb-1">Filter</label>
-                  <Select value={selectedSection.settings.imageFilter || 'none'} onValueChange={(val: string) => handleSettingsChange('imageFilter', val as ImageFilter)}>
-                    <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                      <SelectValue placeholder="Select..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">None</SelectItem>
-                      <SelectItem value="grayscale">Grayscale</SelectItem>
-                      <SelectItem value="sepia">Sepia</SelectItem>
-                      <SelectItem value="blur">Blur</SelectItem>
-                      <SelectItem value="brightness">Brightness</SelectItem>
-                      <SelectItem value="contrast">High Contrast</SelectItem>
-                      <SelectItem value="saturate">Saturate</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={selectedSection.settings.imageFilter || 'none'}
+                    onChange={(e) => handleSettingsChange('imageFilter', e.target.value as ImageFilter)}
+                    className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                  >
+                    <option value="none">None</option>
+                    <option value="grayscale">Grayscale</option>
+                    <option value="sepia">Sepia</option>
+                    <option value="blur">Blur</option>
+                    <option value="brightness">Brightness</option>
+                    <option value="contrast">High Contrast</option>
+                    <option value="saturate">Saturate</option>
+                  </select>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Overlay</label>
-                    <Select value={selectedSection.settings.imageOverlay || 'none'} onValueChange={(val: string) => handleSettingsChange('imageOverlay', val as OverlayType)}>
-                      <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                        <SelectValue placeholder="Select..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">None</SelectItem>
-                        <SelectItem value="dark">Dark</SelectItem>
-                        <SelectItem value="light">Light</SelectItem>
-                        <SelectItem value="gradient">Gradient</SelectItem>
-                        <SelectItem value="color">Color</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={selectedSection.settings.imageOverlay || 'none'}
+                      onChange={(e) => handleSettingsChange('imageOverlay', e.target.value as OverlayType)}
+                      className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                    >
+                      <option value="none">None</option>
+                      <option value="dark">Dark</option>
+                      <option value="light">Light</option>
+                      <option value="gradient">Gradient</option>
+                      <option value="color">Color</option>
+                    </select>
                   </div>
                   {selectedSection.settings.imageOverlay === 'color' && (
                     <div>
@@ -973,24 +954,23 @@ export const PropertiesPanel = ({
 
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Entry Animation</label>
-                <Select value={selectedSection.settings.animation || 'none'} onValueChange={(val: string) => handleSettingsChange('animation', val as AnimationType)}>
-                  <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    <SelectItem value="fade-in">Fade In</SelectItem>
-                    <SelectItem value="slide-up">Slide Up</SelectItem>
-                    <SelectItem value="slide-down">Slide Down</SelectItem>
-                    <SelectItem value="slide-in-left">Slide In Left</SelectItem>
-                    <SelectItem value="slide-in-right">Slide In Right</SelectItem>
-                    <SelectItem value="scale-in">Scale In</SelectItem>
-                    <SelectItem value="scale-up">Scale Up</SelectItem>
-                    <SelectItem value="rotate-in">Rotate In</SelectItem>
-                    <SelectItem value="bounce-in">Bounce In</SelectItem>
-                    <SelectItem value="flip-in">Flip In</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.animation || 'none'}
+                  onChange={(e) => handleSettingsChange('animation', e.target.value as AnimationType)}
+                  className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="none">None</option>
+                  <option value="fade-in">Fade In</option>
+                  <option value="slide-up">Slide Up</option>
+                  <option value="slide-down">Slide Down</option>
+                  <option value="slide-in-left">Slide In Left</option>
+                  <option value="slide-in-right">Slide In Right</option>
+                  <option value="scale-in">Scale In</option>
+                  <option value="scale-up">Scale Up</option>
+                  <option value="rotate-in">Rotate In</option>
+                  <option value="bounce-in">Bounce In</option>
+                  <option value="flip-in">Flip In</option>
+                </select>
               </div>
 
               {selectedSection.settings.animation && selectedSection.settings.animation !== 'none' && (
@@ -998,48 +978,45 @@ export const PropertiesPanel = ({
                   <div className="grid grid-cols-2 gap-2 mb-3">
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">Trigger</label>
-                      <Select value={selectedSection.settings.animationTrigger || 'load'} onValueChange={(val: string) => handleSettingsChange('animationTrigger', val as AnimationTrigger)}>
-                        <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                          <SelectValue placeholder="Select..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="load">On Load</SelectItem>
-                          <SelectItem value="scroll">On Scroll</SelectItem>
-                          <SelectItem value="hover">On Hover</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedSection.settings.animationTrigger || 'load'}
+                        onChange={(e) => handleSettingsChange('animationTrigger', e.target.value as AnimationTrigger)}
+                        className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                      >
+                        <option value="load">On Load</option>
+                        <option value="scroll">On Scroll</option>
+                        <option value="hover">On Hover</option>
+                      </select>
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">Duration</label>
-                      <Select value={selectedSection.settings.animationDuration || 'normal'} onValueChange={(val: string) => handleSettingsChange('animationDuration', val)}>
-                        <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                          <SelectValue placeholder="Select..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="fast">Fast (0.3s)</SelectItem>
-                          <SelectItem value="normal">Normal (0.5s)</SelectItem>
-                          <SelectItem value="slow">Slow (1s)</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedSection.settings.animationDuration || 'normal'}
+                        onChange={(e) => handleSettingsChange('animationDuration', e.target.value)}
+                        className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                      >
+                        <option value="fast">Fast (0.3s)</option>
+                        <option value="normal">Normal (0.5s)</option>
+                        <option value="slow">Slow (1s)</option>
+                      </select>
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Delay</label>
-                    <Select value={String(selectedSection.settings.animationDelay || 0)} onValueChange={(val: string) => handleSettingsChange('animationDelay', parseInt(val))}>
-                      <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                        <SelectValue placeholder="Select..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="0">No delay</SelectItem>
-                        <SelectItem value="100">100ms</SelectItem>
-                        <SelectItem value="200">200ms</SelectItem>
-                        <SelectItem value="300">300ms</SelectItem>
-                        <SelectItem value="500">500ms</SelectItem>
-                        <SelectItem value="700">700ms</SelectItem>
-                        <SelectItem value="1000">1000ms</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={selectedSection.settings.animationDelay || 0}
+                      onChange={(e) => handleSettingsChange('animationDelay', parseInt(e.target.value))}
+                      className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                    >
+                      <option value={0}>No delay</option>
+                      <option value={100}>100ms</option>
+                      <option value={200}>200ms</option>
+                      <option value={300}>300ms</option>
+                      <option value={500}>500ms</option>
+                      <option value={700}>700ms</option>
+                      <option value={1000}>1000ms</option>
+                    </select>
                   </div>
                 </>
               )}
@@ -1047,18 +1024,17 @@ export const PropertiesPanel = ({
               {/* Hover Animation */}
               <div className="mt-3">
                 <label className="block text-xs text-gray-500 mb-1">Hover Effect</label>
-                <Select value={selectedSection.settings.hoverAnimation || 'none'} onValueChange={(val: string) => handleSettingsChange('hoverAnimation', val)}>
-                  <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
-                    <SelectValue placeholder="Select..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    <SelectItem value="lift">Lift</SelectItem>
-                    <SelectItem value="glow">Glow</SelectItem>
-                    <SelectItem value="scale">Scale</SelectItem>
-                    <SelectItem value="tilt">Tilt</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={selectedSection.settings.hoverAnimation || 'none'}
+                  onChange={(e) => handleSettingsChange('hoverAnimation', e.target.value)}
+                  className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
+                >
+                  <option value="none">None</option>
+                  <option value="lift">Lift</option>
+                  <option value="glow">Glow</option>
+                  <option value="scale">Scale</option>
+                  <option value="tilt">Tilt</option>
+                </select>
               </div>
             </div>
           </div>

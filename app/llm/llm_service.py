@@ -176,38 +176,6 @@ class ClaudeService:
         context_parts = [message, "\n\n"]
 
         # ========================================================================
-        # CRITICAL: FACILITY DATA AVAILABILITY WARNING (Most Important!)
-        # ========================================================================
-        # Alert Claude about facilities with NO data so it doesn't guess/hallucinate
-
-        if context_data.get("facilities_with_no_data"):
-            no_data_facilities = context_data["facilities_with_no_data"]
-            context_parts.append("🚨" + "=" * 76 + "🚨\n")
-            context_parts.append("⚠️  CRITICAL DATA AVAILABILITY WARNING  ⚠️\n")
-            context_parts.append("🚨" + "=" * 76 + "🚨\n\n")
-            context_parts.append(f"The following facilities have **NO DATA** for this time period:\n")
-            for facility in no_data_facilities:
-                context_parts.append(f"  ❌ {facility} - NO Google Ads data found\n")
-            context_parts.append("\n")
-            context_parts.append("**IMPORTANT INSTRUCTIONS:**\n")
-            context_parts.append("- Do NOT report metrics for facilities with no data\n")
-            context_parts.append("- Do NOT guess or attribute campaigns to these facilities\n")
-            context_parts.append("- Do NOT use similar-sounding campaign names as substitutes\n")
-            context_parts.append("- Clearly state that no data is available for these facilities\n")
-            context_parts.append("- Only report on facilities that have actual data below\n\n")
-            context_parts.append("=" * 80 + "\n\n")
-
-        # Show facility data status if available
-        if context_data.get("facility_data_availability"):
-            context_parts.append("📊 **FACILITY DATA STATUS:**\n")
-            for facility_name, status in context_data["facility_data_availability"].items():
-                if status.get("has_data"):
-                    context_parts.append(f"  ✅ {facility_name}: {status.get('campaign_count', 0)} campaigns found\n")
-                else:
-                    context_parts.append(f"  ❌ {facility_name}: NO DATA\n")
-            context_parts.append("\n")
-
-        # ========================================================================
         # CRITICAL: SUMMARY METRICS AT THE TOP (Most Important!)
         # ========================================================================
 
@@ -222,15 +190,6 @@ class ClaudeService:
             context_parts.append("📱 META ADS METRICS - USE THESE EXACT VALUES\n")
             context_parts.append("=" * 80 + "\n\n")
 
-            # Add date range prominently so Claude uses correct dates in response
-            date_range = meta_data.get("date_range", {})
-            if date_range:
-                start_date = date_range.get("start", "")[:10]  # Get YYYY-MM-DD
-                end_date = date_range.get("end", "")[:10]
-                if start_date and end_date:
-                    context_parts.append(f"📅 **DATA PERIOD: {start_date} to {end_date}**\n")
-                    context_parts.append("⚠️ IMPORTANT: Use these EXACT dates when describing the time period.\n\n")
-
             context_parts.append("**OVERALL PERFORMANCE:**\n")
             context_parts.append(f"- Total Spend: ${summary.get('total_spend', 0):,.2f}\n")
             context_parts.append(f"- Total Leads: {summary.get('total_leads', 0)}\n")
@@ -243,69 +202,6 @@ class ClaudeService:
             context_parts.append(f"- Frequency: {summary.get('overall_frequency', 0):.2f}\n")
             context_parts.append(f"- Campaigns: {summary.get('campaign_count', 0)}\n")
             context_parts.append(f"- Ads: {summary.get('ad_count', 0)}\n\n")
-
-            # ========================================================================
-            # ACCOUNT-LEVEL COMPARISON (for multi-account queries)
-            # ========================================================================
-            if campaigns:
-                # Aggregate metrics by account
-                from collections import defaultdict
-                account_metrics = defaultdict(lambda: {
-                    'spend': 0, 'impressions': 0, 'clicks': 0, 'reach': 0, 'leads': 0
-                })
-
-                for c in campaigns:
-                    acc_id = c.get('account_id')
-                    acc_name = c.get('account_name', 'Unknown')
-                    if acc_id:
-                        account_metrics[acc_id]['name'] = acc_name
-                        account_metrics[acc_id]['spend'] += c.get('spend', 0)
-                        account_metrics[acc_id]['impressions'] += c.get('impressions', 0)
-                        account_metrics[acc_id]['clicks'] += c.get('clicks', 0)
-                        account_metrics[acc_id]['reach'] += c.get('reach', 0)
-                        account_metrics[acc_id]['leads'] += c.get('leads', 0)
-
-                # Only show account comparison if multiple accounts
-                if len(account_metrics) > 1:
-                    context_parts.append("**📊 ACCOUNT COMPARISON (ALL ACCOUNTS RANKED BY CTR):**\n")
-                    context_parts.append("| Rank | Account | Spend | Impressions | Clicks | CTR | CPM | Leads | CPL |\n")
-                    context_parts.append("|------|---------|-------|-------------|--------|-----|-----|-------|-----|\n")
-
-                    # Calculate derived metrics and sort by CTR
-                    accounts_list = []
-                    for acc_id, metrics in account_metrics.items():
-                        spend = metrics['spend']
-                        impr = metrics['impressions']
-                        clicks = metrics['clicks']
-                        leads = metrics['leads']
-
-                        ctr = (clicks / impr * 100) if impr > 0 else 0
-                        cpm = (spend / impr * 1000) if impr > 0 else 0
-                        cpl = (spend / leads) if leads > 0 else 0
-
-                        accounts_list.append({
-                            'name': metrics['name'],
-                            'spend': spend,
-                            'impressions': impr,
-                            'clicks': clicks,
-                            'ctr': ctr,
-                            'cpm': cpm,
-                            'leads': leads,
-                            'cpl': cpl
-                        })
-
-                    # Sort by CTR descending
-                    accounts_list.sort(key=lambda x: x['ctr'], reverse=True)
-
-                    for rank, acc in enumerate(accounts_list, 1):
-                        cpl_str = f"${acc['cpl']:.2f}" if acc['cpl'] > 0 else "N/A"
-                        context_parts.append(
-                            f"| {rank} | {acc['name']} | ${acc['spend']:,.2f} | "
-                            f"{acc['impressions']:,} | {acc['clicks']:,} | "
-                            f"{acc['ctr']:.2f}% | ${acc['cpm']:.2f} | "
-                            f"{acc['leads']} | {cpl_str} |\n"
-                        )
-                    context_parts.append("\n")
 
             # Add campaign details
             if campaigns:
@@ -642,10 +538,7 @@ class ClaudeService:
                 for record in campaign_data:
                     campaign_id = record.get('campaign_id')
                     campaign_name = record.get('campaign_name', 'Unknown')
-                    facility_owner = record.get('_facility_owner', 'Unknown')
                     campaign_aggregates[campaign_id]['name'] = campaign_name
-                    campaign_aggregates[campaign_id]['facility_owner'] = facility_owner
-                    campaign_aggregates[campaign_id]['customer_id'] = record.get('customer_id', '')
                     campaign_aggregates[campaign_id]['impressions'] += record.get('impressions', 0)
                     campaign_aggregates[campaign_id]['clicks'] += record.get('clicks', 0)
                     campaign_aggregates[campaign_id]['conversions'] += record.get('conversions', 0)
@@ -667,8 +560,6 @@ class ClaudeService:
 
                     campaigns_list.append({
                         'name': metrics['name'],
-                        'facility_owner': metrics.get('facility_owner', 'Unknown'),
-                        'customer_id': metrics.get('customer_id', ''),
                         'conversion_rate': conversion_rate,
                         'conversions': conversions,
                         'clicks': clicks,
@@ -686,10 +577,8 @@ class ClaudeService:
                 context_parts.append(f"- Total Campaigns: {len(campaigns_list)}\n\n")
 
                 for i, camp in enumerate(campaigns_list[:20], 1):  # Show top 20
-                    facility_tag = f" [FACILITY: {camp['facility_owner']}]" if camp.get('facility_owner') and camp['facility_owner'] != 'Unknown' else ""
                     context_parts.append(
-                        f"{i}. **{camp['name']}**{facility_tag}\n"
-                        f"   - OWNER: {camp.get('facility_owner', 'Unknown')} (customer_id: {camp.get('customer_id', 'N/A')})\n"
+                        f"{i}. **{camp['name']}**\n"
                         f"   - Conversion Rate: {camp['conversion_rate']:.2f}%\n"
                         f"   - Conversions: {camp['conversions']:.0f} from {camp['clicks']:,} clicks\n"
                         f"   - CTR: {camp['ctr']:.2f}%\n"

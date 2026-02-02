@@ -12,12 +12,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, and_, or_, func
 from sqlalchemy.orm import Session, joinedload
 
-from app.db.session import get_app_db, set_rls_context
+from app.db.session import get_app_db
 from app.models.sqlalchemy_models import (
     User, Notification, Conversation,
     DirectMessage, ConversationShare, ChatRoom, ChatRoomMember, ChatRoomMessage
 )
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
+from app.core.security import get_current_user
 from loguru import logger
 
 router = APIRouter(prefix="/messaging", tags=["messaging"])

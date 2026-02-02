@@ -6,7 +6,6 @@ import RecommendationCard from '../components/RecommendationCard';
 import ManualActionCard from '../components/ManualActionCard';
 import AddManualActionModal from '../components/AddManualActionModal';
 import { ProfileButton } from '../components/ProfileButton';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 
 interface Recommendation {
   id: number;
@@ -375,19 +374,18 @@ const Recommendations: React.FC = () => {
               <label className="block text-sm font-medium text-cyan-100 mb-3">
                 Campaign
               </label>
-              <Select value={selectedCampaign?.toString() || '__all__'} onValueChange={(val: string) => setSelectedCampaign(val === '__all__' ? null : Number(val))}>
-                <SelectTrigger className="w-full px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40">
-                  <SelectValue placeholder="All Campaigns" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All Campaigns</SelectItem>
-                  {campaigns.map((campaign) => (
-                    <SelectItem key={campaign.id} value={campaign.id.toString()}>
-                      {campaign.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <select
+                value={selectedCampaign || ''}
+                onChange={(e) => setSelectedCampaign(e.target.value ? Number(e.target.value) : null)}
+                className="w-full px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40"
+              >
+                <option value="">All Campaigns</option>
+                {campaigns.map((campaign) => (
+                  <option key={campaign.id} value={campaign.id}>
+                    {campaign.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Sort Options */}
@@ -396,15 +394,14 @@ const Recommendations: React.FC = () => {
                 Sort By
               </label>
               <div className="flex gap-2">
-                <Select value={sortBy} onValueChange={(val: string) => setSortBy(val as 'date' | 'campaign')}>
-                  <SelectTrigger className="flex-1 px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40">
-                    <SelectValue placeholder="Sort by" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="date">Date</SelectItem>
-                    <SelectItem value="campaign">Campaign</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'date' | 'campaign')}
+                  className="flex-1 px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40"
+                >
+                  <option value="date">Date</option>
+                  <option value="campaign">Campaign</option>
+                </select>
                 <button
                   onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')}
                   className="px-3 py-2 border border-cyan-500/20 rounded-lg bg-navy-800/50 text-cyan-100 hover:border-cyan-500/40 transition-all duration-300"

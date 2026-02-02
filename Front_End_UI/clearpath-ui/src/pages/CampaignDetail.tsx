@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowLeft, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { authApi } from '../services/authApi'
 import {
   LineChart,
@@ -174,17 +173,16 @@ export const CampaignDetail = () => {
           </div>
 
           <div className="flex items-center gap-4">
-            <Select value={dateRange.toString()} onValueChange={(val: string) => setDateRange(Number(val))}>
-              <SelectTrigger className="px-4 py-2 bg-navy-800/80 border border-navy-600/50 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/60 transition-all duration-300 hover:border-cyan-500/40 shadow-lg shadow-cyan-500/10 hover:shadow-xl hover:shadow-cyan-500/20 cursor-pointer">
-                <SelectValue placeholder="Last 30 days" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="7">Last 7 days</SelectItem>
-                <SelectItem value="30">Last 30 days</SelectItem>
-                <SelectItem value="90">Last 90 days</SelectItem>
-                <SelectItem value="9999">All time</SelectItem>
-              </SelectContent>
-            </Select>
+            <select
+              value={dateRange}
+              onChange={(e) => setDateRange(Number(e.target.value))}
+              className="px-4 py-2 bg-navy-800/80 border border-navy-600/50 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/60 transition-all duration-300 hover:border-cyan-500/40 shadow-lg shadow-cyan-500/10 hover:shadow-xl hover:shadow-cyan-500/20 cursor-pointer"
+            >
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={9999}>All time</option>
+            </select>
             <ProfileButton />
           </div>
         </div>

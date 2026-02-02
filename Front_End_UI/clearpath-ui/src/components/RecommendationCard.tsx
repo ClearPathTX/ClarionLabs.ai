@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/Select';
 import { API_URL } from '../config';
 
 interface Recommendation {
@@ -302,17 +301,16 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
             />
             <div className="flex items-center gap-3 mb-3">
               <label className="text-sm text-cyan-500/70">Result:</label>
-              <Select value={decisionOutcome || '__none__'} onValueChange={(val: string) => setDecisionOutcome(val === '__none__' ? '' : val)}>
-                <SelectTrigger className="px-3 py-1 border border-cyan-500/20 rounded-lg bg-navy-900/50 text-cyan-100 text-sm">
-                  <SelectValue placeholder="Not yet known" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__none__">Not yet known</SelectItem>
-                  <SelectItem value="better">Better results</SelectItem>
-                  <SelectItem value="same">Same results</SelectItem>
-                  <SelectItem value="worse">Worse results</SelectItem>
-                </SelectContent>
-              </Select>
+              <select
+                value={decisionOutcome}
+                onChange={(e) => setDecisionOutcome(e.target.value)}
+                className="px-3 py-1 border border-cyan-500/20 rounded-lg bg-navy-900/50 text-cyan-100 text-sm"
+              >
+                <option value="">Not yet known</option>
+                <option value="better">Better results</option>
+                <option value="same">Same results</option>
+                <option value="worse">Worse results</option>
+              </select>
             </div>
             <div className="flex gap-2">
               <button

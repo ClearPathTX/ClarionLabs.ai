@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../config';
 import { ProfileButton } from '../components/ProfileButton';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { TrendingUp, TrendingDown, Award, History, Filter, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, User, Settings, ArrowUpRight, ArrowDownRight, Minus, BarChart3, X, Loader2 } from 'lucide-react';
 
 interface OutcomesSummary {
@@ -1200,81 +1199,76 @@ const OutcomesDashboard: React.FC = () => {
                     {/* Account Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Account</label>
-                      <Select value={selectedAccount || '__all__'} onValueChange={(val: string) => setSelectedAccount(val === '__all__' ? '' : val)}>
-                        <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                          <SelectValue placeholder="All Accounts" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Accounts</SelectItem>
-                          {accounts.map((acc) => (
-                            <SelectItem key={acc.customer_id} value={acc.customer_id}>{acc.account_name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedAccount}
+                        onChange={(e) => setSelectedAccount(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="">All Accounts</option>
+                        {accounts.map((acc) => (
+                          <option key={acc.customer_id} value={acc.customer_id}>{acc.account_name}</option>
+                        ))}
+                      </select>
                     </div>
 
                     {/* User Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">User</label>
-                      <Select value={selectedUser || '__all__'} onValueChange={(val: string) => setSelectedUser(val === '__all__' ? '' : val)}>
-                        <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                          <SelectValue placeholder="All Users" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Users</SelectItem>
-                          {changeUsers.map((user) => (
-                            <SelectItem key={user} value={user}>{user}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedUser}
+                        onChange={(e) => setSelectedUser(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="">All Users</option>
+                        {changeUsers.map((user) => (
+                          <option key={user} value={user}>{user}</option>
+                        ))}
+                      </select>
                     </div>
 
                     {/* Change Type Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Change Type</label>
-                      <Select value={selectedChangeType || '__all__'} onValueChange={(val: string) => setSelectedChangeType(val === '__all__' ? '' : val)}>
-                        <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                          <SelectValue placeholder="All Types" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Types</SelectItem>
-                          {changeTypes.map((type) => (
-                            <SelectItem key={type} value={type}>{type}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedChangeType}
+                        onChange={(e) => setSelectedChangeType(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="">All Types</option>
+                        {changeTypes.map((type) => (
+                          <option key={type} value={type}>{type}</option>
+                        ))}
+                      </select>
                     </div>
 
                     {/* Operation Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Operation</label>
-                      <Select value={selectedOperation || '__all__'} onValueChange={(val: string) => setSelectedOperation(val === '__all__' ? '' : val)}>
-                        <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                          <SelectValue placeholder="All Operations" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Operations</SelectItem>
-                          <SelectItem value="CREATE">Create</SelectItem>
-                          <SelectItem value="UPDATE">Update</SelectItem>
-                          <SelectItem value="DELETE">Delete</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedOperation}
+                        onChange={(e) => setSelectedOperation(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="">All Operations</option>
+                        <option value="CREATE">Create</option>
+                        <option value="UPDATE">Update</option>
+                        <option value="DELETE">Delete</option>
+                      </select>
                     </div>
 
                     {/* Outcome Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Outcome</label>
-                      <Select value={selectedOutcome || '__all__'} onValueChange={(val: string) => setSelectedOutcome(val === '__all__' ? '' : val)}>
-                        <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                          <SelectValue placeholder="All Outcomes" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="__all__">All Outcomes</SelectItem>
-                          <SelectItem value="positive">Positive</SelectItem>
-                          <SelectItem value="negative">Negative</SelectItem>
-                          <SelectItem value="neutral">Neutral</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      <select
+                        value={selectedOutcome}
+                        onChange={(e) => setSelectedOutcome(e.target.value)}
+                        className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                      >
+                        <option value="">All Outcomes</option>
+                        <option value="positive">Positive</option>
+                        <option value="negative">Negative</option>
+                        <option value="neutral">Neutral</option>
+                      </select>
                     </div>
 
                     {/* Start Date */}
@@ -1320,17 +1314,16 @@ const OutcomesDashboard: React.FC = () => {
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-sm text-cyan-500/70">Sort by:</span>
-                <Select value={sortBy} onValueChange={setSortBy}>
-                  <SelectTrigger className="px-3 py-1.5 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
-                    <SelectValue placeholder="Sort by" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="change_date_time">Date</SelectItem>
-                    <SelectItem value="user_email">User</SelectItem>
-                    <SelectItem value="change_resource_type">Type</SelectItem>
-                    <SelectItem value="operation">Operation</SelectItem>
-                  </SelectContent>
-                </Select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="px-3 py-1.5 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="change_date_time">Date</option>
+                  <option value="user_email">User</option>
+                  <option value="change_resource_type">Type</option>
+                  <option value="operation">Operation</option>
+                </select>
                 <button
                   onClick={() => setSortOrder(sortOrder === 'desc' ? 'asc' : 'desc')}
                   className="p-1.5 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white hover:border-cyan-500/40 transition-colors"

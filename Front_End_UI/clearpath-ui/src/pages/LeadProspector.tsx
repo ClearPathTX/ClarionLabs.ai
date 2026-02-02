@@ -45,7 +45,6 @@ import { FOLDER_COLORS } from '../services/prospectorApi'
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
 // Fix Leaflet default marker icons
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png'
@@ -1512,19 +1511,18 @@ export const LeadProspector = () => {
                   <label className="block text-sm font-medium text-gray-300 mb-2">
                     State *
                   </label>
-                  <Select value={state || '__none__'} onValueChange={(val: string) => setState(val === '__none__' ? '' : val)}>
-                    <SelectTrigger className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500">
-                      <SelectValue placeholder="Select a state..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__none__">Select a state...</SelectItem>
-                      {US_STATES.map((s) => (
-                        <SelectItem key={s.value} value={s.value}>
-                          {s.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    className="w-full px-4 py-3 bg-navy-900/50 border border-navy-600 rounded-xl text-white focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+                  >
+                    <option value="">Select a state...</option>
+                    {US_STATES.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {/* Business Type with Quick Select */}
@@ -1902,17 +1900,16 @@ export const LeadProspector = () => {
                   {/* Sort */}
                   <div className="flex items-center gap-2">
                     <ArrowUpDown className="w-4 h-4 text-gray-400" />
-                    <Select value={sortBy} onValueChange={(val: string) => setSortBy(val as SortField)}>
-                      <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
-                        <SelectValue placeholder="Sort by" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="rating">Rating</SelectItem>
-                        <SelectItem value="name">Name</SelectItem>
-                        <SelectItem value="status">Status</SelectItem>
-                        <SelectItem value="date">Date Added</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortField)}
+                      className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500"
+                    >
+                      <option value="rating">Rating</option>
+                      <option value="name">Name</option>
+                      <option value="status">Status</option>
+                      <option value="date">Date Added</option>
+                    </select>
                     <button
                       onClick={() => setSortOrder(o => o === 'asc' ? 'desc' : 'asc')}
                       className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white hover:border-cyan-500 transition-colors"
@@ -1928,31 +1925,29 @@ export const LeadProspector = () => {
                   <Filter className="w-4 h-4 text-gray-400" />
 
                   {/* Status Filter */}
-                  <Select value={filterStatus || '__all__'} onValueChange={(val: string) => setFilterStatus(val === '__all__' ? '' : val as LeadStatus)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
-                      <SelectValue placeholder="All Statuses" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">All Statuses</SelectItem>
-                      {Object.entries(statusLabels).map(([v, l]) => (
-                        <SelectItem key={v} value={v}>{l}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={filterStatus}
+                    onChange={(e) => setFilterStatus(e.target.value as LeadStatus | '')}
+                    className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500"
+                  >
+                    <option value="">All Statuses</option>
+                    {Object.entries(statusLabels).map(([v, l]) => (
+                      <option key={v} value={v}>{l}</option>
+                    ))}
+                  </select>
 
                   {/* Rating Filter */}
-                  <Select value={filterRating} onValueChange={(val: string) => setFilterRating(val as RatingFilter)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
-                      <SelectValue placeholder="All Ratings" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Ratings</SelectItem>
-                      <SelectItem value="4+">4+ Stars</SelectItem>
-                      <SelectItem value="3+">3+ Stars</SelectItem>
-                      <SelectItem value="rated">Rated Only</SelectItem>
-                      <SelectItem value="unrated">Unrated</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={filterRating}
+                    onChange={(e) => setFilterRating(e.target.value as RatingFilter)}
+                    className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500"
+                  >
+                    <option value="all">All Ratings</option>
+                    <option value="4+">4+ Stars</option>
+                    <option value="3+">3+ Stars</option>
+                    <option value="rated">Rated Only</option>
+                    <option value="unrated">Unrated</option>
+                  </select>
 
                   {/* No Website Filter */}
                   <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
@@ -1982,16 +1977,15 @@ export const LeadProspector = () => {
                     <span className="text-sm text-cyan-300 font-medium">
                       {selectedIds.size} selected
                     </span>
-                    <Select value={bulkStatus} onValueChange={(val: string) => setBulkStatus(val as LeadStatus)}>
-                      <SelectTrigger className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm">
-                        <SelectValue placeholder="Select status" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(statusLabels).map(([v, l]) => (
-                          <SelectItem key={v} value={v}>{l}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={bulkStatus}
+                      onChange={(e) => setBulkStatus(e.target.value as LeadStatus)}
+                      className="px-3 py-1.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm"
+                    >
+                      {Object.entries(statusLabels).map(([v, l]) => (
+                        <option key={v} value={v}>{l}</option>
+                      ))}
+                    </select>
                     <Button size="sm" onClick={handleBulkStatusUpdate} disabled={isLoading}>
                       {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Update Status'}
                     </Button>
@@ -2186,23 +2180,21 @@ export const LeadProspector = () => {
 
                         {/* Status & Actions */}
                         <div className="flex flex-col items-end gap-2">
-                          <Select
+                          <select
                             value={prospect.lead_status}
-                            onValueChange={(val: string) => updateProspectStatus(prospect.id, val as LeadStatus)}
-                          >
-                            <SelectTrigger className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${
+                            onChange={(e) =>
+                              updateProspectStatus(prospect.id, e.target.value as LeadStatus)
+                            }
+                            className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${
                               statusColors[prospect.lead_status as LeadStatus]
-                            } bg-navy-800 cursor-pointer`}>
-                              <SelectValue placeholder="Select status" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(statusLabels).map(([value, label]) => (
-                                <SelectItem key={value} value={value}>
-                                  {label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                            } bg-navy-800 cursor-pointer`}
+                          >
+                            {Object.entries(statusLabels).map(([value, label]) => (
+                              <option key={value} value={value} style={{ backgroundColor: '#0f172a', color: 'white' }}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
 
                           {prospect.types && prospect.types.length > 0 && (
                             <div className="flex flex-wrap gap-1 justify-end">
@@ -2316,29 +2308,27 @@ export const LeadProspector = () => {
                 {/* Filters (same as results view) */}
                 <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-navy-600/50">
                   <Filter className="w-4 h-4 text-gray-400" />
-                  <Select value={filterStatus || '__all__'} onValueChange={(val: string) => setFilterStatus(val === '__all__' ? '' : val as LeadStatus)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
-                      <SelectValue placeholder="All Statuses" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__all__">All Statuses</SelectItem>
-                      {Object.entries(statusLabels).map(([v, l]) => (
-                        <SelectItem key={v} value={v}>{l}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Select value={filterRating} onValueChange={(val: string) => setFilterRating(val as RatingFilter)}>
-                    <SelectTrigger className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500">
-                      <SelectValue placeholder="All Ratings" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Ratings</SelectItem>
-                      <SelectItem value="4+">4+ Stars</SelectItem>
-                      <SelectItem value="3+">3+ Stars</SelectItem>
-                      <SelectItem value="rated">Rated Only</SelectItem>
-                      <SelectItem value="unrated">Unrated</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <select
+                    value={filterStatus}
+                    onChange={(e) => setFilterStatus(e.target.value as LeadStatus | '')}
+                    className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500"
+                  >
+                    <option value="">All Statuses</option>
+                    {Object.entries(statusLabels).map(([v, l]) => (
+                      <option key={v} value={v}>{l}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={filterRating}
+                    onChange={(e) => setFilterRating(e.target.value as RatingFilter)}
+                    className="px-3 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm focus:border-cyan-500"
+                  >
+                    <option value="all">All Ratings</option>
+                    <option value="4+">4+ Stars</option>
+                    <option value="3+">3+ Stars</option>
+                    <option value="rated">Rated Only</option>
+                    <option value="unrated">Unrated</option>
+                  </select>
                   <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
                     <input
                       type="checkbox"
@@ -2668,41 +2658,38 @@ export const LeadProspector = () => {
 
                   {/* Filters */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <Select value={myLeadsStatusFilter} onValueChange={setMyLeadsStatusFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
-                        <SelectValue placeholder="All Status" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Status</SelectItem>
-                        {Object.entries(statusLabels).map(([v, l]) => (
-                          <SelectItem key={v} value={v}>{l}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={myLeadsStatusFilter}
+                      onChange={(e) => setMyLeadsStatusFilter(e.target.value)}
+                      className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm"
+                    >
+                      <option value="all">All Status</option>
+                      {Object.entries(statusLabels).map(([v, l]) => (
+                        <option key={v} value={v}>{l}</option>
+                      ))}
+                    </select>
 
-                    <Select value={myLeadsWebsiteFilter} onValueChange={setMyLeadsWebsiteFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
-                        <SelectValue placeholder="All Websites" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Websites</SelectItem>
-                        <SelectItem value="no">No Website</SelectItem>
-                        <SelectItem value="yes">Has Website</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={myLeadsWebsiteFilter}
+                      onChange={(e) => setMyLeadsWebsiteFilter(e.target.value)}
+                      className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm"
+                    >
+                      <option value="all">All Websites</option>
+                      <option value="no">No Website</option>
+                      <option value="yes">Has Website</option>
+                    </select>
 
-                    <Select value={myLeadsRatingFilter} onValueChange={setMyLeadsRatingFilter}>
-                      <SelectTrigger className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm">
-                        <SelectValue placeholder="All Ratings" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">All Ratings</SelectItem>
-                        <SelectItem value="4+">4+ Stars</SelectItem>
-                        <SelectItem value="3+">3+ Stars</SelectItem>
-                        <SelectItem value="rated">Has Rating</SelectItem>
-                        <SelectItem value="unrated">No Rating</SelectItem>
-                      </SelectContent>
-                    </Select>
+                    <select
+                      value={myLeadsRatingFilter}
+                      onChange={(e) => setMyLeadsRatingFilter(e.target.value)}
+                      className="px-2 py-1.5 bg-navy-900/50 border border-navy-600 rounded-lg text-white text-sm"
+                    >
+                      <option value="all">All Ratings</option>
+                      <option value="4+">4+ Stars</option>
+                      <option value="3+">3+ Stars</option>
+                      <option value="rated">Has Rating</option>
+                      <option value="unrated">No Rating</option>
+                    </select>
                   </div>
 
                   {/* Actions */}
@@ -3115,16 +3102,15 @@ export const LeadProspector = () => {
 
                           {/* Status - Editable */}
                           <td className="p-2">
-                            <Select value={prospect.lead_status} onValueChange={(val: string) => handleStatusChange(prospect.id, val as LeadStatus)}>
-                              <SelectTrigger className={`px-2 py-1 rounded text-xs border ${statusColors[prospect.lead_status as LeadStatus] || statusColors.new} bg-transparent cursor-pointer`}>
-                                <SelectValue placeholder="Select status" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {Object.entries(statusLabels).map(([v, l]) => (
-                                  <SelectItem key={v} value={v}>{l}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                            <select
+                              value={prospect.lead_status}
+                              onChange={(e) => handleStatusChange(prospect.id, e.target.value as LeadStatus)}
+                              className={`px-2 py-1 rounded text-xs border ${statusColors[prospect.lead_status as LeadStatus] || statusColors.new} bg-transparent cursor-pointer`}
+                            >
+                              {Object.entries(statusLabels).map(([v, l]) => (
+                                <option key={v} value={v} className="bg-navy-800 text-white">{l}</option>
+                              ))}
+                            </select>
                           </td>
 
                           {/* Notes - Editable */}

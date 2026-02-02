@@ -46,7 +46,6 @@ import { ProfileButton } from '../components/ProfileButton'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import {
   getOnlineUsers,
   getActivityAnalytics,
@@ -685,17 +684,16 @@ export const ActivityDashboard = () => {
             {/* Date Range Selector */}
             <div className="flex items-center gap-4">
               <span className="text-gray-400 text-sm font-medium">Time Range:</span>
-              <Select value={analyticsDays.toString()} onValueChange={(val: string) => setAnalyticsDays(Number(val))}>
-                <SelectTrigger className="px-4 py-2.5 bg-navy-900/80 border-2 border-purple-500/30 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all shadow-lg shadow-purple-500/5 hover:border-purple-500/40">
-                  <SelectValue placeholder="Select time range" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="7">Last 7 days</SelectItem>
-                  <SelectItem value="14">Last 14 days</SelectItem>
-                  <SelectItem value="30">Last 30 days</SelectItem>
-                  <SelectItem value="90">Last 90 days</SelectItem>
-                </SelectContent>
-              </Select>
+              <select
+                value={analyticsDays}
+                onChange={(e) => setAnalyticsDays(Number(e.target.value))}
+                className="px-4 py-2.5 bg-navy-900/80 border-2 border-purple-500/30 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all shadow-lg shadow-purple-500/5 hover:border-purple-500/40"
+              >
+                <option value={7}>Last 7 days</option>
+                <option value={14}>Last 14 days</option>
+                <option value={30}>Last 30 days</option>
+                <option value={90}>Last 90 days</option>
+              </select>
             </div>
 
             {/* Summary Stats */}
@@ -955,42 +953,34 @@ export const ActivityDashboard = () => {
             {/* Filters */}
             <div className="flex items-center gap-4 flex-wrap">
               <span className="text-gray-400 text-sm">Filters:</span>
-              <Select
-                value={securityFilters.severity || '__all__'}
-                onValueChange={(val: string) => setSecurityFilters({
+              <select
+                value={securityFilters.severity || ''}
+                onChange={(e) => setSecurityFilters({
                   ...securityFilters,
-                  severity: (val === '__all__' ? undefined : val) as SecuritySeverity | undefined
+                  severity: (e.target.value || undefined) as SecuritySeverity | undefined
                 })}
+                className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm"
               >
-                <SelectTrigger className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm">
-                  <SelectValue placeholder="All Severities" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All Severities</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="low">Low</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select
-                value={securityFilters.event_type || '__all__'}
-                onValueChange={(val: string) => setSecurityFilters({
+                <option value="">All Severities</option>
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+              <select
+                value={securityFilters.event_type || ''}
+                onChange={(e) => setSecurityFilters({
                   ...securityFilters,
-                  event_type: (val === '__all__' ? undefined : val) as SecurityEventType | undefined
+                  event_type: (e.target.value || undefined) as SecurityEventType | undefined
                 })}
+                className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm"
               >
-                <SelectTrigger className="px-3 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring text-sm">
-                  <SelectValue placeholder="All Types" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All Types</SelectItem>
-                  <SelectItem value="failed_login">Failed Login</SelectItem>
-                  <SelectItem value="rate_limit_exceeded">Rate Limit</SelectItem>
-                  <SelectItem value="suspicious_activity">Suspicious Activity</SelectItem>
-                  <SelectItem value="account_locked">Blocked IP</SelectItem>
-                </SelectContent>
-              </Select>
+                <option value="">All Types</option>
+                <option value="failed_login">Failed Login</option>
+                <option value="rate_limit_exceeded">Rate Limit</option>
+                <option value="suspicious_activity">Suspicious Activity</option>
+                <option value="account_locked">Blocked IP</option>
+              </select>
               <label className="flex items-center gap-2 text-sm text-gray-400 cursor-pointer">
                 <input
                   type="checkbox"

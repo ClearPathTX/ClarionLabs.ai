@@ -3,10 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
-import { CreateLeadModal, BulkSelectToolbar, BulkEditModal, LeadPipelineBar, DEFAULT_STAGES } from '../components/crm'
-import type { PipelineStage } from '../components/crm'
+import { CreateLeadModal, BulkSelectToolbar, BulkEditModal } from '../components/crm'
 import { crmApi } from '../services/crmApi'
 import { powerDialerLeadsApi } from '../services/powerDialerLeadsApi'
 import { formatNumber, formatPercent } from '../lib/utils'
@@ -56,10 +54,6 @@ export const CRM = () => {
   const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set())
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [showBulkEditModal, setShowBulkEditModal] = useState(false)
-
-  // Pipeline stage filter
-  const [pipelineStageFilter, setPipelineStageFilter] = useState<string | null>(null)
-  const [metaPipelineStageFilter, setMetaPipelineStageFilter] = useState<string | null>(null)
 
 
   const pageSize = 50
@@ -222,84 +216,6 @@ export const CRM = () => {
     return count
   }, [debouncedMetaSearchQuery, metaStatusFilter, metaStateFilter, metaCampaignFilter, metaDateRange])
 
-  // Calculate pipeline stages for Google Ads leads
-  const pipelineStages: PipelineStage[] = useMemo(() => {
-    // Map status values to pipeline stages
-    const statusMapping: Record<string, string> = {
-      'new': 'open',
-      'open': 'open',
-      'contacted': 'pending_vob',
-      'pending_vob': 'pending_vob',
-      'vob': 'viable_vob',
-      'viable_vob': 'viable_vob',
-      'qualified': 'pitched',
-      'pitched': 'pitched',
-      'pending_admit': 'pending_admit',
-      'admitted': 'admitted',
-    }
-
-    // Count leads by pipeline stage from loaded leads
-    const stageCounts: Record<string, number> = {
-      open: 0,
-      pending_vob: 0,
-      viable_vob: 0,
-      pitched: 0,
-      pending_admit: 0,
-      admitted: 0,
-    }
-
-    leads.forEach(lead => {
-      const status = (lead.status || 'new').toLowerCase()
-      const pipelineStage = statusMapping[status] || 'open'
-      stageCounts[pipelineStage]++
-    })
-
-    return DEFAULT_STAGES.map(stage => ({
-      ...stage,
-      count: stageCounts[stage.key] || 0,
-    }))
-  }, [leads])
-
-  // Calculate pipeline stages for Meta Ads leads
-  const metaPipelineStages: PipelineStage[] = useMemo(() => {
-    const statusMapping: Record<string, string> = {
-      'new': 'open',
-      'in_progress': 'pending_vob',
-      'attempted': 'pending_vob',
-      'connected': 'viable_vob',
-      'qualified': 'pitched',
-      'not_qualified': 'open',
-      'callback': 'pending_vob',
-      'do_not_call': 'open',
-    }
-
-    const stageCounts: Record<string, number> = {
-      open: 0,
-      pending_vob: 0,
-      viable_vob: 0,
-      pitched: 0,
-      pending_admit: 0,
-      admitted: 0,
-    }
-
-    metaLeads.forEach(lead => {
-      const status = (lead.dialer_status || 'new').toLowerCase()
-      const pipelineStage = statusMapping[status] || 'open'
-      stageCounts[pipelineStage]++
-
-      // Check admitted flag
-      if (lead.admitted) {
-        stageCounts['admitted']++
-        stageCounts[pipelineStage]-- // Remove from previous stage if admitted
-      }
-    })
-
-    return DEFAULT_STAGES.map(stage => ({
-      ...stage,
-      count: Math.max(0, stageCounts[stage.key] || 0),
-    }))
-  }, [metaLeads])
-
   // Clear all filters for Google Ads
   const clearAllFilters = useCallback(() => {
     setSearchQuery('')
@@ -405,45 +321,6 @@ export const CRM = () => {
       console.error('Bulk delete failed:', err)
     }
   }, [selectedLeadIds])
-
-  // Pipeline stage click handlers
-  const handlePipelineStageClick = useCallback((stageKey: string | null) => {
-    setPipelineStageFilter(stageKey)
-    // Map pipeline stage to status filter
-    if (stageKey) {
-      const stageToStatus: Record<string, string> = {
-        'open': 'new',
-        'pending_vob': 'contacted',
-        'viable_vob': 'vob',
-        'pitched': 'qualified',
-        'pending_admit': 'pending_admit',
-        'admitted': 'admitted',
-      }
-      setStatusFilter(stageToStatus[stageKey] || '')
-    } else {
-      setStatusFilter('')
-    }
-    setCurrentPage(1)
-  }, [])
-
-  const handleMetaPipelineStageClick = useCallback((stageKey: string | null) => {
-    setMetaPipelineStageFilter(stageKey)
-    // Map pipeline stage to dialer status filter
-    if (stageKey) {
-      const stageToStatus: Record<string, string> = {
-        'open': 'new',
-        'pending_vob': 'in_progress',
-        'viable_vob': 'connected',
-        'pitched': 'qualified',
-        'pending_admit': '',
-        'admitted': '',
-      }
-      setMetaStatusFilter(stageToStatus[stageKey] || '')
-    } else {
-      setMetaStatusFilter('')
-    }
-    setMetaCurrentPage(1)
-  }, [])
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
@@ -591,13 +468,6 @@ export const CRM = () => {
           </div>
         )}
 
-        {/* Lead Pipeline Status Bar */}
-        <LeadPipelineBar
-          stages={pipelineStages}
-          selectedStage={pipelineStageFilter}
-          onStageClick={handlePipelineStageClick}
-        />
-
         {/* Filters and Search */}
         <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50"></div>
@@ -629,99 +499,79 @@ export const CRM = () => {
               </div>
             </div>
 
-            <Select
-              value={campaignFilter?.toString() || '__all__'}
-              onValueChange={(val: string) => {
-                setCampaignFilter(val === '__all__' ? undefined : parseInt(val))
+            <select
+              value={campaignFilter || ''}
+              onChange={(e) => {
+                setCampaignFilter(e.target.value ? parseInt(e.target.value) : undefined)
                 setCurrentPage(1)
               }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
             >
-              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
-                <SelectValue placeholder="All Campaigns" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All Campaigns</SelectItem>
-                {campaigns.map((campaign) => (
-                  <SelectItem key={campaign.campaign_id} value={campaign.campaign_id.toString()}>
-                    {campaign.campaign_name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <option value="">All Campaigns</option>
+              {campaigns.map((campaign) => (
+                <option key={campaign.campaign_id} value={campaign.campaign_id}>
+                  {campaign.campaign_name}
+                </option>
+              ))}
+            </select>
 
-            <Select
-              value={statusFilter || '__all__'}
-              onValueChange={(val: string) => {
-                setStatusFilter(val === '__all__' ? '' : val)
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value)
                 setCurrentPage(1)
               }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
             >
-              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
-                <SelectValue placeholder="All Statuses" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All Statuses</SelectItem>
-                <SelectItem value="new">New</SelectItem>
-                <SelectItem value="contacted">Contacted</SelectItem>
-                <SelectItem value="vob">VOB</SelectItem>
-                <SelectItem value="qualified">Qualified</SelectItem>
-                <SelectItem value="admitted">Admitted</SelectItem>
-                <SelectItem value="lost">Lost</SelectItem>
-              </SelectContent>
-            </Select>
+              <option value="">All Statuses</option>
+              <option value="new">New</option>
+              <option value="contacted">Contacted</option>
+              <option value="vob">VOB</option>
+              <option value="qualified">Qualified</option>
+              <option value="admitted">Admitted</option>
+              <option value="lost">Lost</option>
+            </select>
 
-            <Select
-              value={vobFilter === undefined ? '__all__' : vobFilter.toString()}
-              onValueChange={(val: string) => {
-                setVobFilter(val === '__all__' ? undefined : val === 'true')
+            <select
+              value={vobFilter === undefined ? '' : vobFilter.toString()}
+              onChange={(e) => {
+                setVobFilter(e.target.value === '' ? undefined : e.target.value === 'true')
                 setCurrentPage(1)
               }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
             >
-              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
-                <SelectValue placeholder="All VOB" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All VOB</SelectItem>
-                <SelectItem value="true">VOB Verified</SelectItem>
-                <SelectItem value="false">Not Verified</SelectItem>
-              </SelectContent>
-            </Select>
+              <option value="">All VOB</option>
+              <option value="true">VOB Verified</option>
+              <option value="false">Not Verified</option>
+            </select>
 
-            <Select
-              value={admittedFilter === undefined ? '__all__' : admittedFilter.toString()}
-              onValueChange={(val: string) => {
-                setAdmittedFilter(val === '__all__' ? undefined : val === 'true')
+            <select
+              value={admittedFilter === undefined ? '' : admittedFilter.toString()}
+              onChange={(e) => {
+                setAdmittedFilter(e.target.value === '' ? undefined : e.target.value === 'true')
                 setCurrentPage(1)
               }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
             >
-              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
-                <SelectValue placeholder="All Admission" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All Admission</SelectItem>
-                <SelectItem value="true">Admitted</SelectItem>
-                <SelectItem value="false">Not Admitted</SelectItem>
-              </SelectContent>
-            </Select>
+              <option value="">All Admission</option>
+              <option value="true">Admitted</option>
+              <option value="false">Not Admitted</option>
+            </select>
 
-            <Select
-              value={dateRange.toString()}
-              onValueChange={(val: string) => {
-                setDateRange(Number(val))
+            <select
+              value={dateRange}
+              onChange={(e) => {
+                setDateRange(Number(e.target.value))
                 setCurrentPage(1)
               }}
+              className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all"
             >
-              <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
-                <SelectValue placeholder="All Time" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0">All Time</SelectItem>
-                <SelectItem value="7">Last 7 days</SelectItem>
-                <SelectItem value="30">Last 30 days</SelectItem>
-                <SelectItem value="90">Last 90 days</SelectItem>
-                <SelectItem value="365">Last year</SelectItem>
-              </SelectContent>
-            </Select>
+              <option value={0}>All Time</option>
+              <option value={7}>Last 7 days</option>
+              <option value={30}>Last 30 days</option>
+              <option value={90}>Last 90 days</option>
+              <option value={365}>Last year</option>
+            </select>
           </div>
 
           {/* Active Filters & Results */}
@@ -902,7 +752,7 @@ export const CRM = () => {
 
                     return (
                       <tr
-                        key={`${lead.id}-${index}`}
+                        key={lead.id}
                         className={`
                           transition-all duration-200
                           ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}
@@ -1117,13 +967,6 @@ export const CRM = () => {
               </div>
             )}
 
-            {/* Meta Lead Pipeline Status Bar */}
-            <LeadPipelineBar
-              stages={metaPipelineStages}
-              selectedStage={metaPipelineStageFilter}
-              onStageClick={handleMetaPipelineStageClick}
-            />
-
             {/* Meta Filters */}
             <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
               <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-purple-500/50 via-pink-500/50 to-fuchsia-500/50"></div>
@@ -1153,66 +996,54 @@ export const CRM = () => {
                   </div>
                 </div>
 
-                <Select
-                  value={metaStatusFilter || '__all__'}
-                  onValueChange={(val: string) => {
-                    setMetaStatusFilter(val === '__all__' ? '' : val)
+                <select
+                  value={metaStatusFilter}
+                  onChange={(e) => {
+                    setMetaStatusFilter(e.target.value)
                     setMetaCurrentPage(1)
                   }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
                 >
-                  <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all">
-                    <SelectValue placeholder="All Statuses" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All Statuses</SelectItem>
-                    <SelectItem value="new">New</SelectItem>
-                    <SelectItem value="in_progress">In Progress</SelectItem>
-                    <SelectItem value="attempted">Attempted</SelectItem>
-                    <SelectItem value="connected">Connected</SelectItem>
-                    <SelectItem value="qualified">Qualified</SelectItem>
-                    <SelectItem value="not_qualified">Not Qualified</SelectItem>
-                    <SelectItem value="callback">Callback</SelectItem>
-                    <SelectItem value="do_not_call">Do Not Call</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <option value="">All Statuses</option>
+                  <option value="new">New</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="attempted">Attempted</option>
+                  <option value="connected">Connected</option>
+                  <option value="qualified">Qualified</option>
+                  <option value="not_qualified">Not Qualified</option>
+                  <option value="callback">Callback</option>
+                  <option value="do_not_call">Do Not Call</option>
+                </select>
 
-                <Select
-                  value={metaStateFilter || '__all__'}
-                  onValueChange={(val: string) => {
-                    setMetaStateFilter(val === '__all__' ? '' : val)
+                <select
+                  value={metaStateFilter}
+                  onChange={(e) => {
+                    setMetaStateFilter(e.target.value)
                     setMetaCurrentPage(1)
                   }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
                 >
-                  <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all">
-                    <SelectValue placeholder="All States" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All States</SelectItem>
-                    {metaStats?.by_facility && Object.keys(metaStats.by_facility).map((facility) => (
-                      <SelectItem key={facility} value={facility}>
-                        {facility}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <option value="">All States</option>
+                  {metaStats?.by_facility && Object.keys(metaStats.by_facility).map((facility) => (
+                    <option key={facility} value={facility}>
+                      {facility}
+                    </option>
+                  ))}
+                </select>
 
-                <Select
-                  value={metaDateRange.toString()}
-                  onValueChange={(val: string) => {
-                    setMetaDateRange(Number(val))
+                <select
+                  value={metaDateRange}
+                  onChange={(e) => {
+                    setMetaDateRange(Number(e.target.value))
                     setMetaCurrentPage(1)
                   }}
+                  className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all"
                 >
-                  <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all">
-                    <SelectValue placeholder="All Time" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="0">All Time</SelectItem>
-                    <SelectItem value="7">Last 7 days</SelectItem>
-                    <SelectItem value="30">Last 30 days</SelectItem>
-                    <SelectItem value="90">Last 90 days</SelectItem>
-                  </SelectContent>
-                </Select>
+                  <option value={0}>All Time</option>
+                  <option value={7}>Last 7 days</option>
+                  <option value={30}>Last 30 days</option>
+                  <option value={90}>Last 90 days</option>
+                </select>
               </div>
 
               {metaActiveFiltersCount > 0 && (
@@ -1364,7 +1195,7 @@ export const CRM = () => {
 
                         return (
                           <tr
-                            key={`${lead.id}-${index}`}
+                            key={lead.id}
                             className={`
                               transition-all duration-200
                               ${index % 2 === 0 ? 'bg-navy-800/30' : 'bg-navy-800/10'}

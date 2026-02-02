@@ -22,8 +22,8 @@ from sqlalchemy import func, desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_user, get_current_organization, OrganizationContext
-from app.db.session import get_app_db, set_rls_context
+from app.core.security import get_current_user
+from app.db.session import get_app_db
 from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, WebsiteContact, WebsiteAssessment, ProspectorCustomColumn, ProspectorCustomColumnValue, ProspectorFolder, ProspectorFolderAssignment
 
 router = APIRouter(prefix="/prospector", tags=["Lead Prospector"])
@@ -347,7 +347,6 @@ async def get_place_details(place_id: str) -> dict:
 @router.post("/search", response_model=SearchResponse)
 async def run_prospector_search(
     request: SearchRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -361,7 +360,6 @@ async def run_prospector_search(
     4. Saves results to database
     5. Returns businesses sorted by has_website (no website first)
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     if not settings.GOOGLE_PLACES_API_KEY:
         raise HTTPException(
             status_code=500,
@@ -554,12 +552,10 @@ async def run_prospector_search(
 async def list_searches(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """List all prospector searches for the current user"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     searches = db.query(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id
     ).order_by(desc(ProspectorSearch.created_at)).offset(offset).limit(limit).all()
@@ -579,12 +575,10 @@ async def list_searches(
 async def get_search(
     search_id: int,
     filter_no_website: bool = Query(default=False, description="Only return prospects without websites"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get a specific search with all prospects"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     search = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
         ProspectorSearch.user_id == current_user.id
@@ -639,12 +633,10 @@ async def get_search(
 @router.delete("/searches/{search_id}")
 async def delete_search(
     search_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Delete a search and all its prospects"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     search = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
         ProspectorSearch.user_id == current_user.id
@@ -663,12 +655,10 @@ async def delete_search(
 async def update_prospect(
     prospect_id: int,
     request: UpdateProspectRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Update a prospect's status or notes"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Get prospect and verify ownership
     prospect = db.query(Prospect).join(ProspectorSearch).filter(
         Prospect.id == prospect_id,
@@ -725,12 +715,10 @@ async def update_prospect(
 
 @router.get("/stats", response_model=ProspectorStats)
 async def get_stats(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get overall prospector statistics for the current user"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Total searches
     total_searches = db.query(func.count(ProspectorSearch.id)).filter(
         ProspectorSearch.user_id == current_user.id
@@ -772,12 +760,10 @@ async def get_stats(
 async def export_search_csv(
     search_id: int,
     filter_no_website: bool = Query(default=True, description="Only export prospects without websites"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Export search results as CSV"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Verify ownership
     search = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
@@ -849,12 +835,10 @@ async def get_all_no_website_prospects(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     lead_status: Optional[str] = Query(default=None, description="Filter by lead status"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get all prospects without websites across all searches"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(Prospect).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.has_website == False
@@ -894,7 +878,6 @@ async def get_all_no_website_prospects(
 @router.post("/enhanced-search", response_model=EnhancedSearchResponse)
 async def run_enhanced_prospector_search(
     request: EnhancedSearchRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -912,7 +895,6 @@ async def run_enhanced_prospector_search(
 
     This can find 3-10x more businesses than a standard search!
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     if not settings.GOOGLE_PLACES_API_KEY:
         raise HTTPException(
             status_code=500,
@@ -1183,7 +1165,6 @@ class SaveToCRMResponse(BaseModel):
 @router.post("/save-to-crm", response_model=SaveToCRMResponse)
 async def save_prospects_to_crm(
     request: SaveToCRMRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -1193,7 +1174,6 @@ async def save_prospects_to_crm(
     This creates new CRM lead records from prospector prospects,
     allowing them to be tracked in the main CRM system.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from app.models.sqlalchemy_models import CRMEnhancement
     import uuid
 
@@ -1296,7 +1276,6 @@ class ToggleSavedResponse(BaseModel):
 @router.post("/toggle-saved", response_model=ToggleSavedResponse)
 async def toggle_saved_prospects(
     request: ToggleSavedRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
@@ -1306,7 +1285,6 @@ async def toggle_saved_prospects(
     This allows users to save prospects for later review without
     adding them to the CRM yet.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     if not request.prospect_ids:
         raise HTTPException(status_code=400, detail="No prospect IDs provided")
 
@@ -1340,12 +1318,10 @@ async def toggle_saved_prospects(
 async def get_saved_prospects(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get all saved/bookmarked prospects across all searches, including website imports"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Use outerjoin to include prospects with NULL search_id (website imports)
     prospects = db.query(Prospect).outerjoin(ProspectorSearch).filter(
         Prospect.is_saved == True,
@@ -1379,12 +1355,10 @@ async def get_saved_prospects(
 
 @router.delete("/saved-prospects/clear")
 async def clear_saved_prospects(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Clear all saved/bookmarked prospects"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     result = db.query(Prospect).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.is_saved == True
@@ -1445,12 +1419,10 @@ class WebsiteLeadsStats(BaseModel):
 
 @router.get("/website-leads/stats", response_model=WebsiteLeadsStats)
 async def get_website_leads_stats(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get statistics for website leads dashboard"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from datetime import timedelta
 
     now = datetime.utcnow()
@@ -1499,12 +1471,10 @@ async def get_website_contacts(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     search: Optional[str] = Query(default=None, description="Search by name or email"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get website contact form submissions"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(WebsiteContact)
 
     if search:
@@ -1532,12 +1502,10 @@ async def get_website_assessments(
     offset: int = Query(default=0, ge=0),
     service_type: Optional[str] = Query(default=None, description="Filter by service type"),
     search: Optional[str] = Query(default=None, description="Search by name or email"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get website assessment form submissions"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     query = db.query(WebsiteAssessment)
 
     if service_type:
@@ -1568,12 +1536,10 @@ async def get_website_assessments(
 @router.get("/website-leads/contacts/{contact_id}", response_model=WebsiteContactResponse)
 async def get_website_contact(
     contact_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get a specific website contact submission"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     contact = db.query(WebsiteContact).filter(WebsiteContact.id == contact_id).first()
     if not contact:
         raise HTTPException(status_code=404, detail="Contact not found")
@@ -1591,12 +1557,10 @@ async def get_website_contact(
 @router.get("/website-leads/assessments/{assessment_id}", response_model=WebsiteAssessmentResponse)
 async def get_website_assessment(
     assessment_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db)
 ):
     """Get a specific website assessment submission"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     assessment = db.query(WebsiteAssessment).filter(WebsiteAssessment.id == assessment_id).first()
     if not assessment:
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -1631,7 +1595,6 @@ class ImportWebsiteLeadResponse(BaseModel):
 @router.post("/website-leads/import", response_model=ImportWebsiteLeadResponse)
 async def import_website_lead(
     data: ImportWebsiteLeadRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -1639,7 +1602,6 @@ async def import_website_lead(
     Import a website contact or assessment into My Leads as a Prospect.
     Creates a new Prospect entry marked as saved.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     if not data.contact_id and not data.assessment_id:
         raise HTTPException(status_code=400, detail="Must provide either contact_id or assessment_id")
 
@@ -1750,7 +1712,6 @@ class CreateCustomLeadResponse(BaseModel):
 @router.post("/leads/create", response_model=CreateCustomLeadResponse)
 async def create_custom_lead(
     data: CreateCustomLeadRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -1758,7 +1719,6 @@ async def create_custom_lead(
     Create a custom lead manually. This allows users to add leads
     that don't come from Google Places or website forms.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     import uuid
     place_id = f"CUSTOM-{uuid.uuid4().hex[:12].upper()}"
 
@@ -1835,7 +1795,6 @@ class MyLeadsResponse(BaseModel):
 @router.post("/my-leads", response_model=MyLeadsResponse)
 async def get_my_leads_paginated(
     request: MyLeadsRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -1843,7 +1802,6 @@ async def get_my_leads_paginated(
     Get saved leads with server-side pagination, filtering, and sorting.
     This is the enhanced replacement for get_saved_prospects.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     from sqlalchemy import asc, case, nullslast
 
     # Base query for saved prospects belonging to this user
@@ -1968,12 +1926,10 @@ class BulkStatusUpdateResponse(BaseModel):
 @router.post("/leads/bulk-status", response_model=BulkStatusUpdateResponse)
 async def bulk_update_status(
     request: BulkStatusUpdateRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Bulk update lead status for multiple prospects"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     valid_statuses = ['new', 'contacted', 'qualified', 'converted', 'not_interested']
     if request.new_status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of: {valid_statuses}")
@@ -2016,12 +1972,10 @@ class BulkDeleteResponse(BaseModel):
 @router.post("/leads/bulk-delete", response_model=BulkDeleteResponse)
 async def bulk_delete_leads(
     request: BulkDeleteRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Bulk delete (unsave) leads. For custom/website leads, this actually deletes them."""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
 
     # Find prospects to delete
     prospects = db.query(Prospect).outerjoin(ProspectorSearch).filter(
@@ -2077,12 +2031,10 @@ class BulkExportRequest(BaseModel):
 @router.post("/leads/bulk-export")
 async def bulk_export_leads(
     request: BulkExportRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Export leads to CSV"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
 
     # Build query
     query = db.query(Prospect).outerjoin(ProspectorSearch).filter(
@@ -2194,12 +2146,10 @@ class DuplicateCheckResponse(BaseModel):
 @router.post("/leads/check-duplicates", response_model=DuplicateCheckResponse)
 async def check_duplicates(
     request: DuplicateCheckRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Check if a lead might be a duplicate based on phone, email, or name"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
 
     duplicates: List[DuplicateMatch] = []
 
@@ -2306,12 +2256,10 @@ class CustomColumnsWithValuesResponse(BaseModel):
 
 @router.get("/custom-columns", response_model=CustomColumnsWithValuesResponse)
 async def get_custom_columns(
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get all custom columns and their values for the current user"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     columns = db.query(ProspectorCustomColumn).filter(
         ProspectorCustomColumn.user_id == current_user.id
     ).order_by(ProspectorCustomColumn.column_order, ProspectorCustomColumn.id).all()
@@ -2346,12 +2294,10 @@ async def get_custom_columns(
 @router.post("/custom-columns", response_model=CustomColumnResponse)
 async def create_custom_column(
     data: CustomColumnCreate,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Create a new custom column for the current user"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Check for duplicate name
     existing = db.query(ProspectorCustomColumn).filter(
         ProspectorCustomColumn.user_id == current_user.id,
@@ -2387,12 +2333,10 @@ async def create_custom_column(
 @router.delete("/custom-columns/{column_id}")
 async def delete_custom_column(
     column_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Delete a custom column (and all its values)"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     column = db.query(ProspectorCustomColumn).filter(
         ProspectorCustomColumn.id == column_id,
         ProspectorCustomColumn.user_id == current_user.id
@@ -2413,12 +2357,10 @@ async def delete_custom_column(
 async def update_custom_column_value(
     column_id: int,
     data: CustomColumnValueUpdate,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Update a value in a custom column for a specific prospect"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Verify column belongs to user
     column = db.query(ProspectorCustomColumn).filter(
         ProspectorCustomColumn.id == column_id,
@@ -2506,12 +2448,10 @@ FOLDER_COLORS = ["gray", "red", "orange", "yellow", "green", "cyan", "blue", "pu
 
 @router.get("/folders", response_model=FoldersListResponse)
 async def get_folders(
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get all folders for the current user with prospect counts"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     folders = db.query(ProspectorFolder).filter(
         ProspectorFolder.user_id == current_user.id
     ).order_by(ProspectorFolder.folder_order, ProspectorFolder.name).all()
@@ -2537,12 +2477,10 @@ async def get_folders(
 @router.get("/folders/{folder_id}", response_model=FolderWithProspectsResponse)
 async def get_folder(
     folder_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get a specific folder with its prospect IDs"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == folder_id,
         ProspectorFolder.user_id == current_user.id
@@ -2571,12 +2509,10 @@ async def get_folder(
 @router.post("/folders", response_model=FolderResponse)
 async def create_folder(
     data: FolderCreate,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Create a new folder"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Check for duplicate name
     existing = db.query(ProspectorFolder).filter(
         ProspectorFolder.user_id == current_user.id,
@@ -2617,12 +2553,10 @@ async def create_folder(
 async def update_folder(
     folder_id: int,
     data: FolderUpdate,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Update a folder's name or color"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == folder_id,
         ProspectorFolder.user_id == current_user.id
@@ -2667,12 +2601,10 @@ async def update_folder(
 @router.delete("/folders/{folder_id}")
 async def delete_folder(
     folder_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Delete a folder (assignments are automatically deleted via cascade)"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == folder_id,
         ProspectorFolder.user_id == current_user.id
@@ -2693,12 +2625,10 @@ async def delete_folder(
 @router.post("/folders/assign")
 async def assign_to_folder(
     data: AssignToFolderRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Assign prospects to a folder"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Verify folder belongs to user
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == data.folder_id,
@@ -2750,12 +2680,10 @@ async def assign_to_folder(
 @router.post("/folders/remove")
 async def remove_from_folder(
     data: RemoveFromFolderRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Remove prospects from a folder"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Verify folder belongs to user
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == data.folder_id,
@@ -2786,12 +2714,10 @@ async def get_folder_prospects(
     folder_id: int,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user)
 ):
     """Get all prospects in a folder"""
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     # Verify folder belongs to user
     folder = db.query(ProspectorFolder).filter(
         ProspectorFolder.id == folder_id,

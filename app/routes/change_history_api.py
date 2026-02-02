@@ -13,8 +13,8 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 from loguru import logger
 
-from app.db.session import get_marketing_db, get_db, set_rls_context
-from app.core.security import get_current_active_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, get_db
+from app.core.security import get_current_active_user
 from app.models.sqlalchemy_models import User
 from app.integrations.google_ads_client import get_google_ads_client
 from app.workers.recommendation_linkage_tasks import process_user_match_confirmation
@@ -462,14 +462,12 @@ async def get_change_events(
     page_size: int = Query(50, ge=10, le=100),
     sort_by: str = Query("change_date_time", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc, desc)"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """
     Get change events from google_ads_change_events with optional filtering and performance outcomes.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         # Build the base query using google_ads_change_events from marketing DB
         # Filter out IP exclusion changes (ip_block in old/new resource JSON)
@@ -685,14 +683,12 @@ async def get_change_stats(
     customer_id: Optional[str] = Query(None),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """
     Get statistics about change events from google_ads_change_events.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         params = {}
         # Filter out IP exclusion changes (ip_block in old/new resource JSON)
@@ -761,14 +757,12 @@ async def get_change_stats(
 
 @router.get("/accounts")
 async def get_accounts(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """
     Get list of customer accounts for filtering (derived from change events).
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         # Get distinct customers from change events
         query = """
@@ -788,14 +782,12 @@ async def get_accounts(
 
 @router.get("/users")
 async def get_change_users(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """
     Get list of users who made changes.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         query = """
             SELECT DISTINCT user_email
@@ -814,14 +806,12 @@ async def get_change_users(
 
 @router.get("/change-types")
 async def get_change_types(
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
     """
     Get list of change resource types.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         query = """
             SELECT DISTINCT change_resource_type
@@ -1061,7 +1051,6 @@ class MeasureImpactResponse(BaseModel):
 async def measure_change_impact(
     change_id: int,
     days: int = Query(7, description="Measurement period in days (7, 30, 90)"),
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     marketing_db: Session = Depends(get_marketing_db)
 ):
@@ -1069,7 +1058,6 @@ async def measure_change_impact(
     Measure the impact of a specific change over a custom time period.
     Compares performance X days before vs X days after the change.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         # Get the change event from google_ads_change_events
         query = """
@@ -1469,7 +1457,6 @@ class ConfirmMatchResponse(BaseModel):
 async def confirm_recommendation_change_match(
     recommendation_id: int,
     change_id: int,
-    org: OrganizationContext = Depends(get_current_organization),
     current_user: User = Depends(get_current_active_user),
     app_db: Session = Depends(get_db),
     marketing_db: Session = Depends(get_marketing_db)
@@ -1490,7 +1477,6 @@ async def confirm_recommendation_change_match(
     Returns:
         ConfirmMatchResponse with success status and updated match method
     """
-    set_rls_context(app_db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"User {current_user.email} confirming match between recommendation {recommendation_id} and change {change_id}")
 

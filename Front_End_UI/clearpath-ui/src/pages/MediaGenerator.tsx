@@ -12,7 +12,6 @@ import {
 } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Badge } from '../components/ui/Badge'
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_URL } from '../config'
 
@@ -760,22 +759,18 @@ export const MediaGenerator = () => {
                           <Building2 className="w-4 h-4 text-emerald-400" />
                           Learn From Account
                         </label>
-                        <Select
-                          value={selectedAccount || '__all__'}
-                          onValueChange={(val: string) => handleAccountChange(val === '__all__' ? '' : val)}
+                        <select
+                          value={selectedAccount || ''}
+                          onChange={(e) => handleAccountChange(e.target.value)}
+                          className="w-full px-4 py-3 bg-navy-700/40 border border-navy-600/50 rounded-xl text-white focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
                         >
-                          <SelectTrigger className="w-full px-4 py-3 bg-navy-700/40 border border-navy-600/50 rounded-xl text-white focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 cursor-pointer">
-                            <SelectValue placeholder="All Accounts (Global Patterns)" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__all__">All Accounts (Global Patterns)</SelectItem>
-                            {accounts.map((account) => (
-                              <SelectItem key={account.account_id} value={account.account_id}>
-                                {account.account_name || account.account_id}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          <option value="">All Accounts (Global Patterns)</option>
+                          {accounts.map((account) => (
+                            <option key={account.account_id} value={account.account_id}>
+                              {account.account_name || account.account_id}
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
                       {/* AI Recommendations Display */}
@@ -1186,19 +1181,15 @@ export const MediaGenerator = () => {
                           {/* Font Family */}
                           <div className="pt-2 border-t border-navy-600/50">
                             <label className="block text-xs text-gray-400 mb-2">Font Family</label>
-                            <Select
+                            <select
                               value={fontFamily}
-                              onValueChange={(val: string) => setFontFamily(val as FontFamily)}
+                              onChange={(e) => setFontFamily(e.target.value as FontFamily)}
+                              className="w-full px-3 py-2 bg-navy-700/40 border border-navy-600/50 rounded-lg text-sm text-white focus:outline-none focus:border-rose-500/50 cursor-pointer"
                             >
-                              <SelectTrigger className="w-full px-3 py-2 bg-navy-700/40 border border-navy-600/50 rounded-lg text-sm text-white focus:outline-none focus:border-rose-500/50 cursor-pointer">
-                                <SelectValue placeholder="Select font" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {FONT_FAMILIES.map((font) => (
-                                  <SelectItem key={font.id} value={font.id}>{font.label}</SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
+                              {FONT_FAMILIES.map((font) => (
+                                <option key={font.id} value={font.id}>{font.label}</option>
+                              ))}
+                            </select>
                           </div>
 
                           {/* Font Size Sliders */}
@@ -1535,22 +1526,18 @@ export const MediaGenerator = () => {
                   <div className="flex items-center gap-3">
                     <Brain className="w-5 h-5 text-emerald-400" />
                     <span className="text-sm text-gray-300">AI Learning:</span>
-                    <Select
-                      value={selectedAccount || '__all__'}
-                      onValueChange={(val: string) => handleAccountChange(val === '__all__' ? '' : val)}
+                    <select
+                      value={selectedAccount || ''}
+                      onChange={(e) => handleAccountChange(e.target.value)}
+                      className="px-3 py-1.5 text-sm bg-navy-700/60 border border-navy-600/50 rounded-lg text-white focus:outline-none focus:border-emerald-500/50 cursor-pointer"
                     >
-                      <SelectTrigger className="px-3 py-1.5 text-sm bg-navy-700/60 border border-navy-600/50 rounded-lg text-white focus:outline-none focus:border-emerald-500/50 cursor-pointer">
-                        <SelectValue placeholder="All Accounts" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__all__">All Accounts</SelectItem>
-                        {accounts.map((account) => (
-                          <SelectItem key={account.account_id} value={account.account_id}>
-                            {account.account_name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      <option value="">All Accounts</option>
+                      {accounts.map((account) => (
+                        <option key={account.account_id} value={account.account_id}>
+                          {account.account_name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   {selectedAccount && (
                     <div className="flex items-center gap-2 text-xs text-emerald-400">
@@ -1993,21 +1980,17 @@ export const MediaGenerator = () => {
                         <label className="text-xs text-gray-400 flex justify-between mb-1">
                           <span>Position</span>
                         </label>
-                        <Select
+                        <select
                           value={logoPosition}
-                          onValueChange={(val: string) => setLogoPosition(val as LogoPosition)}
+                          onChange={(e) => setLogoPosition(e.target.value as LogoPosition)}
+                          className="w-full px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm"
                         >
-                          <SelectTrigger className="w-full px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm">
-                            <SelectValue placeholder="Select position" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {LOGO_POSITIONS.map((pos) => (
-                              <SelectItem key={pos} value={pos}>
-                                {pos.replace('-', ' ').replace(/\b\w/g, c => c.toUpperCase())}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          {LOGO_POSITIONS.map((pos) => (
+                            <option key={pos} value={pos}>
+                              {pos.replace('-', ' ').replace(/\b\w/g, c => c.toUpperCase())}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label className="text-xs text-gray-400 flex justify-between mb-1">

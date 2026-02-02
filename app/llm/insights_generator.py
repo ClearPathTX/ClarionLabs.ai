@@ -15,7 +15,6 @@ from app.llm.prompts import (
     MARKETING_ANALYST_SYSTEM_PROMPT,
     SEARCH_TERM_OPPORTUNITY_ANALYSIS_PROMPT,
     META_ANALYST_SYSTEM_PROMPT,
-    META_FACILITY_COMPARISON_PROMPT,
     CROSS_PLATFORM_SYSTEM_PROMPT,
     build_context_prompt
 )
@@ -750,60 +749,14 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                        f"creatives={meta_context.creative_analysis_requested}")
 
             # 2. If no account IDs provided, try to match from facilities in query
-            if not account_ids:
-                # Combine facilities from parsed result with any account names mentioned
-                facility_names = list(parsed.get("facilities", []))
+            if not account_ids and parsed.get("facilities"):
+                matched = self.facility_matcher.match_meta_accounts(parsed["facilities"])
+                account_ids = [m["account_id"] for m in matched]
+                logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
-                # Also extract facility names from accounts (which may have Google matches)
-                for acc in parsed.get("accounts", []):
-                    if acc.get("matched_term"):
-                        facility_names.append(acc["matched_term"])
-
-                # Additionally, scan the message directly for known Meta account names
-                # This catches cases where the query parser doesn't recognize facility names
-                message_lower = user_message.lower()
-                known_meta_names = [
-                    "golden road recovery", "golden road",
-                    "la wellness haven", "wellness haven",
-                    "forward recovery", "spark to recovery", "spark",
-                    "flagler health", "better health", "maple moon",
-                    "stone river", "crossroads", "cliffside", "new beginnings",
-                    "quest behavioral health", "quest"
-                ]
-                for name in known_meta_names:
-                    if name in message_lower and name not in [f.lower() for f in facility_names]:
-                        facility_names.append(name)
-
-                if facility_names:
-                    # Remove duplicates while preserving order
-                    seen = set()
-                    unique_facilities = []
-                    for f in facility_names:
-                        f_lower = f.lower()
-                        if f_lower not in seen:
-                            seen.add(f_lower)
-                            unique_facilities.append(f)
-
-                    matched = self.facility_matcher.match_meta_accounts(unique_facilities)
-                    # Deduplicate account IDs (different facility name variations may match same account)
-                    seen_accounts = set()
-                    account_ids = []
-                    for m in matched:
-                        if m["account_id"] not in seen_accounts:
-                            seen_accounts.add(m["account_id"])
-                            account_ids.append(m["account_id"])
-                    logger.info(f"Matched Meta accounts from facilities {unique_facilities}: {account_ids}")
-
-            # 3. Calculate date range - use parsed date range if available
-            if parsed.get("date_range") and parsed["date_range"].get("start_date"):
-                start_date = datetime.combine(parsed["date_range"]["start_date"], datetime.min.time())
-                end_date = datetime.combine(parsed["date_range"]["end_date"], datetime.max.time())
-                days = parsed["date_range"].get("days", days)
-                logger.info(f"Using parsed date range: {start_date.date()} to {end_date.date()} ({days} days)")
-            else:
-                end_date = datetime.utcnow()
-                start_date = end_date - timedelta(days=days)
-                logger.info(f"Using default date range: {start_date.date()} to {end_date.date()} ({days} days)")
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
             meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
@@ -815,7 +768,7 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 include_creatives=include_creatives or meta_context.creative_analysis_requested
             )
 
-            logger.info(f"Matched {len(account_ids or [])} accounts, fetched {len(meta_data.get('campaigns', []))} campaigns, "
+            logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
                        f"{len(meta_data.get('ads', []))} ads, "
                        f"{len(meta_data.get('demographics', []))} demographic rows")
 
@@ -834,15 +787,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                     logger.info(f"Google data fetched for comparison: {len(google_campaigns)} campaigns")
 
             # 6. Build context for Claude
-            # Use actual facilities from fetched data (more accurate than parsed facilities)
-            actual_facilities = [acc.get("name", "Unknown") for acc in meta_data.get("accounts", [])]
-
             context = {
                 "meta_data": meta_data,
                 "query_understanding": {
                     "original_query": user_message,
-                    "facilities_requested": actual_facilities if actual_facilities else parsed.get("facilities", []),
-                    "facilities_in_data": actual_facilities,
+                    "facilities_requested": parsed.get("facilities", []),
                     "date_range": parsed.get("date_range", {}),
                     "platform": meta_context.platform.value,
                     "demographics_requested": meta_context.demographic_breakdown_requested,
@@ -854,13 +803,7 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 context["google_data"] = google_data
 
             # 7. Select appropriate system prompt
-            # Detect facility comparison when multiple accounts are being analyzed
-            is_facility_comparison = len(meta_data.get("accounts", [])) > 1
-
-            if is_facility_comparison:
-                system_prompt = META_FACILITY_COMPARISON_PROMPT
-                logger.info("Using Meta facility comparison prompt for multi-account analysis")
-            elif google_data:
+            if google_data:
                 system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
                 logger.info("Using cross-platform system prompt")
             else:
@@ -943,59 +886,14 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
             meta_context = self.meta_query_parser.extract_meta_context(user_message)
 
             # 2. If no account IDs provided, try to match from facilities in query
-            if not account_ids:
-                # Combine facilities from parsed result with any account names mentioned
-                facility_names = list(parsed.get("facilities", []))
+            if not account_ids and parsed.get("facilities"):
+                matched = self.facility_matcher.match_meta_accounts(parsed["facilities"])
+                account_ids = [m["account_id"] for m in matched]
+                logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
-                # Also extract facility names from accounts (which may have Google matches)
-                for acc in parsed.get("accounts", []):
-                    if acc.get("matched_term"):
-                        facility_names.append(acc["matched_term"])
-
-                # Additionally, scan the message directly for known Meta account names
-                message_lower = user_message.lower()
-                known_meta_names = [
-                    "golden road recovery", "golden road",
-                    "la wellness haven", "wellness haven",
-                    "forward recovery", "spark to recovery", "spark",
-                    "flagler health", "better health", "maple moon",
-                    "stone river", "crossroads", "cliffside", "new beginnings",
-                    "quest behavioral health", "quest"
-                ]
-                for name in known_meta_names:
-                    if name in message_lower and name not in [f.lower() for f in facility_names]:
-                        facility_names.append(name)
-
-                if facility_names:
-                    # Remove duplicates while preserving order
-                    seen = set()
-                    unique_facilities = []
-                    for f in facility_names:
-                        f_lower = f.lower()
-                        if f_lower not in seen:
-                            seen.add(f_lower)
-                            unique_facilities.append(f)
-
-                    matched = self.facility_matcher.match_meta_accounts(unique_facilities)
-                    # Deduplicate account IDs (different facility name variations may match same account)
-                    seen_accounts = set()
-                    account_ids = []
-                    for m in matched:
-                        if m["account_id"] not in seen_accounts:
-                            seen_accounts.add(m["account_id"])
-                            account_ids.append(m["account_id"])
-                    logger.info(f"Matched Meta accounts from facilities {unique_facilities}: {account_ids}")
-
-            # 3. Calculate date range - use parsed date range if available
-            if parsed.get("date_range") and parsed["date_range"].get("start_date"):
-                start_date = datetime.combine(parsed["date_range"]["start_date"], datetime.min.time())
-                end_date = datetime.combine(parsed["date_range"]["end_date"], datetime.max.time())
-                days = parsed["date_range"].get("days", days)
-                logger.info(f"Using parsed date range: {start_date.date()} to {end_date.date()} ({days} days)")
-            else:
-                end_date = datetime.utcnow()
-                start_date = end_date - timedelta(days=days)
-                logger.info(f"Using default date range: {start_date.date()} to {end_date.date()} ({days} days)")
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
             meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
@@ -1007,7 +905,7 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 include_creatives=include_creatives or meta_context.creative_analysis_requested
             )
 
-            logger.info(f"Matched {len(account_ids or [])} accounts, fetched {len(meta_data.get('campaigns', []))} campaigns, "
+            logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
                        f"{len(meta_data.get('ads', []))} ads")
 
             # 5. Optionally fetch Google data for comparison
@@ -1024,15 +922,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                     logger.info(f"Google data fetched for comparison: {len(google_campaigns)} campaigns")
 
             # 6. Build context for Claude
-            # Use actual facilities from fetched data (more accurate than parsed facilities)
-            actual_facilities = [acc.get("name", "Unknown") for acc in meta_data.get("accounts", [])]
-
             context = {
                 "meta_data": meta_data,
                 "query_understanding": {
                     "original_query": user_message,
-                    "facilities_requested": actual_facilities if actual_facilities else parsed.get("facilities", []),
-                    "facilities_in_data": actual_facilities,
+                    "facilities_requested": parsed.get("facilities", []),
                     "date_range": parsed.get("date_range", {}),
                     "platform": meta_context.platform.value,
                     "demographics_requested": meta_context.demographic_breakdown_requested,
@@ -1044,18 +938,10 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 context["google_data"] = google_data
 
             # 7. Select appropriate system prompt
-            # Detect facility comparison when multiple accounts are being analyzed
-            is_facility_comparison = len(meta_data.get("accounts", [])) > 1
-
-            if is_facility_comparison:
-                system_prompt = META_FACILITY_COMPARISON_PROMPT
-                logger.info("Using Meta facility comparison prompt for multi-account analysis")
-            elif google_data:
+            if google_data:
                 system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
-                logger.info("Using cross-platform system prompt")
             else:
                 system_prompt = META_ANALYST_SYSTEM_PROMPT
-                logger.info("Using Meta analyst system prompt")
 
             # 8. Build data summary and yield it first
             data_summary = {
@@ -1259,19 +1145,7 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 context["google_data"] = google_data
 
             # 13. Select appropriate system prompt
-            # Use facility comparison prompt when comparing multiple Meta accounts
-            is_facility_comparison = (
-                parsed.intent == "comparison" and
-                parsed.comparison and
-                parsed.comparison.type == "facility_vs_facility" and
-                len(meta_data.get("accounts", [])) > 1
-            )
-
-            # Facility comparison takes priority over cross-platform when comparing Meta accounts
-            if is_facility_comparison:
-                system_prompt = META_FACILITY_COMPARISON_PROMPT
-                logger.info("Using Meta facility comparison prompt for multi-account analysis")
-            elif google_data:
+            if google_data:
                 system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
             else:
                 system_prompt = META_ANALYST_SYSTEM_PROMPT
@@ -1674,60 +1548,6 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
 
             logger.info(f"Google data fetched: campaigns={len(comprehensive_data.get('campaign_performance', []))}")
 
-            # 11.5. Attribute campaigns to facilities and detect missing data
-            # This ensures Claude knows which facility owns which campaign
-            facility_data_status = {}
-            facilities_with_no_data = []
-            campaign_facility_map = {}  # customer_id -> facility_name
-
-            if parsed.facilities:
-                for facility_name in parsed.facilities:
-                    result = registry.find_facility(facility_name, Platform.GOOGLE)
-                    if result:
-                        facility_mapping, _ = result
-                        # Map customer IDs to facility name
-                        for cust_id in facility_mapping.google_customer_ids:
-                            campaign_facility_map[str(cust_id)] = facility_mapping.canonical_name
-
-                        # Check if this facility has any data in the fetched results
-                        facility_customer_ids = set(str(cid) for cid in facility_mapping.google_customer_ids)
-                        facility_campaigns = [
-                            c for c in comprehensive_data.get('campaign_performance', [])
-                            if str(c.get('customer_id', '')) in facility_customer_ids
-                        ]
-
-                        if facility_campaigns:
-                            facility_data_status[facility_mapping.canonical_name] = {
-                                "has_data": True,
-                                "campaign_count": len(facility_campaigns),
-                                "customer_ids": list(facility_customer_ids)
-                            }
-                        else:
-                            facility_data_status[facility_mapping.canonical_name] = {
-                                "has_data": False,
-                                "campaign_count": 0,
-                                "customer_ids": list(facility_customer_ids)
-                            }
-                            facilities_with_no_data.append(facility_mapping.canonical_name)
-                            logger.warning(f"No Google Ads data found for {facility_mapping.canonical_name} (customer_ids: {facility_customer_ids})")
-                    else:
-                        facilities_with_no_data.append(facility_name)
-                        facility_data_status[facility_name] = {
-                            "has_data": False,
-                            "campaign_count": 0,
-                            "customer_ids": [],
-                            "note": "Facility not found in registry"
-                        }
-                        logger.warning(f"Facility '{facility_name}' not found in registry")
-
-            # Add facility ownership to each campaign for Claude's awareness
-            for campaign in comprehensive_data.get('campaign_performance', []):
-                cust_id = str(campaign.get('customer_id', ''))
-                if cust_id in campaign_facility_map:
-                    campaign['_facility_owner'] = campaign_facility_map[cust_id]
-                else:
-                    campaign['_facility_owner'] = 'Unknown'
-
             # 12. Build context for Claude
             context = {
                 **comprehensive_data,
@@ -1743,10 +1563,7 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                     "is_follow_up": conv_context.turn_count > 0,
                     "parse_confidence": parsed.confidence,
                     "parse_method": parsed.parse_method
-                },
-                "facility_data_availability": facility_data_status,
-                "facilities_with_no_data": facilities_with_no_data,
-                "important_note": f"IMPORTANT: The following facilities have NO Google Ads data for this period: {facilities_with_no_data}. Do NOT guess or attribute campaigns to these facilities. Only report on facilities that have actual data." if facilities_with_no_data else None
+                }
             }
 
             # 13. Generate insight using Claude
@@ -1913,20 +1730,9 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
             if final_meta_ids is None:
                 logger.info("No specific Meta accounts requested - will fetch ALL Meta accounts")
 
-            # 3. Calculate date range - use parsed dates if available, otherwise default to last N days
-            parsed_date_range = parsed.get("date_range", {})
-            if parsed_date_range.get("start_date") and parsed_date_range.get("end_date"):
-                # Use the parsed date range from the user's query (e.g., "December 2025")
-                start_date = datetime.combine(parsed_date_range["start_date"], datetime.min.time())
-                end_date = datetime.combine(parsed_date_range["end_date"], datetime.max.time())
-                # Update days to reflect the actual range for logging/context
-                days = (end_date - start_date).days
-                logger.info(f"Using parsed date range: {start_date.date()} to {end_date.date()} ({days} days)")
-            else:
-                # Default to last N days from today
-                end_date = datetime.utcnow()
-                start_date = end_date - timedelta(days=days)
-                logger.info(f"Using default date range: last {days} days ({start_date.date()} to {end_date.date()})")
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
 
             # 4. Fetch data from both platforms
             meta_data = None

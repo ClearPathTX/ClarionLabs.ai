@@ -45,7 +45,6 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { ProfileButton } from '../components/ProfileButton';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { tasksApi } from '../services/tasksApi';
 import type { Task, TasksOverview, TeamMember, TaskCreate } from '../services/tasksApi';
 import TaskCalendar from '../components/TaskCalendar';
@@ -1464,39 +1463,35 @@ const Tasks: React.FC = () => {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label htmlFor="task-assignee" className="block text-sm text-gray-400 mb-1">Assign to</label>
-                    <Select
-                      value={newTaskAssignee?.toString() || '__none__'}
-                      onValueChange={(val: string) => setNewTaskAssignee(val === '__none__' ? null : Number(val))}
+                    <select
+                      id="task-assignee"
+                      name="assignee_id"
+                      value={newTaskAssignee || ''}
+                      onChange={(e) => setNewTaskAssignee(e.target.value ? Number(e.target.value) : null)}
+                      className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500"
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
-                        <SelectValue placeholder="No one (my task)" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">No one (my task)</SelectItem>
-                        {teamMembers.map((member) => (
-                          <SelectItem key={member.id} value={member.id.toString()}>
-                            {member.full_name} {member.is_current_user ? '(me)' : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      <option value="">No one (my task)</option>
+                      {teamMembers.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.full_name} {member.is_current_user ? '(me)' : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div>
                     <label htmlFor="task-priority" className="block text-sm text-gray-400 mb-1">Priority</label>
-                    <Select
-                      value={newTaskPriority || '__none__'}
-                      onValueChange={(val: string) => setNewTaskPriority(val === '__none__' ? '' : val as 'low' | 'medium' | 'high')}
+                    <select
+                      id="task-priority"
+                      name="priority"
+                      value={newTaskPriority}
+                      onChange={(e) => setNewTaskPriority(e.target.value as 'low' | 'medium' | 'high' | '')}
+                      className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500"
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
-                        <SelectValue placeholder="None" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__none__">None</SelectItem>
-                        <SelectItem value="low">Low</SelectItem>
-                        <SelectItem value="medium">Medium</SelectItem>
-                        <SelectItem value="high">High</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      <option value="">None</option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
                   </div>
                 </div>
 
@@ -1573,19 +1568,17 @@ const Tasks: React.FC = () => {
                   </div>
                   <div>
                     <label htmlFor="task-bucket" className="block text-sm text-gray-400 mb-1">Bucket</label>
-                    <Select
+                    <select
+                      id="task-bucket"
+                      name="bucket"
                       value={newTaskBucket}
-                      onValueChange={(val: string) => setNewTaskBucket(val as 'today' | 'upcoming' | 'someday')}
+                      onChange={(e) => setNewTaskBucket(e.target.value as 'today' | 'upcoming' | 'someday')}
+                      className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500"
                     >
-                      <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
-                        <SelectValue placeholder="Today" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="today">Today</SelectItem>
-                        <SelectItem value="upcoming">Upcoming</SelectItem>
-                        <SelectItem value="someday">Someday</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      <option value="today">Today</option>
+                      <option value="upcoming">Upcoming</option>
+                      <option value="someday">Someday</option>
+                    </select>
                   </div>
                 </div>
 

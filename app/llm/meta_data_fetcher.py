@@ -49,11 +49,11 @@ class MetaDataFetcher:
         Returns:
             Structured data dict for Claude to analyze
         """
-        # Default to last 7 days if no date range
+        # Default to last 30 days if no date range
         if not end_date:
             end_date = datetime.now()
         if not start_date:
-            start_date = end_date - timedelta(days=7)
+            start_date = end_date - timedelta(days=30)
 
         logger.info(f"Fetching Meta data: accounts={account_ids}, campaigns={campaign_ids}, "
                     f"dates={start_date.date()} to {end_date.date()}")
@@ -138,7 +138,6 @@ class MetaDataFetcher:
             ]
         except Exception as e:
             logger.error(f"Error fetching account summary: {e}")
-            self.db.rollback()  # Rollback to allow subsequent queries
             return []
 
     def _batch_fetch_leads_by_campaign(
@@ -176,7 +175,6 @@ class MetaDataFetcher:
             return campaign_leads
         except Exception as e:
             logger.error(f"Error batch fetching campaign leads: {e}")
-            self.db.rollback()
             return {}
 
     def _batch_fetch_leads_by_ad(
@@ -214,7 +212,6 @@ class MetaDataFetcher:
             return ad_leads
         except Exception as e:
             logger.error(f"Error batch fetching ad leads: {e}")
-            self.db.rollback()
             return {}
 
     def _fetch_campaign_performance(
@@ -231,7 +228,7 @@ class MetaDataFetcher:
                 account_ids, campaign_ids, start_date, end_date
             )
 
-            # Join campaigns with daily insights AND account info for multi-account comparison
+            # Join campaigns with daily insights
             query = self.db.query(
                 MetaAdsCampaign.campaign_id,
                 MetaAdsCampaign.name,
@@ -239,15 +236,11 @@ class MetaDataFetcher:
                 MetaAdsCampaign.status,
                 MetaAdsCampaign.daily_budget,
                 MetaAdsCampaign.lifetime_budget,
-                MetaAdsCampaign.account_id,
-                MetaAdsAccount.name.label("account_name"),
                 func.sum(MetaAdsInsightsDaily.spend).label("spend"),
                 func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
                 func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
                 func.sum(MetaAdsInsightsDaily.reach).label("reach"),
                 func.avg(MetaAdsInsightsDaily.frequency).label("avg_frequency")
-            ).join(
-                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsCampaign.account_id
             ).join(
                 MetaAdsAd, MetaAdsAd.campaign_id == MetaAdsCampaign.campaign_id
             ).join(
@@ -263,9 +256,7 @@ class MetaDataFetcher:
                 MetaAdsCampaign.objective,
                 MetaAdsCampaign.status,
                 MetaAdsCampaign.daily_budget,
-                MetaAdsCampaign.lifetime_budget,
-                MetaAdsCampaign.account_id,
-                MetaAdsAccount.name
+                MetaAdsCampaign.lifetime_budget
             ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend)))
 
             if account_ids:
@@ -292,8 +283,6 @@ class MetaDataFetcher:
                     "status": row.status,
                     "daily_budget": float(row.daily_budget) if row.daily_budget else None,
                     "lifetime_budget": float(row.lifetime_budget) if row.lifetime_budget else None,
-                    "account_id": row.account_id,
-                    "account_name": row.account_name,
                     "spend": round(spend, 2),
                     "impressions": impressions,
                     "clicks": clicks,
@@ -309,7 +298,6 @@ class MetaDataFetcher:
             return campaigns
         except Exception as e:
             logger.error(f"Error fetching campaign performance: {e}")
-            self.db.rollback()
             return []
 
     def _get_campaign_leads(
@@ -412,7 +400,6 @@ class MetaDataFetcher:
             return ad_sets
         except Exception as e:
             logger.error(f"Error fetching ad set performance: {e}")
-            self.db.rollback()
             return []
 
     def _fetch_ad_performance(
@@ -436,7 +423,6 @@ class MetaDataFetcher:
                 MetaAdsAd.adset_id,
                 MetaAdsAd.creative_id,
                 MetaAdsAd.status,
-                MetaAdsAd.account_id,  # Include account_id for multi-account comparisons
                 func.sum(MetaAdsInsightsDaily.spend).label("spend"),
                 func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
                 func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
@@ -458,8 +444,7 @@ class MetaDataFetcher:
                 MetaAdsAd.campaign_id,
                 MetaAdsAd.adset_id,
                 MetaAdsAd.creative_id,
-                MetaAdsAd.status,
-                MetaAdsAd.account_id  # Include in group by for correct aggregation
+                MetaAdsAd.status
             )
 
             # Apply filters before order_by and limit
@@ -489,7 +474,6 @@ class MetaDataFetcher:
                     "adset_id": row.adset_id,
                     "creative_id": row.creative_id,
                     "status": row.status,
-                    "account_id": row.account_id,  # Include account_id for multi-account analysis
                     "spend": round(spend, 2),
                     "impressions": impressions,
                     "clicks": clicks,
@@ -506,7 +490,6 @@ class MetaDataFetcher:
             return ads
         except Exception as e:
             logger.error(f"Error fetching ad performance: {e}")
-            self.db.rollback()
             return []
 
     def _get_ad_leads(
@@ -579,7 +562,6 @@ class MetaDataFetcher:
             ]
         except Exception as e:
             logger.error(f"Error fetching daily trends: {e}")
-            self.db.rollback()
             return []
 
     def _fetch_demographics(
@@ -641,7 +623,6 @@ class MetaDataFetcher:
             return demographics
         except Exception as e:
             logger.error(f"Error fetching demographics: {e}")
-            self.db.rollback()
             return []
 
     def _get_demographic_leads(
@@ -761,7 +742,6 @@ class MetaDataFetcher:
             return creatives
         except Exception as e:
             logger.error(f"Error fetching creative performance: {e}")
-            self.db.rollback()
             return []
 
     def _get_creative_leads(
