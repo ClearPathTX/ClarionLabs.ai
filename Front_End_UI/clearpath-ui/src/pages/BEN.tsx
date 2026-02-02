@@ -1590,7 +1590,7 @@ export const BEN = () => {
                       <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
                       <Select
                         value={formData.payer_id || '__none__'}
-                        onValueChange={(val) => {
+                        onValueChange={(val: string) => {
                           const payer = payers.find(p => p.id === val)
                           setFormData({
                             ...formData,
@@ -1624,7 +1624,7 @@ export const BEN = () => {
 
                     <div className="mb-4">
                       <label className="block text-sm font-medium text-gray-300 mb-1">Gender</label>
-                      <Select value={formData.gender || '__none__'} onValueChange={(val) => setFormData({ ...formData, gender: val === '__none__' ? '' : val })}>
+                      <Select value={formData.gender || '__none__'} onValueChange={(val: string) => setFormData({ ...formData, gender: val === '__none__' ? '' : val })}>
                         <SelectTrigger className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
                           <SelectValue placeholder="Select Gender" />
                         </SelectTrigger>
@@ -1671,7 +1671,7 @@ export const BEN = () => {
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <Select value={formData.state || '__none__'} onValueChange={(val) => setFormData({ ...formData, state: val === '__none__' ? '' : val })}>
+                          <Select value={formData.state || '__none__'} onValueChange={(val: string) => setFormData({ ...formData, state: val === '__none__' ? '' : val })}>
                             <SelectTrigger className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                               <SelectValue placeholder="State" />
                             </SelectTrigger>
@@ -2914,7 +2914,7 @@ export const BEN = () => {
                 {/* Sort */}
                 <Select
                   value={`${sortBy}-${sortOrder}`}
-                  onValueChange={(val) => {
+                  onValueChange={(val: string) => {
                     const [by, order] = val.split('-')
                     setSortBy(by as 'date' | 'name' | 'status' | 'payer' | 'facility')
                     setSortOrder(order as 'asc' | 'desc')
@@ -2952,7 +2952,7 @@ export const BEN = () => {
                   {/* Status Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Coverage Status</label>
-                    <Select value={statusFilter} onValueChange={(val) => { setStatusFilter(val as typeof statusFilter); setCurrentPage(1) }}>
+                    <Select value={statusFilter} onValueChange={(val: string) => { setStatusFilter(val as typeof statusFilter); setCurrentPage(1) }}>
                       <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Statuses" />
                       </SelectTrigger>
@@ -2967,7 +2967,7 @@ export const BEN = () => {
                   {/* Insurance Company Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Insurance Company</label>
-                    <Select value={payerFilter || '__all__'} onValueChange={(val) => { setPayerFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                    <Select value={payerFilter || '__all__'} onValueChange={(val: string) => { setPayerFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
                       <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
                         <SelectValue placeholder="All Payers" />
                       </SelectTrigger>
@@ -2982,7 +2982,7 @@ export const BEN = () => {
                   {/* Plan Type Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Plan Type</label>
-                    <Select value={planTypeFilter || '__all__'} onValueChange={(val) => { setPlanTypeFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                    <Select value={planTypeFilter || '__all__'} onValueChange={(val: string) => { setPlanTypeFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
                       <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Types" />
                       </SelectTrigger>
@@ -2997,7 +2997,7 @@ export const BEN = () => {
                   {/* Facility Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Facility</label>
-                    <Select value={facilityFilter || '__all__'} onValueChange={(val) => { setFacilityFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                    <Select value={facilityFilter || '__all__'} onValueChange={(val: string) => { setFacilityFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
                       <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
                         <SelectValue placeholder="All Facilities" />
                       </SelectTrigger>
@@ -3012,7 +3012,7 @@ export const BEN = () => {
                   {/* User Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Verified By</label>
-                    <Select value={userFilter || '__all__'} onValueChange={(val) => { setUserFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                    <Select value={userFilter || '__all__'} onValueChange={(val: string) => { setUserFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
                       <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         <SelectValue placeholder="All Users" />
                       </SelectTrigger>

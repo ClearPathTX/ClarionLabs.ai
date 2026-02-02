@@ -375,7 +375,7 @@ const Recommendations: React.FC = () => {
               <label className="block text-sm font-medium text-cyan-100 mb-3">
                 Campaign
               </label>
-              <Select value={selectedCampaign?.toString() || '__all__'} onValueChange={(val) => setSelectedCampaign(val === '__all__' ? null : Number(val))}>
+              <Select value={selectedCampaign?.toString() || '__all__'} onValueChange={(val: string) => setSelectedCampaign(val === '__all__' ? null : Number(val))}>
                 <SelectTrigger className="w-full px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40">
                   <SelectValue placeholder="All Campaigns" />
                 </SelectTrigger>
@@ -396,7 +396,7 @@ const Recommendations: React.FC = () => {
                 Sort By
               </label>
               <div className="flex gap-2">
-                <Select value={sortBy} onValueChange={(val) => setSortBy(val as 'date' | 'campaign')}>
+                <Select value={sortBy} onValueChange={(val: string) => setSortBy(val as 'date' | 'campaign')}>
                   <SelectTrigger className="flex-1 px-4 py-2 border border-cyan-500/20 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl transition-all duration-300 hover:border-cyan-500/40">
                     <SelectValue placeholder="Sort by" />
                   </SelectTrigger>

@@ -406,7 +406,7 @@ export const PropertiesPanel = ({
                 )}
 
                 {field.type === 'select' && field.options && (
-                  <Select value={selectedSection.content[field.key] || field.options[0]?.value || ''} onValueChange={(val) => handleContentChange(field.key, val)}>
+                  <Select value={selectedSection.content[field.key] || field.options[0]?.value || ''} onValueChange={(val: string) => handleContentChange(field.key, val)}>
                     <SelectTrigger className="w-full px-2.5 py-1.5 bg-gray-800/50 border border-gray-700/50 rounded text-sm focus:border-lime-500/50 focus:outline-none focus:bg-gray-800 transition-colors">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -508,7 +508,7 @@ export const PropertiesPanel = ({
                   <Layers className="w-4 h-4 inline mr-1" />
                   Variant
                 </label>
-                <Select value={selectedSection.settings.variant || variants[0]?.id || 'default'} onValueChange={(val) => handleSettingsChange('variant', val)}>
+                <Select value={selectedSection.settings.variant || variants[0]?.id || 'default'} onValueChange={(val: string) => handleSettingsChange('variant', val)}>
                   <SelectTrigger className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select variant..." />
                   </SelectTrigger>
@@ -527,7 +527,7 @@ export const PropertiesPanel = ({
                 <label className="block text-sm font-medium text-gray-400 mb-1">
                   Button Style
                 </label>
-                <Select value={selectedSection.settings.buttonVariant || 'default'} onValueChange={(val) => handleSettingsChange('buttonVariant', val as ButtonVariant)}>
+                <Select value={selectedSection.settings.buttonVariant || 'default'} onValueChange={(val: string) => handleSettingsChange('buttonVariant', val as ButtonVariant)}>
                   <SelectTrigger className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select style..." />
                   </SelectTrigger>
@@ -552,7 +552,7 @@ export const PropertiesPanel = ({
               {/* Max Width */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Max Width</label>
-                <Select value={selectedSection.settings.maxWidth || 'full'} onValueChange={(val) => handleSettingsChange('maxWidth', val as MaxWidth)}>
+                <Select value={selectedSection.settings.maxWidth || 'full'} onValueChange={(val: string) => handleSettingsChange('maxWidth', val as MaxWidth)}>
                   <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select width..." />
                   </SelectTrigger>
@@ -595,7 +595,7 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Padding X</label>
-                  <Select value={selectedSection.settings.paddingX || 'md'} onValueChange={(val) => handleSettingsChange('paddingX', val as SpacingSize)}>
+                  <Select value={selectedSection.settings.paddingX || 'md'} onValueChange={(val: string) => handleSettingsChange('paddingX', val as SpacingSize)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -612,7 +612,7 @@ export const PropertiesPanel = ({
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Padding Y</label>
-                  <Select value={selectedSection.settings.paddingY || 'md'} onValueChange={(val) => handleSettingsChange('paddingY', val as SpacingSize)}>
+                  <Select value={selectedSection.settings.paddingY || 'md'} onValueChange={(val: string) => handleSettingsChange('paddingY', val as SpacingSize)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -633,7 +633,7 @@ export const PropertiesPanel = ({
               {styleOptions.hasColumns && (
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Columns</label>
-                  <Select value={String(selectedSection.settings.columns || 3)} onValueChange={(val) => handleSettingsChange('columns', parseInt(val))}>
+                  <Select value={String(selectedSection.settings.columns || 3)} onValueChange={(val: string) => handleSettingsChange('columns', parseInt(val))}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -660,7 +660,7 @@ export const PropertiesPanel = ({
               {/* Font Family */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Font Family</label>
-                <Select value={selectedSection.settings.fontFamily || 'Inter'} onValueChange={(val) => handleSettingsChange('fontFamily', val as FontFamily)}>
+                <Select value={selectedSection.settings.fontFamily || 'Inter'} onValueChange={(val: string) => handleSettingsChange('fontFamily', val as FontFamily)}>
                   <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select font..." />
                   </SelectTrigger>
@@ -683,7 +683,7 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Heading Size</label>
-                  <Select value={selectedSection.settings.headingSize || '2xl'} onValueChange={(val) => handleSettingsChange('headingSize', val as FontSize)}>
+                  <Select value={selectedSection.settings.headingSize || '2xl'} onValueChange={(val: string) => handleSettingsChange('headingSize', val as FontSize)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -698,7 +698,7 @@ export const PropertiesPanel = ({
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Body Size</label>
-                  <Select value={selectedSection.settings.bodySize || 'base'} onValueChange={(val) => handleSettingsChange('bodySize', val as FontSize)}>
+                  <Select value={selectedSection.settings.bodySize || 'base'} onValueChange={(val: string) => handleSettingsChange('bodySize', val as FontSize)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -716,7 +716,7 @@ export const PropertiesPanel = ({
               {/* Font Weight */}
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Font Weight</label>
-                <Select value={selectedSection.settings.fontWeight || 'normal'} onValueChange={(val) => handleSettingsChange('fontWeight', val as FontWeight)}>
+                <Select value={selectedSection.settings.fontWeight || 'normal'} onValueChange={(val: string) => handleSettingsChange('fontWeight', val as FontWeight)}>
                   <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select..." />
                   </SelectTrigger>
@@ -800,7 +800,7 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Border Radius</label>
-                  <Select value={selectedSection.settings.borderRadius || 'none'} onValueChange={(val) => handleSettingsChange('borderRadius', val)}>
+                  <Select value={selectedSection.settings.borderRadius || 'none'} onValueChange={(val: string) => handleSettingsChange('borderRadius', val)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -816,7 +816,7 @@ export const PropertiesPanel = ({
                 </div>
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Shadow</label>
-                  <Select value={selectedSection.settings.shadow || 'none'} onValueChange={(val) => handleSettingsChange('shadow', val)}>
+                  <Select value={selectedSection.settings.shadow || 'none'} onValueChange={(val: string) => handleSettingsChange('shadow', val)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -835,7 +835,7 @@ export const PropertiesPanel = ({
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs text-gray-500 mb-1">Border Width</label>
-                  <Select value={selectedSection.settings.borderWidth || 'none'} onValueChange={(val) => handleSettingsChange('borderWidth', val)}>
+                  <Select value={selectedSection.settings.borderWidth || 'none'} onValueChange={(val: string) => handleSettingsChange('borderWidth', val)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -872,7 +872,7 @@ export const PropertiesPanel = ({
                 <div className="grid grid-cols-2 gap-2 mb-3">
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Object Fit</label>
-                    <Select value={selectedSection.settings.imageFit || 'cover'} onValueChange={(val) => handleSettingsChange('imageFit', val as ObjectFit)}>
+                    <Select value={selectedSection.settings.imageFit || 'cover'} onValueChange={(val: string) => handleSettingsChange('imageFit', val as ObjectFit)}>
                       <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>
@@ -886,7 +886,7 @@ export const PropertiesPanel = ({
                   </div>
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Position</label>
-                    <Select value={selectedSection.settings.imagePosition || 'center'} onValueChange={(val) => handleSettingsChange('imagePosition', val)}>
+                    <Select value={selectedSection.settings.imagePosition || 'center'} onValueChange={(val: string) => handleSettingsChange('imagePosition', val)}>
                       <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>
@@ -903,7 +903,7 @@ export const PropertiesPanel = ({
 
                 <div className="mb-3">
                   <label className="block text-xs text-gray-500 mb-1">Filter</label>
-                  <Select value={selectedSection.settings.imageFilter || 'none'} onValueChange={(val) => handleSettingsChange('imageFilter', val as ImageFilter)}>
+                  <Select value={selectedSection.settings.imageFilter || 'none'} onValueChange={(val: string) => handleSettingsChange('imageFilter', val as ImageFilter)}>
                     <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
@@ -922,7 +922,7 @@ export const PropertiesPanel = ({
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Overlay</label>
-                    <Select value={selectedSection.settings.imageOverlay || 'none'} onValueChange={(val) => handleSettingsChange('imageOverlay', val as OverlayType)}>
+                    <Select value={selectedSection.settings.imageOverlay || 'none'} onValueChange={(val: string) => handleSettingsChange('imageOverlay', val as OverlayType)}>
                       <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>
@@ -973,7 +973,7 @@ export const PropertiesPanel = ({
 
               <div className="mb-3">
                 <label className="block text-xs text-gray-500 mb-1">Entry Animation</label>
-                <Select value={selectedSection.settings.animation || 'none'} onValueChange={(val) => handleSettingsChange('animation', val as AnimationType)}>
+                <Select value={selectedSection.settings.animation || 'none'} onValueChange={(val: string) => handleSettingsChange('animation', val as AnimationType)}>
                   <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select..." />
                   </SelectTrigger>
@@ -998,7 +998,7 @@ export const PropertiesPanel = ({
                   <div className="grid grid-cols-2 gap-2 mb-3">
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">Trigger</label>
-                      <Select value={selectedSection.settings.animationTrigger || 'load'} onValueChange={(val) => handleSettingsChange('animationTrigger', val as AnimationTrigger)}>
+                      <Select value={selectedSection.settings.animationTrigger || 'load'} onValueChange={(val: string) => handleSettingsChange('animationTrigger', val as AnimationTrigger)}>
                         <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                           <SelectValue placeholder="Select..." />
                         </SelectTrigger>
@@ -1011,7 +1011,7 @@ export const PropertiesPanel = ({
                     </div>
                     <div>
                       <label className="block text-xs text-gray-500 mb-1">Duration</label>
-                      <Select value={selectedSection.settings.animationDuration || 'normal'} onValueChange={(val) => handleSettingsChange('animationDuration', val)}>
+                      <Select value={selectedSection.settings.animationDuration || 'normal'} onValueChange={(val: string) => handleSettingsChange('animationDuration', val)}>
                         <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                           <SelectValue placeholder="Select..." />
                         </SelectTrigger>
@@ -1026,7 +1026,7 @@ export const PropertiesPanel = ({
 
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Delay</label>
-                    <Select value={String(selectedSection.settings.animationDelay || 0)} onValueChange={(val) => handleSettingsChange('animationDelay', parseInt(val))}>
+                    <Select value={String(selectedSection.settings.animationDelay || 0)} onValueChange={(val: string) => handleSettingsChange('animationDelay', parseInt(val))}>
                       <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>
@@ -1047,7 +1047,7 @@ export const PropertiesPanel = ({
               {/* Hover Animation */}
               <div className="mt-3">
                 <label className="block text-xs text-gray-500 mb-1">Hover Effect</label>
-                <Select value={selectedSection.settings.hoverAnimation || 'none'} onValueChange={(val) => handleSettingsChange('hoverAnimation', val)}>
+                <Select value={selectedSection.settings.hoverAnimation || 'none'} onValueChange={(val: string) => handleSettingsChange('hoverAnimation', val)}>
                   <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
                     <SelectValue placeholder="Select..." />
                   </SelectTrigger>

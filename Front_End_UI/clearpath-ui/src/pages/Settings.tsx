@@ -1304,7 +1304,7 @@ export const Settings = () => {
                         </label>
                         <Select
                           value={newAlert.campaign_id === 0 ? '__none__' : newAlert.campaign_id.toString()}
-                          onValueChange={(val) => {
+                          onValueChange={(val: string) => {
                             const campaignId = val === '__none__' ? 0 : parseInt(val)
                             const campaign = availableCampaigns.find(c => c.campaign_id === campaignId)
                             setNewAlert({
@@ -1336,7 +1336,7 @@ export const Settings = () => {
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Metric
                           </label>
-                          <Select value={newAlert.alert_type} onValueChange={(val) => setNewAlert({ ...newAlert, alert_type: val })}>
+                          <Select value={newAlert.alert_type} onValueChange={(val: string) => setNewAlert({ ...newAlert, alert_type: val })}>
                             <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                               <SelectValue placeholder="Select metric" />
                             </SelectTrigger>
@@ -1356,7 +1356,7 @@ export const Settings = () => {
                           <label className="block text-sm font-medium text-gray-300 mb-2">
                             Condition
                           </label>
-                          <Select value={newAlert.comparison_operator} onValueChange={(val) => setNewAlert({ ...newAlert, comparison_operator: val })}>
+                          <Select value={newAlert.comparison_operator} onValueChange={(val: string) => setNewAlert({ ...newAlert, comparison_operator: val })}>
                             <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                               <SelectValue placeholder="Select condition" />
                             </SelectTrigger>
@@ -1382,7 +1382,7 @@ export const Settings = () => {
                         <label className="block text-sm font-medium text-gray-300 mb-2">
                           Notification Method
                         </label>
-                        <Select value={newAlert.notification_method} onValueChange={(val) => setNewAlert({ ...newAlert, notification_method: val })}>
+                        <Select value={newAlert.notification_method} onValueChange={(val: string) => setNewAlert({ ...newAlert, notification_method: val })}>
                           <SelectTrigger className="w-full px-4 py-2 bg-background border border-navy-500/50 text-white rounded-lg focus-ring">
                             <SelectValue placeholder="Select method" />
                           </SelectTrigger>

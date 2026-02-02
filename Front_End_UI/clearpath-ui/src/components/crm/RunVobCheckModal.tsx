@@ -311,7 +311,7 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Gender</label>
-                    <Select value={gender || '__none__'} onValueChange={(val) => setGender(val === '__none__' ? '' : val)}>
+                    <Select value={gender || '__none__'} onValueChange={(val: string) => setGender(val === '__none__' ? '' : val)}>
                       <SelectTrigger className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none">
                         <SelectValue placeholder="Select..." />
                       </SelectTrigger>

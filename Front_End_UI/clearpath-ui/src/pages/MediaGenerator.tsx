@@ -762,7 +762,7 @@ export const MediaGenerator = () => {
                         </label>
                         <Select
                           value={selectedAccount || '__all__'}
-                          onValueChange={(val) => handleAccountChange(val === '__all__' ? '' : val)}
+                          onValueChange={(val: string) => handleAccountChange(val === '__all__' ? '' : val)}
                         >
                           <SelectTrigger className="w-full px-4 py-3 bg-navy-700/40 border border-navy-600/50 rounded-xl text-white focus:outline-none focus:border-emerald-500/50 focus:ring-2 focus:ring-emerald-500/20 cursor-pointer">
                             <SelectValue placeholder="All Accounts (Global Patterns)" />
@@ -1188,7 +1188,7 @@ export const MediaGenerator = () => {
                             <label className="block text-xs text-gray-400 mb-2">Font Family</label>
                             <Select
                               value={fontFamily}
-                              onValueChange={(val) => setFontFamily(val as FontFamily)}
+                              onValueChange={(val: string) => setFontFamily(val as FontFamily)}
                             >
                               <SelectTrigger className="w-full px-3 py-2 bg-navy-700/40 border border-navy-600/50 rounded-lg text-sm text-white focus:outline-none focus:border-rose-500/50 cursor-pointer">
                                 <SelectValue placeholder="Select font" />
@@ -1537,7 +1537,7 @@ export const MediaGenerator = () => {
                     <span className="text-sm text-gray-300">AI Learning:</span>
                     <Select
                       value={selectedAccount || '__all__'}
-                      onValueChange={(val) => handleAccountChange(val === '__all__' ? '' : val)}
+                      onValueChange={(val: string) => handleAccountChange(val === '__all__' ? '' : val)}
                     >
                       <SelectTrigger className="px-3 py-1.5 text-sm bg-navy-700/60 border border-navy-600/50 rounded-lg text-white focus:outline-none focus:border-emerald-500/50 cursor-pointer">
                         <SelectValue placeholder="All Accounts" />
@@ -1995,7 +1995,7 @@ export const MediaGenerator = () => {
                         </label>
                         <Select
                           value={logoPosition}
-                          onValueChange={(val) => setLogoPosition(val as LogoPosition)}
+                          onValueChange={(val: string) => setLogoPosition(val as LogoPosition)}
                         >
                           <SelectTrigger className="w-full px-3 py-2 bg-navy-700 border border-navy-600 rounded-lg text-white text-sm">
                             <SelectValue placeholder="Select position" />

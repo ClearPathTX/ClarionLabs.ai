@@ -214,7 +214,7 @@ export const Dashboard = () => {
           <div className="flex items-center gap-4 flex-wrap" key="date-picker-v2">
             <Select
               value={isCustomDateRange ? 'custom' : String(dateRange)}
-              onValueChange={(v) => handleDateRangeChange(v)}
+              onValueChange={(v: string) => handleDateRangeChange(v)}
               disabled={isLoading}
             >
               <SelectTrigger className="px-4 py-2.5 bg-navy-900/80 border-2 border-cyan-500/30 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all shadow-lg shadow-cyan-500/5 hover:border-cyan-500/40">
@@ -238,7 +238,7 @@ export const Dashboard = () => {
                   <div className="flex gap-2">
                     <Select
                       value={customStartDate ? customStartDate.split('-')[1] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${year}-${val}-${day}`)
                       }}
@@ -264,7 +264,7 @@ export const Dashboard = () => {
                     </Select>
                     <Select
                       value={customStartDate ? customStartDate.split('-')[2] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
                         setCustomStartDate(`${year}-${month}-${val}`)
                       }}
@@ -281,7 +281,7 @@ export const Dashboard = () => {
                     </Select>
                     <Select
                       value={customStartDate ? customStartDate.split('-')[0] : '2020'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${val}-${month}-${day}`)
                       }}
@@ -309,7 +309,7 @@ export const Dashboard = () => {
                   <div className="flex gap-2">
                     <Select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${year}-${val}-${day}`)
                       }}
@@ -335,7 +335,7 @@ export const Dashboard = () => {
                     </Select>
                     <Select
                       value={customEndDate ? customEndDate.split('-')[2] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
                         setCustomEndDate(`${year}-${month}-${val}`)
                       }}
@@ -352,7 +352,7 @@ export const Dashboard = () => {
                     </Select>
                     <Select
                       value={customEndDate ? customEndDate.split('-')[0] : '2025'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${val}-${month}-${day}`)
                       }}

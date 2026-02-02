@@ -685,7 +685,7 @@ export const ActivityDashboard = () => {
             {/* Date Range Selector */}
             <div className="flex items-center gap-4">
               <span className="text-gray-400 text-sm font-medium">Time Range:</span>
-              <Select value={analyticsDays.toString()} onValueChange={(val) => setAnalyticsDays(Number(val))}>
+              <Select value={analyticsDays.toString()} onValueChange={(val: string) => setAnalyticsDays(Number(val))}>
                 <SelectTrigger className="px-4 py-2.5 bg-navy-900/80 border-2 border-purple-500/30 text-white rounded-xl focus:border-purple-500/50 focus:outline-none focus:ring-2 focus:ring-purple-500/20 transition-all shadow-lg shadow-purple-500/5 hover:border-purple-500/40">
                   <SelectValue placeholder="Select time range" />
                 </SelectTrigger>
@@ -957,7 +957,7 @@ export const ActivityDashboard = () => {
               <span className="text-gray-400 text-sm">Filters:</span>
               <Select
                 value={securityFilters.severity || '__all__'}
-                onValueChange={(val) => setSecurityFilters({
+                onValueChange={(val: string) => setSecurityFilters({
                   ...securityFilters,
                   severity: (val === '__all__' ? undefined : val) as SecuritySeverity | undefined
                 })}
@@ -975,7 +975,7 @@ export const ActivityDashboard = () => {
               </Select>
               <Select
                 value={securityFilters.event_type || '__all__'}
-                onValueChange={(val) => setSecurityFilters({
+                onValueChange={(val: string) => setSecurityFilters({
                   ...securityFilters,
                   event_type: (val === '__all__' ? undefined : val) as SecurityEventType | undefined
                 })}

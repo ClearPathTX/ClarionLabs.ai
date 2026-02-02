@@ -142,7 +142,7 @@ const BulkEditModal: React.FC<BulkEditModalProps> = ({
               </label>
               <Select
                 value={status}
-                onValueChange={(val) => setStatus(val)}
+                onValueChange={(val: string) => setStatus(val)}
                 disabled={!enableStatus}
               >
                 <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 disabled:opacity-50 disabled:cursor-not-allowed">

@@ -99,7 +99,7 @@ export const ClientDashboard = () => {
           </div>
 
           <div className="flex items-center gap-4">
-            <Select value={dateRange.toString()} onValueChange={(val) => setDateRange(Number(val))} disabled={isLoading}>
+            <Select value={dateRange.toString()} onValueChange={(val: string) => setDateRange(Number(val))} disabled={isLoading}>
               <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
                 <SelectValue placeholder="Last 30 days" />
               </SelectTrigger>

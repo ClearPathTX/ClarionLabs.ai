@@ -146,7 +146,7 @@ export const CRMDashboard = () => {
             <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">
               <Calendar className="w-4 h-4 text-cyan-400" />
             </div>
-            <Select value={dateRange.toString()} onValueChange={(val) => setDateRange(Number(val))} disabled={isLoading}>
+            <Select value={dateRange.toString()} onValueChange={(val: string) => setDateRange(Number(val))} disabled={isLoading}>
               <SelectTrigger className="px-4 py-2.5 bg-navy-900/50 border-2 border-navy-500/40 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all">
                 <SelectValue placeholder="Last 30 days" />
               </SelectTrigger>

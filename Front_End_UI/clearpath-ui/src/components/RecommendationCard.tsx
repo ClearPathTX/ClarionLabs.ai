@@ -302,7 +302,7 @@ const RecommendationCard: React.FC<RecommendationCardProps> = ({ recommendation,
             />
             <div className="flex items-center gap-3 mb-3">
               <label className="text-sm text-cyan-500/70">Result:</label>
-              <Select value={decisionOutcome || '__none__'} onValueChange={(val) => setDecisionOutcome(val === '__none__' ? '' : val)}>
+              <Select value={decisionOutcome || '__none__'} onValueChange={(val: string) => setDecisionOutcome(val === '__none__' ? '' : val)}>
                 <SelectTrigger className="px-3 py-1 border border-cyan-500/20 rounded-lg bg-navy-900/50 text-cyan-100 text-sm">
                   <SelectValue placeholder="Not yet known" />
                 </SelectTrigger>

@@ -119,7 +119,7 @@ export const EditableField: React.FC<EditableFieldProps> = ({
       return (
         <Select
           value={editValue || '__none__'}
-          onValueChange={(val) => setEditValue(val === '__none__' ? '' : val)}
+          onValueChange={(val: string) => setEditValue(val === '__none__' ? '' : val)}
         >
           <SelectTrigger className={baseInputClass}>
             <SelectValue placeholder={placeholder || 'Select...'} />

@@ -144,7 +144,7 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
               <label className="block text-sm font-medium text-purple-300 mb-2">
                 Campaign *
               </label>
-              <Select value={campaignId || '__none__'} onValueChange={(val) => setCampaignId(val === '__none__' ? '' : val)}>
+              <Select value={campaignId || '__none__'} onValueChange={(val: string) => setCampaignId(val === '__none__' ? '' : val)}>
                 <SelectTrigger className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl">
                   <SelectValue placeholder="Select a campaign" />
                 </SelectTrigger>
@@ -200,7 +200,7 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
               <label className="block text-sm font-medium text-purple-300 mb-2">
                 Measurement Period *
               </label>
-              <Select value={measurementPeriod.toString()} onValueChange={(val) => setMeasurementPeriod(Number(val))}>
+              <Select value={measurementPeriod.toString()} onValueChange={(val: string) => setMeasurementPeriod(Number(val))}>
                 <SelectTrigger className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl">
                   <SelectValue placeholder="Select measurement period" />
                 </SelectTrigger>

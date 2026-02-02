@@ -347,7 +347,7 @@ export const MetaDashboard = ({
             {/* Account Filter */}
             <Select
               value={selectedAccountId || 'all'}
-              onValueChange={(val) => handleAccountChange(val)}
+              onValueChange={(val: string) => handleAccountChange(val)}
               disabled={isLoading}
             >
               <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
@@ -366,7 +366,7 @@ export const MetaDashboard = ({
             {/* Campaign Filter */}
             <Select
               value={selectedCampaignId || '__all__'}
-              onValueChange={(val) => setSelectedCampaignId(val === '__all__' ? null : val)}
+              onValueChange={(val: string) => setSelectedCampaignId(val === '__all__' ? null : val)}
               disabled={isLoading}
             >
               <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
@@ -385,7 +385,7 @@ export const MetaDashboard = ({
             {/* Date Range Filter */}
             <Select
               value={isCustomDateRange ? 'custom' : dateRange.toString()}
-              onValueChange={(val) => handleDateRangeChange(val)}
+              onValueChange={(val: string) => handleDateRangeChange(val)}
               disabled={isLoading}
             >
               <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
@@ -409,7 +409,7 @@ export const MetaDashboard = ({
                   <div className="flex gap-2">
                     <Select
                       value={customStartDate ? customStartDate.split('-')[1] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${year}-${val}-${day}`)
                       }}
@@ -435,7 +435,7 @@ export const MetaDashboard = ({
                     </Select>
                     <Select
                       value={customStartDate ? customStartDate.split('-')[2] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
                         setCustomStartDate(`${year}-${month}-${val}`)
                       }}
@@ -452,7 +452,7 @@ export const MetaDashboard = ({
                     </Select>
                     <Select
                       value={customStartDate ? customStartDate.split('-')[0] : '2020'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
                         setCustomStartDate(`${val}-${month}-${day}`)
                       }}
@@ -477,7 +477,7 @@ export const MetaDashboard = ({
                   <div className="flex gap-2">
                     <Select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${year}-${val}-${day}`)
                       }}
@@ -503,7 +503,7 @@ export const MetaDashboard = ({
                     </Select>
                     <Select
                       value={customEndDate ? customEndDate.split('-')[2] : '01'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
                         setCustomEndDate(`${year}-${month}-${val}`)
                       }}
@@ -520,7 +520,7 @@ export const MetaDashboard = ({
                     </Select>
                     <Select
                       value={customEndDate ? customEndDate.split('-')[0] : '2025'}
-                      onValueChange={(val) => {
+                      onValueChange={(val: string) => {
                         const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
                         setCustomEndDate(`${val}-${month}-${day}`)
                       }}

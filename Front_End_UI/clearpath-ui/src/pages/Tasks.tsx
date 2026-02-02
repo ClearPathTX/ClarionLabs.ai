@@ -1466,7 +1466,7 @@ const Tasks: React.FC = () => {
                     <label htmlFor="task-assignee" className="block text-sm text-gray-400 mb-1">Assign to</label>
                     <Select
                       value={newTaskAssignee?.toString() || '__none__'}
-                      onValueChange={(val) => setNewTaskAssignee(val === '__none__' ? null : Number(val))}
+                      onValueChange={(val: string) => setNewTaskAssignee(val === '__none__' ? null : Number(val))}
                     >
                       <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
                         <SelectValue placeholder="No one (my task)" />
@@ -1485,7 +1485,7 @@ const Tasks: React.FC = () => {
                     <label htmlFor="task-priority" className="block text-sm text-gray-400 mb-1">Priority</label>
                     <Select
                       value={newTaskPriority || '__none__'}
-                      onValueChange={(val) => setNewTaskPriority(val === '__none__' ? '' : val as 'low' | 'medium' | 'high')}
+                      onValueChange={(val: string) => setNewTaskPriority(val === '__none__' ? '' : val as 'low' | 'medium' | 'high')}
                     >
                       <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
                         <SelectValue placeholder="None" />
@@ -1575,7 +1575,7 @@ const Tasks: React.FC = () => {
                     <label htmlFor="task-bucket" className="block text-sm text-gray-400 mb-1">Bucket</label>
                     <Select
                       value={newTaskBucket}
-                      onValueChange={(val) => setNewTaskBucket(val as 'today' | 'upcoming' | 'someday')}
+                      onValueChange={(val: string) => setNewTaskBucket(val as 'today' | 'upcoming' | 'someday')}
                     >
                       <SelectTrigger className="w-full bg-navy-900 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-cyan-500">
                         <SelectValue placeholder="Today" />

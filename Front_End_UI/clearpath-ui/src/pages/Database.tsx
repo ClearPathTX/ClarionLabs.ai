@@ -350,7 +350,7 @@ export const Database = () => {
                   <Calendar className="w-4 h-4 text-cyan-500 flex-shrink-0" />
                   <Select
                     value={dateRange}
-                    onValueChange={(val) => {
+                    onValueChange={(val: string) => {
                       setDateRange(val)
                       if (val !== 'custom') {
                         setCustomStartDate('')

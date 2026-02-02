@@ -631,7 +631,7 @@ export const CRM = () => {
 
             <Select
               value={campaignFilter?.toString() || '__all__'}
-              onValueChange={(val) => {
+              onValueChange={(val: string) => {
                 setCampaignFilter(val === '__all__' ? undefined : parseInt(val))
                 setCurrentPage(1)
               }}
@@ -651,7 +651,7 @@ export const CRM = () => {
 
             <Select
               value={statusFilter || '__all__'}
-              onValueChange={(val) => {
+              onValueChange={(val: string) => {
                 setStatusFilter(val === '__all__' ? '' : val)
                 setCurrentPage(1)
               }}
@@ -672,7 +672,7 @@ export const CRM = () => {
 
             <Select
               value={vobFilter === undefined ? '__all__' : vobFilter.toString()}
-              onValueChange={(val) => {
+              onValueChange={(val: string) => {
                 setVobFilter(val === '__all__' ? undefined : val === 'true')
                 setCurrentPage(1)
               }}
@@ -689,7 +689,7 @@ export const CRM = () => {
 
             <Select
               value={admittedFilter === undefined ? '__all__' : admittedFilter.toString()}
-              onValueChange={(val) => {
+              onValueChange={(val: string) => {
                 setAdmittedFilter(val === '__all__' ? undefined : val === 'true')
                 setCurrentPage(1)
               }}
@@ -706,7 +706,7 @@ export const CRM = () => {
 
             <Select
               value={dateRange.toString()}
-              onValueChange={(val) => {
+              onValueChange={(val: string) => {
                 setDateRange(Number(val))
                 setCurrentPage(1)
               }}
@@ -1155,7 +1155,7 @@ export const CRM = () => {
 
                 <Select
                   value={metaStatusFilter || '__all__'}
-                  onValueChange={(val) => {
+                  onValueChange={(val: string) => {
                     setMetaStatusFilter(val === '__all__' ? '' : val)
                     setMetaCurrentPage(1)
                   }}
@@ -1178,7 +1178,7 @@ export const CRM = () => {
 
                 <Select
                   value={metaStateFilter || '__all__'}
-                  onValueChange={(val) => {
+                  onValueChange={(val: string) => {
                     setMetaStateFilter(val === '__all__' ? '' : val)
                     setMetaCurrentPage(1)
                   }}
@@ -1198,7 +1198,7 @@ export const CRM = () => {
 
                 <Select
                   value={metaDateRange.toString()}
-                  onValueChange={(val) => {
+                  onValueChange={(val: string) => {
                     setMetaDateRange(Number(val))
                     setMetaCurrentPage(1)
                   }}

@@ -85,7 +85,7 @@ const EditLeadModal = ({ isOpen, onClose, lead, onSave }: EditLeadModalProps) =>
           {/* Status */}
           <div>
             <label className="block text-xs text-gray-400 uppercase tracking-wider mb-2">Status</label>
-            <Select value={status || '__none__'} onValueChange={(val) => setStatus(val === '__none__' ? '' : val)}>
+            <Select value={status || '__none__'} onValueChange={(val: string) => setStatus(val === '__none__' ? '' : val)}>
               <SelectTrigger className="w-full px-3 py-2 bg-navy-800 border border-navy-500/50 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500">
                 <SelectValue placeholder="Select status..." />
               </SelectTrigger>

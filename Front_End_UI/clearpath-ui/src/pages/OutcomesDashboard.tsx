@@ -1200,7 +1200,7 @@ const OutcomesDashboard: React.FC = () => {
                     {/* Account Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Account</label>
-                      <Select value={selectedAccount || '__all__'} onValueChange={(val) => setSelectedAccount(val === '__all__' ? '' : val)}>
+                      <Select value={selectedAccount || '__all__'} onValueChange={(val: string) => setSelectedAccount(val === '__all__' ? '' : val)}>
                         <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
                           <SelectValue placeholder="All Accounts" />
                         </SelectTrigger>
@@ -1216,7 +1216,7 @@ const OutcomesDashboard: React.FC = () => {
                     {/* User Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">User</label>
-                      <Select value={selectedUser || '__all__'} onValueChange={(val) => setSelectedUser(val === '__all__' ? '' : val)}>
+                      <Select value={selectedUser || '__all__'} onValueChange={(val: string) => setSelectedUser(val === '__all__' ? '' : val)}>
                         <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
                           <SelectValue placeholder="All Users" />
                         </SelectTrigger>
@@ -1232,7 +1232,7 @@ const OutcomesDashboard: React.FC = () => {
                     {/* Change Type Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Change Type</label>
-                      <Select value={selectedChangeType || '__all__'} onValueChange={(val) => setSelectedChangeType(val === '__all__' ? '' : val)}>
+                      <Select value={selectedChangeType || '__all__'} onValueChange={(val: string) => setSelectedChangeType(val === '__all__' ? '' : val)}>
                         <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
                           <SelectValue placeholder="All Types" />
                         </SelectTrigger>
@@ -1248,7 +1248,7 @@ const OutcomesDashboard: React.FC = () => {
                     {/* Operation Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Operation</label>
-                      <Select value={selectedOperation || '__all__'} onValueChange={(val) => setSelectedOperation(val === '__all__' ? '' : val)}>
+                      <Select value={selectedOperation || '__all__'} onValueChange={(val: string) => setSelectedOperation(val === '__all__' ? '' : val)}>
                         <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
                           <SelectValue placeholder="All Operations" />
                         </SelectTrigger>
@@ -1264,7 +1264,7 @@ const OutcomesDashboard: React.FC = () => {
                     {/* Outcome Filter */}
                     <div>
                       <label className="block text-sm text-cyan-500/70 mb-1">Outcome</label>
-                      <Select value={selectedOutcome || '__all__'} onValueChange={(val) => setSelectedOutcome(val === '__all__' ? '' : val)}>
+                      <Select value={selectedOutcome || '__all__'} onValueChange={(val: string) => setSelectedOutcome(val === '__all__' ? '' : val)}>
                         <SelectTrigger className="w-full px-3 py-2 bg-navy-800/50 border border-cyan-500/20 rounded-lg text-white text-sm focus:border-cyan-500 focus:outline-none">
                           <SelectValue placeholder="All Outcomes" />
                         </SelectTrigger>

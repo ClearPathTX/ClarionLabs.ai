@@ -284,7 +284,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Lead Source
                   </label>
-                  <Select value={leadSource} onValueChange={(val) => setLeadSource(val)}>
+                  <Select value={leadSource} onValueChange={(val: string) => setLeadSource(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select source" />
                     </SelectTrigger>
@@ -379,7 +379,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     <span className="text-red-400">*</span> Lead Status
                   </label>
-                  <Select value={status} onValueChange={(val) => setStatus(val)}>
+                  <Select value={status} onValueChange={(val: string) => setStatus(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select status" />
                     </SelectTrigger>
@@ -398,7 +398,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Disposition
                   </label>
-                  <Select value={disposition} onValueChange={(val) => setDisposition(val)}>
+                  <Select value={disposition} onValueChange={(val: string) => setDisposition(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select disposition" />
                     </SelectTrigger>
@@ -418,7 +418,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     <Building2 className="h-4 w-4 inline mr-1" />
                     Facility
                   </label>
-                  <Select value={facility} onValueChange={(val) => setFacility(val)}>
+                  <Select value={facility} onValueChange={(val: string) => setFacility(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select facility" />
                     </SelectTrigger>
@@ -437,7 +437,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Referred By
                   </label>
-                  <Select value={referredBy} onValueChange={(val) => setReferredBy(val)}>
+                  <Select value={referredBy} onValueChange={(val: string) => setReferredBy(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select referral source" />
                     </SelectTrigger>
@@ -470,7 +470,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Alumni F/U Stage
                   </label>
-                  <Select value={alumniStage} onValueChange={(val) => setAlumniStage(val)}>
+                  <Select value={alumniStage} onValueChange={(val: string) => setAlumniStage(val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="Select stage" />
                     </SelectTrigger>
@@ -571,7 +571,7 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     State
                   </label>
-                  <Select value={contactState || '__none__'} onValueChange={(val) => setContactState(val === '__none__' ? '' : val)}>
+                  <Select value={contactState || '__none__'} onValueChange={(val: string) => setContactState(val === '__none__' ? '' : val)}>
                     <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
                       <SelectValue placeholder="--" />
                     </SelectTrigger>

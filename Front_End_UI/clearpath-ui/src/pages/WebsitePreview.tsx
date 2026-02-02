@@ -104,7 +104,7 @@ export const WebsitePreview = () => {
         {website.pages && website.pages.length > 1 && (
           <Select
             value={currentPage.id.toString()}
-            onValueChange={(val) => {
+            onValueChange={(val: string) => {
               const page = website.pages?.find(p => p.id === parseInt(val))
               if (page) setCurrentPage(page)
             }}
