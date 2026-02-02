@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { X, Shield, Search, CheckCircle, XCircle, AlertCircle, Loader2 } from 'lucide-react'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadDetail, RunVobCheckRequest, RunVobCheckResponse } from '../../services/crmApi'
 
@@ -310,16 +311,17 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs text-gray-400 mb-1">Gender</label>
-                    <select
-                      value={gender}
-                      onChange={(e) => setGender(e.target.value)}
-                      className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
-                    >
-                      <option value="">Select...</option>
-                      <option value="M">Male</option>
-                      <option value="F">Female</option>
-                      <option value="U">Unknown</option>
-                    </select>
+                    <Select value={gender || '__none__'} onValueChange={(val) => setGender(val === '__none__' ? '' : val)}>
+                      <SelectTrigger className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none">
+                        <SelectValue placeholder="Select..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">Select...</SelectItem>
+                        <SelectItem value="M">Male</SelectItem>
+                        <SelectItem value="F">Female</SelectItem>
+                        <SelectItem value="U">Unknown</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
               </div>
@@ -445,15 +447,16 @@ export const RunVobCheckModal: React.FC<RunVobCheckModalProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs text-gray-400 mb-1">Relationship</label>
-                        <select
-                          value={relationship}
-                          onChange={(e) => setRelationship(e.target.value)}
-                          className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none"
-                        >
-                          <option value="spouse">Spouse</option>
-                          <option value="child">Child</option>
-                          <option value="other">Other</option>
-                        </select>
+                        <Select value={relationship} onValueChange={setRelationship}>
+                          <SelectTrigger className="w-full px-3 py-2 bg-navy-800/60 border border-navy-600/50 rounded-xl text-white text-sm focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 focus:outline-none">
+                            <SelectValue placeholder="Select relationship" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="spouse">Spouse</SelectItem>
+                            <SelectItem value="child">Child</SelectItem>
+                            <SelectItem value="other">Other</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   </div>
