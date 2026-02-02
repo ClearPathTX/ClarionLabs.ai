@@ -13,7 +13,12 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_api_key
 from app.db.session import Base, app_engine, get_marketing_db
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, prospector_api, change_history_api, tasks_api, website_builder_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ben_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, auto_dialer_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api
+from app.routes.website_builder import router as website_builder_router
+from app.routes.ben import router as ben_router
+from app.routes.prospector import router as prospector_router
+from app.routes.crm import router as crm_router
+from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
 
@@ -81,25 +86,25 @@ app.include_router(data_validation.router)  # Data validation and accuracy verif
 app.include_router(blogpost_api.router)  # Blogpost generation endpoints
 app.include_router(googleads_api.router)  # Google Ads generation endpoints
 app.include_router(call_analysis_api.router)  # ML-powered call analysis and recommendations
-app.include_router(crm_api.router)  # CRM lead and call management
+app.include_router(crm_router)  # CRM lead and call management (modular)
 app.include_router(recommendation_feedback_api.router)  # Recommendation feedback and outcome tracking
 app.include_router(manual_actions_api.router)  # Manual action tracking and outcome measurement
 app.include_router(search_term_optimizer_api.router)  # Search term optimization API (Phase 5)
 app.include_router(messaging_api.router)  # Team messaging (DMs, shared conversations, chat rooms)
-app.include_router(prospector_api.router)  # Lead Prospector - Find businesses without websites
+app.include_router(prospector_router)  # Lead Prospector - Find businesses without websites (modular)
 app.include_router(change_history_api.router)  # Change history and outcome tracking
 app.include_router(tasks_api.router)  # Task management system
-app.include_router(website_builder_api.router)  # Website Builder - Create and deploy Next.js websites
+app.include_router(website_builder_router)  # Website Builder - Create and deploy Next.js websites (modular)
 app.include_router(media_api.router)  # Media Generator - AI-powered ad creatives with Sora
 app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
 app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
 app.include_router(meta_analyst_api.router)  # Meta Ads AI Analyst
 app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue detection, demographics, anomalies
-app.include_router(ben_api.router)  # B.E.N. - Benefits Eligibility Navigator (Insurance Verification)
+app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
-app.include_router(auto_dialer_api.router)  # Auto-Dialer - Transfer dialer for live reps
+app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
 app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
 app.include_router(message_templates_api.router)  # Message Templates - SendBlue auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads

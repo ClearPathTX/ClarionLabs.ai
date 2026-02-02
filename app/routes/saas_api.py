@@ -524,7 +524,8 @@ async def salesforce_callback(
             )
 
             if token_response.status_code != 200:
-                logger.error(f"Salesforce token exchange failed: {token_response.text}")
+                # SECURITY: Don't log response body as it may contain tokens
+                logger.error(f"Salesforce token exchange failed: status={token_response.status_code}")
                 return RedirectResponse(
                     url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Token+exchange+failed"
                 )
@@ -535,7 +536,8 @@ async def salesforce_callback(
             instance_url = token_data.get("instance_url")
 
             if not access_token:
-                logger.error(f"No access token in Salesforce response: {token_data}")
+                # SECURITY: Don't log token_data as it may contain partial credentials
+                logger.error("No access token in Salesforce response")
                 return RedirectResponse(
                     url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=No+access+token+received"
                 )
@@ -1022,7 +1024,8 @@ async def meta_ads_callback(
             )
 
             if token_response.status_code != 200:
-                logger.error(f"Meta token exchange failed: {token_response.text}")
+                # SECURITY: Don't log response body as it may contain tokens
+                logger.error(f"Meta token exchange failed: status={token_response.status_code}")
                 return RedirectResponse(
                     url=f"{settings.FRONTEND_URL}/saas/settings?error=meta_oauth_failed&message=Token+exchange+failed"
                 )
@@ -1031,7 +1034,8 @@ async def meta_ads_callback(
             access_token = token_data.get("access_token")
 
             if not access_token:
-                logger.error(f"No access token in response: {token_data}")
+                # SECURITY: Don't log token_data as it may contain partial credentials
+                logger.error("No access token in Meta response")
                 return RedirectResponse(
                     url=f"{settings.FRONTEND_URL}/saas/settings?error=meta_oauth_failed&message=No+access+token+received"
                 )

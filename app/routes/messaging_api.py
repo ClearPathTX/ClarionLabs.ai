@@ -318,7 +318,10 @@ def get_dm_thread(
     if before_id:
         query = query.filter(DirectMessage.id < before_id)
 
-    messages = query.order_by(desc(DirectMessage.created_at)).limit(limit).all()
+    messages = query.options(
+        joinedload(DirectMessage.sender),
+        joinedload(DirectMessage.recipient)
+    ).order_by(desc(DirectMessage.created_at)).limit(limit).all()
 
     # Reverse to get chronological order for display
     messages.reverse()

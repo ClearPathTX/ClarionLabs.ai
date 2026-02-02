@@ -3,7 +3,7 @@ Authentication API routes for user registration, login, and token management
 """
 from datetime import datetime, timedelta
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Query
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from loguru import logger
@@ -23,7 +23,9 @@ from app.core.security import (
     get_current_user,
     get_current_active_user,
     create_password_reset_token,
-    decode_password_reset_token
+    decode_password_reset_token,
+    decode_access_token,
+    revoke_token
 )
 from app.services.email_service import email_service
 from app.services.security_service import SecurityService, clear_failed_logins
@@ -380,14 +382,21 @@ async def change_password(
                 detail="Current password is incorrect"
             )
 
-        # Update password
+        # Update password and invalidate all existing tokens
         current_user.hashed_password = get_password_hash(password_data.new_password)
         current_user.updated_at = datetime.utcnow()
+        current_user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password changed for user: {current_user.email}")
+        logger.info(f"Password changed for user: {current_user.email} - all tokens invalidated")
 
-        return {"message": "Password changed successfully"}
+        # Return a new token so current session stays logged in
+        new_token = create_access_token(data={"sub": current_user.id})
+        return {
+            "message": "Password changed successfully",
+            "access_token": new_token,
+            "token_type": "bearer"
+        }
 
     except HTTPException:
         raise
@@ -402,13 +411,37 @@ async def change_password(
 
 @router.post("/logout")
 async def logout(
-    current_user: User = Depends(get_current_active_user)
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_app_db)
 ):
     """
-    Logout endpoint (client should discard the JWT token).
-    Since JWTs are stateless, the client is responsible for deleting the token.
+    Logout endpoint - revokes the current JWT token.
+
+    The token is added to a revocation list, preventing its future use.
+    Client should also discard the token locally.
     """
-    logger.info(f"User logged out: {current_user.email}")
+    # Extract and decode the token to get jti
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:]
+        try:
+            payload = decode_access_token(token)
+            jti = payload.get("jti")
+            exp = payload.get("exp")
+
+            if jti:
+                # Convert exp timestamp to datetime
+                expires_at = datetime.utcfromtimestamp(exp) if exp else datetime.utcnow()
+                revoke_token(db, jti, current_user.id, expires_at, reason="logout")
+                logger.info(f"User logged out and token revoked: {current_user.email} (jti: {jti})")
+            else:
+                # Legacy token without jti - just log the logout
+                logger.info(f"User logged out (legacy token, no jti): {current_user.email}")
+        except Exception as e:
+            # If we can't decode, still log the logout
+            logger.warning(f"User logged out but couldn't revoke token: {current_user.email}, error: {e}")
+
     return {"message": "Successfully logged out"}
 
 
@@ -518,12 +551,13 @@ async def reset_password(
                 detail="Invalid or expired reset token"
             )
 
-        # Update password
+        # Update password and invalidate all existing tokens
         user.hashed_password = get_password_hash(request.new_password)
         user.updated_at = datetime.utcnow()
+        user.tokens_invalidated_at = datetime.utcnow()  # Invalidate all previous tokens
         db.commit()
 
-        logger.info(f"Password reset successful for user: {user.email}")
+        logger.info(f"Password reset successful for user: {user.email} - all tokens invalidated")
 
         # Send confirmation email
         email_service.send_password_changed_email(user.email, user.full_name)
@@ -737,15 +771,17 @@ DEFAULT_SERVICES = [
 
 @router.get("/facility-services", response_model=List[FacilityServiceResponse])
 async def get_facility_services(
+    limit: int = Query(100, ge=1, le=500, description="Maximum services to return"),
+    offset: int = Query(0, ge=0, description="Number of services to skip"),
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_app_db)
 ):
     """
-    Get all facility services with rates for the current user.
+    Get all facility services with rates for the current user with pagination.
     """
     services = db.query(FacilityService).filter(
         FacilityService.user_id == current_user.id
-    ).order_by(FacilityService.service_category, FacilityService.service_name).all()
+    ).order_by(FacilityService.service_category, FacilityService.service_name).offset(offset).limit(limit).all()
 
     return [FacilityServiceResponse.model_validate(s) for s in services]
 
@@ -1004,13 +1040,15 @@ async def create_rep_account(
 
 @router.get("/reps", response_model=List[RepAccountResponse])
 async def list_rep_accounts(
+    limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
+    offset: int = Query(0, ge=0, description="Number of reps to skip"),
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_app_db)
 ):
     """
-    List all rep accounts (admin only).
+    List all rep accounts (admin only) with pagination.
     """
-    reps = db.query(User).filter(User.role == 'rep').all()
+    reps = db.query(User).filter(User.role == 'rep').offset(offset).limit(limit).all()
     return [
         RepAccountResponse(
             id=rep.id,

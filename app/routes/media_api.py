@@ -9,7 +9,7 @@ FastAPI endpoints for AI-powered media generation using:
 Includes image compositing for text overlays and logos.
 """
 
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict, Literal
@@ -22,6 +22,7 @@ import uuid
 import base64
 import asyncio
 from datetime import datetime
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.services.media_storage import (
     download_media,
     save_media_metadata,
@@ -36,6 +37,8 @@ from app.services.prompt_recommendation_service import prompt_recommendation_ser
 from app.services.copy_learning_service import copy_learning_service
 from app.services.google_veo_service import google_veo_service
 from app.db.session import AppSessionLocal, get_app_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/media", tags=["Media Generator"])
@@ -891,7 +894,12 @@ async def generate_media_with_ai(prompt: str, media_type: str, video_length: Opt
 
 
 @router.post("/generate", response_model=GeneratedMedia)
-async def generate_media(request: GenerateMediaRequest, db: Session = Depends(get_app_db)):
+async def generate_media(
+    request: GenerateMediaRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.IMAGE_GENERATION))
+):
     """
     Generate an image or video using AI.
 
@@ -1367,7 +1375,12 @@ async def generate_media(request: GenerateMediaRequest, db: Session = Depends(ge
 
 
 @router.post("/chat", response_model=MediaChatResponse)
-async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(get_app_db)):
+async def chat_with_assistant(
+    request: MediaChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
+):
     """
     Chat with the creative assistant for guided media generation.
 
@@ -1593,7 +1606,7 @@ async def chat_with_assistant(request: MediaChatRequest, db: Session = Depends(g
 
 
 @router.get("/status/{generation_id}")
-async def get_generation_status(generation_id: str):
+async def get_generation_status(generation_id: str, current_user: User = Depends(get_current_user)):
     """
     Get the status of an async generation request.
 
@@ -1624,7 +1637,7 @@ async def get_generation_status(generation_id: str):
 
 
 @router.get("/history")
-async def get_media_history(limit: int = 20, offset: int = 0):
+async def get_media_history(limit: int = 20, offset: int = 0, current_user: User = Depends(get_current_user)):
     """
     Get user's media generation history.
     """
@@ -1660,7 +1673,7 @@ async def get_media_history(limit: int = 20, offset: int = 0):
 
 
 @router.get("/file/{media_id}")
-async def serve_media(media_id: str, db: Session = Depends(get_app_db)):
+async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_app_db)):
     """
     Serve locally stored media file.
 
@@ -1706,7 +1719,7 @@ async def serve_media(media_id: str, db: Session = Depends(get_app_db)):
 
 
 @router.delete("/{media_id}")
-async def delete_media(media_id: str):
+async def delete_media(media_id: str, current_user: User = Depends(get_current_user)):
     """
     Delete generated media file and database record.
 
@@ -1771,7 +1784,12 @@ class VideoEditRequest(BaseModel):
 
 
 @router.post("/edit-video")
-async def edit_video(request: VideoEditRequest, db: Session = Depends(get_app_db)):
+async def edit_video(
+    request: VideoEditRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.VIDEO_GENERATION))
+):
     """
     Edit a video with trimming and logo overlay.
 

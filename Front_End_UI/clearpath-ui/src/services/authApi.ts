@@ -178,10 +178,11 @@ class AuthApiService {
 
   /**
    * Check if current user is admin
+   * SECURITY: Users must have explicit 'admin' role - no defaults
    */
   isAdmin(): boolean {
     const user = this.getUser()
-    return user?.role === 'admin' || !user?.role // Default to admin if role not set
+    return user?.role === 'admin'
   }
 
   /**

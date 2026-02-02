@@ -256,21 +256,37 @@ async def receive_webhook(
         }]
     }
     """
-    # Verify signature if app secret is configured
+    # ==========================================================================
+    # MANDATORY Signature Verification - Fail Closed
+    # ==========================================================================
     body = await request.body()
 
-    if META_APP_SECRET:
-        signature = request.headers.get("X-Hub-Signature-256", "")
-        if signature:
-            expected_sig = "sha256=" + hmac.new(
-                META_APP_SECRET.encode(),
-                body,
-                hashlib.sha256
-            ).hexdigest()
+    # 1. Ensure META_APP_SECRET is configured (server misconfiguration if not)
+    if not META_APP_SECRET:
+        logger.error("META_APP_SECRET not configured - rejecting webhook for security")
+        raise HTTPException(
+            status_code=500,
+            detail="Webhook signature verification not configured"
+        )
 
-            if not hmac.compare_digest(signature, expected_sig):
-                logger.warning("Invalid webhook signature")
-                raise HTTPException(status_code=403, detail="Invalid signature")
+    # 2. Require signature header (attacker could omit it to bypass)
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not signature:
+        logger.warning("Meta webhook missing X-Hub-Signature-256 header - rejecting")
+        raise HTTPException(status_code=403, detail="Missing signature header")
+
+    # 3. Validate signature matches
+    expected_sig = "sha256=" + hmac.new(
+        META_APP_SECRET.encode(),
+        body,
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(signature, expected_sig):
+        logger.warning("Invalid Meta webhook signature - rejecting")
+        raise HTTPException(status_code=403, detail="Invalid signature")
+
+    logger.debug("Meta webhook signature verified successfully")
 
     try:
         payload = await request.json()
