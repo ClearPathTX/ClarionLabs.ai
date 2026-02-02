@@ -169,7 +169,7 @@ async def get_available_accounts(
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "fields": "id,name,currency,business_name,account_status"
                 }
             )
@@ -221,7 +221,7 @@ async def get_kpis(
             response = await client.get(
                 f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,frequency,actions",
                     "level": "account"
@@ -294,7 +294,7 @@ async def get_campaigns(
             campaigns_response = await client.get(
                 f"https://graph.facebook.com/v18.0/{connection.account_id}/campaigns",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "fields": "id,name,status,objective",
                     "limit": 100
                 }
@@ -333,7 +333,7 @@ async def get_campaigns(
             insights_response = await client.get(
                 f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
                     "level": "campaign",
@@ -427,7 +427,7 @@ async def get_daily_breakdown(
             response = await client.get(
                 f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,actions",
                     "level": "account",

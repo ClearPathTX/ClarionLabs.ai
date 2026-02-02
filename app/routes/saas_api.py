@@ -33,6 +33,7 @@ from app.core.saas_security import (
     get_current_saas_user,
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
+from app.services.email_service import email_service
 
 router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 
@@ -166,6 +167,22 @@ async def register(
 
     logger.info(f"SaaS user created: {user.id} ({user.email})")
 
+    # Generate email verification token and send email
+    verification_token = user.generate_verification_token()
+    db.commit()
+
+    try:
+        user_name = f"{user.first_name}" if user.first_name else None
+        email_service.send_verification_email(
+            to_email=user.email,
+            verification_token=verification_token,
+            user_name=user_name
+        )
+        logger.info(f"Verification email sent to: {user.email}")
+    except Exception as e:
+        logger.error(f"Failed to send verification email to {user.email}: {e}")
+        # Don't fail registration if email fails - user can resend later
+
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
     refresh_token = create_saas_refresh_token(
@@ -244,6 +261,133 @@ async def login(
         expires_in=ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         refresh_token=refresh_token
     )
+
+
+# =============================================================================
+# Email Verification Endpoints
+# =============================================================================
+
+class VerifyEmailRequest(BaseModel):
+    """Email verification request"""
+    token: str = Field(..., min_length=1, description="Verification token from email")
+
+
+class ResendVerificationRequest(BaseModel):
+    """Resend verification email request"""
+    email: EmailStr
+
+
+@router.post("/verify-email")
+async def verify_email(
+    request: VerifyEmailRequest,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Verify user's email address using the token from verification email.
+
+    The token is valid for 24 hours from registration.
+    """
+    logger.info(f"Email verification attempt with token: {request.token[:20]}...")
+
+    # Find user by verification token
+    user = db.query(SaaSUser).filter(
+        SaaSUser.email_verification_token == request.token
+    ).first()
+
+    if not user:
+        logger.warning("Email verification failed - invalid token")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification token"
+        )
+
+    # Check if token is expired
+    if user.is_verification_token_expired():
+        logger.warning(f"Email verification failed - token expired for user: {user.email}")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification token has expired. Please request a new verification email."
+        )
+
+    # Check if already verified
+    if user.is_email_verified:
+        logger.info(f"Email already verified for user: {user.email}")
+        return {"message": "Email already verified", "verified": True}
+
+    # Mark email as verified
+    user.mark_email_verified()
+    db.commit()
+
+    logger.info(f"Email verified successfully for user: {user.id} ({user.email})")
+
+    return {
+        "message": "Email verified successfully",
+        "verified": True,
+        "email": user.email
+    }
+
+
+@router.post("/resend-verification")
+async def resend_verification_email(
+    request: ResendVerificationRequest,
+    db: Session = Depends(get_app_db)
+):
+    """
+    Resend email verification link.
+
+    Rate limited to prevent abuse. Generates a new token.
+    """
+    logger.info(f"Resend verification email request for: {request.email}")
+
+    # Find user
+    user = db.query(SaaSUser).filter(SaaSUser.email == request.email).first()
+
+    if not user:
+        # Don't reveal if email exists - return success anyway
+        logger.info(f"Resend verification - email not found (silent): {request.email}")
+        return {"message": "If the email exists, a verification link has been sent"}
+
+    # Check if already verified
+    if user.is_email_verified:
+        logger.info(f"Resend verification - already verified: {request.email}")
+        return {"message": "Email is already verified"}
+
+    # Generate new verification token
+    verification_token = user.generate_verification_token()
+    db.commit()
+
+    # Send verification email
+    try:
+        user_name = f"{user.first_name}" if user.first_name else None
+        email_service.send_verification_email(
+            to_email=user.email,
+            verification_token=verification_token,
+            user_name=user_name
+        )
+        logger.info(f"Verification email resent to: {user.email}")
+    except Exception as e:
+        logger.error(f"Failed to resend verification email to {user.email}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to send verification email. Please try again later."
+        )
+
+    return {"message": "Verification email sent successfully"}
+
+
+@router.get("/verification-status")
+async def get_verification_status(
+    current_user: SaaSUser = Depends(get_current_saas_user)
+):
+    """
+    Get current user's email verification status.
+
+    Requires authentication.
+    """
+    return {
+        "email": current_user.email,
+        "is_verified": current_user.is_email_verified
+    }
 
 
 @router.get("/profile", response_model=SaaSProfileResponse)
@@ -583,8 +727,8 @@ async def salesforce_callback(
 
     if existing_connection:
         # Update existing connection
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
-        existing_connection.refresh_token_encrypted = refresh_token  # TODO: Encrypt with Fernet
+        existing_connection.set_access_token(access_token)
+        existing_connection.set_refresh_token(refresh_token)
         existing_connection.account_id = instance_url
         existing_connection.account_name = f"Salesforce ({username})" if username else "Salesforce"
         existing_connection.token_expires_at = None  # Refresh tokens don't expire (if configured correctly)
@@ -600,8 +744,6 @@ async def salesforce_callback(
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="salesforce",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
-            refresh_token_encrypted=refresh_token,  # TODO: Encrypt with Fernet
             account_id=instance_url,
             account_name=f"Salesforce ({username})" if username else "Salesforce",
             token_expires_at=None,  # Refresh tokens don't expire
@@ -611,6 +753,8 @@ async def salesforce_callback(
             connected_at=now,
             last_refresh_at=now
         )
+        new_connection.set_access_token(access_token)
+        new_connection.set_refresh_token(refresh_token)
         db.add(new_connection)
 
     db.commit()
@@ -752,8 +896,8 @@ async def connect_ctm(
 
     if existing:
         # Update existing
-        existing.access_token_encrypted = request.api_key  # TODO: Encrypt
-        existing.refresh_token_encrypted = request.api_secret  # TODO: Encrypt
+        existing.set_access_token(request.api_key)
+        existing.set_refresh_token(request.api_secret)
         existing.is_connected = True
         existing.is_healthy = True  # TODO: Verify credentials
         existing.connected_at = datetime.utcnow()
@@ -764,12 +908,12 @@ async def connect_ctm(
         connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="ctm",
-            access_token_encrypted=request.api_key,  # TODO: Encrypt
-            refresh_token_encrypted=request.api_secret,  # TODO: Encrypt
             is_connected=True,
             is_healthy=True,
             connected_at=datetime.utcnow()
         )
+        connection.set_access_token(request.api_key)
+        connection.set_refresh_token(request.api_secret)
         db.add(connection)
         db.commit()
 
@@ -872,7 +1016,7 @@ async def connect_meta_with_token(
 
     if existing:
         # Update existing connection
-        existing.access_token_encrypted = request.access_token  # TODO: Encrypt with Fernet
+        existing.set_access_token(request.access_token)
         existing.token_expires_at = None  # System User tokens don't expire
         existing.account_id = request.account_id
         existing.account_name = account_name
@@ -888,7 +1032,6 @@ async def connect_meta_with_token(
         new_connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="meta_ads",
-            access_token_encrypted=request.access_token,  # TODO: Encrypt with Fernet
             token_expires_at=None,  # System User tokens don't expire
             account_id=request.account_id,
             account_name=account_name,
@@ -898,6 +1041,7 @@ async def connect_meta_with_token(
             connected_at=now,
             last_refresh_at=now
         )
+        new_connection.set_access_token(request.access_token)
         db.add(new_connection)
 
     db.commit()
@@ -1097,7 +1241,7 @@ async def meta_ads_callback(
 
     if existing_connection:
         # Update existing connection (preserve existing account selection if any)
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
+        existing_connection.set_access_token(access_token)
         existing_connection.token_expires_at = token_expires_at
         existing_connection.scopes = settings.META_OAUTH_SCOPES.split(",")
         existing_connection.is_connected = True
@@ -1112,7 +1256,6 @@ async def meta_ads_callback(
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="meta_ads",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
             token_expires_at=token_expires_at,
             account_id=None,  # User will select
             account_name=None,
@@ -1122,6 +1265,7 @@ async def meta_ads_callback(
             connected_at=datetime.utcnow(),
             last_refresh_at=datetime.utcnow()
         )
+        new_connection.set_access_token(access_token)
         db.add(new_connection)
 
     db.commit()
@@ -1161,7 +1305,7 @@ async def get_meta_ad_accounts(
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,  # TODO: Decrypt
+                    "access_token": connection.get_access_token(),
                     "fields": "id,name,account_status,currency,business_name"
                 }
             )
@@ -1240,7 +1384,7 @@ async def select_meta_ad_account(
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": connection.get_access_token(),
                     "fields": "id,name"
                 }
             )

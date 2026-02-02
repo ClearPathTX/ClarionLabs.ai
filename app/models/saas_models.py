@@ -8,7 +8,9 @@ Models for the multi-tenant SaaS marketing platform:
 """
 
 import uuid
-from datetime import datetime
+import secrets
+from datetime import datetime, timedelta
+from typing import Optional
 
 from sqlalchemy import (
     Column, String, DateTime, Boolean, Text, ForeignKey,
@@ -18,6 +20,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSON
 from sqlalchemy.orm import relationship
 
 from app.db.session import Base
+from app.core.encryption import encrypt_token, decrypt_token
 
 
 def generate_uuid():
@@ -56,6 +59,10 @@ class SaaSUser(Base):
     is_active = Column(Boolean, default=True, index=True)
     is_email_verified = Column(Boolean, default=False)
 
+    # Email verification
+    email_verification_token = Column(String(64), nullable=True, index=True)
+    email_verification_token_expires = Column(DateTime, nullable=True)
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -85,6 +92,54 @@ class SaaSUser(Base):
 
     def __repr__(self):
         return f"<SaaSUser(id={self.id}, email={self.email}, company={self.company_name})>"
+
+    # =========================================================================
+    # Email Verification Helper Methods
+    # =========================================================================
+
+    def generate_verification_token(self, expires_hours: int = 24) -> str:
+        """
+        Generate a new email verification token.
+
+        Args:
+            expires_hours: Hours until the token expires (default 24)
+
+        Returns:
+            The generated token string
+        """
+        self.email_verification_token = secrets.token_urlsafe(32)
+        self.email_verification_token_expires = datetime.utcnow() + timedelta(hours=expires_hours)
+        return self.email_verification_token
+
+    def verify_email_token(self, token: str) -> bool:
+        """
+        Verify an email verification token.
+
+        Args:
+            token: The token to verify
+
+        Returns:
+            True if the token is valid and not expired
+        """
+        if not self.email_verification_token:
+            return False
+        if self.email_verification_token != token:
+            return False
+        if self.email_verification_token_expires and datetime.utcnow() > self.email_verification_token_expires:
+            return False
+        return True
+
+    def mark_email_verified(self) -> None:
+        """Mark the email as verified and clear the verification token."""
+        self.is_email_verified = True
+        self.email_verification_token = None
+        self.email_verification_token_expires = None
+
+    def is_verification_token_expired(self) -> bool:
+        """Check if the verification token has expired."""
+        if not self.email_verification_token_expires:
+            return True  # No token means expired
+        return datetime.utcnow() > self.email_verification_token_expires
 
 
 class SaaSoAuthConnection(Base):
@@ -143,6 +198,63 @@ class SaaSoAuthConnection(Base):
 
     def __repr__(self):
         return f"<SaaSoAuthConnection(user_id={self.user_id}, service={self.service}, connected={self.is_connected})>"
+
+    # =========================================================================
+    # Token Encryption/Decryption Helper Methods
+    # =========================================================================
+
+    def set_access_token(self, token: str) -> None:
+        """Set the access token with encryption."""
+        self.access_token_encrypted = encrypt_token(token) if token else None
+
+    def get_access_token(self) -> Optional[str]:
+        """Get the decrypted access token."""
+        if not self.access_token_encrypted:
+            return None
+        return decrypt_token(self.access_token_encrypted)
+
+    def set_refresh_token(self, token: str) -> None:
+        """Set the refresh token with encryption."""
+        self.refresh_token_encrypted = encrypt_token(token) if token else None
+
+    def get_refresh_token(self) -> Optional[str]:
+        """Get the decrypted refresh token."""
+        if not self.refresh_token_encrypted:
+            return None
+        return decrypt_token(self.refresh_token_encrypted)
+
+    def set_tokens(
+        self,
+        access_token: str,
+        refresh_token: Optional[str] = None,
+        expires_at: Optional[datetime] = None
+    ) -> None:
+        """
+        Set both tokens with encryption in a single call.
+
+        Args:
+            access_token: The OAuth access token
+            refresh_token: The OAuth refresh token (optional)
+            expires_at: When the access token expires (optional)
+        """
+        self.set_access_token(access_token)
+        if refresh_token:
+            self.set_refresh_token(refresh_token)
+        if expires_at:
+            self.token_expires_at = expires_at
+
+    def is_token_expired(self) -> bool:
+        """Check if the access token has expired."""
+        if not self.token_expires_at:
+            return False  # No expiration set
+        return datetime.utcnow() > self.token_expires_at
+
+    def is_token_expiring_soon(self, days: int = 7) -> bool:
+        """Check if the token will expire within the specified number of days."""
+        if not self.token_expires_at:
+            return False
+        expiring_threshold = datetime.utcnow() + timedelta(days=days)
+        return self.token_expires_at < expiring_threshold
 
 
 class SaaSRefreshToken(Base):
