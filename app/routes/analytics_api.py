@@ -8,11 +8,8 @@ from pydantic import BaseModel
 from sqlalchemy import func, distinct, Integer
 from sqlalchemy.orm import Session
 
-from app.core.security import (
-    get_api_key, get_current_user, get_current_organization,
-    get_current_organization_optional, OrganizationContext
-)
-from app.db.session import get_marketing_db, get_app_db, set_rls_context
+from app.core.security import get_api_key, get_current_user
+from app.db.session import get_marketing_db, get_app_db
 from app.models.sqlalchemy_models import (
     User,
     CRMEnhancement,
@@ -29,7 +26,6 @@ security = HTTPBearer(auto_error=False)
 
 # Helper function to get user from JWT or allow API key
 async def get_user_or_api_key(
-    org: OrganizationContext = Depends(get_current_organization),
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_app_db)
 ) -> Optional[User]:
@@ -37,7 +33,6 @@ async def get_user_or_api_key(
     Accept either JWT token (for user auth) or API key (legacy).
     Returns User object if JWT is valid, None if API key is used.
     """
-    set_rls_context(app_db, org.organization_id, org.is_platform_superadmin)
     if credentials:
         try:
             # Try JWT authentication - use app_db for user lookup
@@ -59,7 +54,38 @@ async def get_user_or_api_key(
         )
 
 
-# NOTE: filter_campaigns_by_user() removed - RLS handles all tenant filtering now
+def filter_campaigns_by_user(campaign_ids: Optional[List[int]], user: Optional[User]) -> Optional[List[int]]:
+    """
+    Filter campaign IDs based on user permissions.
+    - If user is None (API key), return all campaigns (no filtering)
+    - If user is admin, return all campaigns (no filtering)
+    - If user is client, return only allowed campaigns
+    """
+    if user is None:
+        # API key authentication - no filtering
+        return campaign_ids
+
+    if not hasattr(user, 'role'):
+        # Old user model without role - treat as admin
+        return campaign_ids
+
+    if user.role == 'admin':
+        # Admin can see all campaigns
+        return campaign_ids
+
+    # Client user - filter by allowed campaigns
+    allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
+    if not allowed_campaigns:
+        # Client has no campaigns assigned - return empty
+        return []
+
+    if campaign_ids is None:
+        # No specific campaigns requested - return all allowed
+        return allowed_campaigns
+
+    # Return intersection of requested and allowed campaigns
+    return [cid for cid in campaign_ids if cid in allowed_campaigns]
+
 
 class KPIData(BaseModel):
     """KPI metric with trend data"""
@@ -287,7 +313,6 @@ class CampaignDetailResponse(BaseModel):
 
 @router.get("/facilities")
 async def get_facilities(
-    org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
 ):
@@ -295,7 +320,6 @@ async def get_facilities(
     Get list of unique facilities/customers from campaigns.
     Filtered by user permissions if authenticated via JWT.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         # Get unique campaign names from google_ads_data
         facilities = db.query(
@@ -309,7 +333,11 @@ async def get_facilities(
             if not campaign_name:
                 continue
 
-            # NOTE: Campaign filtering now handled by RLS (Phase 7)
+            # Filter by user permissions
+            if user and hasattr(user, 'role') and user.role == 'client':
+                allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
+                if campaign_id not in allowed_campaigns:
+                    continue
 
             # Extract facility name - prioritize the first meaningful part
             # Examples:
@@ -347,7 +375,6 @@ async def get_facilities(
 async def get_kpis(
     days: int = Query(default=30, description="Number of days for current period"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
 ):
@@ -355,7 +382,6 @@ async def get_kpis(
     Get KPI metrics with trends.
     Filtered by user permissions if authenticated via JWT.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching KPIs for last {days} days")
 
     try:
@@ -363,6 +389,9 @@ async def get_kpis(
         campaign_id_list = None
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Filter campaigns by user permissions
+        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
 
         # Calculate date ranges
         end_date = datetime.now()
@@ -588,7 +617,6 @@ async def get_kpis(
 async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
 ):
@@ -596,7 +624,6 @@ async def get_campaigns(
     Get campaign performance summaries.
     Filtered by user permissions if authenticated via JWT.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching campaigns for last {days} days")
 
     try:
@@ -604,6 +631,9 @@ async def get_campaigns(
         campaign_id_list = None
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Filter campaigns by user permissions
+        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
 
         # Date range - use full calendar days, not hours
         # If days > 3650 (10 years), treat as "all time" with no date filter
@@ -682,7 +712,6 @@ async def get_campaigns(
 async def get_timeseries(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
 ):
@@ -690,7 +719,6 @@ async def get_timeseries(
     Get time series data for charts.
     Filtered by user permissions if authenticated via JWT.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching time series for last {days} days")
 
     try:
@@ -698,6 +726,9 @@ async def get_timeseries(
         campaign_id_list = None
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
+
+        # Filter campaigns by user permissions
+        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
 
         # Date range - use full calendar days, not hours
         end_date = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
@@ -756,7 +787,6 @@ async def get_timeseries(
 async def get_campaign_details(
     campaign_id: int = Path(..., description="Campaign ID"),
     days: int = Query(default=30, description="Number of days to look back"),
-    org: OrganizationContext = Depends(get_current_organization),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_marketing_db)
 ):
@@ -764,11 +794,17 @@ async def get_campaign_details(
     Get comprehensive campaign details including keywords, calls, leads, and AI recommendations.
     Filtered by user permissions if authenticated via JWT.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     logger.info(f"Fetching detailed data for campaign {campaign_id} (last {days} days)")
 
     try:
-        # NOTE: Campaign access control now handled by RLS (Phase 7)
+        # Check if user has permission to view this campaign
+        if user and hasattr(user, 'role') and user.role == 'client':
+            allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
+            if campaign_id not in allowed_campaigns:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have permission to view this campaign"
+                )
 
         # Date range - use full calendar days, not hours
         # If days > 3650 (10 years), treat as "all time" with no date filter

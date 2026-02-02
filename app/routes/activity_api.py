@@ -15,10 +15,10 @@ from sqlalchemy import func, desc, distinct
 from pydantic import BaseModel, Field
 from loguru import logger
 
-from app.db.session import get_app_db, set_rls_context
+from app.db.session import get_app_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
 from app.models.sqlalchemy_models import User, Conversation, Message
-from app.core.security import get_current_user, get_current_admin_user, get_current_organization, OrganizationContext
+from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService
 
@@ -133,8 +133,17 @@ class UserDetailedProfileResponse(BaseModel):
     updated_at: Optional[datetime]
     last_login: Optional[datetime]
 
-    # NOTE: Facility info now lives on Organization model (Phase 7)
-    # NOTE: allowed_campaign_ids/allowed_customer_ids removed - RLS handles access control
+    # Facility Info (for B.E.N.)
+    facility_name: Optional[str]
+    facility_npi: Optional[str]
+    facility_taxonomy: Optional[str]
+    facility_address: Optional[str]
+    facility_phone: Optional[str]
+    facility_tax_id: Optional[str]
+
+    # Access Permissions
+    allowed_campaign_ids: Optional[List]
+    allowed_customer_ids: Optional[List]
 
     # Activity Stats
     total_requests_all_time: int
@@ -271,7 +280,6 @@ async def get_online_user_count(
 async def get_my_activity(
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=50, ge=1, le=500),
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -280,7 +288,6 @@ async def get_my_activity(
 
     Returns recent API requests made by the authenticated user.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     activities = ActivityService.get_user_activity(
         db, current_user.id, days=days, limit=limit
     )
@@ -715,6 +722,16 @@ async def get_user_details(
         created_at=user.created_at,
         updated_at=user.updated_at,
         last_login=user.last_login,
+        # Facility Info
+        facility_name=user.facility_name,
+        facility_npi=user.facility_npi,
+        facility_taxonomy=user.facility_taxonomy,
+        facility_address=user.facility_address,
+        facility_phone=user.facility_phone,
+        facility_tax_id=user.facility_tax_id,
+        # Access Permissions
+        allowed_campaign_ids=user.allowed_campaign_ids,
+        allowed_customer_ids=user.allowed_customer_ids,
         # Activity Stats
         total_requests_all_time=total_all_time,
         total_requests_30_days=total_30_days,

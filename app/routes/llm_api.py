@@ -11,8 +11,8 @@ from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime
 
-from app.db.session import get_marketing_db, get_app_db, set_rls_context
-from app.core.security import verify_api_key, get_current_active_user, get_current_organization, OrganizationContext
+from app.db.session import get_marketing_db, get_app_db
+from app.core.security import verify_api_key, get_current_active_user
 from app.models.sqlalchemy_models import User, Conversation, Message
 from app.llm.schemas import (
     InsightRequest,
@@ -58,7 +58,6 @@ async def health_check():
 @router.post("/insights", response_model=InsightResponse)
 async def generate_insight(
     request: InsightRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -77,7 +76,6 @@ async def generate_insight(
     - "What campaigns should I optimize?"
     - "Show me trends in my ad spend"
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Generating insight for message: {request.message[:50]}...")
 
@@ -125,7 +123,6 @@ async def generate_insight(
 @router.post("/insights/smart")
 async def generate_smart_google_insights(
     request: GoogleSmartInsightRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -154,7 +151,6 @@ async def generate_smart_google_insights(
     - "What keywords should I add?"
     - "Compare Forward Recovery vs Golden Road"
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Smart Google insight request from user {current_user.id}: {request.message[:100]}")
 
@@ -196,7 +192,6 @@ async def generate_smart_google_insights(
 @router.post("/insights/stream")
 async def stream_insight(
     request: InsightRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -206,7 +201,6 @@ async def stream_insight(
     Similar to /insights endpoint but streams the response as it's generated
     for a better user experience with longer responses.
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     async def generate_stream() -> AsyncGenerator[str, None]:
         try:
             logger.info("Starting streaming insight generation")
@@ -263,7 +257,6 @@ async def stream_insight(
 @router.post("/analyze/campaign", response_model=InsightResponse)
 async def analyze_campaign(
     request: CampaignAnalysisRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -276,7 +269,6 @@ async def analyze_campaign(
     - Comparison to previous period (if requested)
     - Specific recommendations
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Analyzing campaign {request.campaign_id}")
 
@@ -301,7 +293,6 @@ async def analyze_campaign(
 @router.post("/analyze/keywords", response_model=InsightResponse)
 async def analyze_keywords(
     request: KeywordAnalysisRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -314,7 +305,6 @@ async def analyze_keywords(
     - Quality score analysis
     - Budget optimization opportunities
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info("Analyzing keyword performance")
 
@@ -341,7 +331,6 @@ async def analyze_keywords(
 @router.post("/compare", response_model=InsightResponse)
 async def compare_performance(
     request: ComparisonRequest,
-    org: OrganizationContext = Depends(get_current_organization),
     db: Session = Depends(get_marketing_db),
     current_user: User = Depends(get_current_active_user)
 ):
@@ -352,7 +341,6 @@ async def compare_performance(
     - Time period comparisons (e.g., this month vs last month)
     - Campaign comparisons (e.g., Campaign A vs Campaign B)
     """
-    set_rls_context(db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Performing {request.comparison_type} comparison")
 
@@ -428,7 +416,6 @@ async def compare_performance(
 async def chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
-    org: OrganizationContext = Depends(get_current_organization),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
@@ -448,7 +435,6 @@ async def chat_with_assistant(
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     try:
         logger.info(f"Chat request from user {current_user.id}: {message[:50]}...")
 
@@ -548,7 +534,6 @@ async def chat_with_assistant(
 async def stream_chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
-    org: OrganizationContext = Depends(get_current_organization),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user)
@@ -561,7 +546,6 @@ async def stream_chat_with_assistant(
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
-    set_rls_context(marketing_db, org.organization_id, org.is_platform_superadmin)
     async def generate_and_save_stream() -> AsyncGenerator[str, None]:
         try:
             logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")

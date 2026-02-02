@@ -13,8 +13,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 import json
 
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.db.session import get_marketing_db
 from app.services.vision_analyzer import (
     analyze_image_from_url,
     flatten_analysis_to_features,

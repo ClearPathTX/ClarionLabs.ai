@@ -18,8 +18,7 @@ from jose import jwt, JWTError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import AppSessionLocal, set_rls_context
+from app.db.session import AppSessionLocal
 from app.models.sqlalchemy_models import User
 
 logger = logging.getLogger(__name__)

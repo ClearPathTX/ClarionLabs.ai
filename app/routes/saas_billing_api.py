@@ -17,10 +17,9 @@ from pydantic import BaseModel
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db, set_rls_context
+from app.db.session import get_app_db
 from app.models.saas_models import SaaSUser, SaaSBillingEvent
 from app.core.saas_security import get_current_saas_user
-from app.core.security import get_current_organization, OrganizationContext
 from app.services.stripe_service import (
     StripeService,
     handle_checkout_completed,

@@ -7,8 +7,8 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.security import get_api_key, get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, set_rls_context
+from app.core.security import get_api_key
+from app.db.session import get_marketing_db
 from app.models.sqlalchemy_models import GoogleAdsData, KeywordPerformance, CallLevelData, CRMEnhancement
 
 router = APIRouter(prefix="/data", tags=["Data Access"])

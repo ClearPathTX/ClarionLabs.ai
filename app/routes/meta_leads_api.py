@@ -30,10 +30,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 
-from app.core.security import get_current_organization, OrganizationContext
-from app.db.session import get_marketing_db, AppSessionLocal, MarketingSessionLocal, set_rls_context
+from app.db.session import get_marketing_db, AppSessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
-from app.services.sendblue_service import send_lead_welcome_message
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -48,108 +46,6 @@ META_APP_SECRET = os.getenv("META_APP_SECRET", "")
 META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "clearpath_meta_leads_webhook_2024")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
-
-
-# =============================================================================
-# Background Task: Send Welcome Message
-# =============================================================================
-
-async def _send_welcome_message_background(
-    lead_id: int,
-    phone_number: str,
-    full_name: str = None,
-    facility_name: str = None,
-    form_id: str = None,
-):
-    """
-    Background task to send welcome message.
-    Uses iMessage fleet if enabled, otherwise falls back to SendBlue.
-    Uses a new DB session since background tasks run after response is sent.
-    """
-    from app.core.config import settings
-
-    # Check if iMessage fleet is enabled
-    if settings.USE_IMESSAGE_FLEET:
-        # Use self-hosted iMessage via Mac Mini fleet
-        try:
-            from app.services.imessage_service import (
-                get_imessage_service,
-                get_welcome_template,
-                get_facility_transfer_number,
-                substitute_template_placeholders,
-            )
-
-            with AppSessionLocal() as app_db:
-                # Get the lead
-                with MarketingSessionLocal() as mkt_db:
-                    lead = mkt_db.query(PowerDialerLead).filter(
-                        PowerDialerLead.id == lead_id
-                    ).first()
-
-                    if not lead:
-                        logger.error(f"Lead {lead_id} not found for welcome message")
-                        return
-
-                    # Assign iMessage phone to lead
-                    service = get_imessage_service(app_db)
-                    phone = service.assign_phone_to_lead(lead)
-
-                    if not phone:
-                        logger.warning(f"No iMessage phone available for lead {lead_id}, skipping welcome message")
-                        return
-
-                    # Commit the phone assignment
-                    mkt_db.commit()
-
-                # Get template and build message content
-                template = get_welcome_template(app_db, facility_name, form_id)
-                if not template:
-                    logger.info(f"No welcome template found for lead {lead_id} (facility={facility_name}, form={form_id})")
-                    return
-
-                # Get transfer number if facility specified
-                transfer_number = None
-                if facility_name:
-                    transfer_number = get_facility_transfer_number(app_db, facility_name)
-
-                # Substitute placeholders
-                content = substitute_template_placeholders(
-                    template.content,
-                    full_name=full_name,
-                    facility_name=facility_name,
-                    phone_number=phone_number,
-                    transfer_number=transfer_number or "",
-                )
-
-                # Queue the message (will be sent by Celery worker)
-                service.queue_message(
-                    lead_id=lead_id,
-                    content=content,
-                    media_url=template.media_url,
-                    triggered_by='welcome',
-                    priority=10,  # High priority for welcome messages
-                )
-
-                logger.info(f"Queued iMessage welcome for lead {lead_id} via phone {phone.phone_number}")
-
-        except Exception as e:
-            logger.error(f"Failed to queue iMessage welcome for lead {lead_id}: {e}")
-    else:
-        # Fall back to SendBlue
-        db = MarketingSessionLocal()
-        try:
-            await send_lead_welcome_message(
-                db=db,
-                lead_id=lead_id,
-                phone_number=phone_number,
-                full_name=full_name,
-                facility_name=facility_name,
-                form_id=form_id,
-            )
-        except Exception as e:
-            logger.error(f"Background task failed to send welcome message for lead {lead_id}: {e}")
-        finally:
-            db.close()
 
 
 # =============================================================================
@@ -473,6 +369,7 @@ async def receive_webhook(
                         facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
+                        max_attempts=5,
                         form_responses=form_responses if form_responses else None,
                         is_duplicate=False,
                     )
@@ -483,16 +380,6 @@ async def receive_webhook(
 
                     # Ensure facility exists
                     background_tasks.add_task(ensure_facility_exists, facility_name)
-
-                    # Auto-send welcome message via SendBlue
-                    background_tasks.add_task(
-                        _send_welcome_message_background,
-                        lead_id=new_lead.id,
-                        phone_number=new_lead.phone_number,
-                        full_name=new_lead.full_name,
-                        facility_name=new_lead.facility_name,
-                        form_id=new_lead.form_id,
-                    )
 
                     leads_processed += 1
                     logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
@@ -668,6 +555,7 @@ async def sync_leads_from_form(
                     facility_name=request.facility_name,
                     meta_lead_status="CREATED",
                     dialer_status="new",
+                    max_attempts=5,
                     form_responses=form_responses if form_responses else None,
                     is_duplicate=False,
                 )
@@ -842,6 +730,7 @@ async def bulk_sync_all_leads(
                         facility_transfer_number=transfer_number,
                         meta_lead_status="CREATED",
                         dialer_status="new",
+                        max_attempts=5,
                         form_responses=form_responses if form_responses else None,
                         is_duplicate=False,
                     )
