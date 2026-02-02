@@ -2455,32 +2455,66 @@ class AutoDialerService:
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - PARALLEL TRANSFER (message + dial simultaneously)\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - DIRECT DIAL TRANSFER with lead caller ID\n")
         sys.stderr.flush()
 
-        # PARALLEL TRANSFER: Use Enqueue with waitUrl for simultaneous message + transfer
-        # The lead hears the waitUrl message IMMEDIATELY while we dial the rep in parallel
-        # When the rep answers, they're connected instantly and the waitUrl audio stops
+        # DIRECT DIAL TRANSFER: Use <Dial callerId="lead_phone"> to call CTM
+        # This passes the lead's actual phone number as the caller ID to CTM,
+        # so CTM displays the real lead number instead of the Twilio number.
+        # Per Twilio support: <Dial> preserves/sets the original caller ID.
         webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-        # Create unique queue name for this call (isolates each call)
-        queue_name = f"dialer-{self._rep_id}-{call_sid[-8:]}"
+        # Get lead's phone number for caller ID passthrough
+        lead_phone = None
+        if lead and hasattr(lead, 'phone_number') and lead.phone_number:
+            lead_phone = lead.phone_number
+        elif call_record and hasattr(call_record, 'to_number') and call_record.to_number:
+            lead_phone = call_record.to_number
 
-        # Build wait URL with facility name for the hold message
-        facility_encoded = urllib.parse.quote(facility_name or "")
+        # Format lead phone for caller ID (must include +1 for US numbers)
+        caller_id_for_dial = from_number  # fallback to Twilio number
+        if lead_phone:
+            digits = "".join(c for c in lead_phone if c.isdigit())
+            if len(digits) == 10:
+                digits = "1" + digits
+            caller_id_for_dial = f"+{digits}"
 
-        # Enqueue the lead - they'll hear the waitUrl message IMMEDIATELY
-        enqueue = Enqueue(
-            queue_name,
-            wait_url=f"{webhook_base}/auto-dialer/webhook/queue-wait?facility={facility_encoded}",
-            wait_url_method="POST",
-            action=f"{webhook_base}/auto-dialer/webhook/enqueue-status?call_sid={call_sid}"
+        sys.stderr.write(f"[ANSWERED] Dialing CTM {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
+        sys.stderr.flush()
+
+        # Store pending transfer for CTM webhook handshake (to update lead name)
+        try:
+            from app.services.ctm_service import store_pending_transfer
+            lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
+            lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
+            if lead_phone:
+                store_pending_transfer(
+                    from_number=lead_phone,
+                    lead_phone=lead_phone,
+                    lead_name=lead_name_for_ctm,
+                    lead_state=lead_state_for_ctm,
+                    facility=facility_name,
+                    call_sid=call_sid,
+                )
+        except Exception as e:
+            logger.error(f"[CTM] Failed to store pending transfer: {e}")
+
+        # Say transfer message to lead, then dial CTM directly
+        response.say("Hello, transferring.", voice="Polly.Joanna")
+
+        # Dial CTM with the lead's phone number as caller ID
+        from twilio.twiml.voice_response import Dial
+        dial = Dial(
+            caller_id=caller_id_for_dial,
+            action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+            timeout=30,
         )
-        response.append(enqueue)
-
-        # SIMULTANEOUSLY: Call the rep/CTM to connect them to this queue
-        # This happens in parallel with the waitUrl playing to the lead
-        self._dial_rep_for_queue(rep_number, queue_name, call_sid, lead, call_record)
+        dial.number(
+            rep_number,
+            status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+            status_callback_event="initiated ringing answered completed",
+        )
+        response.append(dial)
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
