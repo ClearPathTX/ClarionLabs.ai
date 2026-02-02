@@ -59,6 +59,22 @@ class Settings(BaseSettings):
                 f"Current APP_DB_NAME: {self.APP_DB_NAME}"
             )
 
+        # Validate SECRET_KEY in production
+        env = os.getenv("ENVIRONMENT", "development")
+        if env == "production":
+            if not self.SECRET_KEY or "dev-only" in self.SECRET_KEY or "CHANGE-THIS" in self.SECRET_KEY:
+                raise ValueError(
+                    "❌ SECRET_KEY NOT CONFIGURED FOR PRODUCTION.\n"
+                    "Please set a secure SECRET_KEY in .env file.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
+            if len(self.SECRET_KEY) < 32:
+                raise ValueError(
+                    "❌ SECRET_KEY TOO SHORT.\n"
+                    "SECRET_KEY must be at least 32 characters for security.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
+
     @property
     def DATABASE_URI(self) -> str:
         """Marketing data database URI (clarion_postgres)"""
@@ -76,7 +92,8 @@ class Settings(BaseSettings):
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
     # JWT Authentication settings
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
+    # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
 
