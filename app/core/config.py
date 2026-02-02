@@ -196,6 +196,15 @@ class Settings(BaseSettings):
     ELEVENLABS_VOICE_ID: str = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # Rachel - warm female
 
     # ==========================================================================
+    # CTM (CallTrackingMetrics) API - Webhook handshake for lead info transfer
+    # ==========================================================================
+    CTM_BASIC_AUTH_TOKEN: Optional[str] = os.getenv("CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN")
+    CTM_ACCESS_KEY: Optional[str] = os.getenv("CTM_ACCESS_KEY")
+    CTM_SECRET_KEY: Optional[str] = os.getenv("CTM_SECRET_KEY")
+    CTM_ACCOUNT_ID: Optional[str] = os.getenv("CALL_TRACKING_METRICS_ACCOUNT_ID")
+    CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
+
+    # ==========================================================================
     # SENDBLUE API - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
     # Dashboard: https://dashboard.sendblue.com/
