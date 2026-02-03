@@ -33,6 +33,12 @@ from app.core.saas_security import (
     get_current_saas_user,
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
+from app.core.encryption import encrypt_token
+from app.services.oauth_token_service import (
+    get_valid_token,
+    validate_and_refresh_connection,
+    TokenRefreshError
+)
 
 router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 
@@ -580,9 +586,9 @@ async def salesforce_callback(
     now = datetime.utcnow()
 
     if existing_connection:
-        # Update existing connection
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
-        existing_connection.refresh_token_encrypted = refresh_token  # TODO: Encrypt with Fernet
+        # Update existing connection (encrypt tokens at rest)
+        existing_connection.access_token_encrypted = encrypt_token(access_token)
+        existing_connection.refresh_token_encrypted = encrypt_token(refresh_token) if refresh_token else None
         existing_connection.account_id = instance_url
         existing_connection.account_name = f"Salesforce ({username})" if username else "Salesforce"
         existing_connection.token_expires_at = None  # Refresh tokens don't expire (if configured correctly)
@@ -594,12 +600,12 @@ async def salesforce_callback(
         existing_connection.error_message = None
         existing_connection.updated_at = now
     else:
-        # Create new connection
+        # Create new connection (encrypt tokens at rest)
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="salesforce",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
-            refresh_token_encrypted=refresh_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(access_token),
+            refresh_token_encrypted=encrypt_token(refresh_token) if refresh_token else None,
             account_id=instance_url,
             account_name=f"Salesforce ({username})" if username else "Salesforce",
             token_expires_at=None,  # Refresh tokens don't expire
@@ -689,10 +695,20 @@ async def test_connection(
             detail=f"No active connection found for {service}"
         )
 
-    # TODO: Implement actual health check for each service
     logger.info(f"Testing {service} connection for user: {current_user.id}")
 
-    return {"service": service, "healthy": connection.is_healthy, "message": "Connection test completed"}
+    # Validate connection and refresh token if needed
+    is_valid, error_message = await validate_and_refresh_connection(connection, db)
+
+    if not is_valid:
+        return {
+            "service": service,
+            "healthy": False,
+            "message": f"Connection test failed: {error_message}",
+            "requires_reauth": "expired" in error_message.lower() or "revoked" in error_message.lower()
+        }
+
+    return {"service": service, "healthy": True, "message": "Connection test passed"}
 
 
 @router.delete("/connections/{service}")
@@ -749,21 +765,21 @@ async def connect_ctm(
     ).first()
 
     if existing:
-        # Update existing
-        existing.access_token_encrypted = request.api_key  # TODO: Encrypt
-        existing.refresh_token_encrypted = request.api_secret  # TODO: Encrypt
+        # Update existing (encrypt API credentials at rest)
+        existing.access_token_encrypted = encrypt_token(request.api_key)
+        existing.refresh_token_encrypted = encrypt_token(request.api_secret)
         existing.is_connected = True
         existing.is_healthy = True  # TODO: Verify credentials
         existing.connected_at = datetime.utcnow()
         existing.updated_at = datetime.utcnow()
         db.commit()
     else:
-        # Create new
+        # Create new (encrypt API credentials at rest)
         connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="ctm",
-            access_token_encrypted=request.api_key,  # TODO: Encrypt
-            refresh_token_encrypted=request.api_secret,  # TODO: Encrypt
+            access_token_encrypted=encrypt_token(request.api_key),
+            refresh_token_encrypted=encrypt_token(request.api_secret),
             is_connected=True,
             is_healthy=True,
             connected_at=datetime.utcnow()
@@ -869,8 +885,8 @@ async def connect_meta_with_token(
     now = datetime.utcnow()
 
     if existing:
-        # Update existing connection
-        existing.access_token_encrypted = request.access_token  # TODO: Encrypt with Fernet
+        # Update existing connection (encrypt token at rest)
+        existing.access_token_encrypted = encrypt_token(request.access_token)
         existing.token_expires_at = None  # System User tokens don't expire
         existing.account_id = request.account_id
         existing.account_name = account_name
@@ -882,11 +898,11 @@ async def connect_meta_with_token(
         existing.error_message = None
         existing.updated_at = now
     else:
-        # Create new connection
+        # Create new connection (encrypt token at rest)
         new_connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="meta_ads",
-            access_token_encrypted=request.access_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(request.access_token),
             token_expires_at=None,  # System User tokens don't expire
             account_id=request.account_id,
             account_name=account_name,
@@ -1092,8 +1108,8 @@ async def meta_ads_callback(
     token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
 
     if existing_connection:
-        # Update existing connection (preserve existing account selection if any)
-        existing_connection.access_token_encrypted = access_token  # TODO: Encrypt with Fernet
+        # Update existing connection (encrypt token at rest, preserve account selection)
+        existing_connection.access_token_encrypted = encrypt_token(access_token)
         existing_connection.token_expires_at = token_expires_at
         existing_connection.scopes = settings.META_OAUTH_SCOPES.split(",")
         existing_connection.is_connected = True
@@ -1104,11 +1120,11 @@ async def meta_ads_callback(
         existing_connection.updated_at = datetime.utcnow()
         # Don't change account_id/account_name - let user select
     else:
-        # Create new connection (no account selected)
+        # Create new connection (encrypt token at rest, no account selected)
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="meta_ads",
-            access_token_encrypted=access_token,  # TODO: Encrypt with Fernet
+            access_token_encrypted=encrypt_token(access_token),
             token_expires_at=token_expires_at,
             account_id=None,  # User will select
             account_name=None,
@@ -1153,11 +1169,14 @@ async def get_meta_ad_accounts(
 
     # Fetch current ad accounts from Meta API
     try:
+        # Get valid token (decrypts and refreshes if needed)
+        access_token = await get_valid_token(connection, db)
+
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,  # TODO: Decrypt
+                    "access_token": access_token,
                     "fields": "id,name,account_status,currency,business_name"
                 }
             )
@@ -1232,11 +1251,14 @@ async def select_meta_ad_account(
 
     # Verify the account belongs to this user
     try:
+        # Get valid token (decrypts and refreshes if needed)
+        access_token = await get_valid_token(connection, db)
+
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.access_token_encrypted,
+                    "access_token": access_token,
                     "fields": "id,name"
                 }
             )

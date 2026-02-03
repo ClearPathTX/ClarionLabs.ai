@@ -52,10 +52,12 @@ class Settings(BaseSettings):
                 "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
                 "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
             )
-        if self.APP_DB_NAME != "clearpath_app_db":
+        # Allow both clearpath_app_db (legacy) and clarion_postgres (consolidated)
+        allowed_app_dbs = ["clearpath_app_db", "clarion_postgres"]
+        if self.APP_DB_NAME not in allowed_app_dbs:
             raise ValueError(
                 "❌ INVALID APPLICATION DATABASE NAME.\n"
-                "This application requires connection to 'clearpath_app_db'.\n"
+                f"This application requires connection to one of: {allowed_app_dbs}.\n"
                 f"Current APP_DB_NAME: {self.APP_DB_NAME}"
             )
 
@@ -79,6 +81,10 @@ class Settings(BaseSettings):
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
+
+    # Encryption key for sensitive data at rest (OAuth tokens, API keys)
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    ENCRYPTION_KEY: Optional[str] = os.getenv("ENCRYPTION_KEY")
 
     # Celery settings
     REDIS_URL: Optional[str] = os.getenv("REDIS_URL", "redis://localhost:6379/0")

@@ -51,8 +51,11 @@ import {
   MapPin,
   ChevronDown,
   ChevronRight,
+  BookOpen,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
+import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { useToast } from '../components/ui/Toast'
@@ -525,6 +528,8 @@ export const AutoDialer = () => {
   const [showAddLeadsModal, setShowAddLeadsModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [showTestModal, setShowTestModal] = useState(false)
+  const [showCheatSheetDropdown, setShowCheatSheetDropdown] = useState(false)
+  const [cheatSheetModal, setCheatSheetModal] = useState<string | null>(null)
 
   // Facility Management State
   const [facilitiesLoading, setFacilitiesLoading] = useState(false)
@@ -627,6 +632,18 @@ export const AutoDialer = () => {
     : 0
   const totalInQueue = queue.length
   const completedFromQueue = (dialerState?.completed_today || 0)
+
+  // Close cheat sheet dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (showCheatSheetDropdown && !target.closest('[data-cheatsheet-dropdown]')) {
+        setShowCheatSheetDropdown(false)
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [showCheatSheetDropdown])
 
   // =========================================================================
   // Sound & Activity Helpers
@@ -2511,6 +2528,32 @@ export const AutoDialer = () => {
             >
               <Settings className="w-5 h-5 text-gray-400" />
             </button>
+            {/* Cheat Sheet Dropdown */}
+            <div className="relative" data-cheatsheet-dropdown>
+              <button
+                onClick={() => setShowCheatSheetDropdown(!showCheatSheetDropdown)}
+                className={`p-2 rounded-lg transition-colors ${showCheatSheetDropdown ? 'bg-amber-500/20 text-amber-400' : 'hover:bg-navy-700 text-gray-400'}`}
+                title="Facility Cheat Sheets"
+              >
+                <BookOpen className="w-5 h-5" />
+              </button>
+              {showCheatSheetDropdown && (
+                <div className="absolute right-0 top-full mt-2 w-64 border border-navy-600 rounded-lg shadow-2xl z-50 py-1 overflow-hidden" style={{ backgroundColor: '#0f172a' }}>
+                  {FACILITY_NAMES.map((facilityName) => (
+                    <button
+                      key={facilityName}
+                      onClick={() => {
+                        setCheatSheetModal(facilityName)
+                        setShowCheatSheetDropdown(false)
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-navy-700 hover:text-white transition-colors"
+                    >
+                      {facilityName}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               onClick={fetchStatus}
               className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
@@ -6226,6 +6269,14 @@ export const AutoDialer = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Facility Cheat Sheet Modal */}
+      {cheatSheetModal && (
+        <FacilityCheatSheet
+          facilityName={cheatSheetModal}
+          onClose={() => setCheatSheetModal(null)}
+        />
       )}
 
     </div>
