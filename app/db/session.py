@@ -84,6 +84,7 @@ def get_marketing_db():
     try:
         yield db
     finally:
+        db.rollback()  # Explicitly rollback any uncommitted transaction
         db.close()
 
 
@@ -108,6 +109,7 @@ def get_app_db():
     try:
         yield db
     finally:
+        db.rollback()  # Explicitly rollback any uncommitted transaction
         db.close()
 
 
