@@ -51,11 +51,15 @@ import {
   MapPin,
   ChevronDown,
   ChevronRight,
+  BookOpen,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
+import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
+import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { useToast } from '../components/ui/Toast'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
 // Call Timer Component - shows elapsed time since call started
 const CallTimer = ({ startTime }: { startTime: string }) => {
@@ -526,6 +530,8 @@ export const AutoDialer = () => {
   const [showAddLeadsModal, setShowAddLeadsModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [showTestModal, setShowTestModal] = useState(false)
+  const [showCheatSheetDropdown, setShowCheatSheetDropdown] = useState(false)
+  const [cheatSheetModal, setCheatSheetModal] = useState<string | null>(null)
 
   // Facility Management State
   const [facilitiesLoading, setFacilitiesLoading] = useState(false)
@@ -631,6 +637,18 @@ export const AutoDialer = () => {
     : 0
   const totalInQueue = queue.length
   const completedFromQueue = (dialerState?.completed_today || 0)
+
+  // Close cheat sheet dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (showCheatSheetDropdown && !target.closest('[data-cheatsheet-dropdown]')) {
+        setShowCheatSheetDropdown(false)
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [showCheatSheetDropdown])
 
   // =========================================================================
   // Sound & Activity Helpers
@@ -2410,22 +2428,28 @@ export const AutoDialer = () => {
 
   // Calculate scheduled calls queue for the selected age group
   const scheduledCalls = useMemo(() => {
-    // Start with filtered leads from selected age group
-    const queueLeads = filteredLeads
+    // Only show leads the dialer can actually call
+    // Exclude claimed, contacted, blocked, invalid, connected, duplicate statuses
+    const callableStatuses = ['new', 'retry', 'scheduled', 'queued']
+    const queueLeads = filteredLeads.filter(lead =>
+      callableStatuses.includes(lead.status || 'new')
+    )
 
-    // Sort by scheduling priority - NEWEST LEADS FIRST within ready-now group
+    // Sort matching backend dialer priority: ready-now first, then fewest attempts, then newest
     const sorted = [...queueLeads].sort((a, b) => {
       // Priority 1: NULL next_retry_at (ready now) comes first
       if (!a.next_retry_at && b.next_retry_at) return -1
       if (a.next_retry_at && !b.next_retry_at) return 1
       if (!a.next_retry_at && !b.next_retry_at) {
-        // Both ready now - prioritize NEWER leads (smaller age = newer = higher priority)
+        // Both ready now - prioritize FEWER ATTEMPTS first (matches backend ORDER BY)
+        const aAttempts = a.attempts || 0
+        const bAttempts = b.attempts || 0
+        if (aAttempts !== bAttempts) return aAttempts - bAttempts
+
+        // Tie-breaker: newer leads first (smaller age = newer)
         const aAge = getLeadAge(a).hours
         const bAge = getLeadAge(b).hours
-        if (aAge !== bAge) return aAge - bAge  // Smaller age first (newer leads)
-
-        // Tie-breaker: fewer attempts first
-        return (a.attempts || 0) - (b.attempts || 0)
+        return aAge - bAge
       }
 
       // Priority 2: Sort by next_retry_at (soonest first)
@@ -2433,11 +2457,13 @@ export const AutoDialer = () => {
       const bTime = new Date(b.next_retry_at!).getTime()
       if (aTime !== bTime) return aTime - bTime
 
-      // Priority 3: Tie-breaker - newer leads first, then fewer attempts
+      // Priority 3: Tie-breaker - fewer attempts first, then newer leads
+      const aAttempts = a.attempts || 0
+      const bAttempts = b.attempts || 0
+      if (aAttempts !== bAttempts) return aAttempts - bAttempts
       const aAge = getLeadAge(a).hours
       const bAge = getLeadAge(b).hours
-      if (aAge !== bAge) return aAge - bAge
-      return (a.attempts || 0) - (b.attempts || 0)
+      return aAge - bAge
     })
 
     // Limit to next 20 calls
@@ -2529,6 +2555,32 @@ export const AutoDialer = () => {
             >
               <Settings className="w-5 h-5 text-gray-400" />
             </button>
+            {/* Cheat Sheet Dropdown */}
+            <div className="relative" data-cheatsheet-dropdown>
+              <button
+                onClick={() => setShowCheatSheetDropdown(!showCheatSheetDropdown)}
+                className={`p-2 rounded-lg transition-colors ${showCheatSheetDropdown ? 'bg-amber-500/20 text-amber-400' : 'hover:bg-navy-700 text-gray-400'}`}
+                title="Facility Cheat Sheets"
+              >
+                <BookOpen className="w-5 h-5" />
+              </button>
+              {showCheatSheetDropdown && (
+                <div className="absolute right-0 top-full mt-2 w-64 border border-navy-600 rounded-lg shadow-2xl z-50 py-1 overflow-hidden" style={{ backgroundColor: '#0f172a' }}>
+                  {FACILITY_NAMES.map((facilityName) => (
+                    <button
+                      key={facilityName}
+                      onClick={() => {
+                        setCheatSheetModal(facilityName)
+                        setShowCheatSheetDropdown(false)
+                      }}
+                      className="w-full px-4 py-2.5 text-left text-sm text-gray-200 hover:bg-navy-700 hover:text-white transition-colors"
+                    >
+                      {facilityName}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               onClick={fetchStatus}
               className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
@@ -3604,20 +3656,24 @@ export const AutoDialer = () => {
               </div>
               <div className="flex items-center gap-2">
                 <Filter className="w-4 h-4 text-gray-400" />
-                <select
+                <Select
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                  className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
+                  onValueChange={(val) => setStatusFilter(val)}
                 >
-                  <option value="all">All Status</option>
-                  <option value="new">New</option>
-                  <option value="queued">Queued</option>
-                  <option value="calling">Calling</option>
-                  <option value="contacted">Contacted</option>
-                  <option value="blocked">Blocked</option>
-                  <option value="qualified">Qualified</option>
-                  <option value="not_interested">Not Interested</option>
-                </select>
+                  <SelectTrigger className="px-4 py-2 bg-navy-700/50 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500">
+                    <SelectValue placeholder="All Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="new">New</SelectItem>
+                    <SelectItem value="queued">Queued</SelectItem>
+                    <SelectItem value="calling">Calling</SelectItem>
+                    <SelectItem value="contacted">Contacted</SelectItem>
+                    <SelectItem value="blocked">Blocked</SelectItem>
+                    <SelectItem value="qualified">Qualified</SelectItem>
+                    <SelectItem value="not_interested">Not Interested</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -3627,15 +3683,19 @@ export const AutoDialer = () => {
                 {/* Left: Page size selector */}
                 <div className="flex items-center gap-2">
                   <span className="text-sm text-gray-400">Show</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => { setPageSize(Number(e.target.value)); setCurrentPage(1); }}
-                    className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                  <Select
+                    value={pageSize.toString()}
+                    onValueChange={(val) => { setPageSize(Number(val)); setCurrentPage(1); }}
                   >
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                  </select>
+                    <SelectTrigger className="bg-navy-700 border border-navy-600 rounded px-2 py-1 text-sm text-white focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="25" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="25">25</SelectItem>
+                      <SelectItem value="50">50</SelectItem>
+                      <SelectItem value="100">100</SelectItem>
+                    </SelectContent>
+                  </Select>
                   <span className="text-sm text-gray-400">per page</span>
                 </div>
 
@@ -4274,15 +4334,19 @@ export const AutoDialer = () => {
                 </div>
 
                 {/* Filter Dropdown */}
-                <select
+                <Select
                   value={facilityFilter}
-                  onChange={(e) => setFacilityFilter(e.target.value as 'all' | 'active' | 'inactive')}
-                  className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors"
+                  onValueChange={(val) => setFacilityFilter(val as 'all' | 'active' | 'inactive')}
                 >
-                  <option value="all">All Status</option>
-                  <option value="active">Active Only</option>
-                  <option value="inactive">Inactive Only</option>
-                </select>
+                  <SelectTrigger className="px-4 py-2.5 bg-navy-700/50 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-purple-500 cursor-pointer transition-colors">
+                    <SelectValue placeholder="All Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="active">Active Only</SelectItem>
+                    <SelectItem value="inactive">Inactive Only</SelectItem>
+                  </SelectContent>
+                </Select>
 
                 {/* Refresh Button */}
                 <button
@@ -5293,16 +5357,20 @@ export const AutoDialer = () => {
               {leadSourceTab === 'crm' && (
                 <div>
                   <div className="flex items-center gap-4 mb-4">
-                    <select
+                    <Select
                       value={crmFilter}
-                      onChange={(e) => setCrmFilter(e.target.value)}
-                      className="px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500"
+                      onValueChange={(val) => setCrmFilter(val)}
                     >
-                      <option value="all">All Leads</option>
-                      <option value="new">New</option>
-                      <option value="contacted">Contacted</option>
-                      <option value="qualified">Qualified</option>
-                    </select>
+                      <SelectTrigger className="px-4 py-2 bg-navy-700 border border-navy-600 rounded-xl text-white focus:outline-none focus:border-cyan-500">
+                        <SelectValue placeholder="All Leads" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Leads</SelectItem>
+                        <SelectItem value="new">New</SelectItem>
+                        <SelectItem value="contacted">Contacted</SelectItem>
+                        <SelectItem value="qualified">Qualified</SelectItem>
+                      </SelectContent>
+                    </Select>
                     <button
                       onClick={handleLoadCrmLeads}
                       disabled={crmLoading}
@@ -6213,18 +6281,22 @@ export const AutoDialer = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-4">
-                          <select
-                            value={selectedRepForAssign || ''}
-                            onChange={(e) => setSelectedRepForAssign(e.target.value ? parseInt(e.target.value) : null)}
-                            className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:border-cyan-500"
+                          <Select
+                            value={selectedRepForAssign?.toString() || '__none__'}
+                            onValueChange={(val) => setSelectedRepForAssign(val === '__none__' ? null : parseInt(val))}
                           >
-                            <option value="">Select Rep...</option>
-                            {reps.map((rep) => (
-                              <option key={rep.id} value={rep.id}>
-                                {rep.full_name || rep.email}
-                              </option>
-                            ))}
-                          </select>
+                            <SelectTrigger className="px-3 py-2 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:border-cyan-500">
+                              <SelectValue placeholder="Select Rep..." />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">Select Rep...</SelectItem>
+                              {reps.map((rep) => (
+                                <SelectItem key={rep.id} value={rep.id.toString()}>
+                                  {rep.full_name || rep.email}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
 
                           <label className="flex items-center gap-2 text-sm text-gray-400">
                             <input
@@ -6281,6 +6353,14 @@ export const AutoDialer = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Facility Cheat Sheet Modal */}
+      {cheatSheetModal && (
+        <FacilityCheatSheet
+          facilityName={cheatSheetModal}
+          onClose={() => setCheatSheetModal(null)}
+        />
       )}
 
     </div>

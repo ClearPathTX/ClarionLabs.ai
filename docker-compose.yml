@@ -87,6 +87,12 @@ services:
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY}
       - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID}
 
+      # CTM API (for lead info transfer via webhook handshake)
+      - CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN=${CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN}
+      - CTM_ACCESS_KEY=${CTM_ACCESS_KEY}
+      - CTM_SECRET_KEY=${CTM_SECRET_KEY}
+      - CALL_TRACKING_METRICS_ACCOUNT_ID=${CALL_TRACKING_METRICS_ACCOUNT_ID}
+
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
 
@@ -147,7 +153,7 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+    # command: override removed - uses Dockerfile default (single worker, required for in-memory dialer state)
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s

@@ -1,0 +1,255 @@
+# Terms of Service
+
+**ClarionLabs.AI - ClearPath Marketing Analytics Platform**
+
+**Last Updated: February 2, 2026**
+
+---
+
+## 1. Acceptance of Terms
+
+By accessing or using the ClearPath Marketing Analytics Platform ("Service") provided by ClarionLabs.AI ("Company", "we", "us", or "our"), you agree to be bound by these Terms of Service ("Terms"). If you do not agree to these Terms, do not use the Service.
+
+These Terms apply to all users, including:
+- Individual users
+- Business accounts
+- Organization members
+- API consumers
+
+---
+
+## 2. Description of Service
+
+ClearPath is a marketing analytics platform designed for behavioral health facilities. The Service includes:
+
+- **Analytics Dashboard**: Campaign performance tracking and KPI visualization
+- **AI-Powered Insights**: Natural language analysis of marketing data using artificial intelligence
+- **CRM Integration**: Lead management and call tracking
+- **OAuth Integrations**: Connections to Google Ads, Meta Ads, Salesforce, and other platforms
+- **Content Generation**: AI-assisted marketing content creation
+- **Team Collaboration**: Multi-user organization accounts
+
+---
+
+## 3. Account Registration
+
+### 3.1 Eligibility
+You must be at least 18 years old and have the legal authority to enter into these Terms. If registering on behalf of an organization, you represent that you have authority to bind that organization.
+
+### 3.2 Account Security
+You are responsible for:
+- Maintaining the confidentiality of your login credentials
+- All activities that occur under your account
+- Notifying us immediately of any unauthorized access
+
+### 3.3 Email Verification
+You must verify your email address to access full platform features. We may suspend accounts with unverified emails.
+
+### 3.4 Accurate Information
+You agree to provide accurate, current, and complete information during registration and to update such information as needed.
+
+---
+
+## 4. Acceptable Use Policy
+
+### 4.1 Permitted Use
+You may use the Service only for lawful purposes and in accordance with these Terms. The Service is intended for legitimate marketing analytics and business operations.
+
+### 4.2 Prohibited Activities
+You agree NOT to:
+
+**Spam and Abuse**
+- Send unsolicited bulk messages or communications
+- Use the platform for spam, phishing, or deceptive practices
+- Harvest or collect user data without consent
+- Circumvent rate limits or usage restrictions
+
+**Security Violations**
+- Attempt to access accounts or data without authorization
+- Probe, scan, or test the vulnerability of our systems
+- Interfere with or disrupt the Service or servers
+- Introduce malware, viruses, or harmful code
+
+**Legal Violations**
+- Violate any applicable laws or regulations
+- Infringe on intellectual property rights
+- Violate HIPAA, GDPR, CCPA, or other privacy regulations
+- Engage in fraudulent or deceptive practices
+
+**Platform Abuse**
+- Resell or redistribute access without authorization
+- Use automated tools to scrape or extract data beyond API limits
+- Create multiple accounts to circumvent restrictions
+- Misrepresent your identity or affiliation
+
+### 4.3 Healthcare Data Compliance
+Given our focus on behavioral health facilities, you acknowledge:
+- You are responsible for HIPAA compliance in your use of the Service
+- Protected Health Information (PHI) should not be stored in campaign data
+- Lead information should be handled according to applicable privacy laws
+
+---
+
+## 5. Third-Party Integrations
+
+### 5.1 OAuth Connections
+When you connect third-party services (Google Ads, Meta Ads, Salesforce, etc.):
+- You authorize us to access data on your behalf
+- You remain bound by those services' terms
+- We store encrypted access tokens securely
+- You may disconnect integrations at any time
+
+### 5.2 Data Responsibility
+You are responsible for:
+- Ensuring you have rights to the data accessed
+- Compliance with third-party platform policies
+- Understanding that third-party API limitations may affect Service availability
+
+---
+
+## 6. Subscription and Billing
+
+### 6.1 Free Trial
+New accounts receive a 14-day free trial with access to core features.
+
+### 6.2 Paid Subscriptions
+- Subscriptions are billed monthly or annually
+- Prices are listed on our pricing page
+- All fees are non-refundable except as required by law
+
+### 6.3 Automatic Renewal
+Subscriptions automatically renew unless cancelled before the renewal date.
+
+### 6.4 Cancellation
+You may cancel your subscription at any time through account settings. Access continues until the end of the current billing period.
+
+---
+
+## 7. Intellectual Property
+
+### 7.1 Our Property
+The Service, including its software, design, logos, and content, is owned by ClarionLabs.AI and protected by intellectual property laws.
+
+### 7.2 Your Data
+You retain ownership of data you upload or create. You grant us a limited license to process this data to provide the Service.
+
+### 7.3 AI-Generated Content
+Content generated by our AI tools is provided for your use. You are responsible for reviewing and ensuring accuracy before publication.
+
+---
+
+## 8. Privacy and Data Protection
+
+Your privacy is important to us. Our use of your data is governed by our Privacy Policy, which is incorporated into these Terms by reference.
+
+Key points:
+- We encrypt sensitive data at rest and in transit
+- We do not sell your personal data
+- You may request data export or deletion
+- We comply with applicable privacy regulations
+
+---
+
+## 9. Disclaimers
+
+### 9.1 "As Is" Service
+THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED.
+
+### 9.2 No Guarantee of Results
+We do not guarantee specific marketing results, campaign performance, or business outcomes from using the Service.
+
+### 9.3 AI Limitations
+AI-powered features may produce inaccurate or incomplete results. You are responsible for verifying AI-generated content and recommendations.
+
+### 9.4 Third-Party Services
+We are not responsible for the availability, accuracy, or policies of third-party services integrated with the platform.
+
+---
+
+## 10. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW:
+
+- Our total liability shall not exceed the amount you paid us in the 12 months preceding the claim
+- We are not liable for indirect, incidental, special, consequential, or punitive damages
+- We are not liable for lost profits, data loss, or business interruption
+
+---
+
+## 11. Indemnification
+
+You agree to indemnify and hold harmless ClarionLabs.AI and its officers, directors, employees, and agents from any claims, damages, or expenses arising from:
+- Your use of the Service
+- Your violation of these Terms
+- Your violation of any third-party rights
+- Your violation of any applicable laws
+
+---
+
+## 12. Termination
+
+### 12.1 By You
+You may terminate your account at any time through account settings or by contacting support.
+
+### 12.2 By Us
+We may suspend or terminate your account if you:
+- Violate these Terms
+- Engage in prohibited activities
+- Fail to pay applicable fees
+- Upon 30 days' notice for any reason
+
+### 12.3 Effect of Termination
+Upon termination:
+- Your access to the Service ends immediately
+- We may delete your data after a reasonable retention period
+- Provisions that should survive termination will remain in effect
+
+---
+
+## 13. Modifications to Terms
+
+We may modify these Terms at any time. We will notify you of material changes via email or platform notification. Continued use after changes constitutes acceptance.
+
+---
+
+## 14. Governing Law and Disputes
+
+### 14.1 Governing Law
+These Terms are governed by the laws of the State of Delaware, without regard to conflict of law principles.
+
+### 14.2 Dispute Resolution
+Any disputes shall be resolved through binding arbitration in accordance with the American Arbitration Association rules, except for claims eligible for small claims court.
+
+### 14.3 Class Action Waiver
+You agree to resolve disputes individually and waive the right to participate in class actions.
+
+---
+
+## 15. General Provisions
+
+### 15.1 Entire Agreement
+These Terms, along with the Privacy Policy, constitute the entire agreement between you and ClarionLabs.AI.
+
+### 15.2 Severability
+If any provision is found unenforceable, the remaining provisions remain in effect.
+
+### 15.3 Waiver
+Failure to enforce any right does not constitute a waiver of that right.
+
+### 15.4 Assignment
+You may not assign these Terms without our consent. We may assign our rights freely.
+
+---
+
+## 16. Contact Information
+
+For questions about these Terms:
+
+**ClarionLabs.AI**
+- Email: legal@clarionlabs.ai
+- Website: https://www.clarionlabs.ai
+- Support: support@clarionlabs.ai
+
+---
+
+*By using the ClearPath Marketing Analytics Platform, you acknowledge that you have read, understood, and agree to be bound by these Terms of Service.*

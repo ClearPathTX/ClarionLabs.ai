@@ -14,7 +14,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case, or_
 
 import uuid
 
@@ -257,6 +257,7 @@ async def ingest_lead_webhook(
             facility_transfer_number=mapped_data.get('facility_transfer_number'),
             meta_lead_status=mapped_data.get('meta_lead_status'),
             dialer_status='new',
+            max_attempts=5,
             form_responses=mapped_data.get('form_responses'),  # Custom form questions
             is_duplicate=existing_by_phone is not None,
             duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
@@ -376,6 +377,7 @@ async def ingest_leads_bulk(
                 facility_transfer_number=mapped_data.get('facility_transfer_number'),
                 meta_lead_status=mapped_data.get('meta_lead_status'),
                 dialer_status='new',
+                max_attempts=5,
                 form_responses=mapped_data.get('form_responses'),  # Custom form questions
                 is_duplicate=existing_by_phone is not None,
                 duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
@@ -469,6 +471,25 @@ async def list_leads(
 
             max_created = now - timedelta(hours=min_age_hours)
             query = query.filter(effective_created < max_created)
+
+    # Filter out exhausted leads (attempts >= dynamic max for their age group)
+    # This prevents the UI queue from showing leads that the dialer will never call
+    now_for_age = datetime.utcnow()
+    lead_age_hours = func.extract('epoch', now_for_age - effective_created) / 3600
+    dynamic_max_attempts = case(
+        (lead_age_hours < 24, 5),       # New: 5 cumulative
+        (lead_age_hours < 72, 8),       # Recent: 8 cumulative
+        (lead_age_hours < 168, 11),     # Older: 11 cumulative
+        else_=13                        # Stale: 13 cumulative
+    )
+    query = query.filter(
+        or_(
+            PowerDialerLead.attempts < dynamic_max_attempts,
+            PowerDialerLead.attempts.is_(None),
+            # Keep claimed/contacted/not_interested leads visible (they're already out of rotation)
+            PowerDialerLead.dialer_status.in_(['claimed', 'contacted', 'not_interested', 'invalid', 'duplicate'])
+        )
+    )
 
     # Order by created_time (actual lead submission time), not created_at (DB insert time)
     # This fixes the issue where backfilled leads with recent created_at push out newer leads

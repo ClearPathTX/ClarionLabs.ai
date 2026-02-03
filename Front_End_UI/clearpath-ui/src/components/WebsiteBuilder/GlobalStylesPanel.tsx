@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import type {
   ThemeConfig,
   FontSize,
@@ -117,17 +118,18 @@ const SelectInput = ({
 }) => (
   <div>
     <label className="block text-xs text-gray-500 mb-1">{label}</label>
-    <select
-      value={value || options[0]?.value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none"
-    >
-      {options.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
+    <Select value={value || options[0]?.value} onValueChange={onChange}>
+      <SelectTrigger className="w-full px-2 py-1.5 bg-gray-800 border border-gray-700 rounded text-sm focus:border-lime-500 focus:outline-none">
+        <SelectValue placeholder="Select..." />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   </div>
 )
 

@@ -367,6 +367,7 @@ class AutoDialerService:
         # Last-called lead tracking for round-robin behavior
         self._last_called_lead_id: Optional[int] = None
         self._last_call_time: Optional[datetime] = None
+        self._consecutive_failures: int = 0
 
         # Load facility rep assignments from database on initialization
         try:
@@ -965,7 +966,7 @@ class AutoDialerService:
                 age_group_config = AGE_GROUP_CONFIGS.get(self._selected_age_group)
 
                 # Fetch extra leads to account for timezone/blocked filtering
-                fetch_count = count * 10
+                fetch_count = count * 20
 
                 # Use created_time (from Meta Ads) with fallback to created_at for age calculation
                 effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
@@ -1009,8 +1010,8 @@ class AutoDialerService:
                         PowerDialerLead.attempts.is_(None)
                     ),
 
-                    # Filter for leads still in dialer
-                    PowerDialerLead.keep_in_dialer == True,
+                    # Filter for leads still in dialer (treat NULL as True - default for new leads)
+                    or_(PowerDialerLead.keep_in_dialer == True, PowerDialerLead.keep_in_dialer.is_(None)),
                 ]
 
                 # Filter by selected age group if not 'all'
@@ -1069,17 +1070,35 @@ class AutoDialerService:
                         (PowerDialerLead.assigned_rep_id == self._rep_id, 0) if self._rep_id else (PowerDialerLead.id > 0, 0),
                         else_=1
                     ),
-                    # Prioritize immediate retries (next_retry_at in the past) over new leads
+                    # Group into two tiers: ready-now (tier 0) vs not-yet-ready (tier 1)
+                    # Ready-now includes: new leads (NULL next_retry_at) AND retries whose time has passed
                     case(
-                        (PowerDialerLead.next_retry_at.isnot(None), PowerDialerLead.next_retry_at),
-                        else_=now + timedelta(days=1)  # New leads (NULL retry) come after immediate retries
-                    ).asc(),
-                    # Then newest first by ACTUAL lead age (created_time), not DB insert time
+                        (PowerDialerLead.next_retry_at.is_(None), 0),        # New leads = ready now
+                        (PowerDialerLead.next_retry_at <= now, 0),           # Past retries = ready now
+                        else_=1                                               # Future retries (shouldn't appear due to filters, but safe fallback)
+                    ),
+                    # Prioritize leads with fewer attempts (0-attempt leads first)
+                    func.coalesce(PowerDialerLead.attempts, 0).asc(),
+                    # Within same attempt count, newest leads first by ACTUAL lead age (created_time)
                     effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(fetch_count).all()
 
                 if db_leads:
-                    logger.info(f"[DIALER] Found {len(db_leads)} candidate leads, need {count}")
+                    status_counts = {}
+                    zero_attempt_count = 0
+                    for l in db_leads:
+                        status_counts[l.dialer_status] = status_counts.get(l.dialer_status, 0) + 1
+                        if (l.attempts or 0) == 0:
+                            zero_attempt_count += 1
+                    logger.info(
+                        f"[DIALER] Found {len(db_leads)} candidate leads (need {count}): "
+                        f"statuses={status_counts}, zero_attempts={zero_attempt_count}"
+                    )
+                    print(
+                        f"[DIALER] Query returned {len(db_leads)} leads: "
+                        f"statuses={status_counts}, zero_attempts={zero_attempt_count}",
+                        flush=True
+                    )
                 else:
                     logger.info(f"[DIALER] No leads found for age group '{self._selected_age_group}'")
 
@@ -1194,8 +1213,8 @@ class AutoDialerService:
                         PowerDialerLead.attempts.is_(None)
                     ),
 
-                    # Filter for leads still in dialer (not removed by rep)
-                    PowerDialerLead.keep_in_dialer == True
+                    # Filter for leads still in dialer (treat NULL as True - default for new leads)
+                    or_(PowerDialerLead.keep_in_dialer == True, PowerDialerLead.keep_in_dialer.is_(None))
                 ]
 
                 # Per-rep filtering: Only get leads from rep's assigned facilities
@@ -1218,14 +1237,16 @@ class AutoDialerService:
                             "Please contact your administrator to assign facilities before dialing."
                         )
 
-                # Query with priority: NEWEST FIRST
+                # Query with priority: fewest attempts first, then newest
                 # Use FOR UPDATE SKIP LOCKED to prevent race condition
                 # Fetch a batch of leads to filter by calling hours (avoids infinite recursion)
                 db_leads = db.query(PowerDialerLead).filter(
                     and_(*filters)
                 ).order_by(
-                    # PRIMARY SORT: Newest first (highest priority)
-                    PowerDialerLead.created_at.desc()
+                    # PRIMARY SORT: Fewest attempts first (0-attempt leads prioritized)
+                    func.coalesce(PowerDialerLead.attempts, 0).asc(),
+                    # SECONDARY SORT: Newest first by ACTUAL lead age (created_time), not DB insert time
+                    effective_created.desc()
                 ).with_for_update(skip_locked=True).limit(100).all()  # Fetch batch to filter by timezone
 
                 if not db_leads:
@@ -1452,7 +1473,16 @@ class AutoDialerService:
                     )
                 ).all()
 
-                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued
+                # Find leads stuck in 'connected' status for more than 5 minutes
+                # (call reached in-progress but no further webhook arrived)
+                stuck_connected = db.query(PowerDialerLead).filter(
+                    and_(
+                        PowerDialerLead.dialer_status == 'connected',
+                        PowerDialerLead.updated_at < cutoff_time
+                    )
+                ).all()
+
+                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued + stuck_connected
 
                 if not stuck_leads:
                     sys.stderr.write("[CLEANUP] No stuck leads found\n")
@@ -1684,6 +1714,8 @@ class AutoDialerService:
                     continue
 
                 lead = leads[0]
+                # Store in lookup so webhook handlers can find the lead object
+                self._lead_lookup[lead.id] = lead
                 # Log lead selection details for debugging
                 if self._last_called_lead_id:
                     logger.debug(
@@ -1699,10 +1731,13 @@ class AutoDialerService:
                 if result:
                     print(f"[DIALER] Call placed successfully - waiting for completion...", flush=True)
                     logger.info(f"Call placed successfully to {lead.phone_number}")
+                    self._consecutive_failures = 0
                 else:
-                    print(f"[DIALER] Failed to place call - will retry...", flush=True)
-                    logger.warning(f"Failed to place call to {lead.phone_number}")
-                    await asyncio.sleep(2)
+                    self._consecutive_failures = getattr(self, '_consecutive_failures', 0) + 1
+                    backoff = min(2 ** self._consecutive_failures, 30)  # Exponential backoff, max 30s
+                    print(f"[DIALER] Failed to place call (consecutive failures: {self._consecutive_failures}) - backing off {backoff}s...", flush=True)
+                    logger.warning(f"Failed to place call to {lead.phone_number} (consecutive failures: {self._consecutive_failures})")
+                    await asyncio.sleep(backoff)
 
                 # Small delay before next iteration
                 await asyncio.sleep(0.5)
@@ -1973,12 +2008,30 @@ class AutoDialerService:
             lead.status = LeadStatus.FAILED
             lead.last_outcome = CallOutcome.FAILED
 
-            # Update database: mark as failed, but can retry later
-            self._update_lead_in_db(
-                lead.id,
-                dialer_status='new',
-                outcome='failed'
-            )
+            # Check if this is a permanent failure (invalid number) vs transient error
+            error_str = str(e).lower()
+            is_invalid_number = any(phrase in error_str for phrase in [
+                'not valid', 'invalid', 'is not a valid phone',
+                'unallocated number', 'not a mobile number',
+            ])
+
+            if is_invalid_number:
+                # Permanent failure: mark as invalid so it's never retried
+                print(f"[PLACE_CALL] Invalid phone number detected - marking lead {lead.id} as invalid")
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='invalid',
+                    outcome='failed'
+                )
+                # Add to blocked numbers to prevent re-selection this session
+                self._blocked_numbers[lead.phone_number] = 'invalid_number'
+            else:
+                # Transient failure: mark as failed, can retry later
+                self._update_lead_in_db(
+                    lead.id,
+                    dialer_status='new',
+                    outcome='failed'
+                )
 
             return None
 
@@ -2448,32 +2501,66 @@ class AutoDialerService:
         elif call_record and hasattr(call_record, 'account_name') and call_record.account_name:
             facility_name = call_record.account_name
 
-        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - PARALLEL TRANSFER (message + dial simultaneously)\n")
+        sys.stderr.write(f"[ANSWERED] Facility: {facility_name} - DIRECT DIAL TRANSFER with lead caller ID\n")
         sys.stderr.flush()
 
-        # PARALLEL TRANSFER: Use Enqueue with waitUrl for simultaneous message + transfer
-        # The lead hears the waitUrl message IMMEDIATELY while we dial the rep in parallel
-        # When the rep answers, they're connected instantly and the waitUrl audio stops
+        # DIRECT DIAL TRANSFER: Use <Dial callerId="lead_phone"> to call CTM
+        # This passes the lead's actual phone number as the caller ID to CTM,
+        # so CTM displays the real lead number instead of the Twilio number.
+        # Per Twilio support: <Dial> preserves/sets the original caller ID.
         webhook_base = settings.TWILIO_WEBHOOK_BASE_URL or "http://localhost:8000"
 
-        # Create unique queue name for this call (isolates each call)
-        queue_name = f"dialer-{self._rep_id}-{call_sid[-8:]}"
+        # Get lead's phone number for caller ID passthrough
+        lead_phone = None
+        if lead and hasattr(lead, 'phone_number') and lead.phone_number:
+            lead_phone = lead.phone_number
+        elif call_record and hasattr(call_record, 'to_number') and call_record.to_number:
+            lead_phone = call_record.to_number
 
-        # Build wait URL with facility name for the hold message
-        facility_encoded = urllib.parse.quote(facility_name or "")
+        # Format lead phone for caller ID (must include +1 for US numbers)
+        caller_id_for_dial = from_number  # fallback to Twilio number
+        if lead_phone:
+            digits = "".join(c for c in lead_phone if c.isdigit())
+            if len(digits) == 10:
+                digits = "1" + digits
+            caller_id_for_dial = f"+{digits}"
 
-        # Enqueue the lead - they'll hear the waitUrl message IMMEDIATELY
-        enqueue = Enqueue(
-            queue_name,
-            wait_url=f"{webhook_base}/auto-dialer/webhook/queue-wait?facility={facility_encoded}",
-            wait_url_method="POST",
-            action=f"{webhook_base}/auto-dialer/webhook/enqueue-status?call_sid={call_sid}"
+        sys.stderr.write(f"[ANSWERED] Dialing CTM {rep_number} with callerId={caller_id_for_dial} (lead phone: {lead_phone})\n")
+        sys.stderr.flush()
+
+        # Store pending transfer for CTM webhook handshake (to update lead name)
+        try:
+            from app.services.ctm_service import store_pending_transfer
+            lead_name_for_ctm = lead.name if lead and hasattr(lead, 'name') else None
+            lead_state_for_ctm = lead.state if lead and hasattr(lead, 'state') else None
+            if lead_phone:
+                store_pending_transfer(
+                    from_number=lead_phone,
+                    lead_phone=lead_phone,
+                    lead_name=lead_name_for_ctm,
+                    lead_state=lead_state_for_ctm,
+                    facility=facility_name,
+                    call_sid=call_sid,
+                )
+        except Exception as e:
+            logger.error(f"[CTM] Failed to store pending transfer: {e}")
+
+        # Say transfer message to lead, then dial CTM directly
+        response.say("Hello, transferring.", voice="Polly.Joanna")
+
+        # Dial CTM with the lead's phone number as caller ID
+        from twilio.twiml.voice_response import Dial
+        dial = Dial(
+            caller_id=caller_id_for_dial,
+            action=f"{webhook_base}/auto-dialer/webhook/transfer-complete?call_sid={call_sid}",
+            timeout=30,
         )
-        response.append(enqueue)
-
-        # SIMULTANEOUSLY: Call the rep/CTM to connect them to this queue
-        # This happens in parallel with the waitUrl playing to the lead
-        self._dial_rep_for_queue(rep_number, queue_name, call_sid, lead, call_record)
+        dial.number(
+            rep_number,
+            status_callback=f"{webhook_base}/auto-dialer/webhook/rep-dial-status?original_sid={call_sid}",
+            status_callback_event="initiated ringing answered completed",
+        )
+        response.append(dial)
 
         # Update call record - mark as transferred
         call_record.status = CallOutcome.ANSWERED
@@ -2821,7 +2908,9 @@ class AutoDialerService:
                     lead.status = LeadStatus.CONTACTED
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = "contacted"
-                    self._blocked_numbers[lead.phone_number] = "contacted"
+                    # Note: Do NOT add to _blocked_numbers by phone - other lead records
+                    # with the same phone number should still be callable. The SQL query
+                    # filters by dialer_status per-lead, so this lead won't be returned again.
 
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
@@ -3312,8 +3401,9 @@ class AutoDialerService:
             # Remove from scheduled retries
             self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
-        # Add to blocked numbers (in-memory DNC list)
-        self._blocked_numbers[phone_number] = reason
+        # Note: Do NOT add to _blocked_numbers by phone - blocking is per-lead, not per-phone.
+        # Other lead records with the same phone number should still be callable.
+        # The SQL query filters by dialer_status per-lead, so this lead won't be returned again.
 
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
@@ -3484,43 +3574,38 @@ class AutoDialerService:
 
     def _load_blocked_numbers_from_db(self):
         """
-        Load all blocked/DNC phone numbers from database into memory cache.
+        Load only truly invalid phone numbers from database into memory cache.
 
-        Loads numbers where:
-        - blocked_at IS NOT NULL (explicitly blocked)
-        - dialer_status = 'do_not_call' (marked as DNC)
-        - dialer_status = 'contacted' (successfully contacted - auto-DNC)
+        Only loads numbers where the blocked_reason indicates the number itself
+        is invalid (not reachable), NOT numbers blocked because another lead
+        with the same phone was contacted or marked DNC.
 
-        This ensures the DNC list persists across server restarts.
+        Per-lead status filtering (contacted, DNC, etc.) is handled by the SQL
+        query's dialer_status filter - a lead with status 'new' should be callable
+        even if another lead record with the same phone was previously contacted.
         """
         try:
             with self._db_session_scope() as db:
-                # Query for blocked leads
+                # Only load numbers that are genuinely invalid/unreachable
+                # Do NOT block by contacted/DNC status - that's per-lead, not per-phone
                 blocked_leads = db.query(PowerDialerLead).filter(
-                    or_(
+                    and_(
                         PowerDialerLead.blocked_at.isnot(None),
-                        PowerDialerLead.dialer_status == 'do_not_call',
-                        PowerDialerLead.dialer_status == 'contacted'
+                        PowerDialerLead.blocked_reason.in_([
+                            'invalid_number',
+                            'invalid_phone_format',
+                            'undeliverable',
+                        ])
                     )
                 ).all()
 
                 loaded_count = 0
                 for lead in blocked_leads:
                     if lead.phone_number and lead.phone_number not in self._blocked_numbers:
-                        # Determine reason based on status
-                        if lead.blocked_reason:
-                            reason = lead.blocked_reason
-                        elif lead.dialer_status == 'contacted':
-                            reason = 'contacted'
-                        elif lead.dialer_status == 'do_not_call':
-                            reason = 'do_not_call'
-                        else:
-                            reason = 'blocked'
-
-                        self._blocked_numbers[lead.phone_number] = reason
+                        self._blocked_numbers[lead.phone_number] = lead.blocked_reason or 'invalid_number'
                         loaded_count += 1
 
-                logger.info(f"Loaded {loaded_count} blocked/DNC numbers from database")
+                logger.info(f"Loaded {loaded_count} invalid phone numbers from database")
         except Exception as e:
             logger.error(f"Failed to load blocked numbers from database: {e}")
 
