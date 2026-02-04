@@ -101,7 +101,8 @@ async def generate_insight(
         # This handles natural language like "Give me Wellnesshaven metrics for oct 17-24"
         result = await insights_gen.generate_smart_insight(
             user_message=request.message,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         return InsightResponse(**result)
@@ -172,7 +173,8 @@ async def generate_smart_google_insights(
             include_search_terms=request.include_search_terms,
             include_calls=request.include_calls,
             conversation_history=request.conversation_history,
-            clarification_response=request.clarification_response
+            clarification_response=request.clarification_response,
+            user_id=current_user.id
         )
 
         logger.info(f"Smart Google insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -277,7 +279,8 @@ async def analyze_campaign(
         result = await insights_gen.generate_campaign_insight(
             user_message=request.question,
             campaign_ids=[request.campaign_id],
-            days=request.days
+            days=request.days,
+            user_id=current_user.id
         )
 
         return InsightResponse(**result)
@@ -315,7 +318,8 @@ async def analyze_keywords(
             campaign_id=request.campaign_id,
             keyword_ids=request.keyword_ids,
             days=request.days,
-            limit=request.limit
+            limit=request.limit,
+            user_id=current_user.id
         )
 
         return InsightResponse(**result)
@@ -397,7 +401,8 @@ async def compare_performance(
         # Generate comparison insight
         result = await insights_gen.generate_general_insight(
             user_message=request.question,
-            days=request.period_1_days
+            days=request.period_1_days,
+            user_id=current_user.id
         )
 
         return InsightResponse(**result)
@@ -486,7 +491,8 @@ async def chat_with_assistant(
         insights_gen = InsightsGenerator(marketing_db)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         # Save assistant response

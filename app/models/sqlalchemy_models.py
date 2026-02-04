@@ -562,6 +562,66 @@ class Message(Base):
     )
 
 
+class LLMTokenUsage(Base):
+    """
+    Tracks Anthropic API token usage for cost monitoring and analytics.
+
+    Stores token counts, calculated costs (in cents), and contextual metadata
+    for all Claude API calls across the platform.
+    """
+    __tablename__ = "llm_token_usage"
+
+    # Primary key - BigInteger like UserActivity for high-volume tracking
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # User/Conversation linkage (all optional - not all calls have conversation context)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
+    conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=True, index=True)
+    message_id = Column(Integer, ForeignKey('messages.id', ondelete='CASCADE'), nullable=True, index=True)
+
+    # API call details
+    endpoint = Column(String(255), nullable=False, index=True)  # e.g., "/meta-analyst/insights"
+    model = Column(String(100), nullable=False)  # e.g., "claude-sonnet-4-5-20250929"
+    call_type = Column(String(20), nullable=False)  # 'streaming' or 'non_streaming'
+
+    # Token usage (from Anthropic response.usage)
+    input_tokens = Column(Integer, nullable=False)
+    output_tokens = Column(Integer, nullable=False)
+    total_tokens = Column(Integer, nullable=False)
+
+    # Cost calculation (stored in CENTS to avoid floating-point errors)
+    input_cost_cents = Column(Integer, nullable=False)
+    output_cost_cents = Column(Integer, nullable=False)
+    total_cost_cents = Column(Integer, nullable=False)
+
+    # Pricing snapshot (cents per million tokens - for historical accuracy)
+    input_price_per_mtok_cents = Column(Integer, nullable=False)
+    output_price_per_mtok_cents = Column(Integer, nullable=False)
+
+    # Request metadata
+    request_type = Column(String(50), nullable=True)  # e.g., 'meta_insight', 'creative_analysis'
+    extra_data = Column(JSONB, nullable=True)  # campaign_ids, account_ids, days, etc.
+
+    # Performance
+    response_time_ms = Column(Integer, nullable=True)
+
+    # Error tracking
+    error = Column(Boolean, default=False)
+    error_message = Column(Text, nullable=True)
+
+    # Timestamp
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+
+    # Composite indexes for analytics queries
+    __table_args__ = (
+        Index('ix_llm_token_usage_user_created', 'user_id', 'created_at'),
+        Index('ix_llm_token_usage_endpoint_created', 'endpoint', 'created_at'),
+        Index('ix_llm_token_usage_model_created', 'model', 'created_at'),
+        Index('ix_llm_token_usage_conversation', 'conversation_id', 'created_at'),
+        Index('ix_llm_token_usage_request_type', 'request_type', 'created_at'),
+    )
+
+
 class UserEmailPreference(Base):
     """Stores user email addresses for notifications"""
     __tablename__ = "user_email_preferences"

@@ -175,7 +175,8 @@ async def generate_meta_insights(
             days=request.days,
             include_creatives=request.include_creatives,
             compare_with_google=request.compare_with_google,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         logger.info(f"Meta insight generated successfully for user {current_user.id}")
@@ -283,7 +284,8 @@ async def generate_smart_meta_insights(
             include_demographics=request.include_demographics,
             compare_with_google=request.compare_with_google,
             conversation_history=conversation_history,
-            clarification_response=request.clarification_response
+            clarification_response=request.clarification_response,
+            user_id=current_user.id
         )
 
         logger.info(f"Smart Meta insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -347,7 +349,8 @@ async def stream_meta_insights(
                 days=request.days,
                 include_creatives=request.include_creatives,
                 compare_with_google=request.compare_with_google,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                user_id=current_user.id
             ):
                 yield chunk
 
@@ -944,7 +947,8 @@ async def compare_platforms(
             google_campaign_ids=request.google_campaign_ids,
             days=request.days,
             include_demographics=request.include_demographics,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         logger.info(f"Cross-platform comparison generated successfully for user {current_user.id}")

@@ -64,7 +64,8 @@ class InsightsGenerator:
         user_message: str,
         campaign_ids: Optional[List[int]] = None,
         days: int = 30,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about campaign performance.
@@ -98,7 +99,11 @@ class InsightsGenerator:
                 user_message=user_message,
                 system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/campaign",
+                user_id=user_id,
+                request_type="campaign_insight",
+                extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
             return {
@@ -121,7 +126,8 @@ class InsightsGenerator:
         campaign_id: Optional[int] = None,
         keyword_ids: Optional[List[int]] = None,
         days: int = 30,
-        limit: int = 100
+        limit: int = 100,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about keyword performance.
@@ -132,6 +138,7 @@ class InsightsGenerator:
             keyword_ids: Optional specific keyword IDs
             days: Number of days of historical data
             limit: Maximum number of keywords to analyze
+            user_id: User ID for token tracking
 
         Returns:
             Dictionary with insight response and metadata
@@ -157,7 +164,11 @@ class InsightsGenerator:
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
                 system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
-                context_data=context
+                context_data=context,
+                endpoint="/llm/insights/keywords",
+                user_id=user_id,
+                request_type="keyword_insight",
+                extra_data={"campaign_id": campaign_id, "days": days}
             )
 
             return {
@@ -177,7 +188,8 @@ class InsightsGenerator:
     async def generate_smart_insight(
         self,
         user_message: str,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         SMART insight generation that automatically parses the query.
@@ -464,7 +476,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/smart",
+                user_id=user_id,
+                request_type="google_insight_smart",
+                extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
             # Build comprehensive data summary
@@ -510,7 +526,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         self,
         user_message: str,
         campaign_ids: Optional[List[int]] = None,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -619,7 +636,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/search-terms",
+                user_id=user_id,
+                request_type="search_term_insight",
+                extra_data={"campaign_ids": campaign_ids}
             )
 
             # Build data summary
@@ -665,7 +686,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         self,
         user_message: str,
         days: int = 30,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate general insights without specific campaign/keyword filters.
@@ -695,7 +717,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/general",
+                user_id=user_id,
+                request_type="general_insight",
+                extra_data={"days": days}
             )
 
             return {
@@ -719,7 +745,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         days: int = 30,
         include_creatives: bool = False,
         compare_with_google: bool = False,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta (Facebook/Instagram) Ads data.
@@ -815,7 +842,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=system_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/meta-analyst/insights",
+                user_id=user_id,
+                request_type="meta_insight",
+                extra_data={"account_ids": account_ids, "days": days}
             )
 
             # 9. Build response summary
@@ -853,7 +884,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         days: int = 30,
         include_creatives: bool = False,
         compare_with_google: bool = False,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ):
         """
         Stream AI insights for Meta (Facebook/Instagram) Ads data.
@@ -969,7 +1001,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=system_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/meta-analyst/insights/stream",
+                user_id=user_id,
+                request_type="meta_insight_stream",
+                extra_data={"account_ids": account_ids, "days": days}
             ):
                 # Yield each text chunk as SSE content event
                 yield f"event: content\ndata: {json.dumps({'text': chunk})}\n\n"
@@ -994,7 +1030,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         include_demographics: bool = False,
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        clarification_response: Optional[Dict[str, Any]] = None
+        clarification_response: Optional[Dict[str, Any]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta Ads with smart parsing and clarification support.
@@ -1155,7 +1192,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=system_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/meta-analyst/insights/smart",
+                user_id=user_id,
+                request_type="meta_insight_smart",
+                extra_data={"account_ids": effective_account_ids, "days": (end_date - start_date).days}
             )
 
             # 15. Build response with parsed query info for transparency
@@ -1383,7 +1424,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         include_search_terms: bool = False,
         include_calls: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        clarification_response: Optional[Dict[str, Any]] = None
+        clarification_response: Optional[Dict[str, Any]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Google Ads with smart parsing and clarification support.
@@ -1571,7 +1613,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/google/smart",
+                user_id=user_id,
+                request_type="google_insight_smart",
+                extra_data={"campaign_ids": effective_campaign_ids, "days": (end_date_dt - start_date_dt).days}
             )
 
             # 14. Build response with parsed query info for transparency
@@ -1680,7 +1726,8 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
         google_campaign_ids: Optional[List[int]] = None,
         days: int = 30,
         include_demographics: bool = False,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate cross-platform insights comparing Google Ads and Meta Ads.
@@ -1818,7 +1865,11 @@ Connect data across sources (e.g., "Campaign X generated Y leads with Z% admissi
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
                 context_data=context,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/cross-platform",
+                user_id=user_id,
+                request_type="cross_platform_insight",
+                extra_data={"facilities": facilities, "days": days}
             )
 
             # 8. Build response summary

@@ -1,5 +1,5 @@
 import os
-from typing import Optional
+from typing import Optional, Dict
 
 from pydantic_settings import BaseSettings
 from dotenv import load_dotenv
@@ -99,6 +99,24 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+
+    # Anthropic API Pricing (cents per million tokens)
+    # Updated: 2026-02-03
+    # Source: https://www.anthropic.com/pricing
+    ANTHROPIC_PRICING: Dict[str, Dict[str, int]] = {
+        "claude-sonnet-4-5-20250929": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "claude-3-5-sonnet-20241022": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "default": {
+            "input_per_mtok_cents": 300,
+            "output_per_mtok_cents": 1500
+        }
+    }
 
     # Google Places API settings (for Lead Prospector)
     GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")

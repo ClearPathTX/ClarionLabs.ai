@@ -5,10 +5,12 @@ Handles all interactions with Anthropic's Claude API for generating
 marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
+import time
 from typing import Optional, List, Dict, Any
 import anthropic
 from loguru import logger
 from app.core.config import settings
+from app.services.token_usage_service import TokenUsageTracker
 
 
 class ClaudeService:
@@ -36,7 +38,14 @@ class ClaudeService:
         user_message: str,
         system_prompt: str,
         context_data: Optional[Dict[str, Any]] = None,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        # Token tracking parameters
+        endpoint: Optional[str] = None,
+        user_id: Optional[int] = None,
+        conversation_id: Optional[int] = None,
+        message_id: Optional[int] = None,
+        request_type: Optional[str] = None,
+        extra_data: Optional[Dict[str, Any]] = None
     ) -> str:
         """
         Generate an insight using Claude based on user query and context data.
@@ -46,10 +55,18 @@ class ClaudeService:
             system_prompt: System instructions for Claude
             context_data: Optional dictionary containing campaign/keyword data
             conversation_history: Optional list of previous messages for context
+            endpoint: API endpoint for tracking (e.g., "/meta-analyst/insights")
+            user_id: User ID who made the request
+            conversation_id: Conversation ID if part of chat
+            message_id: Message ID if saved to conversations
+            request_type: Type of request for analytics (e.g., "meta_insight_smart")
+            extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
 
         Returns:
             Claude's response as a string
         """
+        start_time = time.time()
+
         try:
             # Build the messages list
             messages = []
@@ -84,10 +101,41 @@ class ClaudeService:
             # Extract text from response
             response_text = response.content[0].text
 
+            # Track token usage
+            TokenUsageTracker.track_usage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="non_streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data
+            )
+
             logger.info(f"Received response from Claude: {len(response_text)} characters")
             return response_text
 
         except anthropic.APIError as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="non_streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data,
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Anthropic API error: {str(e)}")
             raise
         except Exception as e:
@@ -99,7 +147,14 @@ class ClaudeService:
         user_message: str,
         system_prompt: str,
         context_data: Optional[Dict[str, Any]] = None,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        # Token tracking parameters
+        endpoint: Optional[str] = None,
+        user_id: Optional[int] = None,
+        conversation_id: Optional[int] = None,
+        message_id: Optional[int] = None,
+        request_type: Optional[str] = None,
+        extra_data: Optional[Dict[str, Any]] = None
     ):
         """
         Stream an insight using Claude for real-time responses.
@@ -109,10 +164,18 @@ class ClaudeService:
             system_prompt: System instructions for Claude
             context_data: Optional dictionary containing campaign/keyword data
             conversation_history: Optional list of previous messages for context
+            endpoint: API endpoint for tracking (e.g., "/meta-analyst/insights/stream")
+            user_id: User ID who made the request
+            conversation_id: Conversation ID if part of chat
+            message_id: Message ID if saved to conversations
+            request_type: Type of request for analytics (e.g., "meta_insight_stream")
+            extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
 
         Yields:
             Chunks of Claude's response as they arrive
         """
+        start_time = time.time()
+
         try:
             # Build messages
             messages = []
@@ -140,12 +203,47 @@ class ClaudeService:
                 system=system_prompt,
                 messages=messages
             ) as stream:
+                # Yield text chunks as they arrive
                 for text in stream.text_stream:
                     yield text
+
+                # After streaming completes, get final message for token counts
+                final_message = stream.get_final_message()
+
+                # Track token usage
+                TokenUsageTracker.track_usage(
+                    input_tokens=final_message.usage.input_tokens,
+                    output_tokens=final_message.usage.output_tokens,
+                    model=self.model,
+                    endpoint=endpoint or "/llm/unknown",
+                    call_type="streaming",
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    message_id=message_id,
+                    request_type=request_type,
+                    response_time_ms=int((time.time() - start_time) * 1000),
+                    extra_data=extra_data
+                )
 
             logger.info("Streaming response completed")
 
         except anthropic.APIError as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data,
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Anthropic API error during streaming: {str(e)}")
             raise
         except Exception as e:
