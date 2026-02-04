@@ -19,10 +19,26 @@ class ClaudeService:
 
     This class manages API calls, conversation context, and response formatting
     for the ClearPath Marketing Analytics platform.
+
+    Uses singleton pattern to reuse the same Anthropic client across all requests,
+    avoiding connection pool exhaustion.
     """
 
+    _instance: Optional['ClaudeService'] = None
+    _initialized: bool = False
+
+    def __new__(cls):
+        """Implement singleton pattern to reuse single ClaudeService instance."""
+        if cls._instance is None:
+            cls._instance = super(ClaudeService, cls).__new__(cls)
+        return cls._instance
+
     def __init__(self):
-        """Initialize the Claude service with API credentials."""
+        """Initialize the Claude service with API credentials (only once)."""
+        # Skip re-initialization if already initialized
+        if ClaudeService._initialized:
+            return
+
         self.api_key = settings.ANTHROPIC_API_KEY
         if not self.api_key:
             logger.warning("ANTHROPIC_API_KEY not found in environment variables")
@@ -31,7 +47,8 @@ class ClaudeService:
         self.client = anthropic.Anthropic(api_key=self.api_key)
         self.model = settings.ANTHROPIC_MODEL
         self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
-        logger.info(f"ClaudeService initialized with model: {self.model}")
+        ClaudeService._initialized = True
+        logger.info(f"ClaudeService initialized (singleton) with model: {self.model}")
 
     async def generate_insight(
         self,
