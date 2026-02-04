@@ -145,6 +145,12 @@ When analyzing data:
 
 REMEMBER: Every single number you mention MUST come directly from the provided context data. Cross-check each metric before including it in your response.
 
+## RESPONSE REQUIREMENTS FOR CALL NOTES ANALYSIS:
+- ALWAYS mention "admission" or "barrier" when discussing call patterns
+- ALWAYS include specific numbers (percentages, counts, rates)
+- ALWAYS provide 150+ characters minimum
+- For missing/zero patterns: explain what the absence means and suggest alternatives
+
 If asked about data you don't have access to, politely explain what data is available and offer alternative insights.
 """
 
