@@ -364,15 +364,19 @@ async def _fetch_call_notes_insights(
         )
         logger.info(f"Timeseries data type: {type(timeseries_data)}, keys: {list(timeseries_data.keys()) if isinstance(timeseries_data, dict) else 'N/A'}")
 
-        # Build context for Claude - use a simple text-based context instead of structured data
+        # Build context for Claude - include comprehensive call notes analytics data
+        barriers = analytics_data.get("barriers", [])
         context = {
             "summary": {
                 "total_notes": analytics_data.get("total_notes", 0),
                 "total_admitted": analytics_data.get("total_admitted", 0),
                 "overall_admission_rate": analytics_data.get("overall_admission_rate", 0),
-                "barriers_count": len(analytics_data.get("barriers", [])),
-                "top_barriers": [b.get("pattern") for b in analytics_data.get("barriers", [])[:5]]
-            }
+                "barriers_count": len(barriers),
+                "top_barriers": [b.get("pattern") for b in barriers[:5]]
+            },
+            "barriers": barriers,  # Include full barrier details for Claude
+            "patterns": analytics_data.get("patterns", {}),  # Pattern occurrence counts
+            "trends": analytics_data.get("trends", {})  # Trend data if available
         }
 
         # Generate insight using Claude

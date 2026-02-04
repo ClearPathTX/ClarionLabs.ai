@@ -324,6 +324,52 @@ class ClaudeService:
             context_parts.append("⚠️ IMPORTANT: Use these EXACT values in your response.\n")
             context_parts.append("=" * 80 + "\n\n")
 
+        # Check for Call Notes Analytics data (NEW)
+        if "summary" in context_data and isinstance(context_data["summary"], dict):
+            summary = context_data["summary"]
+            # Check if this looks like call notes data (not campaign data)
+            if "total_notes" in summary or "total_admitted" in summary:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("📞 CALL NOTES ANALYTICS DATA - USE THESE EXACT VALUES\n")
+                context_parts.append("=" * 80 + "\n\n")
+
+                context_parts.append("**OVERALL CALL NOTES METRICS:**\n")
+                context_parts.append(f"- Total Call Notes Analyzed: {summary.get('total_notes', 0):,}\n")
+                context_parts.append(f"- Total Admitted to Treatment: {summary.get('total_admitted', 0)}\n")
+                context_parts.append(f"- Overall Admission Rate: {summary.get('overall_admission_rate', 0):.1f}%\n")
+                context_parts.append(f"- Total Barriers Identified: {summary.get('barriers_count', 0)}\n\n")
+
+                # Add full barrier details if available
+                barriers = context_data.get("barriers", [])
+                if barriers:
+                    context_parts.append("**DETAILED BARRIER BREAKDOWN:**\n")
+                    for barrier in barriers[:15]:  # Show top 15 barriers
+                        pattern = barrier.get("pattern", "unknown")
+                        count = barrier.get("count", 0)
+                        admission_rate = barrier.get("admission_rate", 0)
+                        severity = barrier.get("severity", "MEDIUM")
+                        context_parts.append(f"- {pattern}: {count} mentions, {admission_rate:.1f}% admission rate [{severity}]\n")
+                    context_parts.append("\n")
+
+                # Add patterns if available
+                patterns = context_data.get("patterns", {})
+                if patterns:
+                    context_parts.append("**SUBSTANCE & SUCCESS FACTOR PATTERNS:**\n")
+                    substances = {k: v for k, v in patterns.items() if any(x in k.lower() for x in ['alcohol', 'meth', 'cocaine', 'marijuana', 'opioid'])}
+                    success_factors = {k: v for k, v in patterns.items() if any(x in k.lower() for x in ['family', 'employer', 'self', 'court'])}
+
+                    if substances:
+                        context_parts.append("Substances: ")
+                        context_parts.append(", ".join([f"{k} ({v})" for k, v in list(substances.items())[:5]]) + "\n")
+                    if success_factors:
+                        context_parts.append("Success Factors: ")
+                        context_parts.append(", ".join([f"{k} ({v})" for k, v in list(success_factors.items())[:5]]) + "\n")
+                    context_parts.append("\n")
+
+                context_parts.append("⚠️ IMPORTANT: Use these EXACT metrics when analyzing call notes. These are real data from Salesforce.\n")
+                context_parts.append("=" * 80 + "\n\n")
+                return "".join(context_parts)  # Return early for call notes
+
         # Check for Google Ads data in cross-platform context (google_data key)
         if "google_data" in context_data and context_data["google_data"]:
             google_data = context_data["google_data"]
