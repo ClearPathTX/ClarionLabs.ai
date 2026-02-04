@@ -25,19 +25,18 @@ class ClaudeService:
     """
 
     _instance: Optional['ClaudeService'] = None
+    _initialized: bool = False
 
     def __new__(cls):
         """Implement singleton pattern to reuse single ClaudeService instance."""
         if cls._instance is None:
             cls._instance = super(ClaudeService, cls).__new__(cls)
-            # Initialize only once
-            cls._instance._do_init()
         return cls._instance
 
-    def _do_init(self):
+    def __init__(self):
         """Initialize the Claude service with API credentials (only once)."""
-        # Skip if already initialized
-        if hasattr(self, '_initialized_flag'):
+        # Skip re-initialization if already initialized
+        if ClaudeService._initialized:
             return
 
         self.api_key = settings.ANTHROPIC_API_KEY
@@ -48,12 +47,8 @@ class ClaudeService:
         self.client = anthropic.Anthropic(api_key=self.api_key)
         self.model = settings.ANTHROPIC_MODEL
         self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
-        self._initialized_flag = True
+        ClaudeService._initialized = True
         logger.info(f"ClaudeService initialized (singleton) with model: {self.model}")
-
-    def __init__(self):
-        """Singleton __init__ - initialization is done in __new__"""
-        pass
 
     async def generate_insight(
         self,
