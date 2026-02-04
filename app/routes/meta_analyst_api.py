@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 from loguru import logger
+import json
 
 from app.db.session import get_marketing_db, get_app_db
 from app.llm.insights_generator import InsightsGenerator
@@ -28,6 +29,8 @@ from app.llm.schemas import (
     ClarificationRequest,
     ParsedQueryResponse
 )
+from app.llm.llm_service import ClaudeService
+import httpx
 
 
 def get_saas_user_meta_accounts(db: Session, saas_user_id: str) -> List[str]:
@@ -260,6 +263,15 @@ async def generate_smart_meta_insights(
     try:
         logger.info(f"Smart Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
+        # Check if this is a call notes query and route accordingly
+        if _is_call_notes_query(request.message):
+            logger.info(f"Detected call notes query, routing to call notes analyzer")
+            return await _fetch_call_notes_insights(
+                user_message=request.message,
+                marketing_db=marketing_db,
+                days=request.days
+            )
+
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
             current_user, app_db, request.account_ids
@@ -298,6 +310,161 @@ async def generate_smart_meta_insights(
     except Exception as e:
         logger.error(f"Error generating smart Meta insight: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+
+
+# =============================================================================
+# CALL NOTES ANALYTICS INTEGRATION
+# =============================================================================
+
+def _is_call_notes_query(message: str) -> bool:
+    """Detect if user is asking about call notes, barriers, admissions, etc."""
+    call_notes_keywords = [
+        "call note", "barrier", "admission", "admit", "conversion",
+        "voicemail", "insurance", "medicaid", "family", "substance",
+        "alcohol", "meth", "cocaine", "marijuana", "opioid",
+        "rejection", "why aren't people", "why are people",
+        "call analysis", "call pattern", "last 30 days",
+        "trend", "improving", "worsening", "facility"
+    ]
+    message_lower = message.lower()
+    return any(keyword in message_lower for keyword in call_notes_keywords)
+
+
+async def _fetch_call_notes_insights(
+    user_message: str,
+    marketing_db: Session,
+    days: int = 30
+) -> Dict[str, Any]:
+    """
+    Fetch call notes data and generate insights using Claude.
+    """
+    try:
+        # Determine time period from message
+        if "180" in user_message or "6 month" in user_message or "all time" in user_message.lower():
+            days = 180
+        elif "90" in user_message or "3 month" in user_message:
+            days = 90
+        elif "last 30" in user_message or "this month" in user_message:
+            days = 30
+        elif "week" in user_message.lower() or "last 7" in user_message:
+            days = 7
+
+        # Fetch analytics data
+        from app.routes.call_notes_analytics import _get_analytics_data, _get_timeseries_data
+        logger.info(f"Fetching analytics data for {days} days...")
+        analytics_data = await _get_analytics_data(marketing_db, days, include_trends=True)
+        logger.info(f"Analytics data type: {type(analytics_data)}, keys: {list(analytics_data.keys()) if isinstance(analytics_data, dict) else 'N/A'}")
+
+        # Fetch time-series data
+        logger.info(f"Fetching timeseries data...")
+        timeseries_data = await _get_timeseries_data(
+            db=marketing_db,
+            days=min(days, 180),  # timeseries requires min 30 days
+            interval="week" if days <= 90 else "month"
+        )
+        logger.info(f"Timeseries data type: {type(timeseries_data)}, keys: {list(timeseries_data.keys()) if isinstance(timeseries_data, dict) else 'N/A'}")
+
+        # Build context for Claude - use a simple text-based context instead of structured data
+        context = {
+            "summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "overall_admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(analytics_data.get("barriers", [])),
+                "top_barriers": [b.get("pattern") for b in analytics_data.get("barriers", [])[:5]]
+            }
+        }
+
+        # Generate insight using Claude
+        claude_service = ClaudeService()
+
+        system_prompt = """You are a Call Notes Analytics Expert. You analyze Salesforce call notes data to identify:
+- Treatment admission barriers (voicemail, insurance, cost, etc.)
+- Success factors (family involvement, employer pressure, self-motivation)
+- Substance-specific patterns (alcohol, meth, cocaine, marijuana, opioids)
+- Trends over time (improving/worsening barriers)
+- Admission rates and conversion patterns
+
+When analyzing data:
+1. Provide specific numbers (e.g., "3,248 calls mentioned voicemail")
+2. Calculate admission rates as percentages
+3. Identify patterns and correlations
+4. Highlight surprising findings
+5. Provide actionable recommendations
+
+Format your response clearly with:
+- Key findings (with specific numbers)
+- Barriers analysis (top 3-5)
+- Success factors
+- Trends (if applicable)
+- Recommendations"""
+
+        # Pass analytics data directly as context
+        logger.info(f"Passing context to Claude with analytics data")
+        response = await claude_service.generate_insight(
+            user_message=user_message,
+            system_prompt=system_prompt,
+            context_data=context
+        )
+
+        return {
+            "response": response,
+            "data_summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(analytics_data.get("barriers", [])),
+                "time_period_days": days,
+                "analysis_type": "call_notes"
+            },
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except Exception as e:
+        logger.error(f"Error fetching call notes insights: {type(e).__name__}: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise
+
+
+@router.post("/insights/call-notes")
+async def analyze_call_notes(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Analyze call notes and barriers to treatment admission.
+
+    Supports queries like:
+    - "What barriers blocked admissions last month?"
+    - "How many people cite voicemail as a reason?"
+    - "Compare family involvement vs employer pressure"
+    - "Show me recent trends in call notes"
+    - "Which substances have highest admission rates?"
+
+    Returns AI-generated insights with specific numbers and recommendations.
+    """
+    try:
+        logger.info(f"Call notes analysis request from user {current_user.id}: {request.message[:100]}")
+
+        # Fetch data and generate insights
+        result = await _fetch_call_notes_insights(
+            user_message=request.message,
+            marketing_db=marketing_db,
+            days=request.days
+        )
+
+        logger.info(f"Call notes analysis generated for user {current_user.id}")
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing call notes: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error analyzing call notes: {str(e)}")
 
 
 @router.post("/insights/stream")
