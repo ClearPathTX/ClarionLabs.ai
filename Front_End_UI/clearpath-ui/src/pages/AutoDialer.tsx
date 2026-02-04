@@ -567,14 +567,12 @@ export const AutoDialer = () => {
   // Facilities Tab State
   const [facilitiesData, setFacilitiesData] = useState<FacilityDetail[]>([])
   const [selectedFacility, setSelectedFacility] = useState<FacilityDetail | null>(null)
-  const [showEditFacilityModal, setShowEditFacilityModal] = useState(false)
   const [showRepAssignmentModal, setShowRepAssignmentModal] = useState(false)
   const [facilitySearchTerm, setFacilitySearchTerm] = useState('')
   const [facilityFilter, setFacilityFilter] = useState<'all' | 'active' | 'inactive'>('all')
-  const [facilityFormData, setFacilityFormData] = useState({ name: '', npi: '', transfer_number: '', is_active: true })
-  const [facilityFormLoading, setFacilityFormLoading] = useState(false)
   const [selectedRepsForAssignment, setSelectedRepsForAssignment] = useState<Set<number>>(new Set())
   const [repsWithStatus, setRepsWithStatus] = useState<RepWithStatus[]>([])
+  const [repAssignmentLoading, setRepAssignmentLoading] = useState(false)
 
   // History Tab State
   const [historyData, setHistoryData] = useState<any[]>([])
@@ -1829,50 +1827,6 @@ export const AutoDialer = () => {
     return filtered
   }, [historyData, historySearchTerm, historyFacilityFilter])
 
-  // Handle save facility (create or update)
-  const handleSaveFacility = async () => {
-    if (!facilityFormData.name.trim()) {
-      toast.error('Facility name is required')
-      return
-    }
-
-    setFacilityFormLoading(true)
-    try {
-      const endpoint = selectedFacility
-        ? `${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}`
-        : `${API_BASE_URL}/auto-dialer/facilities/create`
-
-      const method = selectedFacility ? 'PUT' : 'POST'
-
-      const response = await fetch(endpoint, {
-        method,
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          name: facilityFormData.name.trim(),
-          npi: facilityFormData.npi || null,
-          transfer_number: facilityFormData.transfer_number || null,
-          is_active: facilityFormData.is_active,
-        }),
-      })
-
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.detail || 'Failed to save facility')
-      }
-
-      toast.success(selectedFacility ? 'Facility updated' : 'Facility created')
-      setShowEditFacilityModal(false)
-      setSelectedFacility(null)
-      setFacilityFormData({ name: '', npi: '', transfer_number: '', is_active: true })
-      fetchFacilitiesData()
-    } catch (err: any) {
-      console.error('Error saving facility:', err)
-      toast.error(err.message || 'Failed to save facility')
-    } finally {
-      setFacilityFormLoading(false)
-    }
-  }
-
   // Computed: filtered facilities based on search and filter
   const filteredFacilities = facilitiesData.filter(facility => {
     const matchesSearch = facilitySearchTerm === '' ||
@@ -1902,42 +1856,6 @@ export const AutoDialer = () => {
       case 'busy': return 'bg-yellow-500'
       case 'on_call': return 'bg-red-500'
       default: return 'bg-gray-500'
-    }
-  }
-
-  // Open create facility modal
-  const handleOpenCreateFacility = () => {
-    setSelectedFacility(null)
-    setFacilityFormData({ name: '', npi: '', transfer_number: '', is_active: true })
-    setShowEditFacilityModal(true)
-  }
-
-  // Open edit facility modal
-  const handleOpenEditFacility = (facility: FacilityDetail) => {
-    setSelectedFacility(facility)
-    setFacilityFormData({
-      name: facility.name,
-      npi: facility.npi || '',
-      transfer_number: facility.transfer_number || '',
-      is_active: facility.is_active,
-    })
-    setShowEditFacilityModal(true)
-  }
-
-  // Toggle facility active status
-  const handleToggleFacilityStatus = async (facility: FacilityDetail) => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${facility.id}`, {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ is_active: !facility.is_active }),
-      })
-      if (!response.ok) throw new Error('Failed to update facility')
-      toast.success(`Facility ${facility.is_active ? 'deactivated' : 'activated'}`)
-      fetchFacilitiesData()
-    } catch (err) {
-      console.error('Error toggling facility status:', err)
-      toast.error('Failed to update facility status')
     }
   }
 
@@ -4331,14 +4249,6 @@ export const AutoDialer = () => {
                   Refresh
                 </button>
 
-                {/* Add Facility Button */}
-                <button
-                  onClick={handleOpenCreateFacility}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl shadow-lg shadow-green-500/30 transition-all"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add Facility
-                </button>
               </div>
             </div>
 
@@ -4357,17 +4267,8 @@ export const AutoDialer = () => {
                 <p className="text-gray-400 mb-6">
                   {facilitySearchTerm || facilityFilter !== 'all'
                     ? 'Try adjusting your search or filter'
-                    : 'Create your first facility to get started'}
+                    : 'Facilities are automatically created from leads data'}
                 </p>
-                {!facilitySearchTerm && facilityFilter === 'all' && (
-                  <button
-                    onClick={handleOpenCreateFacility}
-                    className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white font-medium rounded-xl shadow-lg shadow-purple-500/30 transition-all"
-                  >
-                    <Plus className="w-5 h-5" />
-                    Create Facility
-                  </button>
-                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -4397,22 +4298,6 @@ export const AutoDialer = () => {
                         </div>
                       </div>
 
-                      {/* Status Toggle */}
-                      <button
-                        onClick={() => handleToggleFacilityStatus(facility)}
-                        className={`p-1.5 rounded-lg transition-colors ${
-                          facility.is_active
-                            ? 'text-green-400 hover:bg-green-500/20'
-                            : 'text-gray-400 hover:bg-gray-500/20'
-                        }`}
-                        title={facility.is_active ? 'Deactivate facility' : 'Activate facility'}
-                      >
-                        {facility.is_active ? (
-                          <ToggleRight className="w-6 h-6" />
-                        ) : (
-                          <ToggleLeft className="w-6 h-6" />
-                        )}
-                      </button>
                     </div>
 
                     {/* Stats Row */}
@@ -4461,13 +4346,6 @@ export const AutoDialer = () => {
 
                     {/* Action Buttons */}
                     <div className="flex gap-2 pt-3 border-t border-navy-600/50">
-                      <button
-                        onClick={() => handleOpenEditFacility(facility)}
-                        className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 hover:text-white rounded-lg transition-colors text-sm"
-                      >
-                        <Edit className="w-4 h-4" />
-                        Edit
-                      </button>
                       <button
                         onClick={() => handleOpenRepAssignment(facility)}
                         className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-purple-500/20 hover:bg-purple-500/30 text-purple-400 hover:text-purple-300 rounded-lg transition-colors text-sm"
@@ -4903,146 +4781,15 @@ export const AutoDialer = () => {
               </button>
               <button
                 onClick={handleSaveRepAssignments}
-                disabled={facilityFormLoading}
+                disabled={repAssignmentLoading}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-purple-500 to-pink-600 hover:from-purple-600 hover:to-pink-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
               >
-                {facilityFormLoading ? (
+                {repAssignmentLoading ? (
                   <Loader2 className="w-5 h-5 animate-spin" />
                 ) : (
                   <>
                     <Check className="w-5 h-5" />
                     Save Assignments
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Create/Edit Facility Modal */}
-      {showEditFacilityModal && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-navy-800 rounded-2xl border border-purple-500/30 w-full max-w-md shadow-2xl shadow-purple-500/20">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-6 border-b border-navy-700 bg-gradient-to-r from-purple-500/10 to-pink-500/10">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center">
-                  <Building2 className="w-5 h-5 text-purple-400" />
-                </div>
-                <h3 className="text-lg font-semibold text-white">
-                  {selectedFacility ? 'Edit Facility' : 'Add Facility'}
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowEditFacilityModal(false)}
-                className="p-2 hover:bg-navy-700 rounded-lg transition-colors"
-              >
-                <X className="w-5 h-5 text-gray-400" />
-              </button>
-            </div>
-
-            {/* Modal Content */}
-            <div className="p-6 space-y-5">
-              {/* Facility Name */}
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">
-                  Facility Name <span className="text-red-400">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={facilityFormData.name}
-                  onChange={(e) => setFacilityFormData({ ...facilityFormData, name: e.target.value })}
-                  placeholder="Enter facility name"
-                  className="w-full px-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
-                />
-              </div>
-
-              {/* NPI */}
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">
-                  NPI (10 digits)
-                </label>
-                <div className="relative">
-                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                  <input
-                    type="text"
-                    value={facilityFormData.npi}
-                    onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, '').slice(0, 10)
-                      setFacilityFormData({ ...facilityFormData, npi: val })
-                    }}
-                    placeholder="1234567890"
-                    maxLength={10}
-                    className="w-full pl-10 pr-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors font-mono"
-                  />
-                </div>
-                {facilityFormData.npi && facilityFormData.npi.length !== 10 && (
-                  <p className="text-amber-400 text-xs mt-1.5">NPI must be exactly 10 digits</p>
-                )}
-              </div>
-
-              {/* Transfer Number */}
-              <div>
-                <label className="block text-sm font-medium text-gray-400 mb-2">
-                  Transfer Number
-                </label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                  <input
-                    type="tel"
-                    value={facilityFormData.transfer_number}
-                    onChange={(e) => setFacilityFormData({ ...facilityFormData, transfer_number: e.target.value })}
-                    placeholder="+1 (555) 123-4567"
-                    className="w-full pl-10 pr-4 py-3 bg-navy-700 border border-navy-600 rounded-xl text-white placeholder-gray-500 focus:outline-none focus:border-purple-500 transition-colors"
-                  />
-                </div>
-              </div>
-
-              {/* Active Toggle */}
-              <div className="flex items-center justify-between p-4 bg-navy-700/50 rounded-xl">
-                <div>
-                  <span className="text-white font-medium">Active Status</span>
-                  <p className="text-sm text-gray-400 mt-0.5">
-                    {facilityFormData.is_active ? 'Facility is active and visible' : 'Facility is hidden from dialer'}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setFacilityFormData({ ...facilityFormData, is_active: !facilityFormData.is_active })}
-                  className={`p-1 rounded-lg transition-colors ${
-                    facilityFormData.is_active
-                      ? 'text-green-400 hover:bg-green-500/20'
-                      : 'text-gray-400 hover:bg-gray-500/20'
-                  }`}
-                >
-                  {facilityFormData.is_active ? (
-                    <ToggleRight className="w-8 h-8" />
-                  ) : (
-                    <ToggleLeft className="w-8 h-8" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="flex gap-3 p-6 border-t border-navy-700 bg-navy-900/30">
-              <button
-                onClick={() => setShowEditFacilityModal(false)}
-                className="flex-1 px-4 py-3 border border-navy-600 text-gray-400 hover:text-white hover:border-navy-500 rounded-xl transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleSaveFacility}
-                disabled={facilityFormLoading || !facilityFormData.name.trim()}
-                className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 text-white font-medium rounded-xl disabled:opacity-50 transition-all"
-              >
-                {facilityFormLoading ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <>
-                    <Check className="w-5 h-5" />
-                    {selectedFacility ? 'Save Changes' : 'Create Facility'}
                   </>
                 )}
               </button>

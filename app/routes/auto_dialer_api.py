@@ -27,8 +27,6 @@ from app.models.sqlalchemy_models import (
     PowerDialerLead,
     RepDialerSessionDB,
     FacilityRepAssignmentDB,
-    Facility as FacilityDB,
-    FacilityRep as FacilityRepDB,
 )
 from app.models.auto_dialer_schemas import (
     DialerConfig,
@@ -59,8 +57,6 @@ from app.models.auto_dialer_schemas import (
     FacilityLeadSummary,
     # Facility management schemas
     FacilityRepInfo,
-    FacilityCreateRequest,
-    FacilityUpdateRequest,
     FacilityResponse,
     FacilityAssignRepsRequest,
     FacilityAssignRepsResponse,
@@ -2043,77 +2039,6 @@ async def get_pending_decision(
 # FACILITY MANAGEMENT ENDPOINTS (Admin CRUD)
 # =============================================================================
 
-def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
-    """Helper to get lead stats for a facility from marketing database."""
-    try:
-        with MarketingSessionLocal() as mkt_db:
-            # Get today's start timestamp (UTC)
-            today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-
-            total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name
-            ).scalar() or 0
-
-            pending = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name,
-                PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
-            ).scalar() or 0
-
-            # Count leads that were called today (have last_call_at >= today)
-            calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name,
-                PowerDialerLead.last_call_at >= today_start
-            ).scalar() or 0
-
-            return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
-    except Exception as e:
-        logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
-        return {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
-
-
-def _build_facility_response(
-    facility: FacilityDB,
-    db: Session,
-    include_stats: bool = True
-) -> FacilityResponse:
-    """Helper to build a FacilityResponse from a facility model."""
-    # Get assigned reps with user info
-    assigned_reps = []
-    for assignment in facility.rep_assignments:
-        if assignment.is_active:
-            # Try to get user info from app database
-            user = db.query(User).filter(User.id == assignment.rep_id).first()
-            assigned_reps.append(FacilityRepInfo(
-                rep_id=assignment.rep_id,
-                rep_name=user.full_name if user else None,
-                rep_email=user.email if user else None,
-                assigned_at=assignment.assigned_at,
-                assigned_by=assignment.assigned_by,
-                is_active=assignment.is_active
-            ))
-
-    # Get lead stats if requested
-    stats = {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
-    if include_stats:
-        stats = _get_facility_lead_stats(db, facility.name)
-
-    return FacilityResponse(
-        id=facility.id,
-        name=facility.name,
-        transfer_number=facility.transfer_number,
-        npi=facility.npi,
-        is_active=facility.is_active,
-        created_at=facility.created_at,
-        updated_at=facility.updated_at,
-        created_by=facility.created_by,
-        total_leads=stats["total_leads"],
-        pending_leads=stats["pending_leads"],
-        calls_today=stats["calls_today"],
-        assigned_reps_count=len(assigned_reps),
-        assigned_reps=assigned_reps
-    )
-
-
 @router.get("/facilities/all", response_model=List[FacilityResponse])
 async def list_all_facilities(
     current_user: User = Depends(require_rep_admin),
@@ -2123,103 +2048,85 @@ async def list_all_facilities(
     """
     List all facilities with their stats and assigned reps.
 
-    Requires rep_admin role.
-
-    Args:
-        include_inactive: If True, include inactive facilities
-    """
-    query = db.query(FacilityDB)
-    if not include_inactive:
-        query = query.filter(FacilityDB.is_active == True)
-
-    facilities = query.order_by(FacilityDB.name).all()
-
-    return [_build_facility_response(f, db, include_stats=True) for f in facilities]
-
-
-@router.post("/facilities/create", response_model=FacilityResponse)
-async def create_facility(
-    request: FacilityCreateRequest,
-    current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
-):
-    """
-    Create a new facility.
+    Uses the legacy system: facilities from power_dialer_leads.facility_name
+    and rep assignments from facility_rep_assignments table.
 
     Requires rep_admin role.
     """
-    # Check if facility with same name already exists
-    existing = db.query(FacilityDB).filter(FacilityDB.name == request.name).first()
-    if existing:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Facility with name '{request.name}' already exists"
-        )
+    results = []
 
-    # Create new facility
-    facility = FacilityDB(
-        id=str(uuid.uuid4()),
-        name=request.name,
-        transfer_number=request.transfer_number,
-        npi=request.npi,
-        is_active=request.is_active,
-        created_by=current_user.id,
-    )
+    with MarketingSessionLocal() as mkt_db:
+        # Get today's start timestamp for calls_today calculation
+        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
-    db.add(facility)
-    db.commit()
-    db.refresh(facility)
+        # Get all distinct facility names with their lead counts and transfer numbers from power_dialer_leads
+        facility_data = mkt_db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id).label('total_leads'),
+            func.max(PowerDialerLead.facility_transfer_number).label('transfer_number')
+        ).filter(
+            PowerDialerLead.facility_name.isnot(None),
+            PowerDialerLead.facility_name != ''
+        ).group_by(PowerDialerLead.facility_name).all()
 
-    logger.info(f"Facility '{facility.name}' created by user {current_user.id}")
+        # Get all active rep assignments from legacy table
+        all_assignments = mkt_db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.is_active == True
+        ).all()
 
-    return _build_facility_response(facility, db, include_stats=False)
+        # Build a dict of facility_name -> list of assignments
+        assignments_by_facility = {}
+        for assignment in all_assignments:
+            if assignment.facility_name not in assignments_by_facility:
+                assignments_by_facility[assignment.facility_name] = []
+            assignments_by_facility[assignment.facility_name].append(assignment)
 
+        for facility_name, total_leads, transfer_number in facility_data:
+            # Get pending leads count
+            pending_leads = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
+            ).scalar() or 0
 
-@router.put("/facilities/{facility_id}", response_model=FacilityResponse)
-async def update_facility(
-    facility_id: str,
-    request: FacilityUpdateRequest,
-    current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
-):
-    """
-    Update a facility.
+            # Get calls today count
+            calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
+                PowerDialerLead.facility_name == facility_name,
+                PowerDialerLead.last_call_at >= today_start
+            ).scalar() or 0
 
-    Requires rep_admin role.
-    """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
-    if not facility:
-        raise HTTPException(status_code=404, detail="Facility not found")
+            # Get assigned reps for this facility
+            facility_assignments = assignments_by_facility.get(facility_name, [])
+            assigned_reps = []
+            for assignment in facility_assignments:
+                # Try to get user info from app database
+                user = db.query(User).filter(User.id == assignment.rep_id).first()
+                assigned_reps.append(FacilityRepInfo(
+                    rep_id=assignment.rep_id,
+                    rep_name=assignment.rep_name or (user.full_name if user else None),
+                    rep_email=user.email if user else None,
+                    assigned_at=assignment.created_at,
+                    assigned_by=None,
+                    is_active=assignment.is_active
+                ))
 
-    # Check for name conflict if renaming
-    if request.name and request.name != facility.name:
-        existing = db.query(FacilityDB).filter(
-            FacilityDB.name == request.name,
-            FacilityDB.id != facility_id
-        ).first()
-        if existing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Facility with name '{request.name}' already exists"
-            )
-        facility.name = request.name
+            results.append(FacilityResponse(
+                id=facility_name,  # Use facility name as ID (legacy system has no UUIDs)
+                name=facility_name,
+                transfer_number=transfer_number,
+                npi=None,  # Legacy system doesn't track NPI
+                is_active=True,  # Legacy system doesn't track is_active per facility
+                created_at=None,
+                updated_at=None,
+                created_by=None,
+                total_leads=total_leads,
+                pending_leads=pending_leads,
+                calls_today=calls_today,
+                assigned_reps_count=len(assigned_reps),
+                assigned_reps=assigned_reps
+            ))
 
-    # Update other fields if provided
-    if request.transfer_number is not None:
-        facility.transfer_number = request.transfer_number
-
-    if request.npi is not None:
-        facility.npi = request.npi
-
-    if request.is_active is not None:
-        facility.is_active = request.is_active
-
-    db.commit()
-    db.refresh(facility)
-
-    logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
-
-    return _build_facility_response(facility, db, include_stats=True)
+    # Sort by facility name
+    return sorted(results, key=lambda f: f.name)
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
@@ -2234,102 +2141,65 @@ async def assign_reps_to_facility(
 
     Requires rep_admin role.
 
-    This creates FacilityRep entries linking reps to the facility.
-    If a rep is already assigned, they are skipped (counted in already_assigned_count).
-
-    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
-    used by power_dialer_leads_api.py for lead filtering.
+    Uses the legacy system: facility_id is the facility name,
+    and assignments are stored in facility_rep_assignments table.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
-    if not facility:
-        raise HTTPException(status_code=404, detail="Facility not found")
+    # facility_id is actually the facility name in the legacy system
+    facility_name = facility_id
 
     assigned_count = 0
     already_assigned_count = 0
-    assigned_rep_info = []  # Track (rep_id, rep_name) for legacy table sync
 
-    for rep_id in request.rep_ids:
-        # Check if user exists and has appropriate role
-        user = db.query(User).filter(User.id == rep_id).first()
-        if not user:
-            logger.warning(f"User {rep_id} not found when assigning to facility {facility_id}")
-            continue
+    with MarketingSessionLocal() as mkt_db:
+        for rep_id in request.rep_ids:
+            # Check if user exists and has appropriate role
+            user = db.query(User).filter(User.id == rep_id).first()
+            if not user:
+                logger.warning(f"User {rep_id} not found when assigning to facility {facility_name}")
+                continue
 
-        if user.role not in ['rep', 'rep_admin']:
-            logger.warning(f"User {rep_id} has role '{user.role}', not rep or rep_admin")
-            continue
+            if user.role not in ['rep', 'rep_admin']:
+                logger.warning(f"User {rep_id} has role '{user.role}', not rep or rep_admin")
+                continue
 
-        # Check if already assigned
-        existing = db.query(FacilityRepDB).filter(
-            FacilityRepDB.facility_id == facility_id,
-            FacilityRepDB.rep_id == rep_id
-        ).first()
+            rep_name = user.full_name or user.email
 
-        if existing:
-            # Reactivate if was deactivated
-            if not existing.is_active:
-                existing.is_active = True
-                existing.assigned_at = datetime.utcnow()
-                existing.assigned_by = current_user.id
-                assigned_count += 1
-                assigned_rep_info.append((rep_id, user.full_name or user.email))
+            # Check if already assigned in legacy table
+            existing = mkt_db.query(FacilityRepAssignmentDB).filter(
+                FacilityRepAssignmentDB.facility_name == facility_name,
+                FacilityRepAssignmentDB.rep_id == rep_id
+            ).first()
+
+            if existing:
+                # Reactivate if was deactivated
+                if not existing.is_active:
+                    existing.is_active = True
+                    existing.rep_name = rep_name
+                    existing.updated_at = datetime.utcnow()
+                    assigned_count += 1
+                else:
+                    already_assigned_count += 1
             else:
-                already_assigned_count += 1
-        else:
-            # Create new assignment
-            assignment = FacilityRepDB(
-                facility_id=facility_id,
-                rep_id=rep_id,
-                assigned_by=current_user.id,
-                is_active=True
-            )
-            db.add(assignment)
-            assigned_count += 1
-            assigned_rep_info.append((rep_id, user.full_name or user.email))
+                # Create new assignment
+                assignment = FacilityRepAssignmentDB(
+                    facility_name=facility_name,
+                    rep_id=rep_id,
+                    rep_name=rep_name,
+                    is_active=True
+                )
+                mkt_db.add(assignment)
+                assigned_count += 1
 
-    db.commit()
-
-    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
-    # This table is used by power_dialer_leads_api.py for lead filtering
-    if assigned_rep_info:
-        try:
-            with MarketingSessionLocal() as mkt_db:
-                for rep_id, rep_name in assigned_rep_info:
-                    # Check if record exists
-                    existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
-                        FacilityRepAssignmentDB.facility_name == facility.name,
-                        FacilityRepAssignmentDB.rep_id == rep_id
-                    ).first()
-
-                    if existing_legacy:
-                        # Reactivate if was deactivated
-                        existing_legacy.is_active = True
-                        existing_legacy.rep_name = rep_name
-                        existing_legacy.updated_at = datetime.utcnow()
-                    else:
-                        # Create new assignment
-                        legacy_assignment = FacilityRepAssignmentDB(
-                            facility_name=facility.name,
-                            rep_id=rep_id,
-                            rep_name=rep_name,
-                            is_active=True
-                        )
-                        mkt_db.add(legacy_assignment)
-
-                mkt_db.commit()
-                logger.info(f"Synced {len(assigned_rep_info)} rep assignments to legacy FacilityRepAssignmentDB")
-        except Exception as e:
-            logger.error(f"Failed to sync to legacy FacilityRepAssignmentDB: {e}")
-            # Don't fail the request - the primary FacilityRep table was updated successfully
+        mkt_db.commit()
 
     logger.info(
-        f"Assigned {assigned_count} reps to facility '{facility.name}' "
+        f"Assigned {assigned_count} reps to facility '{facility_name}' "
         f"({already_assigned_count} already assigned) by user {current_user.id}"
     )
 
     return FacilityAssignRepsResponse(
         facility_id=facility_id,
-        facility_name=facility.name,
+        facility_name=facility_name,
         assigned_count=assigned_count,
         already_assigned_count=already_assigned_count,
         rep_ids=request.rep_ids
@@ -2347,25 +2217,33 @@ async def get_facility_reps(
     Get all reps assigned to a facility.
 
     Requires rep_admin role.
+
+    Uses the legacy system: facility_id is the facility name,
+    and assignments are stored in facility_rep_assignments table.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
-    if not facility:
-        raise HTTPException(status_code=404, detail="Facility not found")
+    # facility_id is actually the facility name in the legacy system
+    facility_name = facility_id
 
     reps = []
-    for assignment in facility.rep_assignments:
-        if not include_inactive and not assignment.is_active:
-            continue
+    with MarketingSessionLocal() as mkt_db:
+        query = mkt_db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.facility_name == facility_name
+        )
+        if not include_inactive:
+            query = query.filter(FacilityRepAssignmentDB.is_active == True)
 
-        user = db.query(User).filter(User.id == assignment.rep_id).first()
-        reps.append(FacilityRepInfo(
-            rep_id=assignment.rep_id,
-            rep_name=user.full_name if user else None,
-            rep_email=user.email if user else None,
-            assigned_at=assignment.assigned_at,
-            assigned_by=assignment.assigned_by,
-            is_active=assignment.is_active
-        ))
+        assignments = query.all()
+
+        for assignment in assignments:
+            user = db.query(User).filter(User.id == assignment.rep_id).first()
+            reps.append(FacilityRepInfo(
+                rep_id=assignment.rep_id,
+                rep_name=assignment.rep_name or (user.full_name if user else None),
+                rep_email=user.email if user else None,
+                assigned_at=assignment.created_at,
+                assigned_by=None,
+                is_active=assignment.is_active
+            ))
 
     return reps
 
@@ -2382,64 +2260,45 @@ async def remove_rep_from_facility(
 
     Requires rep_admin role.
 
-    This soft-deletes the assignment by setting is_active=False.
-
-    Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
-    used by power_dialer_leads_api.py for lead filtering.
+    Uses the legacy system: facility_id is the facility name,
+    and assignments are stored in facility_rep_assignments table.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
-    if not facility:
-        raise HTTPException(status_code=404, detail="Facility not found")
+    # facility_id is actually the facility name in the legacy system
+    facility_name = facility_id
 
-    assignment = db.query(FacilityRepDB).filter(
-        FacilityRepDB.facility_id == facility_id,
-        FacilityRepDB.rep_id == rep_id
-    ).first()
+    with MarketingSessionLocal() as mkt_db:
+        # Check if the assignment exists
+        assignment = mkt_db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.facility_name == facility_name,
+            FacilityRepAssignmentDB.rep_id == rep_id
+        ).first()
 
-    if not assignment:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Rep {rep_id} is not assigned to this facility"
-        )
+        if not assignment:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Rep {rep_id} is not assigned to facility '{facility_name}'"
+            )
 
-    if not assignment.is_active:
-        return FacilityRemoveRepResponse(
-            facility_id=facility_id,
-            rep_id=rep_id,
-            success=True,
-            message="Rep was already removed from this facility"
-        )
+        if not assignment.is_active:
+            return FacilityRemoveRepResponse(
+                facility_id=facility_id,
+                rep_id=rep_id,
+                success=True,
+                message="Rep was already removed from this facility"
+            )
 
-    # Soft delete - set is_active to False
-    assignment.is_active = False
-    db.commit()
-
-    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
-    # This table is used by power_dialer_leads_api.py for lead filtering
-    try:
-        with MarketingSessionLocal() as mkt_db:
-            existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
-                FacilityRepAssignmentDB.facility_name == facility.name,
-                FacilityRepAssignmentDB.rep_id == rep_id
-            ).first()
-
-            if existing_legacy:
-                existing_legacy.is_active = False
-                existing_legacy.updated_at = datetime.utcnow()
-                mkt_db.commit()
-                logger.info(f"Deactivated rep {rep_id} in legacy FacilityRepAssignmentDB for facility '{facility.name}'")
-    except Exception as e:
-        logger.error(f"Failed to sync removal to legacy FacilityRepAssignmentDB: {e}")
-        # Don't fail the request - the primary FacilityRep table was updated successfully
+        # Soft delete - set is_active to False
+        assignment.is_active = False
+        assignment.updated_at = datetime.utcnow()
+        mkt_db.commit()
 
     logger.info(
-        f"Removed rep {rep_id} from facility '{facility.name}' "
-        f"(ID: {facility_id}) by user {current_user.id}"
+        f"Removed rep {rep_id} from facility '{facility_name}' by user {current_user.id}"
     )
 
     return FacilityRemoveRepResponse(
         facility_id=facility_id,
         rep_id=rep_id,
         success=True,
-        message=f"Rep successfully removed from facility '{facility.name}'"
+        message=f"Rep successfully removed from facility '{facility_name}'"
     )
