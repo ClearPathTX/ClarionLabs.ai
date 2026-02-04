@@ -14,7 +14,7 @@ from loguru import logger
 
 from app.db.session import get_marketing_db
 
-router = APIRouter(prefix="/api/crm/call-notes", tags=["call-notes-analytics"])
+router = APIRouter(prefix="/crm/call-notes", tags=["call-notes-analytics"])
 
 
 def _get_patterns() -> Dict[str, str]:
@@ -136,6 +136,9 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
         pattern_counts, pattern_admitted, total_admitted = _analyze_notes(notes)
         barriers = _extract_barriers(pattern_counts, pattern_admitted, min_threshold=50)
         overall_admission_rate = (total_admitted / len(notes) * 100) if notes else 0
+
+        # Debug logging
+        logger.info(f"Total notes: {len(notes)}, Total admitted: {total_admitted}, Calculated rate: {overall_admission_rate:.2f}%")
 
         response = {
             "total_notes": len(notes),
