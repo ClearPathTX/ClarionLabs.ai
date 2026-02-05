@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.db.session import get_marketing_db, get_app_db
 from app.models.sqlalchemy_models import User
+from app.services.ctm_call_fetcher import CTMCallFetcher
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 router = APIRouter(prefix="/crm/response-metrics", tags=["CRM - Response Metrics"])
@@ -102,6 +103,36 @@ class LeadResponseMetricsResponse(BaseModel):
     top_facilities: List[FacilityMetrics]
     response_distribution: List[ResponseTimeBucket]
     recent_leads: List[LeadSnapshot]
+    data_quality: DataQualityMetadata
+    generated_at: datetime
+
+
+# ==================== CTM First-Call Metrics ====================
+
+class CTMCallMatchResult(BaseModel):
+    """Result of a CTM call matched to a lead"""
+    lead_id: int
+    lead_name: Optional[str]
+    phone_number: Optional[str]
+    facility_name: Optional[str]
+    created_time: Optional[datetime]
+    first_call_time: Optional[datetime]
+    response_hours: float
+    call_outcome: Optional[str]
+    is_new_caller: bool
+
+
+class CTMFirstCallMetrics(BaseModel):
+    """CTM-based accurate first-call response metrics"""
+    total_leads_analyzed: int
+    matched_to_ctm: int
+    match_percentage: float
+    avg_response_hours: Optional[float]
+    median_response_hours: Optional[float]
+    min_response_hours: Optional[float]
+    max_response_hours: Optional[float]
+    matched_leads: List[CTMCallMatchResult]
+    comparison_with_database: dict  # Comparison with last_call_at metrics
     data_quality: DataQualityMetadata
     generated_at: datetime
 
@@ -380,3 +411,190 @@ async def get_facility_response_metrics(
     Get response time metrics for a specific facility.
     """
     return await get_lead_response_metrics(facility_name=facility_name, days=days, user=user, db=db)
+
+
+@router.get("/ctm-first-calls", response_model=CTMFirstCallMetrics)
+async def get_ctm_first_call_metrics(
+    days: int = Query(7, ge=1, le=30, description="Number of days to fetch from CTM (default: 7)"),
+    user: User = Depends(get_current_user_or_fail),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Get ACCURATE first-call response times by matching CTM call records to leads.
+
+    This endpoint provides real first-call response times by:
+    1. Fetching call records from CTM API for the last N days
+    2. Matching calls to power_dialer_leads by phone number
+    3. Calculating response time: time from lead creation to first call
+
+    Returns comparison with database last_call_at metric.
+
+    Why CTM data is more accurate:
+    - CTM has actual call timestamp with timezone
+    - Tracks first call vs last call distinction
+    - Not affected by multiple calls per lead
+    """
+    try:
+        from datetime import timezone as dt_timezone
+
+        # Fetch calls from CTM API
+        fetcher = CTMCallFetcher()
+        first_calls = fetcher.get_first_calls_by_phone(days=days)
+
+        if not first_calls:
+            # Return empty results if no CTM data
+            return CTMFirstCallMetrics(
+                total_leads_analyzed=0,
+                matched_to_ctm=0,
+                match_percentage=0.0,
+                avg_response_hours=None,
+                median_response_hours=None,
+                min_response_hours=None,
+                max_response_hours=None,
+                matched_leads=[],
+                comparison_with_database={},
+                data_quality=DataQualityMetadata(
+                    time_period=f"Last {days} days from CTM",
+                    accuracy_note="No CTM data available for this period",
+                    known_limitations=["No calls found in CTM"],
+                    recommendations=["Verify CTM API credentials and data availability"]
+                ),
+                generated_at=datetime.utcnow(),
+            )
+
+        # Fetch recent leads from database
+        leads_query = f"""
+            SELECT
+                id,
+                full_name,
+                phone_number,
+                facility_name,
+                created_time
+            FROM power_dialer_leads
+            WHERE created_time IS NOT NULL
+                AND created_time >= NOW() - INTERVAL '{days} days'
+            ORDER BY created_time DESC
+        """
+        leads_result = db.execute(text(leads_query)).fetchall()
+
+        # Helper function to normalize phone
+        def normalize_phone(phone: str) -> str:
+            if not phone:
+                return ""
+            digits = "".join(c for c in phone if c.isdigit())
+            if len(digits) == 10:
+                digits = "1" + digits
+            return digits
+
+        # Match CTM calls to leads
+        matched_leads = []
+        response_times = []
+
+        for lead in leads_result:
+            lead_phone = normalize_phone(lead[2])  # phone_number
+
+            if lead_phone in first_calls:
+                ctm_call = first_calls[lead_phone]
+
+                if lead[4] and ctm_call.call_datetime:  # created_time and call_datetime
+                    # Convert to UTC for proper comparison
+                    if ctm_call.call_datetime.tzinfo:
+                        call_datetime_utc = ctm_call.call_datetime.astimezone(dt_timezone.utc).replace(tzinfo=None)
+                    else:
+                        call_datetime_utc = ctm_call.call_datetime
+
+                    # Filter: Only business hours (10am-5pm) and weekdays (Mon-Fri)
+                    call_hour = call_datetime_utc.hour
+                    call_weekday = call_datetime_utc.weekday()  # 0=Mon, 6=Sun
+
+                    # Skip if outside business hours (10am-5pm) or on weekend (Sat=5, Sun=6)
+                    if call_hour < 10 or call_hour >= 17 or call_weekday >= 5:
+                        continue
+
+                    lead_created_utc = lead[4].replace(tzinfo=None)
+                    time_diff = call_datetime_utc - lead_created_utc
+                    hours = time_diff.total_seconds() / 3600
+
+                    response_times.append(hours)
+                    matched_leads.append(CTMCallMatchResult(
+                        lead_id=lead[0],
+                        lead_name=lead[1],
+                        phone_number=lead_phone[-10:] if len(lead_phone) >= 10 else lead_phone,
+                        facility_name=lead[3],
+                        created_time=lead[4],
+                        first_call_time=call_datetime_utc,
+                        response_hours=round(hours, 2),
+                        call_outcome=ctm_call.call_outcome,
+                        is_new_caller=ctm_call.is_first_call
+                    ))
+
+        # Calculate statistics
+        total_leads = len(leads_result)
+        matched_count = len(matched_leads)
+        match_pct = (matched_count / total_leads * 100) if total_leads > 0 else 0
+
+        avg_response = sum(response_times) / len(response_times) if response_times else None
+        if response_times:
+            response_times_sorted = sorted(response_times)
+            median_response = response_times_sorted[len(response_times_sorted) // 2]
+            min_response = min(response_times)
+            max_response = max(response_times)
+        else:
+            median_response = None
+            min_response = None
+            max_response = None
+
+        # Get database comparison (last_call_at metrics)
+        db_comparison_query = f"""
+            SELECT
+                ROUND(AVG(EXTRACT(EPOCH FROM (last_call_at - created_time)) / 3600)::numeric, 2) as avg_hours,
+                ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (last_call_at - created_time)) / 3600)::numeric, 2) as median_hours
+            FROM power_dialer_leads
+            WHERE created_time IS NOT NULL
+                AND last_call_at IS NOT NULL
+                AND created_time >= NOW() - INTERVAL '{days} days'
+        """
+        db_comparison = db.execute(text(db_comparison_query)).fetchone()
+
+        comparison = {
+            "database_avg_hours": float(db_comparison[0]) if db_comparison[0] else None,
+            "database_median_hours": float(db_comparison[1]) if db_comparison[1] else None,
+            "ctm_avg_hours": avg_response,
+            "ctm_median_hours": median_response,
+            "note": "Database shows time to LAST call, CTM shows time to FIRST call",
+            "improvement_pct": ((float(db_comparison[0]) - avg_response) / float(db_comparison[0]) * 100) if db_comparison[0] and avg_response else None
+        }
+
+        return CTMFirstCallMetrics(
+            total_leads_analyzed=total_leads,
+            matched_to_ctm=matched_count,
+            match_percentage=round(match_pct, 2),
+            avg_response_hours=avg_response,
+            median_response_hours=median_response,
+            min_response_hours=min_response,
+            max_response_hours=max_response,
+            matched_leads=matched_leads,
+            comparison_with_database=comparison,
+            data_quality=DataQualityMetadata(
+                time_period=f"Last {days} days (CTM API) - Business Hours Only",
+                accuracy_note="Data represents actual first-call times during business hours (10am-5pm, weekdays only)",
+                known_limitations=[
+                    "Filtered to weekdays only (Monday-Friday)",
+                    "Filtered to business hours only (10am-5pm)",
+                    "Match rate depends on phone number data quality in both systems",
+                    "CTM data may include test calls or system numbers",
+                    "Time differences based on CTM timezone (Pacific)"
+                ],
+                recommendations=[
+                    "Use CTM data for accurate first-call response assessment during business hours",
+                    "Compare with database last_call_at to understand multi-call patterns",
+                    "Monitor match rate to identify data quality issues",
+                    "Note: Weekend and after-hours calls are excluded from this analysis"
+                ]
+            ),
+            generated_at=datetime.utcnow(),
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching CTM first-call metrics: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

@@ -121,9 +121,10 @@ class RAGService:
         admitted_filter: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Find semantic clusters of call notes using greedy clustering.
+        Find semantic clusters of call notes using database-driven greedy clustering.
 
         Groups similar notes together to identify barrier patterns.
+        Uses pgvector HNSW index for efficient similarity search.
 
         Args:
             db: Database session
@@ -138,107 +139,120 @@ class RAGService:
         try:
             logger.info(f"Finding semantic clusters (threshold={similarity_threshold}, min_size={min_cluster_size})")
 
-            # Fetch all call notes with embeddings from specified period
-            sql = f"""
-            SELECT
-                id,
-                call_note,
-                admitted,
-                lead_created_at,
-                campaign_name,
-                contact_name,
-                call_note_embedding
+            # Step 1: Get seed note IDs (sample from all notes, limit to 200 seeds)
+            seed_query = f"""
+            SELECT id
             FROM crm_enhancement
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND call_note_embedding IS NOT NULL
                 AND lead_created_at >= NOW() - INTERVAL '{days} days'
             """
-
             if admitted_filter is not None:
-                sql += f"\n                AND admitted = {str(admitted_filter).lower()}"
+                seed_query += f"\n                AND admitted = {str(admitted_filter).lower()}"
 
-            result = db.execute(text(sql))
-            notes = result.fetchall()
+            # Sample every Nth note to get seed points (limit to avoid timeout)
+            seed_query += """
+            ORDER BY id
+            LIMIT 150
+            """
 
-            if not notes:
+            result = db.execute(text(seed_query))
+            seed_ids = [row.id for row in result.fetchall()]
+
+            if not seed_ids:
                 logger.warning("No notes found for clustering")
                 return []
 
-            logger.info(f"Clustering {len(notes)} call notes...")
+            logger.info(f"Starting clustering with {len(seed_ids)} seed notes...")
 
-            # Greedy clustering algorithm
             clusters = []
-            used_indices = set()
+            used_ids = set()
 
-            for i, seed_note in enumerate(notes):
-                if i in used_indices:
+            # Step 2: For each seed, find similar notes using database index
+            for seed_idx, seed_id in enumerate(seed_ids):
+                if seed_id in used_ids:
                     continue
 
-                # Start new cluster with this note
-                cluster = {
-                    "id": seed_note.id,
-                    "notes": [seed_note],
-                    "indices": {i},
-                }
-
-                # Find similar notes
-                seed_embedding = seed_note.call_note_embedding
-                if seed_embedding is None:
+                # Get seed note embedding
+                seed_result = db.execute(text(f"""
+                    SELECT id, call_note, admitted, campaign_name, contact_name, call_note_embedding
+                    FROM crm_enhancement
+                    WHERE id = {seed_id}
+                """))
+                seed_note = seed_result.fetchone()
+                if not seed_note or not seed_note.call_note_embedding:
                     continue
 
-                for j, candidate_note in enumerate(notes):
-                    if j <= i or j in used_indices:
-                        continue
+                # Convert embedding to pgvector format
+                embedding_str = str(seed_note.call_note_embedding)
 
-                    candidate_embedding = candidate_note.call_note_embedding
-                    if candidate_embedding is None:
-                        continue
+                # Find similar notes using HNSW index (very fast!)
+                similarity_query = f"""
+                SELECT
+                    id,
+                    call_note,
+                    admitted,
+                    campaign_name,
+                    contact_name,
+                    1 - (call_note_embedding <=> '{embedding_str}'::vector) as similarity
+                FROM crm_enhancement
+                WHERE call_note IS NOT NULL
+                    AND call_note != ''
+                    AND call_note_embedding IS NOT NULL
+                    AND lead_created_at >= NOW() - INTERVAL '{days} days'
+                    AND 1 - (call_note_embedding <=> '{embedding_str}'::vector) >= {similarity_threshold}
+                """
+                if admitted_filter is not None:
+                    similarity_query += f"\n                    AND admitted = {str(admitted_filter).lower()}"
 
-                    # Calculate cosine similarity
-                    similarity = self._cosine_similarity(seed_embedding, candidate_embedding)
+                similarity_query += """
+                ORDER BY similarity DESC
+                LIMIT 200
+                """
 
-                    if similarity >= similarity_threshold:
-                        cluster["notes"].append(candidate_note)
-                        cluster["indices"].add(j)
-                        used_indices.add(j)
+                similar_result = db.execute(text(similarity_query))
+                similar_notes = similar_result.fetchall()
 
-                # Only include clusters meeting minimum size
-                if len(cluster["notes"]) >= min_cluster_size:
-                    clusters.append(cluster)
-                    used_indices.add(i)
+                # Filter out already clustered notes
+                cluster_notes = [n for n in similar_notes if n.id not in used_ids]
 
-            # Format clusters for output
-            formatted_clusters = []
-            for idx, cluster in enumerate(clusters):
-                # Calculate statistics
-                cluster_notes = cluster["notes"]
-                admitted_count = sum(1 for n in cluster_notes if n.admitted)
-                admission_rate = (admitted_count / len(cluster_notes) * 100) if cluster_notes else 0
+                if len(cluster_notes) >= min_cluster_size:
+                    # Add cluster
+                    used_ids.update(n.id for n in cluster_notes)
 
-                # Get representative examples (top 3 by commonality)
-                representatives = cluster_notes[:3]
+                    # Calculate admission rate
+                    admitted_count = sum(1 for n in cluster_notes if n.admitted)
+                    admission_rate = (admitted_count / len(cluster_notes) * 100) if cluster_notes else 0
 
-                formatted_clusters.append({
-                    "cluster_id": idx + 1,
-                    "size": len(cluster_notes),
-                    "admission_rate": round(admission_rate, 1),
-                    "admitted_count": admitted_count,
-                    "examples": [
-                        {
-                            "id": note.id,
-                            "text": note.text if hasattr(note, "text") else note.call_note,
-                            "admitted": note.admitted,
-                        }
-                        for note in representatives
-                    ],
-                    "keywords": self._extract_common_words(
-                        [n.call_note for n in cluster_notes if n.call_note]
-                    ),
-                })
+                    # Get top 3 examples
+                    representatives = cluster_notes[:3]
 
-            logger.info(f"✓ Found {len(formatted_clusters)} clusters (min_size={min_cluster_size})")
-            return formatted_clusters
+                    clusters.append({
+                        "cluster_id": len(clusters) + 1,
+                        "size": len(cluster_notes),
+                        "admission_rate": round(admission_rate, 1),
+                        "admitted_count": admitted_count,
+                        "examples": [
+                            {
+                                "id": note.id,
+                                "text": note.call_note,
+                                "admitted": note.admitted,
+                            }
+                            for note in representatives
+                        ],
+                        "keywords": self._extract_common_words(
+                            [n.call_note for n in cluster_notes if n.call_note]
+                        ),
+                    })
+
+                    logger.info(f"  Cluster {len(clusters)}: {len(cluster_notes)} notes, {admission_rate:.1f}% admission")
+
+                if seed_idx % 20 == 0:
+                    logger.info(f"  Progress: {seed_idx}/{len(seed_ids)} seeds processed")
+
+            logger.info(f"✓ Found {len(clusters)} clusters (min_size={min_cluster_size})")
+            return clusters
 
         except Exception as e:
             logger.error(f"Error in clustering: {str(e)}")

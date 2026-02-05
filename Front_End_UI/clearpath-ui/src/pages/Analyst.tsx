@@ -548,9 +548,20 @@ export const Analyst = () => {
     abortControllerRef.current = abortController
 
     try {
-      // Detect if this is a call-related question
+      // Detect if this is a call notes / admission barriers question (RAG-powered)
+      const callNotesKeywords = [
+        'call note', 'barrier', 'admission', 'admit', 'conversion',
+        'voicemail', 'insurance', 'medicaid', 'family', 'substance',
+        'alcohol', 'meth', 'cocaine', 'marijuana', 'opioid', 'benzo',
+        'court', 'legal', 'employer', 'why aren\'t', 'preventing admission',
+        'call analysis', 'call pattern', 'quick win', 'simple fix',
+        'cost barrier', 'mental health', 'not interested'
+      ]
+      const isCallNotesQuestion = callNotesKeywords.some(keyword => messageText.toLowerCase().includes(keyword))
+
+      // Detect if this is a call-related question (ML call prediction)
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
-      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword))
+      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
       const platform = detectPlatform(messageText)
@@ -577,8 +588,24 @@ export const Analyst = () => {
 
       let assistantMessage: Message
 
-      if (isCallQuestion) {
-        // Use ML-powered call analysis API for all call-related questions
+      if (isCallNotesQuestion) {
+        // Use RAG-powered call notes analyzer for barriers and admission insights
+        console.log('📞 Call notes/barriers question detected - using RAG')
+        const response = await metaAnalystApi.generateInsight({
+          message: messageText,
+          days: lookbackDays,
+          conversation_history: conversationHistory,
+        }, abortController.signal)
+
+        assistantMessage = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: response.response,
+          timestamp: new Date(),
+          data: response.data_summary as InsightResponse['data_summary'],
+        }
+      } else if (isCallQuestion) {
+        // Use ML-powered call analysis API for Google Ads call performance questions
         // Backend will automatically detect which campaign from the question
         const response = await callAnalysisApi.chat({
           question: messageText,
