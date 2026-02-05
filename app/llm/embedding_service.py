@@ -34,9 +34,9 @@ class EmbeddingService:
     def __init__(self):
         """Initialize OpenAI client if not already initialized."""
         if not hasattr(self, "client"):
-            self.api_key = os.getenv("ANTHROPIC_API_KEY") or os.getenv("OPENAI_API_KEY")
+            self.api_key = os.getenv("OPENAI_API_KEY")
             if not self.api_key:
-                raise ValueError("OPENAI_API_KEY or ANTHROPIC_API_KEY environment variable not set")
+                raise ValueError("OPENAI_API_KEY environment variable not set")
 
             # Use OpenAI client for embeddings
             self.client = openai.OpenAI(api_key=self.api_key)
