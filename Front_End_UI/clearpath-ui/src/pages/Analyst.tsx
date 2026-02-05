@@ -591,7 +591,7 @@ export const Analyst = () => {
       if (isCallNotesQuestion) {
         // Use RAG-powered call notes analyzer for barriers and admission insights
         console.log('📞 Call notes/barriers question detected - using RAG')
-        const response = await metaAnalystApi.generateInsight({
+        const response = await metaAnalystApi.generateSmartInsight({
           message: messageText,
           days: lookbackDays,
           conversation_history: conversationHistory,
