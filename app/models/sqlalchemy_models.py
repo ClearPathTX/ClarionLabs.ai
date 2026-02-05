@@ -3,6 +3,16 @@ from datetime import datetime
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+
+# Optional pgvector support (for RAG/embeddings)
+try:
+    from pgvector.sqlalchemy import Vector
+    PGVECTOR_AVAILABLE = True
+except ImportError:
+    # Fallback to Text if pgvector not installed
+    Vector = Text  # type: ignore
+    PGVECTOR_AVAILABLE = False
+
 from sqlalchemy.orm import relationship, backref
 from app.db.session import Base
 
@@ -340,10 +350,17 @@ class CRMEnhancement(Base):
     last_modified_by_user_id = Column(Integer)
     last_modified_at = Column(DateTime)
 
+    # RAG/Embedding Support (Phase 2 Feature)
+    call_note_embedding = Column(Vector(1536), nullable=True)  # OpenAI text-embedding-3-small
+    embedding_generated_at = Column(DateTime, nullable=True)  # When embedding was generated
+    embedding_model = Column(String(50), default='text-embedding-3-small', nullable=True)  # Model used
+
     __table_args__ = (
         Index('ix_crm_active_status', 'is_deleted', 'status'),
         Index('ix_crm_contact_phone', 'contact_phone'),
         Index('ix_crm_contact_email', 'contact_email'),
+        Index('ix_crm_lead_created_at', 'lead_created_at'),  # Performance: analytics queries
+        Index('ix_crm_embedding_generated', 'embedding_generated_at'),  # Track embedding freshness
     )
 
 

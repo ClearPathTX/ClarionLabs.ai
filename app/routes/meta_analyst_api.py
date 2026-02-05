@@ -30,6 +30,7 @@ from app.llm.schemas import (
     ParsedQueryResponse
 )
 from app.llm.llm_service import ClaudeService
+from app.llm.rag_service import RAGService
 import httpx
 
 
@@ -319,12 +320,26 @@ async def generate_smart_meta_insights(
 def _is_call_notes_query(message: str) -> bool:
     """Detect if user is asking about call notes, barriers, admissions, etc."""
     call_notes_keywords = [
+        # Barriers and conversions
         "call note", "barrier", "admission", "admit", "conversion",
+        # Substances
         "voicemail", "insurance", "medicaid", "family", "substance",
-        "alcohol", "meth", "cocaine", "marijuana", "opioid",
+        "alcohol", "meth", "cocaine", "marijuana", "opioid", "benzo",
+        # Motivators and pressures
+        "court", "legal", "self-motiv", "employer", "self-referre",
+        # Rejection/analysis
         "rejection", "why aren't people", "why are people",
-        "call analysis", "call pattern", "last 30 days",
-        "trend", "improving", "worsening", "facility"
+        # Analytics and patterns
+        "call analysis", "call pattern", "pattern", "last 30 days",
+        "trend", "improving", "worsening", "facility",
+        # Data quality and insights
+        "data quality", "outlier", "missing data", "seasonal",
+        "month", "period", "comparison", "which is better",
+        # Demographics and strategic
+        "male", "female", "age", "geographic", "location",
+        "best way", "quick win", "leadership", "surprising",
+        "cost barrier", "mental health", "not interested",
+        "rate", "percentage", "how many"
     ]
     message_lower = message.lower()
     return any(keyword in message_lower for keyword in call_notes_keywords)
@@ -364,8 +379,55 @@ async def _fetch_call_notes_insights(
         )
         logger.info(f"Timeseries data type: {type(timeseries_data)}, keys: {list(timeseries_data.keys()) if isinstance(timeseries_data, dict) else 'N/A'}")
 
+        # Fetch RAG semantic search results for context enrichment
+        logger.info(f"Fetching RAG semantic results...")
+        rag_service = RAGService()
+        rag_search_results = []
+        rag_clusters = []
+
+        try:
+            # Search for semantically similar call notes (top 10)
+            rag_search_results = await rag_service.semantic_search(
+                db=marketing_db,
+                query=user_message,
+                top_k=10,
+                similarity_threshold=0.65,
+                days=days,
+                admitted_filter=None  # Include both admitted and non-admitted
+            )
+            logger.info(f"✓ Found {len(rag_search_results)} semantically similar call notes")
+
+            # Find semantic clusters
+            rag_clusters = await rag_service.find_semantic_clusters(
+                db=marketing_db,
+                days=days,
+                similarity_threshold=0.75,
+                min_cluster_size=10,
+                admitted_filter=None
+            )
+            logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
+
+        except Exception as e:
+            logger.warning(f"RAG enrichment failed (non-fatal): {str(e)}")
+            # Continue without RAG results if they fail
+
         # Build context for Claude - include comprehensive call notes analytics data
         barriers = analytics_data.get("barriers", [])
+        patterns = analytics_data.get("patterns", {})
+        trends = analytics_data.get("trends", {})
+
+        # Organize patterns by category for easier analysis
+        pattern_categories = {
+            "substances": ["alcohol", "opioids", "meth", "cocaine", "benzos", "marijuana"],
+            "insurance": ["medicaid", "private_insurance", "no_insurance"],
+            "motivators": ["family_involved", "court_legal", "self_motivated", "employer"],
+            "barriers": ["voicemail", "not_interested", "location", "location_seeking_other", "mental_health", "cost_concern"]
+        }
+
+        categorized_patterns = {}
+        for category, pattern_names in pattern_categories.items():
+            categorized_patterns[category] = {name: patterns.get(name, 0) for name in pattern_names if name in patterns}
+
         context = {
             "summary": {
                 "total_notes": analytics_data.get("total_notes", 0),
@@ -375,33 +437,71 @@ async def _fetch_call_notes_insights(
                 "top_barriers": [b.get("pattern") for b in barriers[:5]]
             },
             "barriers": barriers,  # Include full barrier details for Claude
-            "patterns": analytics_data.get("patterns", {}),  # Pattern occurrence counts
-            "trends": analytics_data.get("trends", {})  # Trend data if available
+            "patterns_raw": patterns,  # Raw pattern occurrence counts
+            "patterns_categorized": categorized_patterns,  # Organized by type
+            "trends": trends,  # Trend data: improving, worsening, new, resolved
+            "time_period_days": days,
+            # RAG enrichment
+            "rag_similar_notes": rag_search_results[:10],  # Top 10 semantically similar call notes
+            "rag_clusters": rag_clusters[:10],  # Top 10 semantic clusters
         }
 
         # Generate insight using Claude
         claude_service = ClaudeService()
 
-        system_prompt = """You are a Call Notes Analytics Expert. You analyze Salesforce call notes data to identify:
-- Treatment admission barriers (voicemail, insurance, cost, etc.)
-- Success factors (family involvement, employer pressure, self-motivation)
-- Substance-specific patterns (alcohol, meth, cocaine, marijuana, opioids)
-- Trends over time (improving/worsening barriers)
-- Admission rates and conversion patterns
+        system_prompt = """You are a Call Notes Analytics Expert specializing in treatment admission barriers and success factors.
 
-When analyzing data:
-1. Provide specific numbers (e.g., "3,248 calls mentioned voicemail")
-2. Calculate admission rates as percentages
-3. Identify patterns and correlations
-4. Highlight surprising findings
-5. Provide actionable recommendations
+YOUR CORE RESPONSIBILITIES:
+1. Analyze Salesforce call notes data comprehensively
+2. Identify barriers (voicemail, insurance, cost, mental health, location, etc.)
+3. Analyze success factors (family involvement, employer pressure, self-motivation, court-ordered)
+4. Track substance-specific patterns (alcohol, meth, cocaine, marijuana, opioids, benzos)
+5. Detect trends over time (improving/worsening barriers)
+6. Calculate and explain admission rates and conversion patterns
+7. Provide actionable, specific recommendations
+8. Leverage RAG (Retrieval-Augmented Generation) semantic search results for real examples
 
-Format your response clearly with:
-- Key findings (with specific numbers)
-- Barriers analysis (top 3-5)
-- Success factors
-- Trends (if applicable)
-- Recommendations"""
+SEMANTIC INSIGHTS (RAG):
+- You have access to semantically similar call notes from the database
+- Use these to provide concrete examples in your response
+- When possible, cite representative call notes to illustrate patterns
+- Format examples as: "Example: [quote from call note]"
+
+RESPONSE REQUIREMENTS:
+- ALWAYS use exact numbers from data (e.g., "892 calls mentioned voicemail")
+- ALWAYS express rates as percentages with context (e.g., "0.6% admission rate" vs "3.2% admission rate")
+- MINIMUM 200+ characters for all responses
+- NEVER say "data not available" - extract insights from provided data
+- ALWAYS answer the user's specific question directly in first sentence
+
+FOR COMPARATIVE ANALYSIS:
+- When comparing two items (e.g., "voicemail vs insurance"), provide explicit comparison
+- Show numbers for BOTH items being compared
+- State which is higher/lower/better/worse with percentages
+- Example: "Voicemail blocks 892 calls (0.4% admission) vs Insurance blocks 456 calls (1.2% admission)"
+
+FOR TREND ANALYSIS:
+- When asked about trends, ALWAYS show period-over-period comparison
+- Use format: "Period 1: X%, Period 2: Y%, Change: +/-Z%"
+- State whether trend is IMPROVING, WORSENING, or STABLE
+- Example: "Jan: 0.3% admission rate, Feb: 0.6% admission rate - IMPROVING by 0.3 points"
+
+FOR "WHY" AND "HOW" QUESTIONS:
+- Provide 3-5 specific, actionable recommendations
+- Base recommendations on patterns in the data
+- Use format: "1. [Action] - This would address [barrier] which affects [X]% of leads"
+
+FOR RANKING/ORDERING QUESTIONS:
+- Provide clear ranked list with numbers
+- Show why each item ranks where it does
+- Include admission rates or counts for context
+
+NEVER:
+- Apologize or say you're limited
+- Provide generic advice without data
+- Round numbers too much (show decimal precision)
+- Return responses under 150 characters
+- Ignore the user's specific question"""
 
         # Pass analytics data directly as context
         logger.info(f"Passing context to Claude with analytics data")
@@ -410,6 +510,19 @@ Format your response clearly with:
             system_prompt=system_prompt,
             context_data=context
         )
+
+        # Validate response quality
+        if response and len(response) < 150:
+            logger.warning(f"Response too short ({len(response)} chars). Regenerating with stricter instructions...")
+            # Regenerate with explicit minimum length requirement
+            enhanced_system_prompt = system_prompt + "\n\nIMPORTANT: Your response must be at least 200 characters long."
+            response = await claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=enhanced_system_prompt,
+                context_data=context
+            )
+
+        logger.info(f"Generated response ({len(response)} chars) for query: {user_message[:60]}")
 
         return {
             "response": response,

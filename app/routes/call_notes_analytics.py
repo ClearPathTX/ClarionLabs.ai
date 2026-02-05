@@ -11,10 +11,65 @@ from datetime import datetime, timedelta
 import re
 from typing import List, Dict, Optional
 from loguru import logger
+import time
 
 from app.db.session import get_marketing_db
+from app.llm.rag_service import RAGService
 
 router = APIRouter(prefix="/crm/call-notes", tags=["call-notes-analytics"])
+
+# ============================================================================
+# CACHING UTILITIES - Avoid expensive re-queries for repeated calls
+# ============================================================================
+_analytics_cache = {}
+_timeseries_cache = {}
+_cache_ttl = 600  # 10 minutes
+
+
+def _get_analytics_cache_key(days: int, include_trends: bool) -> str:
+    """Generate cache key for analytics data."""
+    return f"analytics_{days}_{include_trends}"
+
+
+def _get_timeseries_cache_key(days: int, interval: str) -> str:
+    """Generate cache key for timeseries data."""
+    return f"timeseries_{days}_{interval}"
+
+
+def _get_cached_analytics(days: int, include_trends: bool) -> Optional[Dict]:
+    """Get cached analytics data if still valid."""
+    key = _get_analytics_cache_key(days, include_trends)
+    if key in _analytics_cache:
+        cached_data, timestamp = _analytics_cache[key]
+        if time.time() - timestamp < _cache_ttl:
+            logger.info(f"✓ Cache hit: analytics data for {days} days")
+            return cached_data
+    return None
+
+
+def _set_cached_analytics(days: int, include_trends: bool, data: Dict):
+    """Cache analytics data with timestamp."""
+    key = _get_analytics_cache_key(days, include_trends)
+    _analytics_cache[key] = (data, time.time())
+    logger.info(f"✓ Cached: analytics data for {days} days (TTL: {_cache_ttl}s)")
+
+
+def _get_cached_timeseries(days: int, interval: str) -> Optional[Dict]:
+    """Get cached timeseries data if still valid."""
+    key = _get_timeseries_cache_key(days, interval)
+    if key in _timeseries_cache:
+        cached_data, timestamp = _timeseries_cache[key]
+        if time.time() - timestamp < _cache_ttl:
+            logger.info(f"✓ Cache hit: timeseries data for {days} days ({interval})")
+            return cached_data
+    return None
+
+
+def _set_cached_timeseries(days: int, interval: str, data: Dict):
+    """Cache timeseries data with timestamp."""
+    key = _get_timeseries_cache_key(days, interval)
+    _timeseries_cache[key] = (data, time.time())
+    logger.info(f"✓ Cached: timeseries data for {days} days ({interval}) (TTL: {_cache_ttl}s)")
 
 
 def _get_patterns() -> Dict[str, str]:
@@ -108,9 +163,15 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
     """
     Internal helper function to get analytics data.
     Can be called from multiple endpoints without dependency injection issues.
+    Uses caching to avoid expensive re-queries for repeated calls.
     """
     try:
-        logger.info(f"Fetching call notes analytics for {days} days (include_trends={include_trends})")
+        # Check cache first
+        cached = _get_cached_analytics(days, include_trends)
+        if cached:
+            return cached
+
+        logger.info(f"⏳ Fetching call notes analytics for {days} days (include_trends={include_trends})")
 
         # Get call notes from database
         result = db.execute(text(f"""
@@ -124,13 +185,15 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
         notes = result.fetchall()
 
         if not notes:
-            return {
+            response = {
                 "total_notes": 0,
                 "total_admitted": 0,
                 "overall_admission_rate": 0,
                 "barriers": [],
                 "patterns": {},
             }
+            _set_cached_analytics(days, include_trends, response)
+            return response
 
         # Analyze current period
         pattern_counts, pattern_admitted, total_admitted = _analyze_notes(notes)
@@ -153,6 +216,8 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
             trends = await _compare_periods(db, days, barriers)
             response["trends"] = trends
 
+        # Cache the response
+        _set_cached_analytics(days, include_trends, response)
         return response
 
     except Exception as e:
@@ -272,8 +337,16 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
     Get time-series breakdown of barriers over time (helper function).
 
     This is a helper function that can be called directly without FastAPI dependency injection.
+    Uses caching to avoid expensive re-queries for repeated calls.
     """
     try:
+        # Check cache first
+        cached = _get_cached_timeseries(days, interval)
+        if cached:
+            return cached
+
+        logger.info(f"⏳ Fetching time-series data: {days} days, {interval} interval")
+
         # Determine date truncation function
         date_trunc = "week" if interval == "week" else "month"
 
@@ -293,7 +366,7 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
         rows = result.fetchall()
 
         if not rows:
-            return {
+            response = {
                 "interval": interval,
                 "timeseries": [],
                 "summary": {
@@ -301,6 +374,8 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
                     "date_range": {"start": None, "end": None},
                 },
             }
+            _set_cached_timeseries(days, interval, response)
+            return response
 
         # Group notes by period
         notes_by_period = {}
@@ -334,7 +409,7 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
                 "barriers": period_barriers[:5],  # Top 5 barriers per period
             })
 
-        return {
+        response = {
             "interval": interval,
             "timeseries": timeseries,
             "summary": {
@@ -345,6 +420,10 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
                 },
             },
         }
+
+        # Cache the response
+        _set_cached_timeseries(days, interval, response)
+        return response
 
     except Exception as e:
         logger.error(f"Error fetching time-series: {str(e)}")
@@ -449,3 +528,119 @@ async def get_patterns(
         "patterns": dict(sorted_patterns),
         "total_notes": analytics["total_notes"],
     }
+
+
+# ============================================================================
+# RAG ENDPOINTS - Semantic Search and Clustering
+# ============================================================================
+
+@router.get("/semantic-search")
+async def semantic_search_call_notes(
+    query: str = Query(..., description="Query text to find similar call notes"),
+    days: int = Query(180, ge=7, le=365, description="Number of days to search"),
+    top_k: int = Query(30, ge=1, le=100, description="Number of results to return"),
+    similarity_threshold: float = Query(0.65, ge=0, le=1, description="Minimum similarity score"),
+    admitted_filter: bool = Query(None, description="Filter by admission status (True/False/None)"),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Search for semantically similar call notes using RAG.
+
+    Finds call notes with similar semantic meaning to the query text.
+    Uses pgvector for efficient similarity search.
+
+    Parameters:
+    - query: Text to search for similar notes
+    - days: Search only notes from last N days
+    - top_k: Number of results (1-100)
+    - similarity_threshold: Minimum cosine similarity (0-1, default 0.65)
+    - admitted_filter: Optional filter by admission status
+
+    Returns:
+    - List of similar call notes with similarity scores and metadata
+    """
+    try:
+        rag_service = RAGService()
+        results = await rag_service.semantic_search(
+            db=db,
+            query=query,
+            top_k=top_k,
+            similarity_threshold=similarity_threshold,
+            days=days,
+            admitted_filter=admitted_filter,
+        )
+
+        return {
+            "query": query,
+            "results": results,
+            "total_results": len(results),
+            "similarity_threshold": similarity_threshold,
+            "method": "semantic_search",
+        }
+
+    except Exception as e:
+        logger.error(f"Error in semantic search: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Semantic search failed: {str(e)}")
+
+
+@router.get("/clusters")
+async def get_semantic_clusters(
+    days: int = Query(180, ge=30, le=365, description="Number of days to analyze"),
+    similarity_threshold: float = Query(0.75, ge=0.5, le=0.95, description="Similarity for clustering"),
+    min_cluster_size: int = Query(10, ge=5, le=100, description="Minimum notes per cluster"),
+    admitted_filter: bool = Query(None, description="Filter by admission status"),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Find semantic clusters of call notes using RAG.
+
+    Groups similar call notes together to identify barrier patterns and reasons
+    for non-admission. Each cluster represents a common barrier or pattern.
+
+    Parameters:
+    - days: Analyze notes from last N days (30-365)
+    - similarity_threshold: Minimum similarity for grouping (0.5-0.95, higher = tighter groups)
+    - min_cluster_size: Minimum notes per cluster (5-100)
+    - admitted_filter: Optional filter by admission status
+
+    Returns:
+    - List of semantic clusters with:
+      - cluster_id: Unique cluster identifier
+      - size: Number of notes in cluster
+      - admission_rate: % of notes that resulted in admission
+      - examples: Representative call notes from cluster
+      - keywords: Most common words in cluster
+    """
+    try:
+        rag_service = RAGService()
+        clusters = await rag_service.find_semantic_clusters(
+            db=db,
+            days=days,
+            similarity_threshold=similarity_threshold,
+            min_cluster_size=min_cluster_size,
+            admitted_filter=admitted_filter,
+        )
+
+        # Calculate aggregate statistics
+        total_notes_in_clusters = sum(c["size"] for c in clusters)
+        avg_admission_rate = (
+            sum(c["admission_rate"] * c["size"] for c in clusters) / total_notes_in_clusters
+            if total_notes_in_clusters > 0
+            else 0
+        )
+
+        return {
+            "clusters": clusters,
+            "total_clusters": len(clusters),
+            "total_notes_clustered": total_notes_in_clusters,
+            "average_admission_rate": round(avg_admission_rate, 1),
+            "parameters": {
+                "days": days,
+                "similarity_threshold": similarity_threshold,
+                "min_cluster_size": min_cluster_size,
+            },
+        }
+
+    except Exception as e:
+        logger.error(f"Error in clustering: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Clustering failed: {str(e)}")

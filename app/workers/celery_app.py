@@ -24,6 +24,7 @@ celery_app = Celery(
         'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.meta_ml_tasks',
+        'app.workers.call_notes_embedding_tasks',
     ]
 )
 
@@ -207,6 +208,15 @@ celery_app.conf.beat_schedule = {
     'meta-daily-anomaly-check': {
         'task': 'check_meta_anomalies_daily',
         'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # CALL NOTES RAG/EMBEDDING TASKS
+    # =========================================================================
+    # Daily embedding of new call notes at 7 AM
+    'embed-new-call-notes-daily': {
+        'task': 'app.workers.call_notes_embedding_tasks.embed_new_call_notes_daily',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
 }
