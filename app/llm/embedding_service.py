@@ -8,6 +8,7 @@ Singleton pattern to reuse client connections.
 """
 
 import asyncio
+import threading
 from typing import List, Optional, Tuple
 from loguru import logger
 import openai
@@ -24,11 +25,14 @@ class EmbeddingService:
     """Singleton service for generating embeddings using OpenAI."""
 
     _instance = None
-    _lock = asyncio.Lock()
+    _lock = threading.Lock()  # ✓ Use threading.Lock for synchronous __new__
 
     def __new__(cls):
+        """Thread-safe singleton creation using double-checked locking."""
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
+            with cls._lock:  # Acquire lock before second check
+                if cls._instance is None:  # Double-checked locking pattern
+                    cls._instance = super().__new__(cls)
         return cls._instance
 
     def __init__(self):

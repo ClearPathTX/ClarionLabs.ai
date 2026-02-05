@@ -11,10 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 from loguru import logger
 import json
+import re
 
 from app.db.session import get_marketing_db, get_app_db
 from app.llm.insights_generator import InsightsGenerator
@@ -318,31 +319,156 @@ async def generate_smart_meta_insights(
 # =============================================================================
 
 def _is_call_notes_query(message: str) -> bool:
-    """Detect if user is asking about call notes, barriers, admissions, etc."""
-    call_notes_keywords = [
-        # Barriers and conversions
-        "call note", "barrier", "admission", "admit", "conversion",
-        # Substances
-        "voicemail", "insurance", "medicaid", "family", "substance",
-        "alcohol", "meth", "cocaine", "marijuana", "opioid", "benzo",
-        # Motivators and pressures
-        "court", "legal", "self-motiv", "employer", "self-referre",
-        # Rejection/analysis
-        "rejection", "why aren't people", "why are people",
-        # Analytics and patterns
-        "call analysis", "call pattern", "pattern", "last 30 days",
-        "trend", "improving", "worsening", "facility",
-        # Data quality and insights
-        "data quality", "outlier", "missing data", "seasonal",
-        "month", "period", "comparison", "which is better",
-        # Demographics and strategic
-        "male", "female", "age", "geographic", "location",
-        "best way", "quick win", "simple fix", "leadership", "surprising",
-        "cost barrier", "mental health", "not interested",
-        "rate", "percentage", "how many", "roi", "blocking"
-    ]
+    """
+    Detect call notes queries using hybrid approach:
+    1. Require PRIMARY call-notes keyword (high confidence)
+    2. Exclude if has META-SPECIFIC keywords (strong signal it's NOT call notes)
+    3. Use word boundaries to avoid partial matches
+
+    This prevents false positives where Meta ads queries like
+    "What's my Facebook CTR this month?" get routed to call notes.
+    """
+    import re
+
     message_lower = message.lower()
-    return any(keyword in message_lower for keyword in call_notes_keywords)
+
+    # META-SPECIFIC keywords (strong signal it's NOT call notes)
+    # If present without call-specific keywords, route to Meta ads analyzer
+    meta_keywords = [
+        r'\bmeta\b', r'\bfacebook\b', r'\binstagram\b', r'\bfb\b', r'\big\b',
+        r'\bcampaign\b', r'\bcreative\b', r'\bad\sperformance\b',
+        r'\bcpl\b', r'\bctr\b', r'\broas\b', r'\bspend\b', r'\bbudget\b',
+        r'\bimpressions\b', r'\bclicks\b'
+    ]
+
+    has_meta = any(re.search(pattern, message_lower) for pattern in meta_keywords)
+
+    # PRIMARY call notes keywords (high confidence - direct call notes terms)
+    # Note: patterns include optional 's' for plurals (e.g., "barriers" for "barrier")
+    primary_call_keywords = [
+        r'\bcall\snotes?\b', r'\bcall\sanalysis\b', r'\bcall\spatterns?\b',
+        r'\badmissions?\b', r'\badmits?\b', r'\badmitted\b',
+        r'\bbarriers?\b', r'\brejections?\b', r'\bnot\sinterested\b',
+        r'\bvoicemails?\b', r'\blvm\b',
+        r'\bsubstances?\b', r'\balcohols?\b', r'\bmeths?\b', r'\bcocaines?\b',
+        r'\bmarijuanas?\b', r'\bopioids?\b', r'\bbenzos?\b',
+        r'\bmedicaid\b', r'\binsurance\sproblems?\b',
+        r'\bcost\sconcerns?\b', r'\bmental\shealth\b',
+    ]
+
+    has_primary = any(re.search(pattern, message_lower) for pattern in primary_call_keywords)
+
+    # SECONDARY keywords (lower confidence - need context)
+    secondary_keywords = [
+        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+    ]
+
+    has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Decision logic:
+    # 1. If has primary call notes keyword → Always route to call notes
+    if has_primary:
+        return True
+
+    # 2. If has meta-specific keywords → Route to Meta ads (unless also has secondary treatment keywords)
+    if has_meta:
+        return has_secondary  # Only route to call notes if also has treatment context
+
+    # 3. If has secondary keywords without meta → Route to call notes
+    if has_secondary:
+        return True
+
+    # 4. Default: Route to Meta ads analyzer
+    return False
+
+
+def _validate_call_notes_response(
+    response: str,
+    context_data: Dict[str, Any]
+) -> Tuple[bool, Optional[str]]:
+    """
+    Validate call notes response quality.
+
+    Ensures response contains:
+    1. Sufficient length (100+ characters)
+    2. Domain-specific keywords
+    3. Specific metrics/numbers
+    4. Not a generic fallback
+
+    Returns:
+        (is_valid, error_message)
+    """
+    if not response or len(response.strip()) < 100:
+        return False, "Response too short"
+
+    response_lower = response.lower()
+
+    # Check 1: Contains domain keywords
+    required_keywords = ['admission', 'barrier', 'call', 'treatment', 'lead', 'rate', 'percent']
+    has_keyword = any(kw in response_lower for kw in required_keywords)
+
+    if not has_keyword:
+        return False, "Missing domain keywords"
+
+    # Check 2: Contains specific numbers (at least 2)
+    numbers = re.findall(r'\b\d+(?:,\d{3})*(?:\.\d+)?%?\b', response)
+
+    if len(numbers) < 2:
+        return False, "Missing specific metrics"
+
+    # Check 3: Not a fallback/error message
+    fallback_patterns = [
+        'data not available', 'requires deeper analysis',
+        'cannot determine', 'insufficient data', 'no data',
+        'please note', 'sorry', 'unfortunately'
+    ]
+    is_fallback = any(pattern in response_lower for pattern in fallback_patterns)
+
+    if is_fallback:
+        return False, "Generic fallback detected"
+
+    return True, None
+
+
+def _generate_data_fallback(
+    user_message: str,
+    analytics_data: Dict[str, Any],
+    days: int
+) -> str:
+    """
+    Generate fallback response using ACTUAL data from context.
+
+    This is used when Claude doesn't generate a good response.
+    Better to provide data-driven fallback than generic text.
+    """
+    total_notes = analytics_data.get('total_notes', 0)
+    total_admitted = analytics_data.get('total_admitted', 0)
+    admission_rate = analytics_data.get('overall_admission_rate', 0)
+    barriers = analytics_data.get('barriers', [])
+
+    if total_notes == 0:
+        return (
+            f"No call notes found in the last {days} days to analyze. "
+            f"Please check the time period or ensure call notes are being recorded."
+        )
+
+    response = f"""Based on analysis of {total_notes:,} call notes over the last {days} days:
+
+Overall Statistics:
+- Total admissions: {total_admitted:,} calls
+- Admission rate: {admission_rate:.1f}%
+- Barriers identified: {len(barriers)}
+"""
+
+    if barriers:
+        response += "\nTop Barriers:\n"
+        for i, barrier in enumerate(barriers[:5], 1):
+            pattern = barrier.get('pattern', 'unknown')
+            count = barrier.get('count', 0)
+            rate = barrier.get('admission_rate', 0)
+            response += f"{i}. {pattern}: {count:,} calls ({rate:.1f}% admission rate)\n"
+
+    return response
 
 
 async def _fetch_call_notes_insights(
@@ -511,25 +637,41 @@ NEVER:
             context_data=context
         )
 
-        # Validate response quality
+        # Validate response quality using semantic validation
         if not response:
             logger.error(f"Claude returned None response for query: {user_message[:60]}")
-            # Provide fallback response
-            response = f"Analysis of call notes data shows key patterns. For the question '{user_message}': The data reveals important insights about barriers and conversion rates that would require deeper analysis with the full dataset context."
+            response = _generate_data_fallback(user_message, analytics_data, days)
+        else:
+            # Validate response meets quality criteria
+            is_valid, error_msg = _validate_call_notes_response(response, context)
 
-        if response and len(response) < 150:
-            logger.warning(f"Response too short ({len(response)} chars). Regenerating with stricter instructions...")
-            # Regenerate with explicit minimum length requirement
-            enhanced_system_prompt = system_prompt + "\n\nIMPORTANT: Your response must be at least 200 characters long."
-            response = await claude_service.generate_insight(
-                user_message=user_message,
-                system_prompt=enhanced_system_prompt,
-                context_data=context
-            )
+            if not is_valid:
+                logger.warning(f"Response failed validation ({error_msg}): {len(response)} chars. Regenerating...")
+                # Regenerate with explicit quality requirements
+                enhanced_system_prompt = system_prompt + (
+                    "\n\nIMPORTANT: Your response MUST:\n"
+                    "1. Be at least 200 characters long\n"
+                    "2. Include specific numbers and percentages from the data\n"
+                    "3. Mention admission rates, barriers, or call patterns\n"
+                    "4. NOT use generic phrases like 'data not available'\n"
+                    "5. Directly answer the user's question in the first sentence"
+                )
+                response = await claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=enhanced_system_prompt,
+                    context_data=context
+                )
 
-            # Fallback if still None
-            if not response:
-                response = f"Based on call notes analysis for '{user_message}': The data indicates multiple factors influence treatment admission rates. This requires comprehensive evaluation of barriers, success factors, and conversion patterns tracked in the system."
+                # If regeneration still fails, use data-aware fallback
+                if not response:
+                    logger.warning("Second attempt failed, using data-driven fallback")
+                    response = _generate_data_fallback(user_message, analytics_data, days)
+                else:
+                    # Validate regenerated response
+                    is_valid_retry, _ = _validate_call_notes_response(response, context)
+                    if not is_valid_retry:
+                        logger.warning("Regenerated response still invalid, using fallback")
+                        response = _generate_data_fallback(user_message, analytics_data, days)
 
         response_length = len(response) if response else 0
         logger.info(f"Generated response ({response_length} chars) for query: {user_message[:60]}")
