@@ -1,0 +1,775 @@
+"""
+CRM Pydantic Models/Schemas
+
+This module contains all Pydantic models for the CRM API,
+extracted from crm_api.py for better organization and reusability.
+"""
+
+from datetime import datetime
+from typing import List, Optional, Dict, Any
+
+from pydantic import BaseModel, Field
+
+
+# =============================================================================
+# LEAD MODELS
+# =============================================================================
+
+class LeadListItem(BaseModel):
+    """Lead item for list view"""
+    id: int
+    lead_id: str
+    status: Optional[str]
+    campaign_name: Optional[str]
+    ad_group_name: Optional[str]
+    lead_source: Optional[str]
+    lead_created_at: Optional[datetime]
+    vob_verified: Optional[bool]
+    admitted: Optional[bool]
+    vob_status: Optional[str]
+    rate: Optional[float]
+    gclid: Optional[str]
+    campaign_id: Optional[int]
+    notes: Optional[str]
+    # New fields (Feature 1.7)
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    lead_score: Optional[int] = 0
+    assigned_to_user_id: Optional[int] = None
+    next_follow_up_at: Optional[datetime] = None
+    is_manual_entry: Optional[bool] = False
+    # Salesforce-like fields
+    lead_status_flag: Optional[str] = 'none'  # none, red, yellow, green
+    disposition: Optional[str] = None
+    facility_name: Optional[str] = None
+    is_hotlist: Optional[bool] = False
+    last_activity_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class LeadDetail(BaseModel):
+    """Detailed lead information - Full Salesforce Parity"""
+    id: int
+    lead_id: str
+    gclid: Optional[str]
+    campaign_id: Optional[int]
+    campaign_name: Optional[str]
+    ad_group_id: Optional[int]
+    ad_group_name: Optional[str]
+    status: Optional[str]
+    lead_created_at: Optional[datetime]
+    vob_verified: Optional[bool]
+    admitted: Optional[bool]
+    rate: Optional[float]
+    vob_status: Optional[str]
+    lead_source: Optional[str]
+    created_at: Optional[datetime]
+    updated_at: Optional[datetime] = None
+    notes: Optional[str]
+    # Contact Information (Feature 1.7)
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_address: Optional[str] = None
+    contact_city: Optional[str] = None
+    contact_state: Optional[str] = None
+    contact_zip: Optional[str] = None
+    # Assignment & Follow-up (Feature 1.7)
+    assigned_to_user_id: Optional[int] = None
+    next_follow_up_at: Optional[datetime] = None
+    follow_up_notes: Optional[str] = None
+    # Custom Fields (Feature 1.7)
+    custom_fields: Optional[Dict[str, Any]] = None
+    # Manual Entry (Feature 1.1)
+    is_manual_entry: Optional[bool] = False
+    created_by_user_id: Optional[int] = None
+    # Soft Delete (Feature 1.3)
+    is_deleted: Optional[bool] = False
+    deleted_at: Optional[datetime] = None
+    # Lead Scoring (Feature 1.5)
+    lead_score: Optional[int] = 0
+    score_breakdown: Optional[Dict[str, Any]] = None
+    # Salesforce-like Fields
+    closer_user_id: Optional[int] = None
+    lead_owner_user_id: Optional[int] = None
+    call_note: Optional[str] = None
+    chat_id: Optional[str] = None
+    last_activity_at: Optional[datetime] = None
+    lead_status_flag: Optional[str] = 'none'  # none, red, yellow, green
+    disposition: Optional[str] = None
+    facility_id: Optional[int] = None
+    facility_name: Optional[str] = None
+    referred_by: Optional[str] = None
+    referral_source: Optional[str] = None
+    hotlist_note: Optional[str] = None
+    is_hotlist: Optional[bool] = False
+    alumni_followup_stage: Optional[str] = None
+    is_form: Optional[bool] = False
+    form_name: Optional[str] = None
+    email_opt_in: Optional[bool] = False
+
+    # =========================================================================
+    # PHASE 2: Full Salesforce Parity Fields
+    # =========================================================================
+
+    # Patient Information (Extended)
+    caller_is_patient: Optional[bool] = False
+    patient_gender: Optional[str] = None
+    patient_dob: Optional[str] = None  # Date as string for JSON serialization
+    patient_age: Optional[int] = None
+    patient_email_opt_in: Optional[bool] = False
+    patient_name: Optional[str] = None
+
+    # Emergency Contacts
+    ec1_name: Optional[str] = None
+    ec1_phone: Optional[str] = None
+    ec1_email: Optional[str] = None
+    ec1_relationship: Optional[str] = None
+    ec2_name: Optional[str] = None
+    ec2_phone: Optional[str] = None
+    ec2_email: Optional[str] = None
+    ec2_relationship: Optional[str] = None
+
+    # Insurance Information
+    verify_tx_link: Optional[str] = None
+    insurance_name: Optional[str] = None
+    insurance_picklist: Optional[str] = None
+    policy_number: Optional[str] = None
+    group_id: Optional[str] = None
+    primary_subscriber: Optional[str] = None
+    subscriber_dob: Optional[str] = None
+    subscriber_employer: Optional[str] = None
+
+    # VOB Per Facility
+    live_vob_maple_moon: Optional[bool] = False
+    live_vob_momentous: Optional[bool] = False
+    live_vob_quest2recovery: Optional[bool] = False
+    live_vob_spark_to_recovery: Optional[bool] = False
+    live_vob_simonds: Optional[bool] = False
+    live_vob_quest_bh: Optional[bool] = False
+    live_vob_forward_recovery: Optional[bool] = False
+    live_vob_new_beginnings: Optional[bool] = False
+    live_vob_bright_mission: Optional[bool] = False
+    live_vob_golden_road: Optional[bool] = False
+    live_vob_nectar: Optional[bool] = False
+    live_vob_pathways: Optional[bool] = False
+    live_vob_wellness_haven: Optional[bool] = False
+    live_vob_flagler: Optional[bool] = False
+    live_vob_prism: Optional[bool] = False
+    assessment_status: Optional[str] = None
+
+    # Financials
+    deductible: Optional[float] = None
+    deductible_met: Optional[float] = None
+    deductible_remaining: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    copay: Optional[float] = None
+    out_of_pocket_max: Optional[float] = None
+    oop_met: Optional[float] = None
+    oop_remaining: Optional[float] = None
+    funds_collected: Optional[float] = None
+    financial_notes: Optional[str] = None
+
+    # Travel Information
+    travel_type: Optional[str] = None
+    airport_location: Optional[str] = None
+    departure_datetime: Optional[datetime] = None
+    arrival_datetime: Optional[datetime] = None
+    airline_flight: Optional[str] = None
+    flight_route: Optional[str] = None
+    appearance_description: Optional[str] = None
+    travel_notes: Optional[str] = None
+    flight_cost: Optional[float] = None
+    airline_name: Optional[str] = None
+    flight_number: Optional[str] = None
+    flight_confirmation: Optional[str] = None
+    arrival_city_state: Optional[str] = None
+    departure_city_state: Optional[str] = None
+
+    # Admit Alert
+    first_name_last_initial: Optional[str] = None
+    projected_admit_datetime: Optional[datetime] = None
+    projected_discharge_plan: Optional[str] = None
+    discussed_treatment_plan: Optional[str] = None
+    how_pt_remaining_insured: Optional[str] = None
+    needs_fmla_cobra: Optional[str] = None
+    special_notes: Optional[str] = None
+
+    # Clinical Info
+    substance_usage: Optional[str] = None
+    prior_treatment: Optional[str] = None
+    medical_issues: Optional[str] = None
+    psych_issues: Optional[str] = None
+    current_medications: Optional[str] = None
+    current_legal_issues: Optional[str] = None
+
+    # Admit Alert Per Facility
+    admit_alert_maple_moon: Optional[bool] = False
+    admit_alert_momentous: Optional[bool] = False
+    admit_alert_quest2recovery: Optional[bool] = False
+    admit_alert_spark_to_recovery: Optional[bool] = False
+    admit_alert_simonds: Optional[bool] = False
+    admit_alert_quest_bh: Optional[bool] = False
+    admit_alert_forward_recovery: Optional[bool] = False
+    admit_alert_new_beginnings: Optional[bool] = False
+    admit_alert_nectar: Optional[bool] = False
+    admit_alert_pathways: Optional[bool] = False
+    admit_alert_wellness_haven: Optional[bool] = False
+    admit_alert_flagler: Optional[bool] = False
+    admit_alert_prism: Optional[bool] = False
+    admit_alert_golden_road: Optional[bool] = False
+    admit_alert_west_hollywood: Optional[bool] = False
+    admit_alert_mindfree: Optional[bool] = False
+    admit_alert_bright_mission: Optional[bool] = False
+
+    # Business Development
+    reason_for_refer_out: Optional[str] = None
+    referred_to: Optional[str] = None
+    facility_buckets: Optional[str] = None
+    did_pt_admit: Optional[bool] = None
+
+    # Marketing Data / UTM Tracking
+    marketing_phone: Optional[str] = None
+    conversion_time: Optional[datetime] = None
+    utm_source: Optional[str] = None
+    utm_medium: Optional[str] = None
+    utm_campaign: Optional[str] = None
+    campid: Optional[str] = None
+    adgid: Optional[str] = None
+    utm_term: Optional[str] = None
+    utm_content: Optional[str] = None
+
+    # Click IDs
+    gbraid: Optional[str] = None
+    wbraid: Optional[str] = None
+    facebook_lead_id: Optional[str] = None
+    facebook_click_id: Optional[str] = None
+
+    # Call Tracking
+    missed_call: Optional[bool] = False
+    last_missed_call_datetime: Optional[datetime] = None
+    landing_url_ctm: Optional[str] = None
+    meta_chat_url: Optional[str] = None
+
+    # Additional Information
+    ctm_call_id: Optional[str] = None
+
+    # System Information
+    company: Optional[str] = None
+    lead_record_type: Optional[str] = None
+    ad_campaign_name: Optional[str] = None
+    ad_group_assignment: Optional[str] = None
+    last_modified_by_user_id: Optional[int] = None
+    last_modified_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class LeadUpdateRequest(BaseModel):
+    """Request to update lead fields - Full Salesforce Parity"""
+    # Original fields
+    status: Optional[str] = None
+    vob_verified: Optional[bool] = None
+    admitted: Optional[bool] = None
+    vob_status: Optional[str] = None
+    rate: Optional[float] = None
+    notes: Optional[str] = None
+    # Contact Information (Feature 1.7)
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_address: Optional[str] = None
+    contact_city: Optional[str] = None
+    contact_state: Optional[str] = None
+    contact_zip: Optional[str] = None
+    # Assignment & Follow-up (Feature 1.7)
+    assigned_to_user_id: Optional[int] = None
+    next_follow_up_at: Optional[datetime] = None
+    follow_up_notes: Optional[str] = None
+    # Custom Fields (Feature 1.7)
+    custom_fields: Optional[Dict[str, Any]] = None
+    # Salesforce-like Fields
+    closer_user_id: Optional[int] = None
+    lead_owner_user_id: Optional[int] = None
+    call_note: Optional[str] = None
+    chat_id: Optional[str] = None
+    lead_status_flag: Optional[str] = None
+    disposition: Optional[str] = None
+    facility_id: Optional[int] = None
+    facility_name: Optional[str] = None
+    referred_by: Optional[str] = None
+    referral_source: Optional[str] = None
+    hotlist_note: Optional[str] = None
+    is_hotlist: Optional[bool] = None
+    alumni_followup_stage: Optional[str] = None
+    is_form: Optional[bool] = None
+    form_name: Optional[str] = None
+    email_opt_in: Optional[bool] = None
+
+    # =========================================================================
+    # PHASE 2: Full Salesforce Parity Fields
+    # =========================================================================
+
+    # Patient Information (Extended)
+    caller_is_patient: Optional[bool] = None
+    patient_gender: Optional[str] = None
+    patient_dob: Optional[str] = None
+    patient_age: Optional[int] = None
+    patient_email_opt_in: Optional[bool] = None
+    patient_name: Optional[str] = None
+
+    # Emergency Contacts
+    ec1_name: Optional[str] = None
+    ec1_phone: Optional[str] = None
+    ec1_email: Optional[str] = None
+    ec1_relationship: Optional[str] = None
+    ec2_name: Optional[str] = None
+    ec2_phone: Optional[str] = None
+    ec2_email: Optional[str] = None
+    ec2_relationship: Optional[str] = None
+
+    # Insurance Information
+    verify_tx_link: Optional[str] = None
+    insurance_name: Optional[str] = None
+    insurance_picklist: Optional[str] = None
+    policy_number: Optional[str] = None
+    group_id: Optional[str] = None
+    primary_subscriber: Optional[str] = None
+    subscriber_dob: Optional[str] = None
+    subscriber_employer: Optional[str] = None
+
+    # VOB Per Facility
+    live_vob_maple_moon: Optional[bool] = None
+    live_vob_momentous: Optional[bool] = None
+    live_vob_quest2recovery: Optional[bool] = None
+    live_vob_spark_to_recovery: Optional[bool] = None
+    live_vob_simonds: Optional[bool] = None
+    live_vob_quest_bh: Optional[bool] = None
+    live_vob_forward_recovery: Optional[bool] = None
+    live_vob_new_beginnings: Optional[bool] = None
+    live_vob_bright_mission: Optional[bool] = None
+    live_vob_golden_road: Optional[bool] = None
+    live_vob_nectar: Optional[bool] = None
+    live_vob_pathways: Optional[bool] = None
+    live_vob_wellness_haven: Optional[bool] = None
+    live_vob_flagler: Optional[bool] = None
+    live_vob_prism: Optional[bool] = None
+    assessment_status: Optional[str] = None
+
+    # Financials
+    deductible: Optional[float] = None
+    deductible_met: Optional[float] = None
+    deductible_remaining: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    copay: Optional[float] = None
+    out_of_pocket_max: Optional[float] = None
+    oop_met: Optional[float] = None
+    oop_remaining: Optional[float] = None
+    funds_collected: Optional[float] = None
+    financial_notes: Optional[str] = None
+
+    # Travel Information
+    travel_type: Optional[str] = None
+    airport_location: Optional[str] = None
+    departure_datetime: Optional[datetime] = None
+    arrival_datetime: Optional[datetime] = None
+    airline_flight: Optional[str] = None
+    flight_route: Optional[str] = None
+    appearance_description: Optional[str] = None
+    travel_notes: Optional[str] = None
+    flight_cost: Optional[float] = None
+    airline_name: Optional[str] = None
+    flight_number: Optional[str] = None
+    flight_confirmation: Optional[str] = None
+    arrival_city_state: Optional[str] = None
+    departure_city_state: Optional[str] = None
+
+    # Admit Alert
+    first_name_last_initial: Optional[str] = None
+    projected_admit_datetime: Optional[datetime] = None
+    projected_discharge_plan: Optional[str] = None
+    discussed_treatment_plan: Optional[str] = None
+    how_pt_remaining_insured: Optional[str] = None
+    needs_fmla_cobra: Optional[str] = None
+    special_notes: Optional[str] = None
+
+    # Clinical Info
+    substance_usage: Optional[str] = None
+    prior_treatment: Optional[str] = None
+    medical_issues: Optional[str] = None
+    psych_issues: Optional[str] = None
+    current_medications: Optional[str] = None
+    current_legal_issues: Optional[str] = None
+
+    # Admit Alert Per Facility
+    admit_alert_maple_moon: Optional[bool] = None
+    admit_alert_momentous: Optional[bool] = None
+    admit_alert_quest2recovery: Optional[bool] = None
+    admit_alert_spark_to_recovery: Optional[bool] = None
+    admit_alert_simonds: Optional[bool] = None
+    admit_alert_quest_bh: Optional[bool] = None
+    admit_alert_forward_recovery: Optional[bool] = None
+    admit_alert_new_beginnings: Optional[bool] = None
+    admit_alert_nectar: Optional[bool] = None
+    admit_alert_pathways: Optional[bool] = None
+    admit_alert_wellness_haven: Optional[bool] = None
+    admit_alert_flagler: Optional[bool] = None
+    admit_alert_prism: Optional[bool] = None
+    admit_alert_golden_road: Optional[bool] = None
+    admit_alert_west_hollywood: Optional[bool] = None
+    admit_alert_mindfree: Optional[bool] = None
+    admit_alert_bright_mission: Optional[bool] = None
+
+    # Business Development
+    reason_for_refer_out: Optional[str] = None
+    referred_to: Optional[str] = None
+    facility_buckets: Optional[str] = None
+    did_pt_admit: Optional[bool] = None
+
+    # Marketing Data / UTM Tracking
+    marketing_phone: Optional[str] = None
+    conversion_time: Optional[datetime] = None
+    utm_source: Optional[str] = None
+    utm_medium: Optional[str] = None
+    utm_campaign: Optional[str] = None
+    campid: Optional[str] = None
+    adgid: Optional[str] = None
+    utm_term: Optional[str] = None
+    utm_content: Optional[str] = None
+
+    # Click IDs
+    gbraid: Optional[str] = None
+    wbraid: Optional[str] = None
+    facebook_lead_id: Optional[str] = None
+    facebook_click_id: Optional[str] = None
+
+    # Call Tracking
+    missed_call: Optional[bool] = None
+    last_missed_call_datetime: Optional[datetime] = None
+    landing_url_ctm: Optional[str] = None
+    meta_chat_url: Optional[str] = None
+
+    # Additional Information
+    ctm_call_id: Optional[str] = None
+
+    # System Information
+    company: Optional[str] = None
+    lead_record_type: Optional[str] = None
+    ad_campaign_name: Optional[str] = None
+    ad_group_assignment: Optional[str] = None
+
+
+class LeadCreateRequest(BaseModel):
+    """Request to create a new lead manually (Feature 1.1)"""
+    lead_source: str = Field(..., description="Source of the lead (e.g., 'manual', 'referral')")
+    campaign_id: Optional[int] = None
+    campaign_name: Optional[str] = None
+    status: Optional[str] = Field(default="new", description="Initial lead status")
+    # Contact Information
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    contact_email: Optional[str] = None
+    contact_address: Optional[str] = None
+    contact_city: Optional[str] = None
+    contact_state: Optional[str] = None
+    contact_zip: Optional[str] = None
+    notes: Optional[str] = None
+    # Salesforce-like Fields
+    closer_user_id: Optional[int] = None  # Closer assignment
+    lead_owner_user_id: Optional[int] = None  # Lead owner
+    call_note: Optional[str] = None  # Call notes
+    chat_id: Optional[str] = None  # Chat ID
+    lead_status_flag: Optional[str] = 'none'  # Visual flag: none, red, yellow, green
+    disposition: Optional[str] = None  # Call disposition
+    facility_id: Optional[int] = None  # Facility ID
+    facility_name: Optional[str] = None  # Facility name
+    referred_by: Optional[str] = None  # Referred by person/entity
+    referral_source: Optional[str] = None  # Referral source category
+    hotlist_note: Optional[str] = None  # Hotlist/priority notes
+    is_hotlist: Optional[bool] = False  # Is priority lead
+    alumni_followup_stage: Optional[str] = None  # Alumni F/U stage
+    is_form: Optional[bool] = False  # From form submission
+    form_name: Optional[str] = None  # Form name
+    email_opt_in: Optional[bool] = False  # Email opt-in consent
+
+
+# =============================================================================
+# BULK OPERATION MODELS
+# =============================================================================
+
+class BulkUpdateRequest(BaseModel):
+    """Request to bulk update multiple leads (Feature 1.2)"""
+    lead_ids: List[int] = Field(..., max_length=100, description="List of lead IDs to update (max 100)")
+    updates: Dict[str, Any] = Field(..., description="Fields to update")
+
+
+class BulkUpdateResponse(BaseModel):
+    """Response from bulk update operation (Feature 1.2)"""
+    updated_count: int
+    failed_ids: List[int]
+    errors: List[str]
+
+
+class BulkDeleteRequest(BaseModel):
+    """Request to bulk delete multiple leads (Feature 1.3)"""
+    lead_ids: List[int] = Field(..., max_length=100, description="List of lead IDs to delete (max 100)")
+
+
+# =============================================================================
+# RESPONSE MODELS
+# =============================================================================
+
+class LeadsListResponse(BaseModel):
+    """Response for leads list"""
+    leads: List[LeadListItem]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+# =============================================================================
+# CALL MODELS
+# =============================================================================
+
+class CallListItem(BaseModel):
+    """Call item for list view"""
+    call_id: int
+    gclid: Optional[str]
+    caller_phone: Optional[str]
+    call_datetime: Optional[datetime]
+    call_duration_seconds: Optional[int]
+    call_outcome: Optional[str]
+    caller_age: Optional[int]
+    caller_gender: Optional[str]
+    city: Optional[str]
+    state: Optional[str]
+    campaign_id: Optional[int]
+
+    class Config:
+        from_attributes = True
+
+
+class CallDetail(BaseModel):
+    """Detailed call information"""
+    call_id: int
+    gclid: Optional[str]
+    caller_phone: Optional[str]
+    call_datetime: Optional[datetime]
+    call_duration_seconds: Optional[int]
+    transcript: Optional[str]
+    call_outcome: Optional[str]
+    caller_age: Optional[int]
+    caller_gender: Optional[str]
+    city: Optional[str]
+    state: Optional[str]
+    zip_code: Optional[str]
+    campaign_id: Optional[int]
+    ad_group_id: Optional[int]
+    keyword: Optional[str]
+    landing_page_url: Optional[str]
+
+    class Config:
+        from_attributes = True
+
+
+# =============================================================================
+# ANALYTICS MODELS
+# =============================================================================
+
+class CRMAnalytics(BaseModel):
+    """CRM overview analytics"""
+    total_leads: int
+    vob_verified_count: int
+    admitted_count: int
+    vob_rate: float
+    admission_rate: float
+    conversion_rate: float
+    leads_by_status: Dict[str, int]
+    leads_by_source: Dict[str, int]
+    recent_activity_count: int
+
+
+class ConversionFunnel(BaseModel):
+    """Conversion funnel data"""
+    total_leads: int
+    contacted: int
+    vob_verified: int
+    admitted: int
+    conversion_rates: Dict[str, float]
+
+
+class CampaignROI(BaseModel):
+    """Campaign ROI metrics"""
+    campaign_id: int
+    campaign_name: str
+    total_leads: int
+    vob_verified: int
+    admitted: int
+    vob_rate: float
+    admission_rate: float
+
+
+class CampaignPerformanceSummary(BaseModel):
+    """Campaign performance summary from campaign_performance table"""
+    campaign_id: int
+    campaign_name: str
+    status: str
+    impressions: int
+    clicks: int
+    ctr: float
+    cost: float
+    conversions: float
+    cost_per_conversion: Optional[float]
+    conversion_rate: float
+    roas: Optional[float]
+
+
+class CallDurationByCampaign(BaseModel):
+    """Average call duration by campaign"""
+    campaign_id: int
+    campaign_name: str
+    avg_duration_seconds: float
+    total_calls: int
+
+
+class CallAnswerRateByHour(BaseModel):
+    """Call answer rate by hour of day"""
+    hour: int
+    total_calls: int
+    answered_calls: int
+    answer_rate: float
+
+
+class CallDurationAdmissionCorrelation(BaseModel):
+    """Correlation between call duration and admission rate"""
+    duration_bucket: str  # e.g., "0-60s", "60-180s", "180-300s", "300+"
+    total_calls: int
+    admitted_count: int
+    admission_rate: float
+    avg_duration_seconds: float
+
+
+class CallAnalytics(BaseModel):
+    """Complete call analytics"""
+    duration_by_campaign: List[CallDurationByCampaign]
+    answer_rate_by_hour: List[CallAnswerRateByHour]
+    duration_admission_correlation: List[CallDurationAdmissionCorrelation]
+
+
+# =============================================================================
+# GEOGRAPHIC ANALYTICS MODELS
+# =============================================================================
+
+class StateAnalytics(BaseModel):
+    """Call and lead metrics by state"""
+    state: str
+    state_name: str
+    total_calls: int
+    answered_calls: int
+    answer_rate: float
+    avg_duration_seconds: float
+    total_leads: int
+    admitted_count: int
+    admission_rate: float
+
+
+class CityAnalytics(BaseModel):
+    """Call metrics by city"""
+    state: str
+    city: str
+    total_calls: int
+    answered_calls: int
+    avg_duration_seconds: float
+
+
+class GeographicAnalytics(BaseModel):
+    """Complete geographic analytics"""
+    states: List[StateAnalytics]
+    top_cities: List[CityAnalytics]
+    total_states: int
+    total_cities: int
+
+
+# =============================================================================
+# B.E.N. ELIGIBILITY MODELS
+# =============================================================================
+
+class BenEligibilityData(BaseModel):
+    """B.E.N. eligibility data for a CRM lead"""
+    has_eligibility: bool = False
+    patient_id: Optional[str] = None
+    patient_name: Optional[str] = None
+    latest_check_id: Optional[str] = None
+    latest_check_date: Optional[datetime] = None
+    is_active: Optional[bool] = None
+    coverage_status: Optional[str] = None
+    payer_name: Optional[str] = None
+    plan_name: Optional[str] = None
+    plan_type: Optional[str] = None
+    member_id: Optional[str] = None
+    group_number: Optional[str] = None
+    # Deductibles
+    ind_deductible_total: Optional[float] = None
+    ind_deductible_remaining: Optional[float] = None
+    # Out of Pocket
+    ind_oop_max: Optional[float] = None
+    ind_oop_remaining: Optional[float] = None
+    # Cost sharing
+    copay_amount: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    # Mental Health / Substance Abuse specifics
+    mh_copay: Optional[float] = None
+    mh_coinsurance_percent: Optional[float] = None
+    mh_inpatient_days_remaining: Optional[int] = None
+    sa_copay: Optional[float] = None
+    sa_coinsurance_percent: Optional[float] = None
+    sa_detox_days_remaining: Optional[int] = None
+    residential_days_remaining: Optional[int] = None
+    # Auth requirements
+    prior_auth_required: Optional[bool] = None
+    prior_auth_phone: Optional[str] = None
+    # Additional info
+    payer_contact_info: Optional[str] = None
+    payer_notes: Optional[str] = None
+    # Checks history count
+    total_checks: int = 0
+
+
+class RunVobCheckRequest(BaseModel):
+    """Request to run VOB check from CRM lead"""
+    # Patient info (pre-filled from lead, can be edited)
+    first_name: str = Field(..., min_length=1)
+    last_name: str = Field(..., min_length=1)
+    date_of_birth: str = Field(..., description="YYYY-MM-DD format")
+    gender: Optional[str] = Field(None, description="M, F, or U")
+    # Insurance info
+    payer_id: str = Field(..., description="Stedi payer ID")
+    payer_name: str = Field(..., min_length=1)
+    member_id: str = Field(..., min_length=1)
+    group_number: Optional[str] = None
+    # Subscriber info (if different from patient)
+    subscriber_first_name: Optional[str] = None
+    subscriber_last_name: Optional[str] = None
+    subscriber_dob: Optional[str] = None
+    subscriber_relationship: Optional[str] = Field(None, description="self, spouse, child, other")
+
+
+class RunVobCheckResponse(BaseModel):
+    """Response from running VOB check"""
+    success: bool
+    patient_id: str
+    check_id: str
+    is_active: Optional[bool] = None
+    coverage_status: Optional[str] = None
+    payer_name: Optional[str] = None
+    plan_name: Optional[str] = None
+    ind_deductible_remaining: Optional[float] = None
+    ind_oop_remaining: Optional[float] = None
+    copay_amount: Optional[float] = None
+    coinsurance_percent: Optional[float] = None
+    prior_auth_required: Optional[bool] = None
+    error_message: Optional[str] = None

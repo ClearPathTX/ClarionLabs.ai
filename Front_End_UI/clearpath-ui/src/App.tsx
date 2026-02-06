@@ -74,9 +74,10 @@ const MediaGeneratorGuard = ({ children }: { children: React.ReactNode }) => {
 
 function App() {
   return (
-    <ToastProvider>
-      <BrowserRouter>
-        <Routes>
+    <ErrorBoundary>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
         {/* Public routes - no authentication required */}
         <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
@@ -152,9 +153,10 @@ function App() {
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </ToastProvider>
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </ErrorBoundary>
   )
 }
 

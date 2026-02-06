@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FileText, Sparkles, Download, Copy, Check, AlertCircle, Loader2, Upload, Save, FolderOpen, Globe } from 'lucide-react'
+import DOMPurify from 'dompurify'
 import { Button } from '../components/ui/Button'
 import { ProfileButton } from '../components/ProfileButton'
 import { API_URL } from '../config'
@@ -911,7 +912,7 @@ ${generatedBlog}
                     </div>
                     <div className="prose prose-invert prose-cyan max-w-none">
                       <div className="bg-navy-800/50 rounded-brand-lg p-6 border border-navy-600/50 max-h-[800px] overflow-y-auto">
-                        <div dangerouslySetInnerHTML={{ __html: generatedBlog }} />
+                        <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(generatedBlog) }} />
                       </div>
                     </div>
                   </div>
@@ -930,7 +931,7 @@ ${generatedBlog}
                 {generatedBlog && !isGenerating && (
                   <div className="prose prose-invert prose-cyan max-w-none">
                     <div className="bg-navy-800/50 rounded-brand-lg p-6 border border-navy-600/50 max-h-[800px] overflow-y-auto">
-                      <div dangerouslySetInnerHTML={{ __html: generatedBlog }} />
+                      <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(generatedBlog) }} />
                     </div>
                   </div>
                 )}

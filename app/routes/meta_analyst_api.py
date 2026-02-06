@@ -7,7 +7,7 @@ Data Isolation:
 - SaaS users: Only see data from their connected Meta accounts
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ import json
 import re
 
 from app.db.session import get_marketing_db, get_app_db
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
 from app.core.security import get_unified_current_user, UnifiedUser
 from app.models.sqlalchemy_models import User, MetaAdsAccount
@@ -140,7 +141,8 @@ async def generate_meta_insights(
     request: MetaInsightRequest,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Generate AI-powered insights for Meta Ads data.
@@ -238,7 +240,8 @@ async def generate_smart_meta_insights(
     request: SmartMetaInsightRequest,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Generate AI-powered insights with smart query parsing and clarification.
@@ -741,7 +744,8 @@ async def stream_meta_insights(
     request: MetaInsightRequest,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Stream AI-powered insights for Meta Ads data using Server-Sent Events (SSE).
@@ -1022,7 +1026,8 @@ class QuickScoreRequest(BaseModel):
 async def analyze_creative(
     request: CreativeAnalysisRequest,
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Analyze a single ad creative using Claude Vision.
@@ -1083,7 +1088,8 @@ async def analyze_creative(
 async def compare_creatives(
     request: CreativeCompareRequest,
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Compare 2-4 ad creatives and rank them.
@@ -1121,7 +1127,8 @@ async def compare_creatives(
 async def quick_score_creative(
     request: QuickScoreRequest,
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Get quick numerical scores for a creative.
@@ -1330,7 +1337,8 @@ async def compare_platforms(
     request: CrossPlatformComparisonRequest,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Compare Google Ads and Meta Ads performance with AI-powered analysis.

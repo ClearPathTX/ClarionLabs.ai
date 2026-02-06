@@ -1,0 +1,730 @@
+"""
+Auto-Dialer "My Session" endpoints for rep self-service.
+
+Provides per-rep authenticated endpoints for:
+- Starting/stopping/pausing the dialer
+- Managing lead queue and configuration
+- Viewing call history and statistics
+- Blocking/unblocking numbers
+- Age group selection and lead decisions
+"""
+
+import logging
+from typing import List, Optional
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, Depends, Query
+from sqlalchemy.orm import Session
+from sqlalchemy import func, Integer, or_, and_
+
+from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.models.sqlalchemy_models import (
+    User,
+    PowerDialerLead,
+    RepDialerSessionDB,
+    FacilityRepAssignmentDB,
+)
+from app.models.auto_dialer_schemas import (
+    DialerConfig,
+    DialerLead,
+    DialerState,
+    DialerCall,
+    StartDialerRequest,
+    PauseDialerRequest,
+    AddLeadsRequest,
+    TestCallRequest,
+    BlockLeadRequest,
+    ResetLeadRequest,
+)
+from app.services.auto_dialer_service import get_rep_dialer_session_sync
+from app.core.security import get_current_user, get_current_active_user
+
+from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
+from .helpers import get_dialer_service, _clear_active_calls_for_lead
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["Auto-Dialer - My Session"])
+
+
+# =============================================================================
+# Session Control Endpoints
+# =============================================================================
+
+@router.post("/my/start", response_model=DialerState)
+async def start_my_dialer(
+    request: StartDialerRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Start the dialer for the current authenticated rep.
+
+    Each rep has their own independent dialer session.
+    """
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    if request.leads:
+        session.add_leads(request.leads)
+
+    if request.config:
+        session.update_config(request.config)
+
+    try:
+        state = await session.start(request.config)
+        return state
+    except ValueError as e:
+        # Handle "no facilities assigned" error
+        if "no facilities assigned" in str(e).lower():
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": "NO_FACILITIES_ASSIGNED",
+                    "message": str(e),
+                    "suggestion": "Please contact your administrator to assign facilities to your account."
+                }
+            )
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/my/stop", response_model=DialerState)
+async def stop_my_dialer(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Stop the current rep's dialer."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    state = await session.stop()
+    return state
+
+
+@router.post("/my/pause", response_model=DialerState)
+async def pause_my_dialer(
+    request: PauseDialerRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Pause or resume the current rep's dialer."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    if request.paused:
+        state = await session.pause()
+    else:
+        state = await session.resume()
+
+    return state
+
+
+@router.post("/my/available", response_model=DialerState)
+async def set_my_availability(
+    request: RepAvailableRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Set current rep's availability status."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    await session.set_rep_available(request.available)
+    return session.get_state()
+
+
+@router.get("/my/status", response_model=DialerState)
+async def get_my_dialer_status(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get current rep's dialer status."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_state()
+
+
+# =============================================================================
+# Lead Management Endpoints
+# =============================================================================
+
+@router.get("/my/leads")
+async def get_my_assigned_leads(
+    current_user: User = Depends(get_current_active_user),
+    status: Optional[str] = None,
+    facility: Optional[str] = None,
+    limit: int = 100,
+):
+    """
+    Get leads assigned to the current rep.
+
+    Shows combined view of all assigned facilities.
+    """
+    with MarketingSessionLocal() as db:
+        query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.assigned_rep_id == current_user.id
+        )
+
+        if status:
+            query = query.filter(PowerDialerLead.dialer_status == status)
+
+        if facility:
+            query = query.filter(PowerDialerLead.facility_name == facility)
+
+        leads = query.limit(limit).all()
+
+        return [
+            {
+                "id": lead.id,
+                "phone": lead.phone,
+                "first_name": lead.first_name,
+                "last_name": lead.last_name,
+                "facility_name": lead.facility_name,
+                "dialer_status": lead.dialer_status,
+                "call_attempts": lead.call_attempts,
+                "last_call_at": lead.last_call_at,
+            }
+            for lead in leads
+        ]
+
+
+@router.get("/my/facilities")
+async def get_my_facilities(
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Get list of facilities with leads assigned to current rep.
+    """
+    with MarketingSessionLocal() as db:
+        results = db.query(
+            PowerDialerLead.facility_name,
+            func.count(PowerDialerLead.id).label('total'),
+            func.sum(
+                func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
+            ).label('pending'),
+        ).filter(
+            PowerDialerLead.assigned_rep_id == current_user.id
+        ).group_by(
+            PowerDialerLead.facility_name
+        ).all()
+
+        return [
+            {
+                "facility_name": row.facility_name or "Unknown",
+                "total_leads": row.total,
+                "pending_leads": row.pending or 0,
+            }
+            for row in results
+        ]
+
+
+# =============================================================================
+# Call History & Configuration Endpoints
+# =============================================================================
+
+@router.get("/my/calls", response_model=List[DialerCall])
+async def get_my_recent_calls(
+    limit: int = Query(50, ge=1, le=500, description="Maximum calls to return"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get recent call history for the current rep's session with pagination."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_recent_calls(limit)
+
+
+@router.get("/my/config", response_model=DialerConfig)
+async def get_my_config(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get dialer configuration for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_config()
+
+
+@router.put("/my/config", response_model=DialerConfig)
+async def update_my_config(
+    config: DialerConfig,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Update dialer configuration for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.update_config(config)
+
+
+# =============================================================================
+# Queue Management Endpoints
+# =============================================================================
+
+@router.get("/my/queue", response_model=List[DialerLead])
+async def get_my_queue(
+    limit: int = Query(100, ge=1, le=500, description="Maximum leads to return"),
+    offset: int = Query(0, ge=0, description="Number of leads to skip"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get leads currently in the rep's dialing queue with pagination."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    queue = session.get_queue()
+    return queue[offset:offset + limit]
+
+
+@router.post("/my/queue", response_model=dict)
+async def add_to_my_queue(
+    request: AddLeadsRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Add leads to the current rep's dialing queue."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    added = session.add_leads(request.leads)
+    return {"added": added, "total_queued": len(session.get_queue())}
+
+
+# =============================================================================
+# Test Call & Blocking Endpoints
+# =============================================================================
+
+@router.post("/my/test-call", response_model=DialerCall)
+async def make_my_test_call(
+    request: TestCallRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Make a single test call from current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    call = await session.make_test_call(
+        to_phone=request.to_phone,
+        from_phone=request.from_phone,
+        message=request.message,
+        transfer_to=request.transfer_to,
+    )
+
+    if not call:
+        raise HTTPException(status_code=500, detail="Failed to place test call")
+
+    return call
+
+
+@router.post("/my/block")
+async def block_my_lead(
+    request: BlockLeadRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Block a lead from current rep's session - add to DNC list."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    success = session.block_lead(request.lead_id, request.reason)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {"success": True, "message": f"Lead blocked (reason: {request.reason})"}
+
+
+@router.delete("/my/block/{phone_number}")
+async def unblock_my_lead(
+    phone_number: str,
+    current_user: User = Depends(get_current_active_user),
+):
+    """Remove a phone number from the current rep's block/DNC list."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    # Format phone number
+    if not phone_number.startswith("+"):
+        digits = ''.join(filter(str.isdigit, phone_number))
+        if len(digits) == 10:
+            phone_number = f"+1{digits}"
+        elif len(digits) == 11 and digits.startswith("1"):
+            phone_number = f"+{digits}"
+
+    success = session.unblock_lead(phone_number)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Phone number not in block list")
+
+    return {"success": True, "message": f"Phone {phone_number} unblocked"}
+
+
+@router.post("/my/reset-lead")
+async def reset_my_lead(
+    request: ResetLeadRequest,
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    Reset a lead's attempts to 0 and clear retry scheduling.
+
+    This allows a lead to be called again immediately, bypassing any
+    scheduled retry time. Useful for:
+    - Testing specific leads
+    - Giving leads a fresh start after manual review
+    - Retrying leads that had temporary issues
+
+    The reset will:
+    - Set attempts = 0
+    - Set dialer_status = 'new'
+    - Clear next_retry_at
+    - Clear last_outcome
+    """
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+
+    success = session.reset_lead(request.lead_id)
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
+
+
+@router.get("/my/blocked")
+async def get_my_blocked_numbers(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get all blocked/DNC phone numbers for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    blocked = session.get_blocked_numbers()
+    return {
+        "count": len(blocked),
+        "blocked_numbers": [
+            {"phone": phone, "reason": reason}
+            for phone, reason in blocked.items()
+        ]
+    }
+
+
+# =============================================================================
+# Statistics & History Endpoints
+# =============================================================================
+
+@router.get("/my/stats")
+async def get_my_dialer_stats(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get dialer statistics for current rep's session."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    return session.get_stats()
+
+
+@router.get("/my/history")
+async def get_my_call_history(
+    current_user: User = Depends(get_current_active_user),
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
+):
+    """
+    Get call history for the current rep — leads assigned to them
+    that have been dialed (attempts > 0), ordered by most recently called.
+    """
+    from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
+    from app.models.power_dialer_schemas import PowerDialerLeadResponse
+    from app.db.session import AppSessionLocal
+
+    with MarketingSessionLocal() as db:
+        # Primary filter: leads this rep actually dialed (last_connected_rep_id is
+        # stamped at call time).  For historical leads dialed before this field was
+        # populated, fall back to the rep's assigned facilities.
+        with AppSessionLocal() as app_db:
+            assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
+                FacilityRepAssignmentDB.rep_id == current_user.id,
+                FacilityRepAssignmentDB.is_active == True
+            ).all()
+            assigned_facilities = [a.facility_name for a in assignments]
+
+        rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
+        if assigned_facilities:
+            rep_filter = or_(
+                rep_filter,
+                and_(
+                    PowerDialerLead.last_connected_rep_id.is_(None),
+                    PowerDialerLead.facility_name.in_(assigned_facilities),
+                )
+            )
+
+        query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.attempts > 0,
+            PowerDialerLead.is_duplicate == False,
+            rep_filter,
+        )
+
+        # Optional filters
+        if outcome:
+            query = query.filter(PowerDialerLead.last_outcome == outcome)
+
+        # Get total count
+        total = query.count()
+
+        # Get paginated results, most recently called first
+        leads = query.order_by(
+            PowerDialerLead.last_call_at.desc().nullslast()
+        ).offset(offset).limit(limit).all()
+
+        # Build response with dynamic max_attempts
+        now = datetime.utcnow()
+        results = []
+        for lead in leads:
+            response = PowerDialerLeadResponse.model_validate(lead)
+            # Compute dynamic max_attempts based on lead age
+            effective_created = lead.created_time or lead.created_at
+            if effective_created is None:
+                age_hours = 9999.0
+            else:
+                if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+                    effective_created = effective_created.replace(tzinfo=None)
+                age_hours = (now - effective_created).total_seconds() / 3600
+            age_group = get_age_group_for_lead(age_hours)
+            response.max_attempts = get_max_attempts_for_age_group(age_group)
+            results.append(response)
+
+        return {
+            "leads": results,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+
+@router.get("/my/debug")
+async def get_my_dialer_debug(
+    current_user: User = Depends(get_current_active_user),
+):
+    """Get debug info about current rep's dialing task."""
+    session = get_rep_dialer_session_sync(
+        rep_id=current_user.id,
+        rep_name=current_user.full_name or current_user.email,
+    )
+    task_running = session._dialing_task is not None and not session._dialing_task.done()
+    task_cancelled = session._dialing_task.cancelled() if session._dialing_task else False
+    task_exception = None
+    if session._dialing_task and session._dialing_task.done():
+        try:
+            session._dialing_task.exception()
+        except Exception as e:
+            task_exception = str(e)
+
+    return {
+        "rep_id": current_user.id,
+        "status": session._state.status.value,
+        "is_paused": session._state.is_paused,
+        "rep_available": session._state.rep_available,
+        "task_exists": session._dialing_task is not None,
+        "task_running": task_running,
+        "task_cancelled": task_cancelled,
+        "task_exception": task_exception,
+        "active_calls_count": len(session._active_calls),
+        "current_call_sid": session._current_call_sid
+    }
+
+
+# =============================================================================
+# Age Group Selection Endpoints
+# =============================================================================
+
+@router.post("/my/age-group")
+async def set_age_group_selection(
+    request: AgeGroupSelectionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Set the rep's selected age group for dialing."""
+    from app.config.agent_cadences import VALID_AGE_GROUPS
+
+    if request.age_group not in VALID_AGE_GROUPS:
+        raise HTTPException(status_code=400, detail=f"Invalid age group. Must be one of: {VALID_AGE_GROUPS}")
+
+    service = get_dialer_service(current_user.id)
+    if service:
+        service.set_age_group_selection(request.age_group)
+
+    # Also persist to database
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    if session:
+        session.selected_age_group = request.age_group
+        db.commit()
+
+    return {"status": "ok", "age_group": request.age_group}
+
+
+@router.get("/my/age-group")
+async def get_age_group_selection(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_app_db)
+):
+    """Get the rep's current age group selection."""
+    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    age_group = session.selected_age_group if session else "all"
+    return {"age_group": age_group}
+
+
+@router.get("/my/age-group-stats")
+async def get_age_group_stats(
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db),
+):
+    """Get lead counts per age group for the rep's assigned facilities."""
+    from app.config.agent_cadences import AGE_GROUP_CONFIGS
+    from datetime import timedelta
+
+    # Get rep's assigned facilities from FacilityRepAssignmentDB
+    # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
+    assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
+        FacilityRepAssignmentDB.rep_id == current_user.id,
+        FacilityRepAssignmentDB.is_active == True
+    ).all()
+    facility_names = [a.facility_name for a in assignments]
+
+    if not facility_names:
+        stats = {group: 0 for group in AGE_GROUP_CONFIGS.keys()}
+        stats["all"] = 0
+        return {"stats": stats, "total": 0}
+
+    now = datetime.utcnow()
+    stats = {}
+    total = 0
+
+    # Use created_time if available, otherwise treat as current time (0 hours old = new)
+    # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
+    effective_created = func.coalesce(PowerDialerLead.created_time, now)
+
+    # Query leads by facility assignment (consistent with frontend age calculation)
+    for group_id, config in AGE_GROUP_CONFIGS.items():
+        min_age = timedelta(hours=config["age_min_hours"])
+        max_age = timedelta(hours=config["age_max_hours"]) if config["age_max_hours"] != float('inf') else timedelta(days=365*10)
+
+        min_created = now - max_age
+        max_created = now - min_age
+
+        count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            and_(
+                PowerDialerLead.facility_name.in_(facility_names),
+                PowerDialerLead.keep_in_dialer == True,
+                effective_created >= min_created,
+                effective_created < max_created
+            )
+        ).scalar() or 0
+
+        stats[group_id] = count
+        total += count
+
+    # Calculate "all" count directly (total leads in assigned facilities)
+    all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        and_(
+            PowerDialerLead.facility_name.in_(facility_names),
+            PowerDialerLead.keep_in_dialer == True
+        )
+    ).scalar() or 0
+    stats["all"] = all_count
+
+    return {"stats": stats, "total": all_count}
+
+
+# =============================================================================
+# Lead Decision Endpoints
+# =============================================================================
+
+@router.post("/my/lead-decision")
+async def submit_lead_decision(
+    request: LeadDecisionRequest,
+    current_user: User = Depends(get_current_user),
+    marketing_db: Session = Depends(get_marketing_db)
+):
+    """Submit decision to claim or keep lead in dialer after connected call."""
+    if request.decision not in ['claim', 'keep_in_dialer']:
+        raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
+
+    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == int(request.lead_id)).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    service = get_dialer_service(current_user.id)
+
+    if request.decision == 'claim':
+        lead.claimed_at = datetime.utcnow()
+        lead.claimed_by_rep_id = current_user.id
+        lead.claim_reason = 'connected'
+        lead.keep_in_dialer = False
+        lead.dialer_status = 'claimed'
+        lead.blocked_at = datetime.utcnow()
+        lead.blocked_reason = 'claimed'
+        # NOTE: Do NOT clear pending decision, set rep_available, or clear active calls here.
+        # The call may still be in progress. Those cleanups happen naturally when
+        # the Twilio call ends via handle_call_status webhook.
+        # Claiming only updates the lead's DB record.
+    else:  # keep_in_dialer
+        lead.keep_in_dialer = True
+        lead.last_connected_rep_id = current_user.id
+        lead.dialer_status = 'scheduled'  # Changed from 'retry' to 'scheduled'
+        # Note: Don't increment attempts here - the attempt was already counted when the call was placed
+
+        if service:
+            service.clear_pending_decision()
+            # CRITICAL: Also set rep available and clear active calls
+            service._state.rep_available = True
+            await _clear_active_calls_for_lead(service, request.lead_id)
+
+            # NEW: Schedule retry for this lead
+            # Convert DB model to DialerLead for retry scheduling
+            dialer_lead = DialerLead(
+                id=str(lead.id),
+                phone_number=lead.phone_number,
+                name=lead.full_name or '',
+                attempts=lead.attempts or 0,
+                last_outcome=lead.last_outcome or 'no_answer',
+                account_name=lead.facility_name,
+                facility_transfer_number=lead.facility_transfer_number,
+            )
+            service._schedule_retry(dialer_lead)
+            logger.info(
+                f"Rep clicked 'Keep in Dialer' for lead {lead.id} ({lead.phone_number}) - "
+                f"scheduled for retry"
+            )
+
+    marketing_db.commit()
+
+    return {"status": "ok", "decision": request.decision, "lead_id": request.lead_id}
+
+
+@router.get("/my/pending-decision")
+async def get_pending_decision(
+    current_user: User = Depends(get_current_user)
+):
+    """Check if there's a pending lead decision needed."""
+    service = get_dialer_service(current_user.id)
+    if service and service.is_awaiting_decision():
+        return {
+            "pending": True,
+            "lead_id": service.get_pending_decision_lead_id()
+        }
+    return {"pending": False}

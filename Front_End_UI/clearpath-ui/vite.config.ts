@@ -13,5 +13,11 @@ export default defineConfig({
         assetFileNames: `assets/[name]-[hash]-${Date.now()}.[ext]`
       }
     }
+  },
+  esbuild: {
+    // Strip console.log and console.debug in production builds
+    // Keeps console.warn and console.error for debugging production issues
+    drop: process.env.NODE_ENV === 'production' ? ['debugger'] : [],
+    pure: process.env.NODE_ENV === 'production' ? ['console.log', 'console.debug', 'console.info'] : []
   }
 })

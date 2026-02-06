@@ -20,6 +20,11 @@ from app.models.sqlalchemy_models import (
 )
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
+from app.services.cache_service import (
+    cache_get, cache_set, generate_cache_key,
+    CachePrefix, CacheTTL
+)
+
 router = APIRouter(prefix="/analytics", tags=["Analytics Dashboard"])
 security = HTTPBearer(auto_error=False)
 
@@ -381,6 +386,7 @@ async def get_kpis(
     """
     Get KPI metrics with trends.
     Filtered by user permissions if authenticated via JWT.
+    Results are cached for 5 minutes.
     """
     logger.info(f"Fetching KPIs for last {days} days")
 
@@ -392,6 +398,17 @@ async def get_kpis(
 
         # Filter campaigns by user permissions
         campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
+
+        # Check cache first
+        cache_key = generate_cache_key(
+            CachePrefix.DASHBOARD_KPI,
+            days=days,
+            campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
+        )
+        cached_result = cache_get(cache_key)
+        if cached_result:
+            logger.debug(f"KPIs cache hit for key: {cache_key}")
+            return cached_result
 
         # Calculate date ranges
         end_date = datetime.now()
@@ -605,7 +622,9 @@ async def get_kpis(
             }
         }
 
-        logger.success("Retrieved KPIs successfully")
+        # Cache the result for 5 minutes
+        cache_set(cache_key, response, CacheTTL.DASHBOARD)
+        logger.success("Retrieved KPIs successfully (cached)")
         return response
 
     except Exception as e:
@@ -623,6 +642,7 @@ async def get_campaigns(
     """
     Get campaign performance summaries.
     Filtered by user permissions if authenticated via JWT.
+    Results are cached for 10 minutes.
     """
     logger.info(f"Fetching campaigns for last {days} days")
 
@@ -634,6 +654,17 @@ async def get_campaigns(
 
         # Filter campaigns by user permissions
         campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
+
+        # Check cache first
+        cache_key = generate_cache_key(
+            CachePrefix.ANALYTICS_CAMPAIGNS,
+            days=days,
+            campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
+        )
+        cached_result = cache_get(cache_key)
+        if cached_result:
+            logger.debug(f"Campaigns cache hit for key: {cache_key}")
+            return cached_result
 
         # Date range - use full calendar days, not hours
         # If days > 3650 (10 years), treat as "all time" with no date filter
@@ -700,7 +731,9 @@ async def get_campaigns(
                 "roas": float(campaign.roas or 0)
             })
 
-        logger.success(f"Retrieved {len(results)} campaigns")
+        # Cache the result for 10 minutes
+        cache_set(cache_key, results, CacheTTL.ANALYTICS)
+        logger.success(f"Retrieved {len(results)} campaigns (cached)")
         return results
 
     except Exception as e:

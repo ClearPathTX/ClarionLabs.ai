@@ -1,152 +1,185 @@
 #!/usr/bin/env python3
 """
-Migrate OAuth Tokens to Encrypted Storage
+Migration Script: Encrypt Existing OAuth Tokens
 
-This script encrypts all plaintext OAuth tokens stored in saas_oauth_connections.
-It's idempotent - already encrypted tokens will be skipped.
+This script migrates existing plaintext OAuth tokens to encrypted format
+using Fernet symmetric encryption.
 
-Prerequisites:
-- ENCRYPTION_KEY must be set in environment variables
-- Database migrations must be applied (alembic upgrade head)
+IMPORTANT:
+- Make sure ENCRYPTION_KEY is set in .env before running
+- Run this script once after deploying the encryption changes
+- The script is idempotent - already encrypted tokens will be skipped
 
 Usage:
-    python scripts/migrate_encrypt_oauth_tokens.py [--dry-run]
+    python scripts/migrate_encrypt_oauth_tokens.py
 
-Options:
-    --dry-run   Show what would be encrypted without making changes
+    # Dry run (no changes made):
+    python scripts/migrate_encrypt_oauth_tokens.py --dry-run
 """
 
-import sys
 import os
+import sys
+from datetime import datetime
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from datetime import datetime
+from dotenv import load_dotenv
+load_dotenv()
+
+from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.db.session import SessionLocal
+from app.db.session import get_app_db, app_engine
 from app.models.saas_models import SaaSoAuthConnection
-from app.core.encryption import encrypt_token, is_encrypted
+from app.core.encryption import (
+    encrypt_token,
+    is_token_encrypted,
+    is_encryption_configured,
+    validate_encryption_setup
+)
 
 
-def migrate_tokens(dry_run: bool = False):
+def migrate_tokens(dry_run: bool = False) -> dict:
     """
-    Encrypt all plaintext OAuth tokens in the database.
+    Migrate all plaintext OAuth tokens to encrypted format.
 
     Args:
-        dry_run: If True, show what would be done without making changes
+        dry_run: If True, only report what would be done without making changes
+
+    Returns:
+        Dictionary with migration statistics
     """
-    logger.info("Starting OAuth token encryption migration...")
+    stats = {
+        "total_connections": 0,
+        "access_tokens_migrated": 0,
+        "refresh_tokens_migrated": 0,
+        "already_encrypted": 0,
+        "null_tokens": 0,
+        "errors": []
+    }
 
-    if dry_run:
-        logger.info("DRY RUN MODE - No changes will be made")
+    # Validate encryption setup
+    validation = validate_encryption_setup()
+    if not validation["encryption_key_valid"]:
+        logger.error("Encryption is not properly configured!")
+        for error in validation["errors"]:
+            logger.error(f"  - {error}")
+        return stats
 
-    db = SessionLocal()
+    logger.info("=" * 60)
+    logger.info("OAuth Token Encryption Migration")
+    logger.info("=" * 60)
+    logger.info(f"Mode: {'DRY RUN (no changes)' if dry_run else 'LIVE'}")
+    logger.info(f"Encryption configured: {validation['encryption_key_valid']}")
+    logger.info("")
+
+    # Create a database session
+    db: Session = next(get_app_db())
 
     try:
         # Get all OAuth connections
         connections = db.query(SaaSoAuthConnection).all()
-        logger.info(f"Found {len(connections)} OAuth connections to process")
+        stats["total_connections"] = len(connections)
 
-        encrypted_count = 0
-        already_encrypted_count = 0
-        error_count = 0
+        logger.info(f"Found {len(connections)} OAuth connections to process")
+        logger.info("")
 
         for conn in connections:
-            try:
-                needs_update = False
+            logger.info(f"Processing: user_id={conn.user_id}, service={conn.service}")
 
-                # Check and encrypt access token
-                if conn.access_token_encrypted:
-                    if is_encrypted(conn.access_token_encrypted):
-                        logger.debug(f"Connection {conn.id} ({conn.service}): access token already encrypted")
-                    else:
-                        if not dry_run:
-                            conn.access_token_encrypted = encrypt_token(conn.access_token_encrypted)
-                        needs_update = True
-                        logger.info(f"Connection {conn.id} ({conn.service}): encrypting access token")
-
-                # Check and encrypt refresh token
-                if conn.refresh_token_encrypted:
-                    if is_encrypted(conn.refresh_token_encrypted):
-                        logger.debug(f"Connection {conn.id} ({conn.service}): refresh token already encrypted")
-                    else:
-                        if not dry_run:
-                            conn.refresh_token_encrypted = encrypt_token(conn.refresh_token_encrypted)
-                        needs_update = True
-                        logger.info(f"Connection {conn.id} ({conn.service}): encrypting refresh token")
-
-                if needs_update:
-                    if not dry_run:
-                        conn.updated_at = datetime.utcnow()
-                    encrypted_count += 1
+            # Process access token
+            if conn.access_token_encrypted:
+                if is_token_encrypted(conn.access_token_encrypted):
+                    logger.debug(f"  Access token already encrypted")
+                    stats["already_encrypted"] += 1
                 else:
-                    already_encrypted_count += 1
+                    logger.info(f"  Encrypting access token...")
+                    if not dry_run:
+                        encrypted = encrypt_token(conn.access_token_encrypted)
+                        conn.access_token_encrypted = encrypted
+                    stats["access_tokens_migrated"] += 1
+            else:
+                stats["null_tokens"] += 1
 
-            except Exception as e:
-                logger.error(f"Error processing connection {conn.id}: {e}")
-                error_count += 1
+            # Process refresh token
+            if conn.refresh_token_encrypted:
+                if is_token_encrypted(conn.refresh_token_encrypted):
+                    logger.debug(f"  Refresh token already encrypted")
+                    stats["already_encrypted"] += 1
+                else:
+                    logger.info(f"  Encrypting refresh token...")
+                    if not dry_run:
+                        encrypted = encrypt_token(conn.refresh_token_encrypted)
+                        conn.refresh_token_encrypted = encrypted
+                    stats["refresh_tokens_migrated"] += 1
+            else:
+                stats["null_tokens"] += 1
 
         if not dry_run:
             db.commit()
+            logger.info("")
             logger.info("Changes committed to database")
 
-        # Summary
-        logger.info("=" * 50)
-        logger.info("Migration Summary:")
-        logger.info(f"  Total connections: {len(connections)}")
-        logger.info(f"  Newly encrypted: {encrypted_count}")
-        logger.info(f"  Already encrypted: {already_encrypted_count}")
-        logger.info(f"  Errors: {error_count}")
-
-        if dry_run:
-            logger.info("DRY RUN COMPLETE - Run without --dry-run to apply changes")
-        else:
-            logger.info("Migration complete!")
-
-        return error_count == 0
-
     except Exception as e:
-        logger.error(f"Migration failed: {e}")
+        logger.error(f"Migration error: {e}")
+        stats["errors"].append(str(e))
         db.rollback()
-        return False
-
     finally:
         db.close()
 
+    # Print summary
+    logger.info("")
+    logger.info("=" * 60)
+    logger.info("Migration Summary")
+    logger.info("=" * 60)
+    logger.info(f"Total connections processed: {stats['total_connections']}")
+    logger.info(f"Access tokens migrated: {stats['access_tokens_migrated']}")
+    logger.info(f"Refresh tokens migrated: {stats['refresh_tokens_migrated']}")
+    logger.info(f"Already encrypted (skipped): {stats['already_encrypted']}")
+    logger.info(f"Null tokens (skipped): {stats['null_tokens']}")
+    if stats["errors"]:
+        logger.error(f"Errors: {len(stats['errors'])}")
+        for error in stats["errors"]:
+            logger.error(f"  - {error}")
+    logger.info("")
+
+    if dry_run:
+        logger.info("DRY RUN COMPLETE - No changes were made")
+        logger.info("Run without --dry-run to apply changes")
+    else:
+        logger.info("MIGRATION COMPLETE")
+
+    return stats
+
 
 def main():
-    """Main entry point."""
+    """Main entry point"""
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Encrypt OAuth tokens stored in plaintext"
+        description="Migrate OAuth tokens from plaintext to encrypted format"
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be done without making changes"
+        help="Preview changes without modifying the database"
     )
+
     args = parser.parse_args()
 
-    # Configure logging
-    logger.remove()
-    logger.add(
-        sys.stderr,
-        format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <level>{message}</level>",
-        level="INFO"
-    )
-
-    # Check ENCRYPTION_KEY is set
-    from app.core.config import settings
-    if not settings.ENCRYPTION_KEY:
-        logger.error("ENCRYPTION_KEY is not set in environment variables!")
-        logger.error("Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\"")
+    # Check if encryption is configured
+    if not is_encryption_configured():
+        logger.error("ENCRYPTION_KEY is not configured in environment!")
+        logger.error("Please set ENCRYPTION_KEY in .env file before running migration.")
+        logger.error("Generate a key with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\"")
         sys.exit(1)
 
-    success = migrate_tokens(dry_run=args.dry_run)
-    sys.exit(0 if success else 1)
+    stats = migrate_tokens(dry_run=args.dry_run)
+
+    # Exit with error code if there were errors
+    if stats["errors"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

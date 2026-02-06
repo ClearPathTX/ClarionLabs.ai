@@ -1,89 +1,104 @@
 #!/usr/bin/env python3
 """
-Test script to verify AWS RDS Postgres database connectivity
+Test database connections for both clarion_postgres and clearpath_app_db
 """
+
 import sys
+import os
+
+# Add parent directory to path
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from sqlalchemy import create_engine, text
 from app.core.config import settings
 
-def test_connection():
-    """Test the database connection"""
-    print("=" * 60)
-    print("AWS RDS Postgres Connection Test")
-    print("=" * 60)
-
-    # Display connection details (masking password)
-    print(f"\nConnection Details:")
-    print(f"  Server: {settings.POSTGRES_SERVER}")
-    print(f"  Port: {settings.POSTGRES_PORT}")
-    print(f"  Database: {settings.POSTGRES_DB}")
-    print(f"  User: {settings.POSTGRES_USER}")
-    print(f"  Password: {'*' * len(settings.POSTGRES_PASSWORD)}")
+def test_connection(name, uri):
+    """Test a database connection"""
+    print(f"\n{'='*80}")
+    print(f"Testing {name}")
+    print(f"{'='*80}")
 
     try:
-        print(f"\nAttempting to connect to database...")
-        engine = create_engine(settings.DATABASE_URI, pool_pre_ping=True)
+        # Create engine
+        engine = create_engine(uri)
 
         # Test connection
-        with engine.connect() as connection:
-            # Get database version
-            result = connection.execute(text("SELECT version();"))
+        with engine.connect() as conn:
+            # Test basic query
+            result = conn.execute(text("SELECT version()"))
             version = result.scalar()
+            print(f"✅ Connection successful!")
+            print(f"PostgreSQL version: {version.split(',')[0]}")
 
-            # Get current database
-            result = connection.execute(text("SELECT current_database();"))
-            current_db = result.scalar()
+            # Get database name
+            result = conn.execute(text("SELECT current_database()"))
+            db_name = result.scalar()
+            print(f"Database: {db_name}")
 
-            # Get table count
-            result = connection.execute(text("""
-                SELECT count(*)
-                FROM information_schema.tables
-                WHERE table_schema = 'public';
-            """))
-            table_count = result.scalar()
-
-            # List some tables
-            result = connection.execute(text("""
+            # List tables
+            result = conn.execute(text("""
                 SELECT table_name
                 FROM information_schema.tables
                 WHERE table_schema = 'public'
                 ORDER BY table_name
-                LIMIT 10;
             """))
-            tables = [row[0] for row in result]
+            tables = [row[0] for row in result.fetchall()]
 
-            print(f"\n✓ Connection successful!")
-            print(f"\nDatabase Information:")
-            print(f"  Database: {current_db}")
-            print(f"  Total tables: {table_count}")
-            print(f"\nFirst 10 tables:")
-            for i, table in enumerate(tables, 1):
-                print(f"  {i}. {table}")
-
-            print(f"\nPostgreSQL Version:")
-            print(f"  {version}")
-
-            print("\n" + "=" * 60)
-            print("Connection test PASSED")
-            print("=" * 60)
+            print(f"\nTables ({len(tables)}):")
+            for table in tables:
+                # Get row count
+                try:
+                    count_result = conn.execute(text(f"SELECT COUNT(*) FROM {table}"))
+                    count = count_result.scalar()
+                    print(f"  - {table:30s} ({count:,} rows)")
+                except Exception as e:
+                    print(f"  - {table:30s} (error getting count)")
 
             return True
 
     except Exception as e:
-        print(f"\n✗ Connection failed!")
-        print(f"\nError: {str(e)}")
-        print("\nTroubleshooting:")
-        print("  1. Check your .env file has correct credentials")
-        print("  2. Verify network connectivity to AWS")
-        print("  3. Ensure security group allows your IP")
-        print("  4. Confirm database credentials are correct")
-
-        print("\n" + "=" * 60)
-        print("Connection test FAILED")
-        print("=" * 60)
-
+        print(f"❌ Connection failed!")
+        print(f"Error: {e}")
         return False
 
+
+def main():
+    print("\n" + "="*80)
+    print("ClearPath Database Connection Test")
+    print("="*80)
+
+    # Test marketing database
+    marketing_success = test_connection(
+        "Marketing Database (clarion_postgres)",
+        settings.DATABASE_URI
+    )
+
+    # Test application database
+    app_success = test_connection(
+        "Application Database (clearpath_app_db)",
+        settings.APP_DATABASE_URI
+    )
+
+    # Summary
+    print(f"\n{'='*80}")
+    print("Summary")
+    print(f"{'='*80}")
+    print(f"Marketing Database (clarion_postgres):  {'✅ PASS' if marketing_success else '❌ FAIL'}")
+    print(f"Application Database (clearpath_app_db): {'✅ PASS' if app_success else '❌ FAIL'}")
+    print(f"{'='*80}\n")
+
+    if marketing_success and app_success:
+        print("🎉 All database connections are working!")
+        print("\nYou're ready to start the application:")
+        print("  uvicorn app.main:app --reload --host 0.0.0.0 --port 8000")
+        return 0
+    else:
+        print("⚠️  Some database connections failed. Please check:")
+        print("  1. Database exists in AWS RDS")
+        print("  2. .env file has correct connection details")
+        print("  3. AWS security group allows your IP on port 5432")
+        return 1
+
+
 if __name__ == "__main__":
-    success = test_connection()
-    sys.exit(0 if success else 1)
+    sys.exit(main())

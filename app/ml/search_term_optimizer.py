@@ -67,8 +67,13 @@ class SearchTermKeywordOptimizer:
 
         logger.info(f"Fetching search terms from {start_date.date()} to {end_date.date()}")
 
-        # Build SQL query
-        query = text("""
+        # Build SQL query with optional campaign filter
+        # Using parameterized query to prevent SQL injection
+        campaign_filter = ""
+        if campaign_ids:
+            campaign_filter = "AND s.campaign_id = ANY(:campaign_ids)"
+
+        query = text(f"""
             SELECT
                 s.search_term,
                 s.campaign_id,
@@ -90,14 +95,7 @@ class SearchTermKeywordOptimizer:
             WHERE
                 s.date >= :start_date
                 AND s.date <= :end_date
-                AND SUM(s.clicks) >= :min_clicks
-        """)
-
-        # Add campaign filter if provided
-        if campaign_ids:
-            query = query.append(text(f"AND s.campaign_id IN ({','.join(map(str, campaign_ids))})"))
-
-        query = query.append(text("""
+                {campaign_filter}
             GROUP BY
                 s.search_term,
                 s.campaign_id,
@@ -105,18 +103,20 @@ class SearchTermKeywordOptimizer:
                 s.keyword_text,
                 s.search_term_match_type,
                 s.keyword_match_type
+            HAVING SUM(s.clicks) >= :min_clicks
             ORDER BY SUM(s.conversions) DESC
-        """))
+        """)
 
         try:
-            result = self.db.execute(
-                query,
-                {
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "min_clicks": min_clicks
-                }
-            )
+            params = {
+                "start_date": start_date,
+                "end_date": end_date,
+                "min_clicks": min_clicks
+            }
+            if campaign_ids:
+                params["campaign_ids"] = campaign_ids
+
+            result = self.db.execute(query, params)
             df = pd.DataFrame(result.fetchall(), columns=result.keys())
 
             # Data cleaning and type conversion
@@ -157,7 +157,13 @@ class SearchTermKeywordOptimizer:
         if not end_date:
             end_date = datetime.now()
 
-        query = text("""
+        # Build query with optional campaign filter
+        # Using parameterized query to prevent SQL injection
+        campaign_filter = ""
+        if campaign_ids:
+            campaign_filter = "AND campaign_id = ANY(:campaign_ids)"
+
+        query = text(f"""
             SELECT
                 campaign_id,
                 AVG(CASE WHEN clicks > 0 THEN conversions / clicks ELSE 0 END) as avg_conversion_rate,
@@ -167,18 +173,16 @@ class SearchTermKeywordOptimizer:
                 AVG(CAST(quality_score AS FLOAT)) as avg_quality_score
             FROM search_term_performance
             WHERE date >= :start_date AND date <= :end_date
+            {campaign_filter}
+            GROUP BY campaign_id
         """)
 
-        if campaign_ids:
-            query = query.append(text(f"AND campaign_id IN ({','.join(map(str, campaign_ids))})"))
-
-        query = query.append(text("GROUP BY campaign_id"))
-
         try:
-            result = self.db.execute(
-                query,
-                {"start_date": start_date, "end_date": end_date}
-            )
+            params = {"start_date": start_date, "end_date": end_date}
+            if campaign_ids:
+                params["campaign_ids"] = campaign_ids
+
+            result = self.db.execute(query, params)
 
             benchmarks = {}
             for row in result.fetchall():

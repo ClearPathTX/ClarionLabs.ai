@@ -4,7 +4,7 @@ LLM API Routes
 FastAPI endpoints for AI-powered marketing insights using Claude.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from loguru import logger
@@ -13,6 +13,7 @@ from datetime import datetime
 
 from app.db.session import get_marketing_db, get_app_db
 from app.core.security import verify_api_key, get_current_active_user
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.models.sqlalchemy_models import User, Conversation, Message
 from app.llm.schemas import (
     InsightRequest,
@@ -59,7 +60,8 @@ async def health_check():
 async def generate_insight(
     request: InsightRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Generate AI-powered insights based on user query and marketing data.
@@ -125,7 +127,8 @@ async def generate_insight(
 async def generate_smart_google_insights(
     request: GoogleSmartInsightRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Generate AI-powered Google Ads insights with smart query parsing and clarification.
@@ -195,7 +198,8 @@ async def generate_smart_google_insights(
 async def stream_insight(
     request: InsightRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Stream AI-powered insights in real-time.
@@ -260,7 +264,8 @@ async def stream_insight(
 async def analyze_campaign(
     request: CampaignAnalysisRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Analyze a specific campaign's performance.
@@ -297,7 +302,8 @@ async def analyze_campaign(
 async def analyze_keywords(
     request: KeywordAnalysisRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Analyze keyword performance.
@@ -336,7 +342,8 @@ async def analyze_keywords(
 async def compare_performance(
     request: ComparisonRequest,
     db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     Compare performance across time periods or campaigns.
@@ -423,7 +430,8 @@ async def chat_with_assistant(
     conversation_id: Optional[int] = None,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     User-authenticated chat endpoint with automatic conversation saving.
@@ -542,7 +550,8 @@ async def stream_chat_with_assistant(
     conversation_id: Optional[int] = None,
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
     User-authenticated streaming chat endpoint with automatic conversation saving.
