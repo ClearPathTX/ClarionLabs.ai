@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Form, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, text, or_, and_
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import uuid
 from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
@@ -27,6 +27,9 @@ from app.models.sqlalchemy_models import (
     PowerDialerLead,
     RepDialerSessionDB,
     FacilityRepAssignmentDB,
+    Facility as FacilityDB,
+    FacilityRep as FacilityRepDB,
+    CTMTransferCorrelation,
 )
 from app.models.auto_dialer_schemas import (
     DialerConfig,
@@ -61,6 +64,11 @@ from app.models.auto_dialer_schemas import (
     FacilityAssignRepsRequest,
     FacilityAssignRepsResponse,
     FacilityRemoveRepResponse,
+    # CTM schemas
+    UpdateRepCTMRequest,
+    CTMCorrelationLookupRequest,
+    CTMCorrelationLookupResponse,
+    CTMCorrelationCompleteRequest,
 )
 from app.services.auto_dialer_service import (
     get_rep_dialer_session_sync,
@@ -68,7 +76,9 @@ from app.services.auto_dialer_service import (
     RepDialerSessionManager,
     AutoDialerService,
 )
-from app.core.security import get_current_user, get_current_active_user
+from app.services import salesforce_service
+from app.services.oauth_token_service import TokenRefreshError
+from app.core.security import get_current_user, get_current_active_user, verify_ctm_webhook
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -100,6 +110,10 @@ class AgeGroupSelectionRequest(BaseModel):
 class LeadDecisionRequest(BaseModel):
     lead_id: str
     decision: str  # 'claim' or 'keep_in_dialer'
+    # Salesforce integration fields (all optional)
+    salesforce_status: Optional[str] = None  # Selected Lead status from Salesforce picklist
+    call_notes: Optional[str] = Field(None, max_length=5000)  # General call notes (appended to SF Lead.Description)
+    call_log_notes: Optional[str] = Field(None, max_length=5000)  # Activity log notes (created as SF Task)
 
 
 # =============================================================================
@@ -1127,10 +1141,10 @@ async def require_rep_admin(current_user: User = Depends(get_current_active_user
     - Assign leads to reps
     - Control other reps' dialers
     """
-    if current_user.role != 'rep_admin':
+    if current_user.role not in ('rep_admin', 'admin'):
         raise HTTPException(
             status_code=403,
-            detail="Rep admin access required"
+            detail="Rep admin or admin access required"
         )
     return current_user
 
@@ -1181,6 +1195,7 @@ async def get_all_reps_status(
                 completed_today=live.get('completed_today', 0),
                 transferred_today=live.get('transferred_today', 0),
                 no_answers_today=live.get('no_answers_today', 0),
+                ctm_queue_number=persisted.ctm_queue_number if persisted else None,
             )
             total_active += live.get('active_calls', 0)
         elif persisted:
@@ -1193,6 +1208,7 @@ async def get_all_reps_status(
                 completed_today=persisted.completed_today,
                 transferred_today=persisted.transferred_today,
                 no_answers_today=persisted.no_answers_today,
+                ctm_queue_number=persisted.ctm_queue_number,
             )
         else:
             # No session exists yet for this rep
@@ -1210,6 +1226,42 @@ async def get_all_reps_status(
         reps=rep_statuses,
         total_active_calls=total_active,
     )
+
+
+@router.put("/admin/reps/{rep_id}/ctm-number")
+async def update_rep_ctm_number(
+    rep_id: int,
+    request: UpdateRepCTMRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Update a rep's dedicated CTM queue number. Admin only.
+
+    When set, the dialer will route transferred calls to this CTM tracking
+    number instead of the facility transfer number. This ensures the call
+    appears in the correct rep's CTM softphone.
+    """
+    with MarketingSessionLocal() as mkt_db:
+        session = mkt_db.query(RepDialerSessionDB).filter(
+            RepDialerSessionDB.rep_id == rep_id
+        ).first()
+        if not session:
+            raise HTTPException(status_code=404, detail="Rep session not found. Rep must start their dialer at least once first.")
+        session.ctm_queue_number = request.ctm_queue_number
+        mkt_db.commit()
+
+    # Also update live session if running (without creating a new one)
+    try:
+        manager = await RepDialerSessionManager.get_instance()
+        if rep_id in manager._sessions:
+            service = manager._sessions[rep_id]
+            service._ctm_queue_number = request.ctm_queue_number
+            service._config.ctm_queue_number = request.ctm_queue_number
+            logger.info(f"Updated live session CTM number for rep {rep_id}: {request.ctm_queue_number}")
+    except Exception as e:
+        logger.warning(f"Could not update live session CTM number for rep {rep_id}: {e}")
+
+    return {"status": "ok", "rep_id": rep_id, "ctm_queue_number": request.ctm_queue_number}
 
 
 @router.post("/admin/leads/assign", response_model=LeadAssignmentResponse)
@@ -1506,6 +1558,8 @@ async def get_my_assigned_leads(
                 "dialer_status": lead.dialer_status,
                 "call_attempts": lead.call_attempts,
                 "last_call_at": lead.last_call_at,
+                "salesforce_lead_id": lead.salesforce_lead_id,
+                "salesforce_instance_url": lead.salesforce_instance_url,
             }
             for lead in leads
         ]
@@ -1956,6 +2010,40 @@ async def get_age_group_stats(
     return {"stats": stats, "total": all_count}
 
 
+@router.get("/my/salesforce-lead-statuses")
+async def get_salesforce_lead_statuses(
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Fetch available Lead Status picklist values from Salesforce.
+
+    Returns empty list if Salesforce is not configured or if fetch fails.
+    Frontend should cache these values for the session.
+    """
+    try:
+        # Check if Salesforce JWT is configured
+        if not salesforce_service.is_salesforce_configured():
+            return {"statuses": [], "connected": False}
+
+        # Get access token via JWT Bearer flow
+        try:
+            access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+        except salesforce_service.SalesforceAPIError as e:
+            logger.warning(f"Failed to get Salesforce token: {e}")
+            return {"statuses": [], "connected": False}
+
+        # Fetch picklist values
+        statuses = await salesforce_service.get_lead_status_picklist(
+            access_token, instance_url
+        )
+
+        return {"statuses": statuses, "connected": True}
+
+    except Exception as e:
+        logger.error(f"Error fetching Salesforce lead statuses: {e}")
+        return {"statuses": [], "connected": False}
+
+
 @router.post("/my/lead-decision")
 async def submit_lead_decision(
     request: LeadDecisionRequest,
@@ -2018,7 +2106,91 @@ async def submit_lead_decision(
 
     marketing_db.commit()
 
-    return {"status": "ok", "decision": request.decision, "lead_id": request.lead_id}
+    # ==========================================================================
+    # Salesforce Integration: Sync data to Salesforce if fields are provided
+    # ==========================================================================
+    salesforce_synced = False
+
+    # Only attempt Salesforce sync if any SF fields are provided
+    if request.salesforce_status or request.call_notes or request.call_log_notes:
+        try:
+            # Check if Salesforce JWT is configured
+            if salesforce_service.is_salesforce_configured():
+                try:
+                    # Get access token via JWT Bearer flow
+                    access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+
+                    # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
+                    sf_lead_id = None
+                    if lead.meta_lead_id:
+                        sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
+                            lead.meta_lead_id, access_token, instance_url
+                        )
+                        if sf_lead_id and not lead.salesforce_lead_id:
+                            lead.salesforce_lead_id = sf_lead_id
+                            lead.salesforce_instance_url = instance_url
+                            lead.salesforce_link_source = "meta_lead_id"
+                            marketing_db.commit()
+
+                    if not sf_lead_id:
+                        sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
+                            lead, access_token, instance_url, marketing_db
+                        )
+
+                    if sf_lead_id:
+                        # Track sync operations
+                        sync_tasks = []
+
+                        # 1. Update Lead Status if provided
+                        if request.salesforce_status:
+                            success = await salesforce_service.update_lead_status(
+                                sf_lead_id, request.salesforce_status, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("status")
+                                logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
+
+                        # 2. Append call notes to Lead.Description if provided
+                        if request.call_notes:
+                            success = await salesforce_service.append_to_lead_description(
+                                sf_lead_id, request.call_notes, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("notes")
+                                logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
+
+                        # 3. Create Task with call log notes if provided
+                        if request.call_log_notes:
+                            success = await salesforce_service.create_task_with_notes(
+                                sf_lead_id, request.call_log_notes, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("task")
+                                logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
+
+                        # If any sync succeeded, mark as synced
+                        if sync_tasks:
+                            salesforce_synced = True
+                            lead.salesforce_last_sync_at = datetime.utcnow()
+                            marketing_db.commit()
+                            logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
+
+                    else:
+                        logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
+
+                except salesforce_service.SalesforceAPIError as e:
+                    logger.warning(f"Failed to get Salesforce token: {e}")
+
+        except Exception as e:
+            logger.error(f"Error syncing to Salesforce: {e}")
+            # Don't fail the request - Salesforce sync is optional
+
+    return {
+        "status": "ok",
+        "decision": request.decision,
+        "lead_id": request.lead_id,
+        "salesforce_synced": salesforce_synced
+    }
 
 
 @router.get("/my/pending-decision")
@@ -2059,11 +2231,15 @@ async def list_all_facilities(
         # Get today's start timestamp for calls_today calculation
         today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Get all distinct facility names with their lead counts and transfer numbers from power_dialer_leads
+        # Build lookup of facility records from the facilities table (source of truth)
+        facility_db_lookup = {}
+        for f in mkt_db.query(FacilityDB).all():
+            facility_db_lookup[f.name] = f
+
+        # Get all distinct facility names with their lead counts from power_dialer_leads
         facility_data = mkt_db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('total_leads'),
-            func.max(PowerDialerLead.facility_transfer_number).label('transfer_number')
         ).filter(
             PowerDialerLead.facility_name.isnot(None),
             PowerDialerLead.facility_name != ''
@@ -2081,7 +2257,7 @@ async def list_all_facilities(
                 assignments_by_facility[assignment.facility_name] = []
             assignments_by_facility[assignment.facility_name].append(assignment)
 
-        for facility_name, total_leads, transfer_number in facility_data:
+        for facility_name, total_leads in facility_data:
             # Get pending leads count
             pending_leads = mkt_db.query(func.count(PowerDialerLead.id)).filter(
                 PowerDialerLead.facility_name == facility_name,
@@ -2109,14 +2285,17 @@ async def list_all_facilities(
                     is_active=assignment.is_active
                 ))
 
+            # Get transfer number from facilities table (source of truth)
+            facility_record = facility_db_lookup.get(facility_name)
+
             results.append(FacilityResponse(
-                id=facility_name,  # Use facility name as ID (legacy system has no UUIDs)
+                id=facility_name,
                 name=facility_name,
-                transfer_number=transfer_number,
-                npi=None,  # Legacy system doesn't track NPI
-                is_active=True,  # Legacy system doesn't track is_active per facility
-                created_at=None,
-                updated_at=None,
+                transfer_number=facility_record.transfer_number if facility_record else None,
+                npi=facility_record.npi if facility_record else None,
+                is_active=facility_record.is_active if facility_record else True,
+                created_at=facility_record.created_at if facility_record else None,
+                updated_at=facility_record.updated_at if facility_record else None,
                 created_by=None,
                 total_leads=total_leads,
                 pending_leads=pending_leads,
@@ -2127,6 +2306,70 @@ async def list_all_facilities(
 
     # Sort by facility name
     return sorted(results, key=lambda f: f.name)
+
+
+class UpdateTransferNumberRequest(BaseModel):
+    transfer_number: str = Field(..., description="Transfer phone number for this facility")
+
+
+class UpdateTransferNumberResponse(BaseModel):
+    facility_name: str
+    transfer_number: str
+    leads_updated: int
+
+
+@router.patch("/facilities/{facility_name}/transfer-number", response_model=UpdateTransferNumberResponse)
+async def update_facility_transfer_number(
+    facility_name: str,
+    request: UpdateTransferNumberRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Update a facility's transfer number.
+
+    Updates the Facility table (clarion_postgres) and backfills all leads
+    so the auto-dialer routes calls to the correct number.
+
+    Requires rep_admin role.
+    """
+    # Normalize the transfer number
+    transfer_number = request.transfer_number.strip()
+    if not transfer_number:
+        raise HTTPException(status_code=400, detail="Transfer number cannot be empty")
+
+    with MarketingSessionLocal() as mkt_db:
+        # Update or create the facility record
+        facility = mkt_db.query(FacilityDB).filter(FacilityDB.name == facility_name).first()
+        if facility:
+            facility.transfer_number = transfer_number
+        else:
+            facility = FacilityDB(
+                id=str(uuid.uuid4()),
+                name=facility_name,
+                transfer_number=transfer_number,
+                is_active=True,
+                created_at=datetime.utcnow(),
+            )
+            mkt_db.add(facility)
+
+        # Backfill all leads for this facility
+        leads_updated = mkt_db.query(PowerDialerLead).filter(
+            PowerDialerLead.facility_name == facility_name,
+            or_(
+                PowerDialerLead.facility_transfer_number.is_(None),
+                PowerDialerLead.facility_transfer_number != transfer_number,
+            )
+        ).update({PowerDialerLead.facility_transfer_number: transfer_number})
+
+        mkt_db.commit()
+
+    logger.info(f"Updated transfer number for '{facility_name}' to {transfer_number}, backfilled {leads_updated} leads")
+
+    return UpdateTransferNumberResponse(
+        facility_name=facility_name,
+        transfer_number=transfer_number,
+        leads_updated=leads_updated,
+    )
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
@@ -2302,3 +2545,133 @@ async def remove_rep_from_facility(
         success=True,
         message=f"Rep successfully removed from facility '{facility_name}'"
     )
+
+
+# =============================================================================
+# CTM (CALL TRACKING METRICS) TRANSFER CORRELATION
+# =============================================================================
+
+@router.post("/ctm/correlation/lookup", response_model=CTMCorrelationLookupResponse)
+async def ctm_correlation_lookup(
+    request: CTMCorrelationLookupRequest,
+    _auth: str = Depends(verify_ctm_webhook),
+):
+    """
+    CTM Lambda calls this to find the lead associated with an incoming transfer.
+
+    Matching logic:
+    1. Find pending records matching twilio_from_number + ctm_tracking_number
+    2. Within the last 30 seconds
+    3. If exactly one match: claim it and return lead info
+    4. If multiple matches: claim newest, flag others as collision
+    5. If no match: return matched=False
+    """
+    from datetime import timedelta
+
+    WINDOW_SECONDS = 30
+
+    db = MarketingSessionLocal()
+    try:
+        cutoff = datetime.utcnow() - timedelta(seconds=WINDOW_SECONDS)
+
+        # Find matching pending correlations with row-level locking
+        matches = db.query(CTMTransferCorrelation).filter(
+            CTMTransferCorrelation.twilio_from_number == request.twilio_from_number,
+            CTMTransferCorrelation.ctm_tracking_number == request.ctm_tracking_number,
+            CTMTransferCorrelation.status == 'pending',
+            CTMTransferCorrelation.created_at >= cutoff,
+        ).order_by(
+            CTMTransferCorrelation.created_at.desc()
+        ).with_for_update(skip_locked=True).all()
+
+        if not matches:
+            logger.info(
+                f"[CTM-LOOKUP] No match for {request.twilio_from_number} -> {request.ctm_tracking_number}"
+            )
+            return CTMCorrelationLookupResponse(matched=False, match_count=0)
+
+        # Take the newest match
+        match = matches[0]
+        collision = len(matches) > 1
+
+        # Claim the match atomically
+        match.status = 'claimed'
+        match.claimed_at = datetime.utcnow()
+
+        # Flag others as collision if multiple
+        if collision:
+            for other in matches[1:]:
+                other.status = 'collision'
+            logger.warning(
+                f"[CTM-LOOKUP] COLLISION: {len(matches)} matches for "
+                f"{request.twilio_from_number} -> {request.ctm_tracking_number}"
+            )
+
+        db.commit()
+
+        logger.info(
+            f"[CTM-LOOKUP] Matched correlation {match.id}: "
+            f"lead={match.lead_name} ({match.lead_phone}), "
+            f"facility={match.facility_name}, collision={collision}"
+        )
+
+        return CTMCorrelationLookupResponse(
+            matched=True,
+            correlation_id=match.id,
+            lead_id=match.lead_id,
+            lead_phone=match.lead_phone,
+            lead_name=match.lead_name,
+            lead_state=match.lead_state,
+            facility_name=match.facility_name,
+            form_responses=match.form_responses,
+            campaign_name=match.campaign_name,
+            ad_name=match.ad_name,
+            form_name=match.form_name,
+            rep_id=match.rep_id,
+            call_sid=match.call_sid,
+            collision=collision,
+            match_count=len(matches),
+        )
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[CTM-LOOKUP] Error: {e}")
+        raise HTTPException(status_code=500, detail=f"Correlation lookup failed: {str(e)}")
+    finally:
+        db.close()
+
+
+@router.post("/ctm/correlation/complete")
+async def ctm_correlation_complete(
+    request: CTMCorrelationCompleteRequest,
+    _auth: str = Depends(verify_ctm_webhook),
+):
+    """
+    CTM Lambda calls this after successfully updating the CTM activity with lead info.
+    Marks the correlation as completed for audit trail.
+    """
+    db = MarketingSessionLocal()
+    try:
+        correlation = db.query(CTMTransferCorrelation).filter(
+            CTMTransferCorrelation.id == request.correlation_id,
+        ).first()
+
+        if not correlation:
+            raise HTTPException(status_code=404, detail="Correlation not found")
+
+        correlation.status = 'completed' if request.success else 'failed'
+        correlation.completed_at = datetime.utcnow()
+        db.commit()
+
+        logger.info(
+            f"[CTM-COMPLETE] Correlation {correlation.id} marked as {correlation.status}"
+        )
+
+        return {"status": "ok", "correlation_id": correlation.id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"[CTM-COMPLETE] Error: {e}")
+        raise HTTPException(status_code=500, detail=f"Correlation complete failed: {str(e)}")
+    finally:
+        db.close()
