@@ -5,7 +5,7 @@ Endpoints for analyzing ad images with Claude Vision and discovering
 patterns that correlate with performance.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from typing import Optional
@@ -14,6 +14,9 @@ from loguru import logger
 import json
 
 from app.db.session import get_marketing_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
+from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.services.vision_analyzer import (
     analyze_image_from_url,
     flatten_analysis_to_features,
@@ -26,10 +29,13 @@ router = APIRouter(prefix="/ai", tags=["AI Analytics"])
 
 @router.get("/analyze-image/{account_id}/{image_hash}")
 async def analyze_single_image(
+    request: Request,
     account_id: str,
     image_hash: str,
     force_refresh: bool = Query(False, description="Re-analyze even if already done"),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_marketing_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Analyze a single ad image using Claude Vision.
@@ -236,10 +242,13 @@ async def analyze_single_image(
 
 @router.get("/discover-patterns/{account_id}")
 async def discover_visual_patterns(
+    request: Request,
     account_id: str,
     days: int = Query(90, ge=7, le=365),
     min_spend: float = Query(100, ge=0),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_marketing_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Discover visual patterns that correlate with ad performance.
@@ -365,10 +374,13 @@ async def discover_visual_patterns(
 
 @router.post("/analyze-account/{account_id}")
 async def analyze_account_images(
+    request: Request,
     account_id: str,
     background_tasks: BackgroundTasks,
     limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_marketing_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
 ):
     """
     Analyze all images for an account (runs in background).
@@ -430,8 +442,11 @@ async def analyze_account_images(
 
 @router.get("/insights/{account_id}")
 async def get_visual_insights(
+    request: Request,
     account_id: str,
-    db: Session = Depends(get_marketing_db)
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_marketing_db),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
     Get aggregated visual insights for an account based on analyzed images.

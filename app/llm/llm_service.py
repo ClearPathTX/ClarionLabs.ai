@@ -9,6 +9,13 @@ from typing import Optional, List, Dict, Any
 import anthropic
 from loguru import logger
 from app.core.config import settings
+from app.llm.prompt_security import (
+    sanitize_user_input,
+    sanitize_context_data,
+    filter_output,
+    get_injection_defense_prompt
+)
+from app.llm.cost_monitoring import track_usage
 
 
 class ClaudeService:
@@ -51,6 +58,9 @@ class ClaudeService:
             Claude's response as a string
         """
         try:
+            # SECURITY: Sanitize user input to detect/log prompt injection attempts
+            sanitized_message = sanitize_user_input(user_message)
+
             # Build the messages list
             messages = []
 
@@ -59,10 +69,10 @@ class ClaudeService:
                 messages.extend(conversation_history)
 
             # Build user message with context
-            full_user_message = user_message
+            full_user_message = sanitized_message
             if context_data:
                 full_user_message = self._format_message_with_context(
-                    user_message,
+                    sanitized_message,
                     context_data
                 )
 
@@ -71,21 +81,36 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # SECURITY: Add defense-in-depth prompt injection protection
+            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+
             logger.info(f"Sending request to Claude API with {len(messages)} messages")
 
             # Call Claude API
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=self.max_tokens,
-                system=system_prompt,
+                system=enhanced_system_prompt,
                 messages=messages
             )
+
+            # COST MONITORING: Track token usage and estimated cost
+            if hasattr(response, 'usage'):
+                track_usage(
+                    model=self.model,
+                    input_tokens=response.usage.input_tokens,
+                    output_tokens=response.usage.output_tokens,
+                    request_type="insight"
+                )
 
             # Extract text from response
             response_text = response.content[0].text
 
-            logger.info(f"Received response from Claude: {len(response_text)} characters")
-            return response_text
+            # SECURITY: Filter output for potential system prompt leakage
+            filtered_response = filter_output(response_text)
+
+            logger.info(f"Received response from Claude: {len(filtered_response)} characters")
+            return filtered_response
 
         except anthropic.APIError as e:
             logger.error(f"Anthropic API error: {str(e)}")
@@ -114,15 +139,18 @@ class ClaudeService:
             Chunks of Claude's response as they arrive
         """
         try:
+            # SECURITY: Sanitize user input to detect/log prompt injection attempts
+            sanitized_message = sanitize_user_input(user_message)
+
             # Build messages
             messages = []
             if conversation_history:
                 messages.extend(conversation_history)
 
-            full_user_message = user_message
+            full_user_message = sanitized_message
             if context_data:
                 full_user_message = self._format_message_with_context(
-                    user_message,
+                    sanitized_message,
                     context_data
                 )
 
@@ -131,13 +159,18 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # SECURITY: Add defense-in-depth prompt injection protection
+            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+
             logger.info("Starting streaming request to Claude API")
 
             # Stream response
+            # Note: For streaming, we can't easily filter output post-hoc,
+            # but the input sanitization and defense prompt provide protection
             with self.client.messages.stream(
                 model=self.model,
                 max_tokens=self.max_tokens,
-                system=system_prompt,
+                system=enhanced_system_prompt,
                 messages=messages
             ) as stream:
                 for text in stream.text_stream:
@@ -207,7 +240,9 @@ class ClaudeService:
             if campaigns:
                 context_parts.append("**CAMPAIGN BREAKDOWN:**\n")
                 for c in campaigns[:10]:
-                    context_parts.append(f"- {c.get('name', 'Unknown')}: ")
+                    # SECURITY: Sanitize campaign name to prevent indirect prompt injection
+                    safe_name = sanitize_context_data(c.get('name', 'Unknown'), 'campaign_name')
+                    context_parts.append(f"- {safe_name}: ")
                     context_parts.append(f"${c.get('spend', 0):.2f} spend, ")
                     context_parts.append(f"{c.get('leads', 0)} leads, ")
                     context_parts.append(f"CPL: ${c.get('cpl', 0) or 0:.2f}\n")
@@ -217,7 +252,9 @@ class ClaudeService:
             if ads:
                 context_parts.append("**TOP ADS BY SPEND:**\n")
                 for a in ads[:10]:
-                    context_parts.append(f"- {a.get('name', 'Unknown')}: ")
+                    # SECURITY: Sanitize ad name to prevent indirect prompt injection
+                    safe_name = sanitize_context_data(a.get('name', 'Unknown'), 'ad_name')
+                    context_parts.append(f"- {safe_name}: ")
                     context_parts.append(f"${a.get('spend', 0):.2f} spend, ")
                     context_parts.append(f"{a.get('leads', 0)} leads, ")
                     context_parts.append(f"CTR: {a.get('ctr', 0):.2f}%\n")
@@ -251,7 +288,9 @@ class ClaudeService:
             if campaigns:
                 context_parts.append("**GOOGLE ADS CAMPAIGN BREAKDOWN:**\n")
                 for c in campaigns[:10]:
-                    context_parts.append(f"- {c.get('campaign_name', 'Unknown')}: ")
+                    # SECURITY: Sanitize campaign name to prevent indirect prompt injection
+                    safe_name = sanitize_context_data(c.get('campaign_name', 'Unknown'), 'campaign_name')
+                    context_parts.append(f"- {safe_name}: ")
                     context_parts.append(f"${c.get('cost', 0):,.2f} spend, ")
                     context_parts.append(f"{c.get('conversions', 0):.1f} conv, ")
                     context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}\n")
@@ -363,7 +402,8 @@ class ClaudeService:
                 context_parts.append("| Search Term | Clicks | Cost | Conv | CPA | Action |\n")
                 context_parts.append("|-------------|--------|------|------|-----|--------|\n")
                 for st in top_by_cost:
-                    term = st.get('search_term', 'N/A')[:50]  # Truncate long terms
+                    # SECURITY: Sanitize search term to prevent indirect prompt injection
+                    term = sanitize_context_data(st.get('search_term', 'N/A')[:50], 'search_term')
                     clicks = st.get('clicks', 0)
                     cost = st.get('cost', 0)
                     conv = st.get('conversions', 0)
@@ -378,7 +418,8 @@ class ClaudeService:
                     top_converters = sorted(with_conversions, key=lambda x: x.get('conversions', 0), reverse=True)[:10]
                     context_parts.append("**TOP CONVERTING SEARCH TERMS (These Work!):**\n")
                     for st in top_converters:
-                        term = st.get('search_term', 'N/A')
+                        # SECURITY: Sanitize search term
+                        term = sanitize_context_data(st.get('search_term', 'N/A'), 'search_term')
                         conv = st.get('conversions', 0)
                         cost = st.get('cost', 0)
                         cpa = cost / conv if conv > 0 else 0
@@ -391,7 +432,8 @@ class ClaudeService:
                     worst_performers = sorted(zero_conv, key=lambda x: x.get('cost', 0), reverse=True)[:15]
                     context_parts.append("**🚨 WASTEFUL SEARCH TERMS (0 Conversions, High Cost - Add as Negative Keywords!):**\n")
                     for st in worst_performers:
-                        term = st.get('search_term', 'N/A')
+                        # SECURITY: Sanitize search term
+                        term = sanitize_context_data(st.get('search_term', 'N/A'), 'search_term')
                         clicks = st.get('clicks', 0)
                         cost = st.get('cost', 0)
                         context_parts.append(f"  🚨 [{term}]: ${cost:.2f} wasted, {clicks} clicks, 0 conversions\n")
@@ -416,8 +458,10 @@ class ClaudeService:
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        # SECURITY: Sanitize keyword text
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         context_parts.append(
-                            f"  • {kw.get('keyword_text', 'N/A')}: "
+                            f"  • {safe_keyword}: "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
@@ -431,8 +475,10 @@ class ClaudeService:
                     top_keywords_cpa = sorted(keywords_with_cpa, key=lambda k: k.get('cost_per_conversion', float('inf')))[:10]
                     context_parts.append("**Top 10 Keywords by BEST Cost Per Conversion (Lowest CPA):**\n")
                     for kw in top_keywords_cpa:
+                        # SECURITY: Sanitize keyword text
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         context_parts.append(
-                            f"  • {kw.get('keyword_text', 'N/A')}: "
+                            f"  • {safe_keyword}: "
                             f"CPA: ${kw.get('cost_per_conversion', 0):.2f}, "
                             f"{kw.get('conversions', 0)} conversions, "
                             f"{kw.get('clicks', 0)} clicks, "
@@ -451,8 +497,10 @@ class ClaudeService:
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        # SECURITY: Sanitize keyword text
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         context_parts.append(
-                            f"  • {kw.get('keyword_text', 'N/A')}: "
+                            f"  • {safe_keyword}: "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
                             f"{kw.get('clicks', 0)} clicks\n"
@@ -494,9 +542,12 @@ class ClaudeService:
                 for i, ag in enumerate(by_roas[:5], 1):  # Top 5
                     roas_str = f"{ag.get('roas', 0):.2f}x" if ag.get('roas') is not None else "N/A"
                     cpa_str = f"${ag.get('cpa', 0):.2f}" if ag.get('cpa') and ag.get('cpa') > 0 else "N/A"
+                    # SECURITY: Sanitize names to prevent indirect prompt injection
+                    safe_ag_name = sanitize_context_data(ag.get('ad_group_name', 'N/A'), 'ad_group_name')
+                    safe_camp_name = sanitize_context_data(ag.get('campaign_name', 'N/A'), 'campaign_name')
                     context_parts.append(
-                        f"{i}. Ad Group: {ag.get('ad_group_name', 'N/A')} "
-                        f"(Campaign: {ag.get('campaign_name', 'N/A')})\n"
+                        f"{i}. Ad Group: {safe_ag_name} "
+                        f"(Campaign: {safe_camp_name})\n"
                         f"   Clicks: {ag.get('clicks', 0)}, Conversions: {ag.get('conversions', 0):.1f}, "
                         f"Cost: ${ag.get('cost', 0):,.2f}, ROAS: {roas_str}, CPA: {cpa_str}\n\n"
                     )
@@ -506,9 +557,12 @@ class ClaudeService:
                 for i, ag in enumerate(worst_by_roas[:5], 1):  # Bottom 5
                     roas_str = f"{ag.get('roas', 0):.2f}x" if ag.get('roas') is not None else "N/A"
                     cpa_str = f"${ag.get('cpa', 0):.2f}" if ag.get('cpa') and ag.get('cpa') > 0 else "N/A"
+                    # SECURITY: Sanitize names to prevent indirect prompt injection
+                    safe_ag_name = sanitize_context_data(ag.get('ad_group_name', 'N/A'), 'ad_group_name')
+                    safe_camp_name = sanitize_context_data(ag.get('campaign_name', 'N/A'), 'campaign_name')
                     context_parts.append(
-                        f"{i}. Ad Group: {ag.get('ad_group_name', 'N/A')} "
-                        f"(Campaign: {ag.get('campaign_name', 'N/A')})\n"
+                        f"{i}. Ad Group: {safe_ag_name} "
+                        f"(Campaign: {safe_camp_name})\n"
                         f"   Clicks: {ag.get('clicks', 0)}, Conversions: {ag.get('conversions', 0):.1f}, "
                         f"Cost: ${ag.get('cost', 0):,.2f}, ROAS: {roas_str}, CPA: {cpa_str}\n\n"
                     )
@@ -518,8 +572,10 @@ class ClaudeService:
                 for ag in by_roas:
                     roas_str = f"{ag.get('roas', 0):.2f}x" if ag.get('roas') is not None else "N/A"
                     cpa_str = f"${ag.get('cpa', 0):.2f}" if ag.get('cpa') and ag.get('cpa') > 0 else "N/A"
+                    # SECURITY: Sanitize ad group name
+                    safe_ag_name = sanitize_context_data(ag.get('ad_group_name', 'N/A'), 'ad_group_name')
                     context_parts.append(
-                        f"  • {ag.get('ad_group_name', 'N/A')}: "
+                        f"  • {safe_ag_name}: "
                         f"Clicks={ag.get('clicks', 0)}, Conversions={ag.get('conversions', 0):.1f}, "
                         f"Cost=${ag.get('cost', 0):,.2f}, ROAS={roas_str}, CPA={cpa_str}\n"
                     )
@@ -537,7 +593,8 @@ class ClaudeService:
 
                 for record in campaign_data:
                     campaign_id = record.get('campaign_id')
-                    campaign_name = record.get('campaign_name', 'Unknown')
+                    # SECURITY: Sanitize campaign name when storing
+                    campaign_name = sanitize_context_data(record.get('campaign_name', 'Unknown'), 'campaign_name')
                     campaign_aggregates[campaign_id]['name'] = campaign_name
                     campaign_aggregates[campaign_id]['impressions'] += record.get('impressions', 0)
                     campaign_aggregates[campaign_id]['clicks'] += record.get('clicks', 0)
@@ -606,7 +663,8 @@ class ClaudeService:
                     }))
 
                     for record in campaign_data:
-                        campaign_name = record.get('campaign_name', 'Unknown')
+                        # SECURITY: Sanitize campaign name for weekly data
+                        campaign_name = sanitize_context_data(record.get('campaign_name', 'Unknown'), 'campaign_name')
                         date_str = record.get('date')
 
                         if date_str:

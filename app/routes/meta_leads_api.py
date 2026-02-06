@@ -30,6 +30,7 @@ from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_marketing_db, MarketingSessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
@@ -259,21 +260,37 @@ async def receive_webhook(
         }]
     }
     """
-    # Verify signature if app secret is configured
+    # ==========================================================================
+    # MANDATORY Signature Verification - Fail Closed
+    # ==========================================================================
     body = await request.body()
 
-    if META_APP_SECRET:
-        signature = request.headers.get("X-Hub-Signature-256", "")
-        if signature:
-            expected_sig = "sha256=" + hmac.new(
-                META_APP_SECRET.encode(),
-                body,
-                hashlib.sha256
-            ).hexdigest()
+    # 1. Ensure META_APP_SECRET is configured (server misconfiguration if not)
+    if not META_APP_SECRET:
+        logger.error("META_APP_SECRET not configured - rejecting webhook for security")
+        raise HTTPException(
+            status_code=500,
+            detail="Webhook signature verification not configured"
+        )
 
-            if not hmac.compare_digest(signature, expected_sig):
-                logger.warning("Invalid webhook signature")
-                raise HTTPException(status_code=403, detail="Invalid signature")
+    # 2. Require signature header (attacker could omit it to bypass)
+    signature = request.headers.get("X-Hub-Signature-256")
+    if not signature:
+        logger.warning("Meta webhook missing X-Hub-Signature-256 header - rejecting")
+        raise HTTPException(status_code=403, detail="Missing signature header")
+
+    # 3. Validate signature matches
+    expected_sig = "sha256=" + hmac.new(
+        META_APP_SECRET.encode(),
+        body,
+        hashlib.sha256
+    ).hexdigest()
+
+    if not hmac.compare_digest(signature, expected_sig):
+        logger.warning("Invalid Meta webhook signature - rejecting")
+        raise HTTPException(status_code=403, detail="Invalid signature")
+
+    logger.debug("Meta webhook signature verified successfully")
 
     try:
         payload = await request.json()
@@ -379,20 +396,26 @@ async def receive_webhook(
                     )
 
                     db.add(new_lead)
-                    db.commit()
-                    db.refresh(new_lead)
+                    try:
+                        db.commit()
+                        db.refresh(new_lead)
 
-                    # Ensure facility exists
-                    background_tasks.add_task(ensure_facility_exists, facility_name)
+                        # Ensure facility exists
+                        background_tasks.add_task(ensure_facility_exists, facility_name)
 
-                    # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
-                    background_tasks.add_task(
-                        _sync_lead_to_salesforce_background,
-                        lead_id=new_lead.id,
-                    )
+                        # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
+                        background_tasks.add_task(
+                            _sync_lead_to_salesforce_background,
+                            lead_id=new_lead.id,
+                        )
 
-                    leads_processed += 1
-                    logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
+                        leads_processed += 1
+                        logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
+                    except IntegrityError:
+                        # Race condition: another request inserted this lead first
+                        db.rollback()
+                        logger.info(f"Lead {leadgen_id} already exists (race condition), skipping")
+                        continue
 
                 except Exception as e:
                     logger.error(f"Error processing lead {leadgen_id}: {e}")

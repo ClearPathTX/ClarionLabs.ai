@@ -1,0 +1,655 @@
+"""
+CRM Leads API endpoints.
+
+This module provides CRUD operations for lead management including:
+- Listing leads with filtering and pagination
+- Getting individual lead details
+- Creating new leads manually
+- Bulk updating leads
+- Soft delete and restore functionality
+- Status updates
+- Call history retrieval
+"""
+
+import uuid
+from datetime import datetime
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from loguru import logger
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from .schemas import (
+    LeadsListResponse,
+    LeadListItem,
+    LeadDetail,
+    LeadCreateRequest,
+    LeadUpdateRequest,
+    BulkUpdateRequest,
+    BulkUpdateResponse,
+    BulkDeleteRequest,
+    CallDetail,
+)
+from .helpers import get_user_or_api_key
+from app.core.security import get_api_key, get_current_user
+from app.db.session import get_marketing_db, get_app_db
+from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
+
+
+router = APIRouter(tags=["CRM - Leads"])
+
+
+# =============================================================================
+# LEADS CRUD ENDPOINTS
+# =============================================================================
+
+
+@router.get("/leads", response_model=LeadsListResponse)
+async def get_leads(
+    status: Optional[str] = Query(None, description="Filter by lead status"),
+    vob_verified: Optional[bool] = Query(None, description="Filter by VOB verification"),
+    admitted: Optional[bool] = Query(None, description="Filter by admission status"),
+    lead_source: Optional[str] = Query(None, description="Filter by lead source"),
+    campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
+    search: Optional[str] = Query(None, description="Search by lead ID, GCLID, or contact info"),
+    date_from: Optional[datetime] = Query(None, description="Filter from date"),
+    date_to: Optional[datetime] = Query(None, description="Filter to date"),
+    assigned_to: Optional[int] = Query(None, description="Filter by assigned user ID"),
+    include_deleted: bool = Query(False, description="Include soft-deleted leads"),
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(50, ge=1, le=500, description="Items per page"),
+    sort_by: str = Query("lead_created_at", description="Sort field"),
+    sort_order: str = Query("desc", description="Sort order (asc/desc)"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Get paginated list of leads with filtering and search.
+    By default, soft-deleted leads are excluded.
+    """
+    try:
+        # Build query
+        query = db.query(CRMEnhancement)
+
+        # Filter out soft-deleted leads by default (Feature 1.3)
+        if not include_deleted:
+            query = query.filter(
+                or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+            )
+
+        # Apply filters
+        if status:
+            query = query.filter(CRMEnhancement.status == status)
+
+        if vob_verified is not None:
+            query = query.filter(CRMEnhancement.vob_verified == vob_verified)
+
+        if admitted is not None:
+            query = query.filter(CRMEnhancement.admitted == admitted)
+
+        if lead_source:
+            query = query.filter(CRMEnhancement.lead_source == lead_source)
+
+        if campaign_id:
+            query = query.filter(CRMEnhancement.campaign_id == campaign_id)
+
+        # Filter by assigned user (Feature 1.7)
+        if assigned_to:
+            query = query.filter(CRMEnhancement.assigned_to_user_id == assigned_to)
+
+        if search:
+            # Enhanced search includes contact info (Feature 1.7)
+            search_filter = or_(
+                CRMEnhancement.lead_id.ilike(f"%{search}%"),
+                CRMEnhancement.gclid.ilike(f"%{search}%"),
+                CRMEnhancement.contact_name.ilike(f"%{search}%"),
+                CRMEnhancement.contact_phone.ilike(f"%{search}%"),
+                CRMEnhancement.contact_email.ilike(f"%{search}%")
+            )
+            query = query.filter(search_filter)
+
+        if date_from:
+            query = query.filter(CRMEnhancement.lead_created_at >= date_from)
+
+        if date_to:
+            query = query.filter(CRMEnhancement.lead_created_at <= date_to)
+
+        # Get total count
+        total = query.count()
+
+        # Apply sorting
+        if sort_order.lower() == "desc":
+            query = query.order_by(getattr(CRMEnhancement, sort_by).desc())
+        else:
+            query = query.order_by(getattr(CRMEnhancement, sort_by).asc())
+
+        # Apply pagination
+        offset = (page - 1) * page_size
+        leads = query.offset(offset).limit(page_size).all()
+
+        # Calculate total pages
+        total_pages = (total + page_size - 1) // page_size
+
+        return LeadsListResponse(
+            leads=[LeadListItem.model_validate(lead) for lead in leads],
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching leads: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching leads: {str(e)}")
+
+
+@router.get("/leads/deleted", response_model=LeadsListResponse)
+async def get_deleted_leads(
+    page: int = Query(1, ge=1, description="Page number"),
+    page_size: int = Query(50, ge=1, le=100, description="Items per page"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Get list of soft-deleted leads (Feature 1.3).
+    Admin endpoint to view deleted leads for potential restoration.
+    """
+    try:
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.is_deleted == True)
+
+        total = query.count()
+
+        query = query.order_by(CRMEnhancement.deleted_at.desc())
+
+        offset = (page - 1) * page_size
+        leads = query.offset(offset).limit(page_size).all()
+
+        total_pages = (total + page_size - 1) // page_size
+
+        return LeadsListResponse(
+            leads=[LeadListItem.model_validate(lead) for lead in leads],
+            total=total,
+            page=page,
+            page_size=page_size,
+            total_pages=total_pages
+        )
+
+    except Exception as e:
+        logger.error(f"Error fetching deleted leads: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching deleted leads: {str(e)}")
+
+
+@router.get("/leads/{lead_id}", response_model=LeadDetail)
+async def get_lead_by_id(
+    lead_id: int = Path(..., description="Lead database ID"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Get detailed information for a specific lead.
+
+    Handles legacy column mapping (name -> contact_name, phone -> contact_phone)
+    and enriches from power_dialer_leads if needed.
+    """
+    try:
+        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        # Convert to dict for potential enrichment
+        lead_data = LeadDetail.model_validate(lead).model_dump()
+
+        # Map legacy columns to new columns if new columns are empty
+        # The database has both 'name'/'phone' (legacy) and 'contact_name'/'contact_phone' (new)
+        if hasattr(lead, 'name') and lead.name and not lead_data.get('contact_name'):
+            lead_data['contact_name'] = lead.name
+            lead_data['patient_name'] = lead.name
+            logger.info(f"Lead {lead_id}: Using legacy 'name' column: {lead.name}")
+
+        if hasattr(lead, 'phone') and lead.phone and not lead_data.get('contact_phone'):
+            lead_data['contact_phone'] = lead.phone
+            logger.info(f"Lead {lead_id}: Using legacy 'phone' column: {lead.phone}")
+
+        # If still no contact info, try to enrich from power_dialer_leads
+        if not lead_data.get('contact_name') and not lead_data.get('patient_name'):
+            power_dialer_lead = None
+
+            # Try to find matching power_dialer_lead by facebook_lead_id -> meta_lead_id
+            if lead.facebook_lead_id:
+                power_dialer_lead = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.meta_lead_id == lead.facebook_lead_id
+                ).first()
+
+            # If no match, try by phone number
+            phone_to_check = lead_data.get('contact_phone') or (lead.phone if hasattr(lead, 'phone') else None)
+            if not power_dialer_lead and phone_to_check:
+                clean_phone = ''.join(filter(str.isdigit, phone_to_check or ''))
+                if len(clean_phone) >= 10:
+                    power_dialer_lead = db.query(PowerDialerLead).filter(
+                        PowerDialerLead.phone_number.contains(clean_phone[-10:])
+                    ).first()
+
+            # Enrich data from power_dialer_lead if found
+            if power_dialer_lead:
+                logger.info(f"Enriching lead {lead_id} from power_dialer_lead {power_dialer_lead.id}")
+
+                if power_dialer_lead.full_name and not lead_data.get('contact_name'):
+                    lead_data['contact_name'] = power_dialer_lead.full_name
+                    lead_data['patient_name'] = power_dialer_lead.full_name
+
+                if power_dialer_lead.phone_number and not lead_data.get('contact_phone'):
+                    lead_data['contact_phone'] = power_dialer_lead.phone_number
+
+                if power_dialer_lead.state and not lead_data.get('contact_state'):
+                    lead_data['contact_state'] = power_dialer_lead.state
+
+                if power_dialer_lead.facility_name and not lead_data.get('facility_name'):
+                    lead_data['facility_name'] = power_dialer_lead.facility_name
+
+        return LeadDetail(**lead_data)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching lead {lead_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching lead: {str(e)}")
+
+
+@router.post("/leads", response_model=LeadDetail)
+async def create_lead(
+    lead_data: LeadCreateRequest,
+    db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Create a new lead manually (Feature 1.1).
+    This allows users to add leads that weren't captured through Google Ads.
+    """
+    try:
+        # Generate a unique lead_id for manual entries
+        lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
+
+        # Create the new lead
+        new_lead = CRMEnhancement(
+            lead_id=lead_id,
+            lead_source=lead_data.lead_source,
+            campaign_id=lead_data.campaign_id,
+            campaign_name=lead_data.campaign_name,
+            status=lead_data.status or "new",
+            contact_name=lead_data.contact_name,
+            contact_phone=lead_data.contact_phone,
+            contact_email=lead_data.contact_email,
+            contact_address=lead_data.contact_address,
+            contact_city=lead_data.contact_city,
+            contact_state=lead_data.contact_state,
+            contact_zip=lead_data.contact_zip,
+            notes=lead_data.notes,
+            is_manual_entry=True,
+            created_by_user_id=user.id if user else None,
+            lead_created_at=datetime.now(),
+            created_at=datetime.now(),
+            updated_at=datetime.now(),
+            is_deleted=False,
+            lead_score=0,
+            # Salesforce-like fields
+            closer_user_id=lead_data.closer_user_id,
+            lead_owner_user_id=lead_data.lead_owner_user_id or (user.id if user else None),
+            call_note=lead_data.call_note,
+            chat_id=lead_data.chat_id,
+            lead_status_flag=lead_data.lead_status_flag or 'none',
+            disposition=lead_data.disposition,
+            facility_id=lead_data.facility_id,
+            facility_name=lead_data.facility_name,
+            referred_by=lead_data.referred_by,
+            referral_source=lead_data.referral_source,
+            hotlist_note=lead_data.hotlist_note,
+            is_hotlist=lead_data.is_hotlist or False,
+            alumni_followup_stage=lead_data.alumni_followup_stage,
+            is_form=lead_data.is_form or False,
+            form_name=lead_data.form_name,
+            email_opt_in=lead_data.email_opt_in or False,
+            last_activity_at=datetime.now(),
+        )
+
+        db.add(new_lead)
+        db.commit()
+        db.refresh(new_lead)
+
+        logger.info(f"Created manual lead {new_lead.id} by user {user.id if user else 'API'}")
+
+        return LeadDetail.model_validate(new_lead)
+
+    except Exception as e:
+        logger.error(f"Error creating lead: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error creating lead: {str(e)}")
+
+
+@router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
+async def bulk_update_leads(
+    bulk_data: BulkUpdateRequest,
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Bulk update multiple leads at once (Feature 1.2).
+    Maximum 100 leads per request.
+    """
+    try:
+        if len(bulk_data.lead_ids) > 100:
+            raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk update")
+
+        if len(bulk_data.lead_ids) == 0:
+            raise HTTPException(status_code=400, detail="No lead IDs provided")
+
+        updated_count = 0
+        failed_ids = []
+        errors = []
+
+        # Process each lead
+        for lead_id in bulk_data.lead_ids:
+            try:
+                lead = db.query(CRMEnhancement).filter(
+                    CRMEnhancement.id == lead_id,
+                    or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+                ).first()
+
+                if not lead:
+                    failed_ids.append(lead_id)
+                    errors.append(f"Lead {lead_id} not found or deleted")
+                    continue
+
+                # Apply updates
+                updates = bulk_data.updates
+                if "status" in updates and updates["status"] is not None:
+                    lead.status = updates["status"]
+                if "vob_verified" in updates and updates["vob_verified"] is not None:
+                    lead.vob_verified = updates["vob_verified"]
+                if "admitted" in updates and updates["admitted"] is not None:
+                    lead.admitted = updates["admitted"]
+                if "rate" in updates and updates["rate"] is not None:
+                    lead.rate = updates["rate"]
+                if "assigned_to_user_id" in updates and updates["assigned_to_user_id"] is not None:
+                    lead.assigned_to_user_id = updates["assigned_to_user_id"]
+                if "add_note" in updates and updates["add_note"]:
+                    # Append note instead of replacing
+                    existing_notes = lead.notes or ""
+                    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    lead.notes = f"{existing_notes}\n[{timestamp}] {updates['add_note']}".strip()
+
+                lead.updated_at = datetime.now()
+                updated_count += 1
+
+            except Exception as e:
+                failed_ids.append(lead_id)
+                errors.append(f"Error updating lead {lead_id}: {str(e)}")
+
+        db.commit()
+
+        logger.info(f"Bulk updated {updated_count} leads, {len(failed_ids)} failed")
+
+        return BulkUpdateResponse(
+            updated_count=updated_count,
+            failed_ids=failed_ids,
+            errors=errors
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in bulk update: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error in bulk update: {str(e)}")
+
+
+@router.delete("/leads/{lead_id}")
+async def delete_lead(
+    lead_id: int = Path(..., description="Lead database ID"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Soft delete a lead (Feature 1.3).
+    The lead is marked as deleted but not permanently removed.
+    """
+    try:
+        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        if lead.is_deleted:
+            raise HTTPException(status_code=400, detail="Lead is already deleted")
+
+        lead.is_deleted = True
+        lead.deleted_at = datetime.now()
+        lead.deleted_by_user_id = user.id if user else None
+        lead.updated_at = datetime.now()
+
+        db.commit()
+
+        logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
+
+        return {"message": "Lead deleted successfully", "lead_id": lead_id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting lead {lead_id}: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error deleting lead: {str(e)}")
+
+
+@router.delete("/leads/bulk", response_model=BulkUpdateResponse)
+async def bulk_delete_leads(
+    bulk_data: BulkDeleteRequest,
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Bulk soft delete multiple leads (Feature 1.3).
+    Maximum 100 leads per request.
+    """
+    try:
+        if len(bulk_data.lead_ids) > 100:
+            raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
+
+        updated_count = 0
+        failed_ids = []
+        errors = []
+
+        for lead_id in bulk_data.lead_ids:
+            try:
+                lead = db.query(CRMEnhancement).filter(
+                    CRMEnhancement.id == lead_id,
+                    or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
+                ).first()
+
+                if not lead:
+                    failed_ids.append(lead_id)
+                    errors.append(f"Lead {lead_id} not found or already deleted")
+                    continue
+
+                lead.is_deleted = True
+                lead.deleted_at = datetime.now()
+                lead.deleted_by_user_id = user.id if user else None
+                lead.updated_at = datetime.now()
+                updated_count += 1
+
+            except Exception as e:
+                failed_ids.append(lead_id)
+                errors.append(f"Error deleting lead {lead_id}: {str(e)}")
+
+        db.commit()
+
+        logger.info(f"Bulk deleted {updated_count} leads, {len(failed_ids)} failed")
+
+        return BulkUpdateResponse(
+            updated_count=updated_count,
+            failed_ids=failed_ids,
+            errors=errors
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error in bulk delete: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error in bulk delete: {str(e)}")
+
+
+@router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
+async def restore_lead(
+    lead_id: int = Path(..., description="Lead database ID"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Restore a soft-deleted lead (Feature 1.3).
+    """
+    try:
+        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        if not lead.is_deleted:
+            raise HTTPException(status_code=400, detail="Lead is not deleted")
+
+        lead.is_deleted = False
+        lead.deleted_at = None
+        lead.deleted_by_user_id = None
+        lead.updated_at = datetime.now()
+
+        db.commit()
+        db.refresh(lead)
+
+        logger.info(f"Restored lead {lead_id} by user {user.id if user else 'API'}")
+
+        return LeadDetail.model_validate(lead)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error restoring lead {lead_id}: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error restoring lead: {str(e)}")
+
+
+@router.patch("/leads/{lead_id}/status")
+async def update_lead_status(
+    lead_id: int = Path(..., description="Lead database ID"),
+    update_data: LeadUpdateRequest = None,
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Update lead status and related fields.
+    Supports all editable fields including contact info, assignment, and custom fields.
+    """
+    try:
+        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        # Check if lead is soft-deleted
+        if lead.is_deleted:
+            raise HTTPException(status_code=400, detail="Cannot update a deleted lead")
+
+        # Update original fields if provided
+        if update_data.status is not None:
+            lead.status = update_data.status
+        if update_data.vob_verified is not None:
+            lead.vob_verified = update_data.vob_verified
+        if update_data.admitted is not None:
+            lead.admitted = update_data.admitted
+        if update_data.vob_status is not None:
+            lead.vob_status = update_data.vob_status
+        if update_data.rate is not None:
+            lead.rate = update_data.rate
+        if update_data.notes is not None:
+            lead.notes = update_data.notes
+
+        # Update contact information (Feature 1.7)
+        if update_data.contact_name is not None:
+            lead.contact_name = update_data.contact_name
+        if update_data.contact_phone is not None:
+            lead.contact_phone = update_data.contact_phone
+        if update_data.contact_email is not None:
+            lead.contact_email = update_data.contact_email
+        if update_data.contact_address is not None:
+            lead.contact_address = update_data.contact_address
+        if update_data.contact_city is not None:
+            lead.contact_city = update_data.contact_city
+        if update_data.contact_state is not None:
+            lead.contact_state = update_data.contact_state
+        if update_data.contact_zip is not None:
+            lead.contact_zip = update_data.contact_zip
+
+        # Update assignment & follow-up (Feature 1.7)
+        if update_data.assigned_to_user_id is not None:
+            lead.assigned_to_user_id = update_data.assigned_to_user_id
+        if update_data.next_follow_up_at is not None:
+            lead.next_follow_up_at = update_data.next_follow_up_at
+        if update_data.follow_up_notes is not None:
+            lead.follow_up_notes = update_data.follow_up_notes
+
+        # Update custom fields (Feature 1.7)
+        if update_data.custom_fields is not None:
+            # Merge with existing custom fields instead of replacing
+            existing_custom = lead.custom_fields or {}
+            existing_custom.update(update_data.custom_fields)
+            lead.custom_fields = existing_custom
+
+        # Update timestamp
+        lead.updated_at = datetime.now()
+
+        db.commit()
+        db.refresh(lead)
+
+        return LeadDetail.model_validate(lead)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating lead {lead_id}: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error updating lead: {str(e)}")
+
+
+@router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
+async def get_lead_calls(
+    lead_id: int = Path(..., description="Lead database ID"),
+    db: Session = Depends(get_marketing_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Get all calls associated with a lead (matched by GCLID)
+    Returns full call details including transcript, keyword, and landing page
+    """
+    try:
+        # First get the lead to find its GCLID
+        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        if not lead.gclid:
+            return []
+
+        # Find all calls with matching GCLID
+        calls = db.query(CallLevelData).filter(
+            CallLevelData.gclid == lead.gclid
+        ).order_by(CallLevelData.call_datetime.desc()).all()
+
+        return [CallDetail.model_validate(call) for call in calls]
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching calls for lead {lead_id}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching calls: {str(e)}")

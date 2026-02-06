@@ -715,11 +715,13 @@ def analyze_transcript(transcript: str) -> dict:
 
 @router.get("/facilities", response_model=List[OutboundFacilityResponse])
 async def list_facilities(
+    limit: int = Query(100, ge=1, le=500, description="Maximum facilities to return"),
+    offset: int = Query(0, ge=0, description="Number of facilities to skip"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List all facilities."""
-    facilities = db.query(OutboundFacility).order_by(OutboundFacility.name).all()
+    """List all facilities with pagination."""
+    facilities = db.query(OutboundFacility).order_by(OutboundFacility.name).offset(offset).limit(limit).all()
     return facilities
 
 
@@ -766,11 +768,13 @@ async def update_facility(
 
 @router.get("/phone-numbers", response_model=List[OutboundPhoneNumberResponse])
 async def list_phone_numbers(
+    limit: int = Query(100, ge=1, le=500, description="Maximum phone numbers to return"),
+    offset: int = Query(0, ge=0, description="Number of phone numbers to skip"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List all phone numbers."""
-    numbers = db.query(OutboundPhoneNumber).order_by(OutboundPhoneNumber.area_code).all()
+    """List all phone numbers with pagination."""
+    numbers = db.query(OutboundPhoneNumber).order_by(OutboundPhoneNumber.area_code).offset(offset).limit(limit).all()
     return numbers
 
 
@@ -872,11 +876,13 @@ async def purchase_phone_number(
 
 @router.get("/assistants", response_model=List[VapiAssistantResponse])
 async def list_assistants(
+    limit: int = Query(100, ge=1, le=500, description="Maximum assistants to return"),
+    offset: int = Query(0, ge=0, description="Number of assistants to skip"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List all AI assistants."""
-    assistants = db.query(VapiAssistant).order_by(VapiAssistant.name).all()
+    """List all AI assistants with pagination."""
+    assistants = db.query(VapiAssistant).order_by(VapiAssistant.name).offset(offset).limit(limit).all()
     return assistants
 
 
@@ -945,11 +951,13 @@ async def delete_assistant(
 
 @router.get("/configs", response_model=List[OutboundCallConfigResponse])
 async def list_configs(
+    limit: int = Query(100, ge=1, le=500, description="Maximum configs to return"),
+    offset: int = Query(0, ge=0, description="Number of configs to skip"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List all call configurations."""
-    configs = db.query(OutboundCallConfig).order_by(OutboundCallConfig.name).all()
+    """List all call configurations with pagination."""
+    configs = db.query(OutboundCallConfig).order_by(OutboundCallConfig.name).offset(offset).limit(limit).all()
     return configs
 
 
@@ -1098,10 +1106,12 @@ async def trigger_polling(
 async def list_callbacks(
     status: Optional[str] = None,
     facility_id: Optional[str] = None,
+    limit: int = Query(100, ge=1, le=500, description="Maximum callbacks to return"),
+    offset: int = Query(0, ge=0, description="Number of callbacks to skip"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List callback queue."""
+    """List callback queue with pagination."""
     query = db.query(OutboundCallback)
 
     if status:
@@ -1112,7 +1122,7 @@ async def list_callbacks(
     callbacks = query.order_by(
         OutboundCallback.priority.desc(),
         OutboundCallback.callback_scheduled_for,
-    ).all()
+    ).offset(offset).limit(limit).all()
 
     return callbacks
 
@@ -1143,10 +1153,11 @@ async def get_daily_stats(
     start_date: date,
     end_date: date,
     facility_id: Optional[str] = None,
+    limit: int = Query(365, ge=1, le=1000, description="Maximum stats to return"),
     db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get daily statistics for a date range."""
+    """Get daily statistics for a date range with pagination."""
     query = db.query(OutboundDailyStat).filter(
         OutboundDailyStat.stat_date >= start_date,
         OutboundDailyStat.stat_date <= end_date,
@@ -1157,7 +1168,7 @@ async def get_daily_stats(
     else:
         query = query.filter(OutboundDailyStat.facility_id == None)
 
-    stats = query.order_by(OutboundDailyStat.stat_date).all()
+    stats = query.order_by(OutboundDailyStat.stat_date).limit(limit).all()
     return stats
 
 

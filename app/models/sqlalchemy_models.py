@@ -23,6 +23,8 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)
+    # Tokens issued before this time are invalid (set on password change/reset)
+    tokens_invalidated_at = Column(DateTime, nullable=True)
 
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
@@ -42,6 +44,29 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
+    )
+
+
+class RevokedToken(Base):
+    """
+    Stores revoked JWT tokens for internal users.
+    Tokens are checked against this table on each request to support logout/revocation.
+    Old entries are automatically cleaned up via scheduled job.
+    """
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(36), unique=True, nullable=False, index=True)  # JWT ID (UUID)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    revoked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)  # Token's original expiry (for cleanup)
+    reason = Column(String(50), nullable=True)  # "logout", "password_change", "admin_revoke"
+
+    user = relationship("User", backref=backref("revoked_tokens", cascade="all, delete-orphan"))
+
+    __table_args__ = (
+        Index('ix_revoked_token_jti', 'jti'),
+        Index('ix_revoked_token_expires', 'expires_at'),  # For cleanup queries
     )
 
 
