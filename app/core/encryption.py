@@ -1,157 +1,232 @@
 """
-Encryption utilities for sensitive data at rest.
+Token Encryption Utilities
 
-Uses Fernet symmetric encryption (AES-128-CBC with HMAC) for:
-- OAuth access tokens
-- OAuth refresh tokens
-- API keys stored in database
+Provides Fernet symmetric encryption for OAuth tokens at rest.
+Uses ENCRYPTION_KEY from environment variable.
 
-The ENCRYPTION_KEY must be set in environment variables.
-Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+SECURITY NOTES:
+- Fernet guarantees that data encrypted using it cannot be manipulated or read without the key
+- Uses AES-128-CBC with HMAC-SHA256 for authentication
+- Keys should be 32 url-safe base64-encoded bytes
+- Generate a new key with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 """
 
+import os
 from typing import Optional
+from functools import lru_cache
+
 from cryptography.fernet import Fernet, InvalidToken
 from loguru import logger
 
-# Module-level cipher instance (initialized on first use)
-_fernet: Optional[Fernet] = None
 
+# =============================================================================
+# Encryption Key Management
+# =============================================================================
 
-def _get_fernet() -> Fernet:
+def _get_encryption_key() -> Optional[bytes]:
     """
-    Get or initialize the Fernet cipher.
-
-    Lazy initialization to avoid import-time errors if ENCRYPTION_KEY is not set.
+    Get the encryption key from environment variable.
+    Returns None if not configured (graceful degradation for development).
     """
-    global _fernet
+    key = os.getenv("ENCRYPTION_KEY")
+    if not key:
+        return None
 
-    if _fernet is None:
-        from app.core.config import settings
-
-        if not settings.ENCRYPTION_KEY:
-            raise ValueError(
-                "ENCRYPTION_KEY is not configured. "
-                "Generate one with: python -c \"from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())\""
-            )
-
-        try:
-            _fernet = Fernet(settings.ENCRYPTION_KEY.encode())
-        except Exception as e:
-            raise ValueError(f"Invalid ENCRYPTION_KEY format: {e}")
-
-    return _fernet
+    # Fernet keys must be 32 url-safe base64-encoded bytes
+    try:
+        key_bytes = key.encode('utf-8')
+        # Validate the key by creating a Fernet instance
+        Fernet(key_bytes)
+        return key_bytes
+    except Exception as e:
+        logger.error(f"Invalid ENCRYPTION_KEY format: {e}")
+        return None
 
 
-def encrypt_token(plaintext: str) -> str:
+@lru_cache(maxsize=1)
+def get_fernet() -> Optional[Fernet]:
     """
-    Encrypt a token or sensitive string.
+    Get a cached Fernet instance for encryption/decryption.
+    Returns None if ENCRYPTION_KEY is not configured.
+    """
+    key = _get_encryption_key()
+    if key is None:
+        return None
+    return Fernet(key)
+
+
+def is_encryption_configured() -> bool:
+    """Check if encryption is properly configured."""
+    return get_fernet() is not None
+
+
+# =============================================================================
+# Token Encryption/Decryption Functions
+# =============================================================================
+
+def encrypt_token(token: str) -> str:
+    """
+    Encrypt a token (access token, refresh token, API key) for storage.
 
     Args:
-        plaintext: The string to encrypt (e.g., OAuth access token)
+        token: The plaintext token to encrypt
 
     Returns:
-        Base64-encoded encrypted string
+        The encrypted token as a string, or the original token if encryption
+        is not configured (development mode)
 
-    Raises:
-        ValueError: If encryption fails or ENCRYPTION_KEY is invalid
+    Note:
+        In production, ENCRYPTION_KEY should always be set.
+        In development, tokens may be stored unencrypted for convenience.
     """
-    if not plaintext:
-        return ""
+    if not token:
+        return token
+
+    fernet = get_fernet()
+    if fernet is None:
+        logger.warning(
+            "ENCRYPTION_KEY not configured - storing token in PLAIN TEXT. "
+            "This is a security risk in production!"
+        )
+        return token
 
     try:
-        fernet = _get_fernet()
-        encrypted = fernet.encrypt(plaintext.encode())
-        return encrypted.decode()
+        encrypted = fernet.encrypt(token.encode('utf-8'))
+        return encrypted.decode('utf-8')
     except Exception as e:
-        logger.error(f"Encryption failed: {e}")
+        logger.error(f"Token encryption failed: {e}")
         raise ValueError(f"Failed to encrypt token: {e}")
 
 
-def decrypt_token(ciphertext: str) -> str:
+def decrypt_token(encrypted_token: str) -> str:
     """
-    Decrypt an encrypted token.
+    Decrypt a token from storage.
 
     Args:
-        ciphertext: Base64-encoded encrypted string
+        encrypted_token: The encrypted token string
 
     Returns:
-        Decrypted plaintext string
+        The decrypted plaintext token, or the original value if it wasn't
+        encrypted (legacy data or development mode)
 
-    Raises:
-        ValueError: If decryption fails (wrong key, corrupted data, or tampered)
+    Note:
+        This function handles both encrypted and unencrypted tokens gracefully
+        to support migration from plaintext storage.
     """
-    if not ciphertext:
-        return ""
+    if not encrypted_token:
+        return encrypted_token
+
+    fernet = get_fernet()
+    if fernet is None:
+        # No encryption configured - assume token is plaintext
+        return encrypted_token
 
     try:
-        fernet = _get_fernet()
-        decrypted = fernet.decrypt(ciphertext.encode())
-        return decrypted.decode()
+        decrypted = fernet.decrypt(encrypted_token.encode('utf-8'))
+        return decrypted.decode('utf-8')
     except InvalidToken:
-        logger.error("Decryption failed: Invalid token (wrong key or corrupted data)")
-        raise ValueError("Failed to decrypt token: Invalid or corrupted data")
+        # Token was not encrypted (legacy data) - return as-is
+        # This allows graceful migration from plaintext to encrypted storage
+        logger.debug("Token appears to be unencrypted (legacy data)")
+        return encrypted_token
     except Exception as e:
-        logger.error(f"Decryption failed: {e}")
-        raise ValueError(f"Failed to decrypt token: {e}")
+        logger.error(f"Token decryption failed: {e}")
+        # Return the original to avoid breaking existing functionality
+        return encrypted_token
 
 
-def is_encrypted(value: str) -> bool:
+def is_token_encrypted(token: str) -> bool:
     """
-    Check if a value appears to be Fernet-encrypted.
+    Check if a token appears to be Fernet-encrypted.
 
-    Fernet tokens are base64-encoded and start with 'gAAAAA' (version byte + timestamp).
+    Fernet tokens are base64-encoded and start with 'gAAAAA' (version + timestamp).
 
     Args:
-        value: String to check
+        token: The token string to check
 
     Returns:
-        True if the value appears to be Fernet-encrypted
+        True if the token appears to be Fernet-encrypted
     """
-    if not value or len(value) < 50:
+    if not token:
         return False
 
-    # Fernet tokens start with 'gAAAAA' (base64 of version 0x80 + 8-byte timestamp)
-    return value.startswith('gAAAAA')
+    # Fernet tokens always start with 'gAAAAA' due to version byte and timestamp
+    return token.startswith('gAAAAA') and len(token) > 100
 
 
-def encrypt_if_needed(value: str) -> str:
+# Aliases for compatibility with main branch code
+is_encrypted = is_token_encrypted
+encrypt_if_needed = lambda value: value if not value or is_encrypted(value) else encrypt_token(value)
+
+
+# =============================================================================
+# Migration Utilities
+# =============================================================================
+
+def migrate_token_to_encrypted(plaintext_token: str) -> tuple[str, bool]:
     """
-    Encrypt a value only if it's not already encrypted.
-
-    Useful for migration scripts that need to be idempotent.
+    Migrate a potentially plaintext token to encrypted format.
 
     Args:
-        value: String that may or may not be encrypted
+        plaintext_token: The token that may or may not be encrypted
 
     Returns:
-        Encrypted string (unchanged if already encrypted)
+        Tuple of (encrypted_token, was_migrated)
+        - encrypted_token: The token in encrypted format
+        - was_migrated: True if the token was actually encrypted (was plaintext)
     """
-    if not value:
-        return ""
+    if not plaintext_token:
+        return plaintext_token, False
 
-    if is_encrypted(value):
-        return value
+    # Check if already encrypted
+    if is_token_encrypted(plaintext_token):
+        return plaintext_token, False
 
-    return encrypt_token(value)
+    # Encrypt the plaintext token
+    encrypted = encrypt_token(plaintext_token)
+    was_migrated = encrypted != plaintext_token
+
+    return encrypted, was_migrated
 
 
-def decrypt_if_needed(value: str) -> str:
+def validate_encryption_setup() -> dict:
     """
-    Decrypt a value only if it appears to be encrypted.
-
-    Handles both encrypted and plaintext values gracefully.
-
-    Args:
-        value: String that may or may not be encrypted
+    Validate the encryption setup and return diagnostic information.
 
     Returns:
-        Decrypted string (unchanged if not encrypted)
+        Dictionary with validation results
     """
-    if not value:
-        return ""
+    key = os.getenv("ENCRYPTION_KEY")
 
-    if not is_encrypted(value):
-        return value
+    result = {
+        "encryption_key_set": bool(key),
+        "encryption_key_valid": False,
+        "fernet_available": False,
+        "test_encrypt_decrypt": False,
+        "warnings": [],
+        "errors": []
+    }
 
-    return decrypt_token(value)
+    if not key:
+        result["errors"].append("ENCRYPTION_KEY environment variable is not set")
+        return result
+
+    # Validate key format
+    try:
+        fernet = Fernet(key.encode('utf-8'))
+        result["encryption_key_valid"] = True
+        result["fernet_available"] = True
+    except Exception as e:
+        result["errors"].append(f"Invalid ENCRYPTION_KEY format: {e}")
+        return result
+
+    # Test encrypt/decrypt round-trip
+    try:
+        test_data = "test_token_12345"
+        encrypted = fernet.encrypt(test_data.encode('utf-8'))
+        decrypted = fernet.decrypt(encrypted).decode('utf-8')
+        result["test_encrypt_decrypt"] = (decrypted == test_data)
+    except Exception as e:
+        result["errors"].append(f"Encrypt/decrypt test failed: {e}")
+
+    return result

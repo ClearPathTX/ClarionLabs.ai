@@ -107,6 +107,11 @@ class Settings(BaseSettings):
     # JWT Authentication settings
     # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
     SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
+
+    # OAuth Token Encryption
+    # SECURITY: Used to encrypt OAuth tokens at rest (Fernet symmetric encryption)
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    ENCRYPTION_KEY: Optional[str] = os.getenv("ENCRYPTION_KEY")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
 
