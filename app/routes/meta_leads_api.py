@@ -381,6 +381,12 @@ async def receive_webhook(
                     # Ensure facility exists
                     background_tasks.add_task(ensure_facility_exists, facility_name)
 
+                    # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
+                    background_tasks.add_task(
+                        _sync_lead_to_salesforce_background,
+                        lead_id=new_lead.id,
+                    )
+
                     leads_processed += 1
                     logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
 
@@ -666,6 +672,7 @@ async def bulk_sync_all_leads(
             form_errors = 0
             leads_found = len(leads)
             total_leads_found += leads_found
+            newly_created_lead_ids = []
 
             logger.info(f"Processing form '{form_name}' ({form_id}): {leads_found} leads")
 
@@ -691,8 +698,13 @@ async def bulk_sync_all_leads(
                     field_data = parse_lead_fields(lead_data.get("field_data", []))
 
                     # Normalize phone
-                    phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
+                    raw_phone = field_data.get("phone_number") or field_data.get("phone")
+                    phone = normalize_phone(raw_phone)
                     if not phone:
+                        logger.warning(
+                            f"[Sync] Skipping lead {lead_id} from form '{form_name}' - "
+                            f"invalid/missing phone: '{raw_phone}'"
+                        )
                         form_errors += 1
                         continue
 
@@ -738,6 +750,7 @@ async def bulk_sync_all_leads(
                     db.add(new_lead)
                     form_synced += 1
                     facilities_to_create.add(facility_name)
+                    newly_created_lead_ids.append(new_lead)
 
                 except Exception as e:
                     logger.error(f"Error creating lead {lead_id}: {e}")
@@ -746,6 +759,17 @@ async def bulk_sync_all_leads(
             # Commit after each form to avoid huge transactions
             if not request.dry_run and form_synced > 0:
                 db.commit()
+
+                # Sync newly created leads to Salesforce (non-blocking)
+                for new_lead in newly_created_lead_ids:
+                    try:
+                        db.refresh(new_lead)
+                        background_tasks.add_task(
+                            _sync_lead_to_salesforce_background,
+                            lead_id=new_lead.id,
+                        )
+                    except Exception:
+                        pass  # Lead sync failure should never block the sync-all flow
 
             # Record form result
             form_results.append(FormSyncResult(
@@ -768,6 +792,37 @@ async def bulk_sync_all_leads(
         if not request.dry_run:
             for facility_name in facilities_to_create:
                 background_tasks.add_task(ensure_facility_exists, facility_name)
+
+        # Retry SF sync for leads that weren't found on previous attempts (within 24h window)
+        # This handles the race condition where we receive a lead before SF has processed it
+        if not request.dry_run:
+            try:
+                from datetime import timedelta
+                retry_window = datetime.utcnow() - timedelta(hours=24)
+
+                # Find leads that:
+                # - Have meta_lead_id (from Meta)
+                # - Don't have salesforce_lead_id yet (not matched)
+                # - Have salesforce_sync_attempted_at set (we tried before)
+                # - salesforce_sync_attempted_at is within last 24 hours (still in retry window)
+                # - Are not duplicates
+                unmatched_leads = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.meta_lead_id.isnot(None),
+                    PowerDialerLead.salesforce_lead_id.is_(None),
+                    PowerDialerLead.salesforce_sync_attempted_at.isnot(None),
+                    PowerDialerLead.salesforce_sync_attempted_at > retry_window,
+                    PowerDialerLead.is_duplicate == False
+                ).limit(50).all()  # Limit to 50 per cycle to avoid overwhelming SF API
+
+                if unmatched_leads:
+                    logger.info(f"SF-RETRY: Found {len(unmatched_leads)} leads to retry SF sync")
+                    for lead in unmatched_leads:
+                        background_tasks.add_task(
+                            _sync_lead_to_salesforce_background,
+                            lead_id=lead.id,
+                        )
+            except Exception as e:
+                logger.warning(f"SF-RETRY: Error querying unmatched leads: {e}")
 
         logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
 
@@ -1189,6 +1244,47 @@ def get_facility_transfer_number(facility_name: str) -> Optional[str]:
     return None
 
 
+async def _sync_lead_to_salesforce_background(lead_id: int) -> None:
+    """
+    Background task to sync a lead's Insurance__c + Meta_Lead_ID__c to Salesforce
+    and cache the Salesforce Lead ID back to our database.
+
+    Uses Meta_Lead_ID__c to find the SF lead, falls back to phone matching.
+    Creates its own database session. All errors are logged but never propagated.
+    """
+    from app.services.salesforce_service import (
+        is_salesforce_configured,
+        get_salesforce_access_token,
+        sync_insurance_to_salesforce,
+        SalesforceAPIError,
+    )
+    from app.db.session import MarketingSessionLocal
+
+    if not is_salesforce_configured():
+        return
+
+    marketing_db = None
+    try:
+        marketing_db = MarketingSessionLocal()
+        lead = marketing_db.query(PowerDialerLead).filter_by(id=lead_id).first()
+        if not lead or not lead.meta_lead_id:
+            return
+
+        access_token, instance_url = await get_salesforce_access_token()
+        await sync_insurance_to_salesforce(lead, access_token, instance_url, marketing_db)
+
+    except SalesforceAPIError as e:
+        logger.warning(f"[SF Sync] Salesforce error for lead {lead_id}: {e}")
+    except Exception as e:
+        logger.error(f"[SF Sync] Unexpected error for lead {lead_id}: {e}")
+    finally:
+        if marketing_db:
+            try:
+                marketing_db.close()
+            except Exception:
+                pass
+
+
 def ensure_facility_exists(facility_name: str) -> None:
     """
     Ensure a facility exists in the facilities table.
@@ -1220,3 +1316,177 @@ def ensure_facility_exists(facility_name: str) -> None:
 
     except Exception as e:
         logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
+
+
+# =============================================================================
+# Salesforce Backfill Endpoint
+# =============================================================================
+
+class SalesforceBackfillRequest(BaseModel):
+    """Request to backfill Salesforce with Meta Lead ID and insurance data."""
+    facility_names: Optional[List[str]] = Field(
+        None, description="Filter to specific facilities (default: all)"
+    )
+    dry_run: bool = Field(
+        default=True, description="If true, report what would be updated without making changes"
+    )
+    batch_size: int = Field(
+        default=50, ge=1, le=200, description="Number of leads to process per batch"
+    )
+
+
+class SalesforceBackfillResponse(BaseModel):
+    """Response from Salesforce backfill operation."""
+    total_leads_scanned: int
+    matched_in_salesforce: int
+    updated_in_salesforce: int
+    not_found_in_salesforce: int
+    already_has_meta_id: int
+    skipped_no_insurance: int
+    errors: int
+    dry_run: bool
+    details: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@router.post("/backfill-salesforce", response_model=SalesforceBackfillResponse)
+async def backfill_salesforce_leads(
+    request: SalesforceBackfillRequest,
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    One-time backfill: push Meta_Lead_ID__c and Insurance__c to Salesforce
+    for all existing PowerDialerLead records that have a meta_lead_id.
+
+    Matching: phone number + most recent Salesforce Lead (via find_or_query_salesforce_lead_id).
+    After matching, stores salesforce_lead_id on the PowerDialerLead for future lookups.
+
+    Use dry_run=true (default) to preview matches without updating Salesforce.
+    """
+    import asyncio
+    from app.services.salesforce_service import (
+        is_salesforce_configured,
+        get_salesforce_access_token,
+        find_or_query_salesforce_lead_id,
+        find_salesforce_lead_by_meta_id,
+        update_salesforce_lead_fields,
+        extract_insurance_provider,
+        SalesforceAPIError,
+    )
+
+    if not is_salesforce_configured():
+        raise HTTPException(status_code=503, detail="Salesforce JWT not configured")
+
+    try:
+        access_token, instance_url = await get_salesforce_access_token()
+    except SalesforceAPIError as e:
+        raise HTTPException(status_code=503, detail=f"Salesforce auth failed: {e}")
+
+    # Query leads with meta_lead_id
+    query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.meta_lead_id.isnot(None),
+        PowerDialerLead.is_duplicate == False,
+    )
+    if request.facility_names:
+        query = query.filter(PowerDialerLead.facility_name.in_(request.facility_names))
+
+    leads = query.all()
+
+    results = {
+        "total_leads_scanned": len(leads),
+        "matched_in_salesforce": 0,
+        "updated_in_salesforce": 0,
+        "not_found_in_salesforce": 0,
+        "already_has_meta_id": 0,
+        "skipped_no_insurance": 0,
+        "errors": 0,
+        "dry_run": request.dry_run,
+        "details": [],
+    }
+
+    for i in range(0, len(leads), request.batch_size):
+        batch = leads[i : i + request.batch_size]
+
+        for lead in batch:
+            try:
+                insurance = extract_insurance_provider(lead.form_responses)
+                sf_lead_id = None
+
+                # 1. Try exact match by Meta_Lead_ID__c (already backfilled)
+                sf_lead_id = await find_salesforce_lead_by_meta_id(
+                    lead.meta_lead_id, access_token, instance_url
+                )
+                if sf_lead_id:
+                    results["already_has_meta_id"] += 1
+
+                # 2. Fall back to phone + most recent
+                if not sf_lead_id:
+                    sf_lead_id = await find_or_query_salesforce_lead_id(
+                        lead, access_token, instance_url, db
+                    )
+
+                if not sf_lead_id:
+                    results["not_found_in_salesforce"] += 1
+                    results["details"].append({
+                        "lead_id": lead.id,
+                        "meta_lead_id": lead.meta_lead_id,
+                        "phone": lead.phone_number,
+                        "facility": lead.facility_name,
+                        "status": "not_found_in_sf",
+                    })
+                    continue
+
+                results["matched_in_salesforce"] += 1
+
+                # Build update payload (always store cleaned ID without 'l:' prefix)
+                from app.services.salesforce_service import clean_meta_lead_id
+                update_fields = {"Meta_Lead_ID__c": clean_meta_lead_id(lead.meta_lead_id)}
+                if insurance:
+                    update_fields["Insurance__c"] = insurance
+                else:
+                    results["skipped_no_insurance"] += 1
+
+                if not request.dry_run:
+                    success = await update_salesforce_lead_fields(
+                        sf_lead_id, update_fields, access_token, instance_url
+                    )
+                    if success:
+                        results["updated_in_salesforce"] += 1
+                    else:
+                        results["errors"] += 1
+                        results["details"].append({
+                            "lead_id": lead.id,
+                            "sf_lead_id": sf_lead_id,
+                            "status": "update_failed",
+                        })
+                        continue
+                else:
+                    results["updated_in_salesforce"] += 1
+
+                results["details"].append({
+                    "lead_id": lead.id,
+                    "meta_lead_id": lead.meta_lead_id,
+                    "sf_lead_id": sf_lead_id,
+                    "insurance": insurance,
+                    "status": "updated" if not request.dry_run else "would_update",
+                })
+
+            except Exception as e:
+                logger.error(f"[SF Backfill] Error for lead {lead.id}: {e}")
+                results["errors"] += 1
+                results["details"].append({
+                    "lead_id": lead.id,
+                    "status": "error",
+                    "error": str(e),
+                })
+
+        # Rate limiting: pause between batches
+        if i + request.batch_size < len(leads):
+            await asyncio.sleep(1.0)
+
+    logger.info(
+        f"[SF Backfill] Complete: scanned={results['total_leads_scanned']}, "
+        f"matched={results['matched_in_salesforce']}, updated={results['updated_in_salesforce']}, "
+        f"not_found={results['not_found_in_salesforce']}, errors={results['errors']}"
+    )
+
+    return SalesforceBackfillResponse(**results)

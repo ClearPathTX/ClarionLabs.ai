@@ -44,8 +44,6 @@ import {
   UserPlus,
   Mail,
   Shield,
-  ToggleRight,
-  ToggleLeft,
   Hash,
   UserCheck,
   MapPin,
@@ -60,6 +58,13 @@ import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
 import { useToast } from '../components/ui/Toast'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
+
+// Salesforce cloud logo icon
+const SalesforceIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+    <path d="M10.05 3.75c1.07 0 2.07.36 2.88.97A5.08 5.08 0 0 1 16.87 3c2.68 0 4.88 2.07 5.1 4.7a3.75 3.75 0 0 1-.72 7.43h-.37a4.13 4.13 0 0 1-3.63 2.12 4.07 4.07 0 0 1-1.87-.45A4.5 4.5 0 0 1 11.25 19a4.5 4.5 0 0 1-3.38-1.52 4.88 4.88 0 0 1-1.62.27A4.88 4.88 0 0 1 1.5 12.5a4.88 4.88 0 0 1 3.18-4.57A5.25 5.25 0 0 1 10.05 3.75Z" />
+  </svg>
+)
 
 // Call Timer Component - shows elapsed time since call started
 const CallTimer = ({ startTime }: { startTime: string }) => {
@@ -256,6 +261,9 @@ interface DialerLead {
   adset_name?: string
   ad_name?: string
   form_name?: string
+  // Salesforce integration
+  salesforce_lead_id?: string
+  salesforce_instance_url?: string
 }
 
 interface DialerCall {
@@ -307,6 +315,9 @@ interface ClaimModalData {
   agent_name: string | null
   transfer_to_number: string | null
   timestamp: string
+  // Salesforce integration
+  salesforce_lead_id: string | null
+  salesforce_instance_url: string | null
 }
 
 interface FacilityRepAssignment {
@@ -576,7 +587,7 @@ export const AutoDialer = () => {
   const [facilityFilter, setFacilityFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [selectedRepsForAssignment, setSelectedRepsForAssignment] = useState<Set<number>>(new Set())
   const [repsWithStatus, setRepsWithStatus] = useState<RepWithStatus[]>([])
-  const [repAssignmentLoading, setRepAssignmentLoading] = useState(false)
+  const [repAssignmentLoading, _setRepAssignmentLoading] = useState(false)
 
   // History Tab State
   const [historyData, setHistoryData] = useState<any[]>([])
@@ -602,6 +613,13 @@ export const AutoDialer = () => {
   const [isCallActive, setIsCallActive] = useState(false)
   const [decisionSubmitted, setDecisionSubmitted] = useState(false)
   const [lastDecisionType, setLastDecisionType] = useState<'claim' | 'keep_in_dialer' | null>(null)
+
+  // Salesforce integration state
+  const [salesforceStatuses, setSalesforceStatuses] = useState<Array<{value: string; label: string}>>([])
+  const [salesforceConnected, setSalesforceConnected] = useState(false)
+  const [selectedSalesforceStatus, setSelectedSalesforceStatus] = useState<string>('')
+  const [callNotes, setCallNotes] = useState<string>('')
+  const [callLogNotes, setCallLogNotes] = useState<string>('')
 
   // Add Leads Modal State
   const [leadSourceTab, setLeadSourceTab] = useState<LeadSourceTab>('manual')
@@ -876,6 +894,9 @@ export const AutoDialer = () => {
           ad_name: lead.ad_name || undefined,
           form_name: lead.form_name || undefined,
           form_responses: lead.form_responses || undefined,
+          // Salesforce integration
+          salesforce_lead_id: lead.salesforce_lead_id || undefined,
+          salesforce_instance_url: lead.salesforce_instance_url || undefined,
           custom_data: {
             created_at: lead.created_at,
             campaign: lead.campaign_name,
@@ -1129,6 +1150,32 @@ export const AutoDialer = () => {
     }
   }
 
+  // Fetch Salesforce lead statuses (for claim modal dropdown)
+  const fetchSalesforceStatuses = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/salesforce-lead-statuses`, {
+        headers: getAuthHeaders()
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        setSalesforceStatuses(data.statuses || [])
+        setSalesforceConnected(data.connected || false)
+      }
+    } catch (err) {
+      console.error('Error fetching Salesforce statuses:', err)
+      setSalesforceConnected(false)
+    }
+  }, [getAuthHeaders])
+
+  // Fetch Salesforce statuses when claim modal opens
+  useEffect(() => {
+    if (claimModalData && !decisionSubmitted) {
+      // Fetch Salesforce statuses when modal opens for the first time
+      fetchSalesforceStatuses()
+    }
+  }, [claimModalData, decisionSubmitted, fetchSalesforceStatuses])
+
   // Fetch reps from database
   const fetchReps = async () => {
     try {
@@ -1205,13 +1252,22 @@ export const AutoDialer = () => {
     }
 
     try {
-      console.log('Submitting decision:', { lead_id: claimModalData.lead_id, decision })
+      console.log('Submitting decision:', {
+        lead_id: claimModalData.lead_id,
+        decision,
+        salesforce_status: selectedSalesforceStatus || undefined,
+        call_notes: callNotes || undefined,
+        call_log_notes: callLogNotes || undefined
+      })
       const res = await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
           lead_id: claimModalData.lead_id,
-          decision: decision
+          decision: decision,
+          salesforce_status: selectedSalesforceStatus || undefined,
+          call_notes: callNotes || undefined,
+          call_log_notes: callLogNotes || undefined
         })
       })
 
@@ -1627,9 +1683,15 @@ export const AutoDialer = () => {
             agent_name: data.agent_name,
             transfer_to_number: data.transfer_to_number,
             timestamp: new Date().toISOString(),
+            salesforce_lead_id: data.salesforce_lead_id || null,
+            salesforce_instance_url: data.salesforce_instance_url || null,
           })
           setIsCallActive(true)
           setDecisionSubmitted(false)
+          // Reset Salesforce form fields
+          setSelectedSalesforceStatus('')
+          setCallNotes('')
+          setCallLogNotes('')
           // Play sound for connected call
           playSound('connect')
           // Add to activity feed
@@ -3419,7 +3481,21 @@ export const AutoDialer = () => {
                               {/* Name */}
                               <td className="px-3 py-2">
                                 <div className="max-w-[200px] truncate">
-                                  <div className="text-gray-200 font-medium">{lead.name || 'Unknown'}</div>
+                                  <div className="flex items-center gap-1.5">
+                                    <div className="text-gray-200 font-medium">{lead.name || 'Unknown'}</div>
+                                    {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                                      <a
+                                        href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#00A1E0] hover:text-[#00A1E0]/80 transition-colors flex-shrink-0"
+                                        title="View in Salesforce"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <SalesforceIcon className="w-3.5 h-3.5" />
+                                      </a>
+                                    )}
+                                  </div>
                                   {lead.account_name && (
                                     <div className="text-gray-500 text-xs">{lead.account_name}</div>
                                   )}
@@ -3835,6 +3911,18 @@ export const AutoDialer = () => {
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex items-center justify-end gap-1">
+                            {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                              <a
+                                href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1.5 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded transition-colors"
+                                title="View in Salesforce"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <SalesforceIcon className="w-3.5 h-3.5" />
+                              </a>
+                            )}
                             <button
                               onClick={() => handleViewFormResponses(lead)}
                               className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
@@ -5760,6 +5848,83 @@ export const AutoDialer = () => {
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Salesforce Integration Section */}
+              {salesforceConnected && salesforceStatuses.length > 0 && (
+                <div className="mt-5 bg-navy-900/60 rounded-xl p-4 border border-navy-600">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2 text-gray-400 text-xs uppercase tracking-wide">
+                      <FileText className="w-3.5 h-3.5" />
+                      Salesforce Update (Optional)
+                    </div>
+                    {claimModalData?.salesforce_lead_id && claimModalData?.salesforce_instance_url && (
+                      <a
+                        href={`${claimModalData.salesforce_instance_url}/lightning/r/Lead/${claimModalData.salesforce_lead_id}/view`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1.5 px-2.5 py-1 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded-lg transition-colors border border-[#00A1E0]/50 text-xs font-medium"
+                        title="View this lead in Salesforce"
+                      >
+                        <SalesforceIcon className="w-3.5 h-3.5" />
+                        View in Salesforce
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Status Dropdown */}
+                  <div className="mb-4">
+                    <label className="block text-gray-400 text-sm mb-2">Lead Status</label>
+                    <select
+                      value={selectedSalesforceStatus}
+                      onChange={(e) => setSelectedSalesforceStatus(e.target.value)}
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-cyan-500 transition-colors"
+                    >
+                      <option value="">-- No Change --</option>
+                      {salesforceStatuses.map((status) => (
+                        <option key={status.value} value={status.value}>
+                          {status.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Call Notes */}
+                  <div className="mb-4">
+                    <label className="block text-gray-400 text-sm mb-2">
+                      Call Notes (saved to Lead Description)
+                    </label>
+                    <textarea
+                      value={callNotes}
+                      onChange={(e) => setCallNotes(e.target.value)}
+                      maxLength={5000}
+                      rows={3}
+                      placeholder="General notes about the conversation..."
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                    />
+                    <div className="text-gray-500 text-xs mt-1 text-right">
+                      {callNotes.length} / 5000 characters
+                    </div>
+                  </div>
+
+                  {/* Call Log Notes */}
+                  <div>
+                    <label className="block text-gray-400 text-sm mb-2">
+                      Activity Log Notes (saved as Task)
+                    </label>
+                    <textarea
+                      value={callLogNotes}
+                      onChange={(e) => setCallLogNotes(e.target.value)}
+                      maxLength={5000}
+                      rows={3}
+                      placeholder="Follow-up actions, next steps, etc..."
+                      className="w-full bg-navy-800 border border-navy-600 rounded-lg px-3 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-cyan-500 transition-colors resize-none"
+                    />
+                    <div className="text-gray-500 text-xs mt-1 text-right">
+                      {callLogNotes.length} / 5000 characters
+                    </div>
                   </div>
                 </div>
               )}

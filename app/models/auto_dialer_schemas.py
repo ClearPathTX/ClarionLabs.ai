@@ -105,6 +105,10 @@ class DialerLead(BaseModel):
     lead_age_hours: Optional[float] = None  # Current age of lead in hours
     retry_step: Optional[str] = None  # Current step in retry cadence (e.g., "Attempt 2: IMMEDIATE", "Attempt 3: +15min")
 
+    # Salesforce integration (for direct link to SF Lead record)
+    salesforce_lead_id: Optional[str] = None
+    salesforce_instance_url: Optional[str] = None
+
 
 class DialerCall(BaseModel):
     """An individual call made by the auto-dialer."""

@@ -1962,6 +1962,18 @@ class PowerDialerLead(Base):
     status = Column(String(100), nullable=True)
     lead_source = Column(String(100), nullable=True)
 
+    # Salesforce Integration (added 2026-02-04)
+    # Note: salesforce_lead_id and salesforce_last_sync_at already existed in production
+    # Migration 027 added: salesforce_instance_url, salesforce_link_source
+    # Migration 028 added: salesforce_sync_attempted_at for retry logic
+    salesforce_lead_id = Column(String(18), nullable=True, index=True)  # 18-character SF Lead ID
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)  # Last successful SF sync (existing name)
+    salesforce_sync_status = Column(String(50), nullable=True)  # Sync status (existing column)
+    salesforce_sync_error = Column(Text, nullable=True)  # Sync error message (existing column)
+    salesforce_instance_url = Column(String(255), nullable=True)  # SF instance URL (new)
+    salesforce_link_source = Column(String(20), nullable=True)  # How SF ID was obtained (new)
+    salesforce_sync_attempted_at = Column(DateTime(timezone=True), nullable=True, index=True)  # First sync attempt time (for retry logic)
+
     __table_args__ = (
         # Unique constraint for deduplication (same lead from same form)
         UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),

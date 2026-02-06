@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Form, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, text, or_, and_
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import uuid
 from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
@@ -76,6 +76,8 @@ from app.services.auto_dialer_service import (
     RepDialerSessionManager,
     AutoDialerService,
 )
+from app.services import salesforce_service
+from app.services.oauth_token_service import TokenRefreshError
 from app.core.security import get_current_user, get_current_active_user, verify_ctm_webhook
 from app.core.config import settings
 
@@ -108,6 +110,10 @@ class AgeGroupSelectionRequest(BaseModel):
 class LeadDecisionRequest(BaseModel):
     lead_id: str
     decision: str  # 'claim' or 'keep_in_dialer'
+    # Salesforce integration fields (all optional)
+    salesforce_status: Optional[str] = None  # Selected Lead status from Salesforce picklist
+    call_notes: Optional[str] = Field(None, max_length=5000)  # General call notes (appended to SF Lead.Description)
+    call_log_notes: Optional[str] = Field(None, max_length=5000)  # Activity log notes (created as SF Task)
 
 
 # =============================================================================
@@ -1552,6 +1558,8 @@ async def get_my_assigned_leads(
                 "dialer_status": lead.dialer_status,
                 "call_attempts": lead.call_attempts,
                 "last_call_at": lead.last_call_at,
+                "salesforce_lead_id": lead.salesforce_lead_id,
+                "salesforce_instance_url": lead.salesforce_instance_url,
             }
             for lead in leads
         ]
@@ -2002,6 +2010,40 @@ async def get_age_group_stats(
     return {"stats": stats, "total": all_count}
 
 
+@router.get("/my/salesforce-lead-statuses")
+async def get_salesforce_lead_statuses(
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Fetch available Lead Status picklist values from Salesforce.
+
+    Returns empty list if Salesforce is not configured or if fetch fails.
+    Frontend should cache these values for the session.
+    """
+    try:
+        # Check if Salesforce JWT is configured
+        if not salesforce_service.is_salesforce_configured():
+            return {"statuses": [], "connected": False}
+
+        # Get access token via JWT Bearer flow
+        try:
+            access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+        except salesforce_service.SalesforceAPIError as e:
+            logger.warning(f"Failed to get Salesforce token: {e}")
+            return {"statuses": [], "connected": False}
+
+        # Fetch picklist values
+        statuses = await salesforce_service.get_lead_status_picklist(
+            access_token, instance_url
+        )
+
+        return {"statuses": statuses, "connected": True}
+
+    except Exception as e:
+        logger.error(f"Error fetching Salesforce lead statuses: {e}")
+        return {"statuses": [], "connected": False}
+
+
 @router.post("/my/lead-decision")
 async def submit_lead_decision(
     request: LeadDecisionRequest,
@@ -2064,7 +2106,91 @@ async def submit_lead_decision(
 
     marketing_db.commit()
 
-    return {"status": "ok", "decision": request.decision, "lead_id": request.lead_id}
+    # ==========================================================================
+    # Salesforce Integration: Sync data to Salesforce if fields are provided
+    # ==========================================================================
+    salesforce_synced = False
+
+    # Only attempt Salesforce sync if any SF fields are provided
+    if request.salesforce_status or request.call_notes or request.call_log_notes:
+        try:
+            # Check if Salesforce JWT is configured
+            if salesforce_service.is_salesforce_configured():
+                try:
+                    # Get access token via JWT Bearer flow
+                    access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+
+                    # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
+                    sf_lead_id = None
+                    if lead.meta_lead_id:
+                        sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
+                            lead.meta_lead_id, access_token, instance_url
+                        )
+                        if sf_lead_id and not lead.salesforce_lead_id:
+                            lead.salesforce_lead_id = sf_lead_id
+                            lead.salesforce_instance_url = instance_url
+                            lead.salesforce_link_source = "meta_lead_id"
+                            marketing_db.commit()
+
+                    if not sf_lead_id:
+                        sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
+                            lead, access_token, instance_url, marketing_db
+                        )
+
+                    if sf_lead_id:
+                        # Track sync operations
+                        sync_tasks = []
+
+                        # 1. Update Lead Status if provided
+                        if request.salesforce_status:
+                            success = await salesforce_service.update_lead_status(
+                                sf_lead_id, request.salesforce_status, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("status")
+                                logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
+
+                        # 2. Append call notes to Lead.Description if provided
+                        if request.call_notes:
+                            success = await salesforce_service.append_to_lead_description(
+                                sf_lead_id, request.call_notes, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("notes")
+                                logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
+
+                        # 3. Create Task with call log notes if provided
+                        if request.call_log_notes:
+                            success = await salesforce_service.create_task_with_notes(
+                                sf_lead_id, request.call_log_notes, access_token, instance_url
+                            )
+                            if success:
+                                sync_tasks.append("task")
+                                logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
+
+                        # If any sync succeeded, mark as synced
+                        if sync_tasks:
+                            salesforce_synced = True
+                            lead.salesforce_last_sync_at = datetime.utcnow()
+                            marketing_db.commit()
+                            logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
+
+                    else:
+                        logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
+
+                except salesforce_service.SalesforceAPIError as e:
+                    logger.warning(f"Failed to get Salesforce token: {e}")
+
+        except Exception as e:
+            logger.error(f"Error syncing to Salesforce: {e}")
+            # Don't fail the request - Salesforce sync is optional
+
+    return {
+        "status": "ok",
+        "decision": request.decision,
+        "lead_id": request.lead_id,
+        "salesforce_synced": salesforce_synced
+    }
 
 
 @router.get("/my/pending-decision")

@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # Salesforce DNC Webhook Authentication
     SALESFORCE_WEBHOOK_SECRET: Optional[str] = os.getenv("SALESFORCE_WEBHOOK_SECRET")
     SALESFORCE_DNC_STATUSES: str = os.getenv("SALESFORCE_DNC_STATUSES", "Do Not Call,Not Valid,Deceased")
+    SALESFORCE_DIALABLE_STATUSES: str = os.getenv(
+        "SALESFORCE_DIALABLE_STATUSES",
+        "Open,Not Answering,Needs Follow Up,Needs Follow Up - Insurance,Missed Call,Booked and Backed Out,Hang Up/Dead Air,Looking for treatment in there area"
+    )
 
     # JWT Authentication settings
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
@@ -173,6 +177,24 @@ class Settings(BaseSettings):
         "SALESFORCE_OAUTH_REDIRECT_URI",
         "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
     )
+
+    # Salesforce Integration Features
+    SALESFORCE_ACTIVITY_LOGGING_ENABLED: bool = os.getenv(
+        "SALESFORCE_ACTIVITY_LOGGING_ENABLED",
+        "true"
+    ).lower() in ("true", "1", "yes")
+
+    # ==========================================================================
+    # SALESFORCE JWT BEARER FLOW - For Power Dialer Integration
+    # ==========================================================================
+    # Uses a service account (Connected App with JWT) for all dialer users
+    # Setup: Create Connected App with "Use digital signatures" enabled
+    # ==========================================================================
+    SALESFORCE_LOGIN_URL: str = os.getenv("SALESFORCE_LOGIN_URL", "https://login.salesforce.com")
+    SALESFORCE_CONSUMER_KEY: Optional[str] = os.getenv("SALESFORCE_CONSUMER_KEY")
+    SALESFORCE_USERNAME: Optional[str] = os.getenv("SALESFORCE_USERNAME")
+    SALESFORCE_PRIVATE_KEY: Optional[str] = os.getenv("SALESFORCE_PRIVATE_KEY_CONTENT")
+    SALESFORCE_INSTANCE_URL: Optional[str] = os.getenv("SALESFORCE_INSTANCE_URL")  # Optional override
 
     # ==========================================================================
     # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
@@ -266,6 +288,13 @@ class Settings(BaseSettings):
         if not self.SALESFORCE_DNC_STATUSES:
             return []
         return [s.strip().lower() for s in self.SALESFORCE_DNC_STATUSES.split(",") if s.strip()]
+
+    @property
+    def get_salesforce_dialable_statuses(self) -> list:
+        """Parse SALESFORCE_DIALABLE_STATUSES into a lowercase list for allowlist matching."""
+        if not self.SALESFORCE_DIALABLE_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DIALABLE_STATUSES.split(",") if s.strip()]
 
     @property
     def get_allowed_origins(self) -> list[str]:

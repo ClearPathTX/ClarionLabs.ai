@@ -1,32 +1,37 @@
 """
-Salesforce DNC Webhook - Receives Outbound Messages for lead status changes.
+Salesforce Lead Status Webhook - Two-tier allowlist model for dialer sync.
 
-When reps mark leads as "Do Not Call" (or other configured DNC statuses) in
-Salesforce, this endpoint blocks the lead in the Power Dialer so they are
-never called again.
+Receives Salesforce Outbound Messages when a lead's Status field changes,
+then applies a three-way decision:
 
-Salesforce Outbound Messages send SOAP XML. We parse it, normalize the phone
-number, find matching PowerDialerLeads, and block them via the existing DNC
-system (dialer_status='do_not_call' + in-memory _blocked_numbers).
+1. DNC statuses (SALESFORCE_DNC_STATUSES) → HARD BLOCK
+   Sets dialer_status='do_not_call'. Lead is permanently removed.
+   Examples: Do Not Call, Not Valid, Deceased
 
-SALESFORCE SETUP:
-=================
-1. Workflow Rule (Setup > Workflow Rules > New):
+2. Dialable statuses (SALESFORCE_DIALABLE_STATUSES) → NO ACTION
+   Lead stays in the dialer queue. These are the statuses where calling is appropriate.
+   Examples: Open, Not Answering, Needs Follow Up, Missed Call
+
+3. Everything else → SOFT REMOVE
+   Sets dialer_status='contacted'. Lead is removed from active dialing.
+   This is the safe-by-default behavior: any new SF status not on the
+   dialable allowlist gets blocked without code changes.
+   Examples: Pending VOB, Referred Out, Needs Assessment, Admitted
+
+SALESFORCE SETUP (Record-Triggered Flow):
+==========================================
+1. Flow: Setup > Flows > New Record-Triggered Flow
    - Object: Lead
-   - Criteria: Status equals "Do Not Call" OR "Not Valid" OR "Deceased"
-   - Evaluation: "created, and every time it's edited"
+   - Trigger: "A record is updated"
+   - Condition: "Status Is Changed" = True
+   - Action: Send Outbound Message
 
-2. Outbound Message (Workflow Action):
-   - Endpoint URL: https://www.clarionlabs.ai/api/v1/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
+2. Outbound Message (Setup > Outbound Messages):
+   - Endpoint URL: https://www.clarionlabs.ai/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
    - Fields to send: Id, Phone, MobilePhone, Status, FirstName, LastName
    - Send Session ID: unchecked
 
-3. Activate the Workflow Rule.
-
-ALTERNATIVE (Salesforce Flow / Lightning):
-   Setup > Flows > Record-Triggered Flow on Lead object
-   Condition: Status changed to DNC value
-   Action: Send Outbound Message (same config as above)
+3. Activate the Flow.
 """
 
 import logging
@@ -38,11 +43,13 @@ from typing import Optional, List
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.security import verify_salesforce_webhook
 from app.db.session import get_marketing_db
 from app.models.sqlalchemy_models import PowerDialerLead
+from app.services.salesforce_service import meta_lead_id_variants
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +57,24 @@ router = APIRouter(
     prefix="/salesforce",
     tags=["Salesforce Integration"],
 )
+
+
+# =============================================================================
+# Pydantic Schemas
+# =============================================================================
+
+class KeepInDialerRequest(BaseModel):
+    """Request to toggle keep_in_dialer flag for a lead."""
+    meta_lead_id: Optional[str] = Field(None, description="Meta lead ID for unique lead identification")
+    phone: Optional[str] = Field(None, description="Phone number of the lead (fallback if meta_lead_id not provided)")
+    keep_in_dialer: bool = Field(..., description="True to keep in dialer, False to remove")
+
+
+class KeepInDialerResponse(BaseModel):
+    """Response for keep_in_dialer toggle."""
+    success: bool
+    updated_count: int
+    message: str
 
 
 # =============================================================================
@@ -99,7 +124,7 @@ def parse_salesforce_outbound_message(xml_body: bytes) -> List[dict]:
     """
     Parse Salesforce Outbound Message SOAP XML.
 
-    Returns list of dicts with keys: Phone, MobilePhone, Status, Id, FirstName, LastName
+    Returns list of dicts with keys: Phone, MobilePhone, Status, Id, FirstName, LastName, meta_lead_id
     """
     results = []
     try:
@@ -126,6 +151,17 @@ def parse_salesforce_outbound_message(xml_body: bytes) -> List[dict]:
                     # Try without namespace
                     elem = sobject.find(field_name)
                 record[field_name] = elem.text if elem is not None else None
+
+            # Extract custom meta_lead_id field (Meta_Lead_ID__c in Salesforce)
+            for custom_field_name in ['Meta_Lead_ID__c', 'meta_lead_id__c', 'Meta_Lead_Id__c']:
+                elem = sobject.find(f'sf:{custom_field_name}', SOAP_NAMESPACES)
+                if elem is None:
+                    elem = sobject.find(custom_field_name)
+                if elem is not None and elem.text:
+                    record['meta_lead_id'] = elem.text.strip()
+                    break
+            else:
+                record['meta_lead_id'] = None
 
             results.append(record)
 
@@ -174,84 +210,136 @@ async def salesforce_dnc_webhook(
     """
     Receive Salesforce Outbound Message for lead status changes.
 
-    When a lead's status matches a configured DNC status (SALESFORCE_DNC_STATUSES),
-    the lead is blocked in the Power Dialer:
-    - dialer_status set to 'do_not_call'
-    - blocked_at and blocked_reason set
-    - Phone added to in-memory _blocked_numbers across all active rep sessions
+    Two-tier allowlist model:
+    1. DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
+    2. Dialable statuses (SALESFORCE_DIALABLE_STATUSES) → no action, lead stays in queue
+    3. Any other status → soft remove: dialer_status='contacted' (safe by default)
+
+    This means any NEW status added in Salesforce that isn't on the dialable
+    allowlist is blocked by default — no code changes needed.
 
     Always returns 200 with SOAP ACK to prevent Salesforce retries.
     """
     try:
         body = await request.body()
-        logger.info(f"[SF-DNC] Received Salesforce Outbound Message ({len(body)} bytes)")
-        logger.debug(f"[SF-DNC] Raw XML: {body[:2000]}")
+        logger.info(f"[SF-WEBHOOK] Received Salesforce Outbound Message ({len(body)} bytes)")
+        logger.debug(f"[SF-WEBHOOK] Raw XML: {body[:2000]}")
 
         records = parse_salesforce_outbound_message(body)
-        logger.info(f"[SF-DNC] Parsed {len(records)} notification(s)")
+        logger.info(f"[SF-WEBHOOK] Parsed {len(records)} notification(s)")
 
         dnc_statuses = settings.get_salesforce_dnc_statuses
-        blocked_count = 0
+        dialable_statuses = settings.get_salesforce_dialable_statuses
+        hard_blocked_count = 0
+        soft_removed_count = 0
+        skipped_count = 0
         all_blocked_phones = []
 
         for record in records:
             status = (record.get('Status') or '').strip().lower()
             sf_id = record.get('Id', 'unknown')
             name = f"{record.get('FirstName', '') or ''} {record.get('LastName', '') or ''}".strip()
+            meta_lead_id = record.get('meta_lead_id')
 
-            logger.info(f"[SF-DNC] Processing SF Lead {sf_id} ({name}): status='{status}'")
+            logger.info(f"[SF-WEBHOOK] Processing SF Lead {sf_id} ({name}): status='{status}', meta_lead_id={meta_lead_id}")
 
-            if status not in dnc_statuses:
-                logger.info(f"[SF-DNC] Status '{status}' not in DNC list {dnc_statuses}, skipping")
+            # Tier 2: Dialable status — lead stays in the dialer, no action needed
+            if status in dialable_statuses:
+                logger.info(f"[SF-WEBHOOK] Status '{status}' is dialable, no action needed")
+                skipped_count += 1
                 continue
 
-            # Try both Phone and MobilePhone fields
-            phones_to_check = []
-            for field in ['Phone', 'MobilePhone']:
-                raw_phone = record.get(field)
-                if raw_phone:
-                    normalized = normalize_phone_to_e164(raw_phone)
-                    if normalized and normalized not in phones_to_check:
-                        phones_to_check.append(normalized)
+            # Match lead by meta_lead_id (unique identifier)
+            # Falls back to phone matching if meta_lead_id not present in the outbound message
+            if meta_lead_id:
+                # Match both 'l:123' and '123' formats since DB may store either
+                id_variants = meta_lead_id_variants(meta_lead_id)
+                match_filter = PowerDialerLead.meta_lead_id.in_(id_variants)
+                match_desc = f"meta_lead_id={meta_lead_id}"
+            else:
+                # Fallback: phone-based matching (for leads without backfilled meta_lead_id)
+                phones_to_check = []
+                for field in ['Phone', 'MobilePhone']:
+                    raw_phone = record.get(field)
+                    if raw_phone:
+                        normalized = normalize_phone_to_e164(raw_phone)
+                        if normalized:
+                            if normalized not in phones_to_check:
+                                phones_to_check.append(normalized)
+                            ten_digit = normalized.replace('+1', '')
+                            if ten_digit not in phones_to_check:
+                                phones_to_check.append(ten_digit)
 
-            if not phones_to_check:
-                logger.warning(f"[SF-DNC] No valid phone for SF Lead {sf_id}, skipping")
+                if not phones_to_check:
+                    logger.warning(f"[SF-WEBHOOK] No meta_lead_id or valid phone for SF Lead {sf_id}, skipping")
+                    continue
+
+                match_filter = PowerDialerLead.phone_number.in_(phones_to_check)
+                match_desc = f"phones={phones_to_check}"
+                logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone matching")
+
+            # Tier 1: DNC status — hard block
+            if status in dnc_statuses:
+                matching_leads = db.query(PowerDialerLead).filter(
+                    match_filter,
+                    PowerDialerLead.dialer_status != 'do_not_call',
+                ).all()
+
+                if not matching_leads:
+                    logger.info(f"[SF-WEBHOOK] No matching dialer leads for {match_desc}")
+                    continue
+
+                reason = f"salesforce_dnc:{status}"
+                for lead in matching_leads:
+                    lead.dialer_status = 'do_not_call'
+                    lead.blocked_at = datetime.utcnow()
+                    lead.blocked_reason = reason
+                    hard_blocked_count += 1
+                    logger.info(
+                        f"[SF-WEBHOOK] HARD BLOCK lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
+                        f"SF status: '{status}', SF ID: {sf_id}"
+                    )
+                    if lead.phone_number:
+                        all_blocked_phones.append(lead.phone_number)
+
                 continue
 
-            # Find matching PowerDialerLeads by phone number
+            # Tier 3: Non-dialable status (not DNC, not dialable) — soft remove
             matching_leads = db.query(PowerDialerLead).filter(
-                PowerDialerLead.phone_number.in_(phones_to_check),
-                PowerDialerLead.dialer_status != 'do_not_call',  # Skip already blocked
+                match_filter,
+                PowerDialerLead.dialer_status.notin_(['do_not_call', 'contacted']),
             ).all()
 
             if not matching_leads:
-                logger.info(f"[SF-DNC] No matching dialer leads for phones {phones_to_check}")
+                logger.info(f"[SF-WEBHOOK] No matching active dialer leads for {match_desc}")
                 continue
 
-            # Block each matching lead
-            reason = f"salesforce_dnc:{status}"
+            reason = f"salesforce_status:{status}"
             for lead in matching_leads:
-                lead.dialer_status = 'do_not_call'
+                lead.dialer_status = 'contacted'
                 lead.blocked_at = datetime.utcnow()
                 lead.blocked_reason = reason
-                blocked_count += 1
+                soft_removed_count += 1
                 logger.info(
-                    f"[SF-DNC] Blocked lead {lead.id} ({lead.phone_number}) - "
+                    f"[SF-WEBHOOK] SOFT REMOVE lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
                     f"SF status: '{status}', SF ID: {sf_id}"
                 )
-
-            all_blocked_phones.extend(phones_to_check)
+                if lead.phone_number:
+                    all_blocked_phones.append(lead.phone_number)
 
         db.commit()
 
         # Update in-memory blocked numbers across all active rep sessions
         if all_blocked_phones:
-            _update_in_memory_blocked_numbers(all_blocked_phones, "salesforce_dnc")
+            _update_in_memory_blocked_numbers(all_blocked_phones, "salesforce_status_change")
 
-        logger.info(f"[SF-DNC] Completed: blocked {blocked_count} lead(s)")
+        logger.info(
+            f"[SF-WEBHOOK] Completed: hard_blocked={hard_blocked_count}, "
+            f"soft_removed={soft_removed_count}, skipped_dialable={skipped_count}"
+        )
 
     except Exception as e:
-        logger.error(f"[SF-DNC] Error processing webhook: {e}", exc_info=True)
+        logger.error(f"[SF-WEBHOOK] Error processing webhook: {e}", exc_info=True)
         try:
             db.rollback()
         except Exception:
@@ -263,3 +351,189 @@ async def salesforce_dnc_webhook(
         media_type="text/xml",
         status_code=200,
     )
+
+
+@router.post("/keep-in-dialer", response_model=KeepInDialerResponse)
+async def salesforce_keep_in_dialer_toggle(
+    request: KeepInDialerRequest,
+    _auth: str = Depends(verify_salesforce_webhook),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Toggle keep_in_dialer flag for a lead identified by meta_lead_id.
+
+    Called by Salesforce Flow when the Keep_in_Dialer__c checkbox changes.
+    Uses meta_lead_id as the unique identifier. Falls back to phone matching
+    if meta_lead_id is not provided (for backwards compatibility during backfill).
+
+    Authentication: ?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
+
+    Example Flow POST body:
+    {
+        "meta_lead_id": "{!$Record.Meta_Lead_ID__c}",
+        "phone": "{!$Record.Phone}",
+        "keep_in_dialer": {!$Record.Keep_in_Dialer__c}
+    }
+    """
+    try:
+        # Match by meta_lead_id (preferred) or fall back to phone
+        if request.meta_lead_id:
+            id_variants = meta_lead_id_variants(request.meta_lead_id)
+            matching_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id.in_(id_variants)
+            ).all()
+            match_desc = f"meta_lead_id={request.meta_lead_id}"
+        elif request.phone:
+            phones_to_check = []
+            normalized = normalize_phone_to_e164(request.phone)
+            if normalized:
+                phones_to_check.append(normalized)
+                ten_digit = normalized.replace('+1', '')
+                phones_to_check.append(ten_digit)
+            else:
+                phones_to_check.append(request.phone)
+
+            matching_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.phone_number.in_(phones_to_check)
+            ).all()
+            match_desc = f"phone={request.phone}"
+            logger.warning(f"[SF-KEEP-IN-DIALER] No meta_lead_id provided, falling back to phone matching")
+        else:
+            return KeepInDialerResponse(
+                success=False,
+                updated_count=0,
+                message="Either meta_lead_id or phone must be provided"
+            )
+
+        if not matching_leads:
+            logger.warning(f"[SF-KEEP-IN-DIALER] No leads found with {match_desc}")
+            return KeepInDialerResponse(
+                success=True,
+                updated_count=0,
+                message=f"No leads found with {match_desc}"
+            )
+
+        # Update matching lead(s)
+        updated_count = 0
+        for lead in matching_leads:
+            lead.keep_in_dialer = request.keep_in_dialer
+            lead.updated_at = datetime.utcnow()
+            updated_count += 1
+            logger.info(
+                f"[SF-KEEP-IN-DIALER] Updated lead {lead.id} (meta_lead_id={lead.meta_lead_id}, "
+                f"phone={lead.phone_number}): keep_in_dialer={request.keep_in_dialer}"
+            )
+
+        db.commit()
+
+        message = f"{updated_count} lead(s) {'added to' if request.keep_in_dialer else 'removed from'} dialer queue"
+        logger.info(f"[SF-KEEP-IN-DIALER] {message}")
+
+        return KeepInDialerResponse(
+            success=True,
+            updated_count=updated_count,
+            message=message
+        )
+
+    except Exception as e:
+        logger.error(f"[SF-KEEP-IN-DIALER] Error: {e}", exc_info=True)
+        db.rollback()
+        return KeepInDialerResponse(
+            success=False,
+            updated_count=0,
+            message=f"Error: {str(e)}"
+        )
+
+
+@router.get("/keep-in-dialer-simple", response_model=KeepInDialerResponse)
+async def salesforce_keep_in_dialer_simple(
+    keep_in_dialer: bool,
+    meta_lead_id: Optional[str] = None,
+    phone: Optional[str] = None,
+    _auth: str = Depends(verify_salesforce_webhook),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Simplified endpoint for toggling keep_in_dialer flag using query parameters.
+
+    Uses meta_lead_id as the unique identifier. Falls back to phone matching
+    if meta_lead_id is not provided (for backwards compatibility during backfill).
+
+    Authentication: ?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
+
+    Query Parameters:
+    - meta_lead_id: Meta lead ID for unique identification (preferred)
+    - phone: Phone number - fallback if meta_lead_id not provided
+    - keep_in_dialer: true or false
+
+    Example URL:
+    GET /salesforce/keep-in-dialer-simple?meta_lead_id={!$Record.Meta_Lead_ID__c}&keep_in_dialer={!$Record.Keep_In_Dialer_Clarion__c}&secret=YOUR_SECRET
+    """
+    try:
+        # Match by meta_lead_id (preferred) or fall back to phone
+        if meta_lead_id:
+            id_variants = meta_lead_id_variants(meta_lead_id)
+            matching_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id.in_(id_variants)
+            ).all()
+            match_desc = f"meta_lead_id={meta_lead_id}"
+        elif phone:
+            phones_to_check = []
+            normalized = normalize_phone_to_e164(phone)
+            if normalized:
+                phones_to_check.append(normalized)
+                ten_digit = normalized.replace('+1', '')
+                phones_to_check.append(ten_digit)
+            else:
+                phones_to_check.append(phone)
+
+            matching_leads = db.query(PowerDialerLead).filter(
+                PowerDialerLead.phone_number.in_(phones_to_check)
+            ).all()
+            match_desc = f"phone={phone}"
+            logger.warning(f"[SF-KEEP-IN-DIALER-SIMPLE] No meta_lead_id provided, falling back to phone matching")
+        else:
+            return KeepInDialerResponse(
+                success=False,
+                updated_count=0,
+                message="Either meta_lead_id or phone must be provided"
+            )
+
+        if not matching_leads:
+            logger.warning(f"[SF-KEEP-IN-DIALER-SIMPLE] No leads found with {match_desc}")
+            return KeepInDialerResponse(
+                success=True,
+                updated_count=0,
+                message=f"No leads found with {match_desc}"
+            )
+
+        # Update matching lead(s)
+        updated_count = 0
+        for lead in matching_leads:
+            lead.keep_in_dialer = keep_in_dialer
+            lead.updated_at = datetime.utcnow()
+            updated_count += 1
+            logger.info(
+                f"[SF-KEEP-IN-DIALER-SIMPLE] Updated lead {lead.id} (meta_lead_id={lead.meta_lead_id}, "
+                f"phone={lead.phone_number}): keep_in_dialer={keep_in_dialer}"
+            )
+
+        db.commit()
+
+        message = f"{updated_count} lead(s) {'added to' if keep_in_dialer else 'removed from'} dialer queue"
+        logger.info(f"[SF-KEEP-IN-DIALER-SIMPLE] {message}")
+
+        return KeepInDialerResponse(
+            success=True,
+            updated_count=updated_count,
+            message=message
+        )
+
+    except Exception as e:
+        logger.error(f"[SF-KEEP-IN-DIALER-SIMPLE] Error: {e}", exc_info=True)
+        db.rollback()
+        return KeepInDialerResponse(
+            success=False,
+            updated_count=0,
+            message=f"Error: {str(e)}"
+        )

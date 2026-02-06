@@ -279,6 +279,14 @@ export interface LeadDetail {
   ad_group_assignment: string | null
   last_modified_by_user_id: number | null
   last_modified_at: string | null
+
+  // Salesforce Integration
+  salesforce_lead_id: string | null
+  salesforce_last_sync_at: string | null  // Note: using existing column name from production
+  salesforce_sync_status: string | null
+  salesforce_sync_error: string | null
+  salesforce_instance_url: string | null
+  salesforce_link_source: string | null
 }
 
 export interface CallRecord {

@@ -47,6 +47,7 @@ from app.config.agent_cadences import (
     get_age_group_for_lead,
     get_max_attempts_for_age_group
 )
+from app.services import salesforce_service
 
 # WebSocket manager for admin dashboard (set by admin_ws_api.py)
 _admin_websocket_manager = None
@@ -760,6 +761,9 @@ class AutoDialerService:
             retry_step=retry_step,
             # CRITICAL: Include created_at for retry cadence calculations
             created_at=db_lead.created_at or datetime.utcnow(),
+            # Salesforce integration (for direct link to SF Lead record)
+            salesforce_lead_id=db_lead.salesforce_lead_id,
+            salesforce_instance_url=db_lead.salesforce_instance_url,
         )
 
     def _update_lead_status_in_db(self, lead_id: str, dialer_status: str) -> bool:
@@ -2896,6 +2900,33 @@ class AutoDialerService:
             call.ended_at = datetime.utcnow()
             if duration:
                 call.duration_seconds = duration
+
+            # ==========================================================================
+            # Salesforce Activity Logging: Log completed call to Salesforce
+            # ==========================================================================
+            if lead:
+                # Determine call outcome for Salesforce
+                if call.was_transferred and duration and duration >= 50:
+                    sf_outcome = "Connected - Transferred to Rep"
+                elif call.was_transferred and duration and duration < 50:
+                    sf_outcome = "Answered - Short Call"
+                elif not call.was_transferred and duration and duration > 0:
+                    sf_outcome = "Answered - Not Transferred"
+                else:
+                    sf_outcome = "No Answer"
+
+                # Trigger background task to log to Salesforce (non-blocking)
+                asyncio.create_task(
+                    salesforce_service.log_call_to_salesforce_background(
+                        lead_id=int(lead.id),
+                        rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                        attempt_number=lead.attempts or 0,
+                        outcome=sf_outcome,
+                        duration_seconds=duration,
+                        facility_name=lead.account_name,
+                        campaign_name=getattr(lead, 'campaign_name', None)
+                    )
+                )
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
