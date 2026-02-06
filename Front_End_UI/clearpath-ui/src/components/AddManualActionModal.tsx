@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from './ui/Select';
 import { API_URL } from '../config';
 
 interface Campaign {
@@ -143,19 +144,19 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
               <label className="block text-sm font-medium text-purple-300 mb-2">
                 Campaign *
               </label>
-              <select
-                value={campaignId}
-                onChange={(e) => setCampaignId(e.target.value)}
-                className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl"
-                required
-              >
-                <option value="">Select a campaign</option>
-                {campaigns.map((campaign) => (
-                  <option key={campaign.id} value={campaign.id}>
-                    {campaign.name}
-                  </option>
-                ))}
-              </select>
+              <Select value={campaignId || '__none__'} onValueChange={(val) => setCampaignId(val === '__none__' ? '' : val)}>
+                <SelectTrigger className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl">
+                  <SelectValue placeholder="Select a campaign" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">Select a campaign</SelectItem>
+                  {campaigns.map((campaign) => (
+                    <SelectItem key={campaign.id} value={campaign.id.toString()}>
+                      {campaign.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Action Type */}
@@ -163,19 +164,20 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
               <label className="block text-sm font-medium text-purple-300 mb-2">
                 Action Type *
               </label>
-              <select
-                value={actionType}
-                onChange={(e) => setActionType(e.target.value)}
-                className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl"
-              >
-                <option value="keyword_pause">⏸️ Keyword Pause</option>
-                <option value="keyword_insert">➕ Add Keyword</option>
-                <option value="bid_adjustment">💰 Bid Adjustment</option>
-                <option value="budget_change">💸 Budget Change</option>
-                <option value="ad_copy_change">✍️ Ad Copy Change</option>
-                <option value="landing_page_update">🌐 Landing Page Update</option>
-                <option value="other">🔧 Other</option>
-              </select>
+              <Select value={actionType} onValueChange={setActionType}>
+                <SelectTrigger className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl">
+                  <SelectValue placeholder="Select action type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="keyword_pause">⏸️ Keyword Pause</SelectItem>
+                  <SelectItem value="keyword_insert">➕ Add Keyword</SelectItem>
+                  <SelectItem value="bid_adjustment">💰 Bid Adjustment</SelectItem>
+                  <SelectItem value="budget_change">💸 Budget Change</SelectItem>
+                  <SelectItem value="ad_copy_change">✍️ Ad Copy Change</SelectItem>
+                  <SelectItem value="landing_page_update">🌐 Landing Page Update</SelectItem>
+                  <SelectItem value="other">🔧 Other</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             {/* Description */}
@@ -198,15 +200,16 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
               <label className="block text-sm font-medium text-purple-300 mb-2">
                 Measurement Period *
               </label>
-              <select
-                value={measurementPeriod}
-                onChange={(e) => setMeasurementPeriod(Number(e.target.value))}
-                className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl"
-              >
-                <option value={7}>📊 7 Days (Quick Assessment)</option>
-                <option value={30}>📈 30 Days (Standard Period)</option>
-                <option value={90}>📉 90 Days (Long-term Impact)</option>
-              </select>
+              <Select value={measurementPeriod.toString()} onValueChange={(val) => setMeasurementPeriod(Number(val))}>
+                <SelectTrigger className="w-full px-4 py-2 border border-purple-500/30 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-navy-800/50 text-cyan-100 backdrop-blur-xl">
+                  <SelectValue placeholder="Select measurement period" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="7">📊 7 Days (Quick Assessment)</SelectItem>
+                  <SelectItem value="30">📈 30 Days (Standard Period)</SelectItem>
+                  <SelectItem value="90">📉 90 Days (Long-term Impact)</SelectItem>
+                </SelectContent>
+              </Select>
               <p className="text-xs text-cyan-500/50 mt-1">
                 How long to wait before measuring the outcome of your action
               </p>

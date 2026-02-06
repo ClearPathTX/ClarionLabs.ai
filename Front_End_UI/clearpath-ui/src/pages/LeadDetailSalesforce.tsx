@@ -290,6 +290,19 @@ export const LeadDetailSalesforce = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* View in Salesforce Button */}
+            {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+              <a
+                href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 px-3 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 rounded-lg transition-colors border border-blue-500/50"
+                title="View this lead in Salesforce"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span className="text-sm font-medium">View in Salesforce</span>
+              </a>
+            )}
             <button
               onClick={() => navigate('/crm')}
               className="flex items-center gap-2 px-3 py-2 bg-navy-700/50 hover:bg-navy-600/50 text-gray-300 rounded-lg transition-colors border border-navy-600/50"

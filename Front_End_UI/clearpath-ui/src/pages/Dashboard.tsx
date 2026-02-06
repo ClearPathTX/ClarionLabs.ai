@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Download, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Button } from '../components/ui/Button'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { analyticsApi } from '../services/analyticsApi'
@@ -211,19 +212,23 @@ export const Dashboard = () => {
           </div>
 
           <div className="flex items-center gap-4 flex-wrap" key="date-picker-v2">
-            <select
-              value={isCustomDateRange ? 'custom' : dateRange}
-              onChange={(e) => handleDateRangeChange(e.target.value)}
-              className="px-4 py-2.5 bg-navy-900/80 border-2 border-cyan-500/30 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all shadow-lg shadow-cyan-500/5 hover:border-cyan-500/40"
+            <Select
+              value={isCustomDateRange ? 'custom' : String(dateRange)}
+              onValueChange={(v) => handleDateRangeChange(v)}
               disabled={isLoading}
             >
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-              <option value={365}>Last 365 days</option>
-              <option value={9999}>All time</option>
-              <option value="custom">✨ Custom range</option>
-            </select>
+              <SelectTrigger className="px-4 py-2.5 bg-navy-900/80 border-2 border-cyan-500/30 text-white rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all shadow-lg shadow-cyan-500/5 hover:border-cyan-500/40">
+                <SelectValue placeholder="Select date range" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="7">Last 7 days</SelectItem>
+                <SelectItem value="30">Last 30 days</SelectItem>
+                <SelectItem value="90">Last 90 days</SelectItem>
+                <SelectItem value="365">Last 365 days</SelectItem>
+                <SelectItem value="9999">All time</SelectItem>
+                <SelectItem value="custom">Custom range</SelectItem>
+              </SelectContent>
+            </Select>
 
             {isCustomDateRange && (
               <div className="flex items-center gap-3 flex-wrap">
@@ -231,54 +236,66 @@ export const Dashboard = () => {
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-cyan-400/70 font-medium">Start Date</label>
                   <div className="flex gap-2">
-                    <select
+                    <Select
                       value={customStartDate ? customStartDate.split('-')[1] : '01'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [year, , day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
-                        setCustomStartDate(`${year}-${e.target.value}-${day}`)
+                        setCustomStartDate(`${year}-${val}-${day}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      <option value="01">January</option>
-                      <option value="02">February</option>
-                      <option value="03">March</option>
-                      <option value="04">April</option>
-                      <option value="05">May</option>
-                      <option value="06">June</option>
-                      <option value="07">July</option>
-                      <option value="08">August</option>
-                      <option value="09">September</option>
-                      <option value="10">October</option>
-                      <option value="11">November</option>
-                      <option value="12">December</option>
-                    </select>
-                    <select
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Month" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="01">January</SelectItem>
+                        <SelectItem value="02">February</SelectItem>
+                        <SelectItem value="03">March</SelectItem>
+                        <SelectItem value="04">April</SelectItem>
+                        <SelectItem value="05">May</SelectItem>
+                        <SelectItem value="06">June</SelectItem>
+                        <SelectItem value="07">July</SelectItem>
+                        <SelectItem value="08">August</SelectItem>
+                        <SelectItem value="09">September</SelectItem>
+                        <SelectItem value="10">October</SelectItem>
+                        <SelectItem value="11">November</SelectItem>
+                        <SelectItem value="12">December</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
                       value={customStartDate ? customStartDate.split('-')[2] : '01'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [year, month] = customStartDate ? customStartDate.split('-') : ['2020', '01']
-                        setCustomStartDate(`${year}-${month}-${e.target.value}`)
+                        setCustomStartDate(`${year}-${month}-${val}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
-                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
-                      ))}
-                    </select>
-                    <select
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Day" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                          <SelectItem key={day} value={day.toString().padStart(2, '0')}>{day}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
                       value={customStartDate ? customStartDate.split('-')[0] : '2020'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [, month, day] = customStartDate ? customStartDate.split('-') : ['2020', '01', '01']
-                        setCustomStartDate(`${e.target.value}-${month}-${day}`)
+                        setCustomStartDate(`${val}-${month}-${day}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
-                        <option key={year} value={year}>{year}</option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Year" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                          <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 
@@ -290,54 +307,66 @@ export const Dashboard = () => {
                 <div className="flex flex-col gap-1">
                   <label className="text-xs text-cyan-400/70 font-medium">End Date</label>
                   <div className="flex gap-2">
-                    <select
+                    <Select
                       value={customEndDate ? customEndDate.split('-')[1] : '01'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [year, , day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
-                        setCustomEndDate(`${year}-${e.target.value}-${day}`)
+                        setCustomEndDate(`${year}-${val}-${day}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      <option value="01">January</option>
-                      <option value="02">February</option>
-                      <option value="03">March</option>
-                      <option value="04">April</option>
-                      <option value="05">May</option>
-                      <option value="06">June</option>
-                      <option value="07">July</option>
-                      <option value="08">August</option>
-                      <option value="09">September</option>
-                      <option value="10">October</option>
-                      <option value="11">November</option>
-                      <option value="12">December</option>
-                    </select>
-                    <select
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Month" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="01">January</SelectItem>
+                        <SelectItem value="02">February</SelectItem>
+                        <SelectItem value="03">March</SelectItem>
+                        <SelectItem value="04">April</SelectItem>
+                        <SelectItem value="05">May</SelectItem>
+                        <SelectItem value="06">June</SelectItem>
+                        <SelectItem value="07">July</SelectItem>
+                        <SelectItem value="08">August</SelectItem>
+                        <SelectItem value="09">September</SelectItem>
+                        <SelectItem value="10">October</SelectItem>
+                        <SelectItem value="11">November</SelectItem>
+                        <SelectItem value="12">December</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
                       value={customEndDate ? customEndDate.split('-')[2] : '01'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [year, month] = customEndDate ? customEndDate.split('-') : ['2025', '01']
-                        setCustomEndDate(`${year}-${month}-${e.target.value}`)
+                        setCustomEndDate(`${year}-${month}-${val}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      {Array.from({length: 31}, (_, i) => i + 1).map(day => (
-                        <option key={day} value={day.toString().padStart(2, '0')}>{day}</option>
-                      ))}
-                    </select>
-                    <select
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Day" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from({length: 31}, (_, i) => i + 1).map(day => (
+                          <SelectItem key={day} value={day.toString().padStart(2, '0')}>{day}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
                       value={customEndDate ? customEndDate.split('-')[0] : '2025'}
-                      onChange={(e) => {
+                      onValueChange={(val) => {
                         const [, month, day] = customEndDate ? customEndDate.split('-') : ['2025', '01', '01']
-                        setCustomEndDate(`${e.target.value}-${month}-${day}`)
+                        setCustomEndDate(`${val}-${month}-${day}`)
                       }}
-                      className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40"
                       disabled={isLoading}
                     >
-                      {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
-                        <option key={year} value={year}>{year}</option>
-                      ))}
-                    </select>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900/80 border-2 border-cyan-500/30 text-white text-sm rounded-xl focus:border-cyan-500/50 focus:outline-none focus:ring-2 focus:ring-cyan-500/20 transition-all hover:border-cyan-500/40">
+                        <SelectValue placeholder="Year" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Array.from({length: 6}, (_, i) => 2025 - i).map(year => (
+                          <SelectItem key={year} value={year.toString()}>{year}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
 

@@ -1,0 +1,957 @@
+"""
+Salesforce Integration Service
+
+Handles all Salesforce API interactions for the Power Dialer:
+- Activity logging (creating Tasks for call attempts)
+- Lead status updates and note syncing
+- Lead ID lookup by phone number
+- Status picklist retrieval
+
+Design principles:
+- All operations are async and non-blocking
+- Failures are logged but never interrupt dialer operations
+- Uses JWT Bearer flow with service account (shared across all dialer users)
+- Creates its own database sessions for background tasks
+"""
+
+import asyncio
+import time
+import jwt
+from datetime import datetime
+from typing import Optional, Dict, List, Tuple
+import re
+
+import httpx
+from loguru import logger
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.session import MarketingSessionLocal
+from app.models.sqlalchemy_models import PowerDialerLead
+
+
+class SalesforceAPIError(Exception):
+    """Raised when Salesforce API calls fail"""
+    pass
+
+
+# Cache for the access token
+_token_cache: Dict[str, any] = {
+    "access_token": None,
+    "instance_url": None,
+    "expires_at": 0
+}
+
+
+def is_salesforce_configured() -> bool:
+    """Check if Salesforce JWT Bearer flow is configured."""
+    return bool(
+        settings.SALESFORCE_CONSUMER_KEY
+        and settings.SALESFORCE_USERNAME
+        and settings.SALESFORCE_PRIVATE_KEY
+    )
+
+
+async def get_salesforce_access_token() -> Tuple[str, str]:
+    """
+    Get a valid Salesforce access token using JWT Bearer flow.
+
+    Uses cached token if still valid, otherwise requests a new one.
+
+    Returns:
+        Tuple of (access_token, instance_url)
+
+    Raises:
+        SalesforceAPIError: If authentication fails
+    """
+    global _token_cache
+
+    # Check if we have a valid cached token (with 5 min buffer)
+    if (_token_cache["access_token"]
+        and _token_cache["instance_url"]
+        and _token_cache["expires_at"] > time.time() + 300):
+        return (_token_cache["access_token"], _token_cache["instance_url"])
+
+    # Validate required settings
+    if not settings.SALESFORCE_CONSUMER_KEY:
+        raise SalesforceAPIError("SALESFORCE_CONSUMER_KEY not configured")
+    if not settings.SALESFORCE_USERNAME:
+        raise SalesforceAPIError("SALESFORCE_USERNAME not configured")
+    if not settings.SALESFORCE_PRIVATE_KEY:
+        raise SalesforceAPIError("SALESFORCE_PRIVATE_KEY_CONTENT not configured")
+
+    # Build JWT claim
+    now = int(time.time())
+    claim = {
+        "iss": settings.SALESFORCE_CONSUMER_KEY,
+        "sub": settings.SALESFORCE_USERNAME,
+        "aud": settings.SALESFORCE_LOGIN_URL,
+        "exp": now + 300  # 5 minute expiry
+    }
+
+    # Parse private key (handle escaped newlines from env var)
+    private_key = settings.SALESFORCE_PRIVATE_KEY.replace("\\n", "\n")
+
+    # Sign JWT
+    try:
+        assertion = jwt.encode(claim, private_key, algorithm="RS256")
+    except Exception as e:
+        raise SalesforceAPIError(f"Failed to sign JWT: {e}")
+
+    # Request access token
+    token_url = f"{settings.SALESFORCE_LOGIN_URL}/services/oauth2/token"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                token_url,
+                data={
+                    "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                    "assertion": assertion
+                }
+            )
+
+            if response.status_code != 200:
+                error_text = response.text
+                logger.error(f"Salesforce JWT auth failed: {response.status_code} - {error_text}")
+                raise SalesforceAPIError(f"Authentication failed: {error_text}")
+
+            data = response.json()
+            access_token = data["access_token"]
+            instance_url = getattr(settings, 'SALESFORCE_INSTANCE_URL', None) or data.get("instance_url")
+
+            # Cache the token (Salesforce JWT tokens are valid for ~2 hours)
+            _token_cache["access_token"] = access_token
+            _token_cache["instance_url"] = instance_url
+            _token_cache["expires_at"] = now + 7200  # 2 hours
+
+            logger.info(f"Salesforce JWT auth successful, instance: {instance_url}")
+            return (access_token, instance_url)
+
+    except httpx.RequestError as e:
+        raise SalesforceAPIError(f"Network error during authentication: {e}")
+
+
+def normalize_phone_number(phone: str) -> List[str]:
+    """
+    Generate variants of a phone number for Salesforce lookup.
+
+    Salesforce may store phone numbers in various formats:
+    - E.164: +15551234567
+    - 10-digit: 5551234567
+    - Formatted: (555) 123-4567
+
+    Args:
+        phone: Input phone number
+
+    Returns:
+        List of phone number variants to try
+    """
+    # Strip all non-digit characters
+    digits = re.sub(r'\D', '', phone)
+
+    variants = []
+
+    # Add original
+    variants.append(phone)
+
+    # Add E.164 format if it looks like a US number
+    if len(digits) == 10:
+        variants.append(f"+1{digits}")
+        variants.append(digits)
+    elif len(digits) == 11 and digits.startswith('1'):
+        variants.append(f"+{digits}")
+        variants.append(digits[1:])  # Without country code
+
+    # Add formatted version
+    if len(digits) == 10:
+        variants.append(f"({digits[:3]}) {digits[3:6]}-{digits[6:]}")
+
+    return list(set(variants))  # Remove duplicates
+
+
+async def find_or_query_salesforce_lead_id(
+    lead: PowerDialerLead,
+    access_token: str,
+    instance_url: str,
+    marketing_db: Session
+) -> Optional[str]:
+    """
+    Get the Salesforce Lead ID for a Power Dialer lead.
+
+    First checks if we've already stored the ID. If not, queries Salesforce by phone.
+    When found, saves the ID to avoid future queries.
+
+    Args:
+        lead: PowerDialerLead record
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+        marketing_db: Marketing database session
+
+    Returns:
+        Salesforce Lead ID (18 characters) if found, None otherwise
+    """
+    # Check if we already have the ID stored
+    if lead.salesforce_lead_id:
+        logger.debug(f"Using cached Salesforce Lead ID for lead {lead.id}: {lead.salesforce_lead_id}")
+        return lead.salesforce_lead_id
+
+    # Query Salesforce by phone number + facility for precise matching
+    phone_variants = normalize_phone_number(lead.phone_number)
+    facility_name = getattr(lead, 'facility_name', None)
+    logger.info(f"Querying Salesforce for lead {lead.id} by phone: {phone_variants}, facility: {facility_name}")
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # Build SOQL query to search for Lead by phone
+            phone_conditions = " OR ".join([f"Phone = '{p}'" for p in phone_variants])
+
+            # Strategy: Try phone + facility first, then fall back to phone only
+            # This handles duplicate leads (same person, multiple facility forms)
+            sf_lead_id = None
+
+            if facility_name:
+                # Escape single quotes in facility name for SOQL
+                safe_facility = facility_name.replace("'", "\\'")
+                soql = (
+                    f"SELECT Id FROM Lead "
+                    f"WHERE ({phone_conditions}) AND Facility__c = '{safe_facility}' "
+                    f"ORDER BY CreatedDate DESC LIMIT 1"
+                )
+
+                response = await client.get(
+                    f"{instance_url}/services/data/v59.0/query",
+                    params={"q": soql},
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    }
+                )
+
+                if response.status_code == 200:
+                    data = response.json()
+                    records = data.get("records", [])
+                    if records:
+                        sf_lead_id = records[0]["Id"]
+                        logger.info(f"Found Salesforce Lead by phone+facility for lead {lead.id}: {sf_lead_id}")
+
+            # Fallback: query by phone only if facility match didn't find anything
+            if not sf_lead_id:
+                soql = f"SELECT Id FROM Lead WHERE ({phone_conditions}) ORDER BY CreatedDate DESC LIMIT 1"
+
+                response = await client.get(
+                    f"{instance_url}/services/data/v59.0/query",
+                    params={"q": soql},
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json"
+                    }
+                )
+
+                if response.status_code != 200:
+                    logger.warning(f"Salesforce Lead query failed for lead {lead.id}: {response.status_code} {response.text}")
+                    return None
+
+                data = response.json()
+                records = data.get("records", [])
+
+                if not records:
+                    logger.info(f"No Salesforce Lead found for phone {lead.phone_number}")
+                    return None
+
+                sf_lead_id = records[0]["Id"]
+                logger.info(f"Found Salesforce Lead by phone (fallback) for lead {lead.id}: {sf_lead_id}")
+
+            # Save to database for future use
+            lead.salesforce_lead_id = sf_lead_id
+            lead.salesforce_instance_url = instance_url
+            lead.salesforce_link_source = "api"
+            marketing_db.commit()
+
+            return sf_lead_id
+
+    except Exception as e:
+        logger.error(f"Error querying Salesforce Lead by phone for lead {lead.id}: {e}")
+        return None
+
+
+def clean_meta_lead_id(meta_lead_id: Optional[str]) -> Optional[str]:
+    """Strip prefixes like 'l:' from meta_lead_id values to get the raw numeric ID."""
+    if not meta_lead_id:
+        return None
+    if meta_lead_id.startswith("l:"):
+        return meta_lead_id[2:]
+    return meta_lead_id
+
+
+def meta_lead_id_variants(meta_lead_id: Optional[str]) -> List[str]:
+    """
+    Return all possible formats of a meta_lead_id for matching.
+
+    Some IDs are stored with 'l:' prefix (e.g. 'l:1949079792705115')
+    and some without (e.g. '1949079792705115'). Salesforce may store
+    either format. This returns both variants for robust matching.
+    """
+    if not meta_lead_id:
+        return []
+    cleaned = clean_meta_lead_id(meta_lead_id)
+    if not cleaned:
+        return []
+    return [cleaned, f"l:{cleaned}"]
+
+
+async def update_salesforce_lead_fields(
+    salesforce_lead_id: str,
+    fields: Dict[str, any],
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Update arbitrary fields on a Salesforce Lead record.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID (18-char)
+        fields: Dict of field API names to values (e.g. {"Meta_Lead_ID__c": "123", "Insurance__c": "Blue Cross"})
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json=fields,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 204]:
+                logger.error(f"Salesforce Lead update failed for {salesforce_lead_id}: {response.status_code} {response.text}")
+                return False
+
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} with fields: {list(fields.keys())}")
+            return True
+
+    except Exception as e:
+        logger.error(f"Error updating Salesforce Lead {salesforce_lead_id}: {e}")
+        return False
+
+
+async def find_salesforce_lead_by_meta_id(
+    meta_lead_id: str,
+    access_token: str,
+    instance_url: str
+) -> Optional[str]:
+    """
+    Find a Salesforce Lead by Meta_Lead_ID__c for exact unique matching.
+
+    Args:
+        meta_lead_id: The Meta Lead ID to search for
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        Salesforce Lead ID (18-char) if found, None otherwise
+    """
+    try:
+        variants = meta_lead_id_variants(meta_lead_id)
+        if not variants:
+            return None
+
+        # Build OR condition to match both 'l:123' and '123' formats in Salesforce
+        conditions = " OR ".join([f"Meta_Lead_ID__c = '{v.replace(chr(39), chr(92)+chr(39))}'" for v in variants])
+        soql = f"SELECT Id FROM Lead WHERE ({conditions}) LIMIT 1"
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                f"{instance_url}/services/data/v59.0/query",
+                params={"q": soql},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code != 200:
+                logger.warning(f"Salesforce Meta_Lead_ID__c query failed: {response.status_code} {response.text}")
+                return None
+
+            records = response.json().get("records", [])
+            if records:
+                sf_id = records[0]["Id"]
+                logger.debug(f"Found Salesforce Lead by Meta_Lead_ID__c={meta_lead_id}: {sf_id}")
+                return sf_id
+
+            return None
+
+    except Exception as e:
+        logger.error(f"Error querying Salesforce by Meta_Lead_ID__c={meta_lead_id}: {e}")
+        return None
+
+
+# Known keys for insurance provider in form_responses JSONB
+INSURANCE_PROVIDER_KEYS = [
+    "who_is_your_insurance_provider?",
+    "who_is_your_insurance_provider",
+    "insurance_provider",
+    "who_provides_your_insurance?",
+    "who_provides_your_insurance",
+    "insurance",
+]
+
+
+def extract_insurance_provider(form_responses: Optional[Dict]) -> Optional[str]:
+    """
+    Extract insurance provider from form_responses JSONB.
+
+    The key varies across different Meta lead forms. Checks known key variants
+    and returns the first non-empty match.
+
+    Args:
+        form_responses: JSONB dict from PowerDialerLead.form_responses
+
+    Returns:
+        Insurance provider string (cleaned) or None
+    """
+    if not form_responses or not isinstance(form_responses, dict):
+        return None
+
+    for key in INSURANCE_PROVIDER_KEYS:
+        value = form_responses.get(key)
+        if value and isinstance(value, str) and value.strip():
+            # Clean up underscored values from Meta forms (e.g. "blue_cross" -> "blue cross")
+            cleaned = value.strip().replace("_", " ")
+            return cleaned
+
+    # Case-insensitive fallback
+    lower_responses = {k.lower(): v for k, v in form_responses.items()}
+    for key in INSURANCE_PROVIDER_KEYS:
+        value = lower_responses.get(key.lower())
+        if value and isinstance(value, str) and value.strip():
+            return value.strip().replace("_", " ")
+
+    return None
+
+
+async def sync_insurance_to_salesforce(
+    lead: PowerDialerLead,
+    access_token: str,
+    instance_url: str,
+    marketing_db: Session
+) -> Optional[str]:
+    """
+    Sync a PowerDialerLead's insurance to Salesforce (ongoing sync for new leads).
+
+    Meta_Lead_ID__c is populated by a separate instant workflow, so this function
+    uses it to find the correct SF lead and only updates Insurance__c.
+
+    Lookup: Meta_Lead_ID__c (set by another workflow) → phone fallback if not yet available.
+
+    Args:
+        lead: PowerDialerLead record with meta_lead_id and form_responses
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+        marketing_db: Marketing database session (for caching SF lead ID)
+
+    Returns:
+        Salesforce Lead ID if matched and updated, None otherwise
+    """
+    if not lead.meta_lead_id:
+        return None
+
+    # Only proceed if there's insurance to sync
+    insurance = extract_insurance_provider(lead.form_responses)
+    if not insurance:
+        logger.debug(f"SF-SYNC: No insurance data for lead {lead.id}, skipping")
+        return None
+
+    try:
+        sf_lead_id = None
+
+        # Mark that we've attempted a sync (for retry logic)
+        # Only set on first attempt - don't update on retries
+        if not lead.salesforce_sync_attempted_at:
+            lead.salesforce_sync_attempted_at = datetime.utcnow()
+            try:
+                marketing_db.commit()
+            except Exception:
+                marketing_db.rollback()
+
+        # 1. Find by Meta_Lead_ID__c (set by instant workflow)
+        sf_lead_id = await find_salesforce_lead_by_meta_id(
+            lead.meta_lead_id, access_token, instance_url
+        )
+
+        # 2. Fall back to phone + most recent if Meta_Lead_ID__c not yet in SF
+        if not sf_lead_id:
+            sf_lead_id = await find_or_query_salesforce_lead_id(
+                lead, access_token, instance_url, marketing_db
+            )
+
+        if not sf_lead_id:
+            logger.info(f"SF-SYNC: No Salesforce Lead found for lead {lead.id} (meta_lead_id={lead.meta_lead_id})")
+            return None
+
+        # Update Insurance__c on the SF lead (Meta_Lead_ID__c is set by SF workflow)
+        update_fields = {"Insurance__c": insurance}
+
+        success = await update_salesforce_lead_fields(
+            sf_lead_id, update_fields, access_token, instance_url
+        )
+
+        if success:
+            logger.info(f"SF-SYNC: Updated Lead {sf_lead_id} Insurance__c={insurance}")
+
+            # Cache salesforce_lead_id back to our DB
+            try:
+                lead.salesforce_lead_id = sf_lead_id
+                lead.salesforce_instance_url = instance_url
+                lead.salesforce_link_source = "sync"
+                lead.salesforce_last_sync_at = datetime.utcnow()
+                marketing_db.commit()
+                logger.info(f"SF-SYNC: Cached SF lead ID {sf_lead_id} on PowerDialerLead {lead.id}")
+            except Exception as db_err:
+                logger.warning(f"SF-SYNC: Failed to cache SF lead ID on lead {lead.id}: {db_err}")
+                try:
+                    marketing_db.rollback()
+                except Exception:
+                    pass
+
+            return sf_lead_id
+        else:
+            logger.warning(f"SF-SYNC: Failed to update Lead {sf_lead_id} for lead {lead.id}")
+            return None
+
+    except Exception as e:
+        logger.error(f"SF-SYNC: Error syncing lead {lead.id} to Salesforce: {e}")
+        return None
+
+
+async def create_salesforce_task(
+    salesforce_lead_id: str,
+    subject: str,
+    description: str,
+    call_duration_seconds: Optional[int],
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Create a Task activity in Salesforce.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID (WhoId)
+        subject: Task subject line
+        description: Task description/body
+        call_duration_seconds: Call duration in seconds
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        task_data = {
+            "WhoId": salesforce_lead_id,
+            "Subject": subject,
+            "Status": "Completed",
+            "Description": description,
+            "ActivityDate": datetime.utcnow().date().isoformat(),
+            "TaskSubtype": "Call"  # Mark as call activity
+        }
+
+        # Add call duration if available
+        if call_duration_seconds is not None:
+            task_data["CallDurationInSeconds"] = call_duration_seconds
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{instance_url}/services/data/v59.0/sobjects/Task",
+                json=task_data,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 201]:
+                error_text = response.text
+                logger.error(f"Salesforce Task creation failed: {response.status_code} {error_text}")
+                # Check if entity was deleted - caller should clear cached ID and retry
+                if "ENTITY_IS_DELETED" in error_text:
+                    raise SalesforceAPIError("ENTITY_IS_DELETED")
+                return False
+
+            result = response.json()
+            task_id = result.get("id")
+            logger.info(f"Created Salesforce Task {task_id} for Lead {salesforce_lead_id}")
+            return True
+
+    except SalesforceAPIError:
+        raise  # Re-raise to let caller handle
+    except Exception as e:
+        logger.error(f"Error creating Salesforce Task: {e}")
+        return False
+
+
+async def get_lead_status_picklist(
+    access_token: str,
+    instance_url: str
+) -> List[Dict[str, str]]:
+    """
+    Retrieve the available Lead Status picklist values from Salesforce.
+
+    Args:
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        List of dicts with 'value' and 'label' keys
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/describe",
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code != 200:
+                logger.error(f"Salesforce Lead describe failed: {response.status_code}")
+                return []
+
+            data = response.json()
+
+            # Find the Status field
+            for field in data.get("fields", []):
+                if field.get("name") == "Status":
+                    picklist_values = field.get("picklistValues", [])
+                    # Filter to only active values
+                    active_values = [
+                        {"value": pv["value"], "label": pv["label"]}
+                        for pv in picklist_values
+                        if pv.get("active", False)
+                    ]
+                    logger.info(f"Retrieved {len(active_values)} Lead status values from Salesforce")
+                    return active_values
+
+            logger.warning("Status field not found in Lead describe response")
+            return []
+
+    except Exception as e:
+        logger.error(f"Error fetching Lead status picklist: {e}")
+        return []
+
+
+async def update_lead_status(
+    salesforce_lead_id: str,
+    status: str,
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Update the Status field on a Salesforce Lead.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID
+        status: New status value (must be valid picklist value)
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json={"Status": status},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 204]:
+                logger.error(f"Salesforce Lead status update failed: {response.status_code} {response.text}")
+                return False
+
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} status to: {status}")
+            return True
+
+    except Exception as e:
+        logger.error(f"Error updating Salesforce Lead status: {e}")
+        return False
+
+
+async def append_to_lead_description(
+    salesforce_lead_id: str,
+    notes: str,
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Append notes to the Lead's Call Note field (Short_Call_Note__c) in Salesforce.
+
+    First fetches the current Call Note, then appends the new notes with a timestamp.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID
+        notes: Notes to append
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    # Use the custom Call Note field instead of Description (which doesn't exist)
+    NOTE_FIELD = "Short_Call_Note__c"
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # First, fetch current Call Note
+            response = await client.get(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                params={"fields": NOTE_FIELD},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            current_notes = ""
+            if response.status_code != 200:
+                # Log the error but continue - we'll just set the notes instead of appending
+                logger.warning(f"Failed to fetch Lead {NOTE_FIELD}: {response.status_code} {response.text}")
+            else:
+                data = response.json()
+                current_notes = data.get(NOTE_FIELD, "") or ""
+
+            # Append new notes with timestamp
+            timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+            new_note = f"\n\n--- Power Dialer Call Notes ({timestamp}) ---\n{notes}"
+            updated_notes = current_notes + new_note
+
+            # Update the Lead
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json={NOTE_FIELD: updated_notes},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 204]:
+                logger.error(f"Failed to update Lead {NOTE_FIELD}: {response.status_code} {response.text}")
+                return False
+
+            logger.info(f"Appended notes to Salesforce Lead {salesforce_lead_id} {NOTE_FIELD}")
+            return True
+
+    except Exception as e:
+        logger.error(f"Error appending to Lead {NOTE_FIELD}: {e}")
+        return False
+
+
+async def create_task_with_notes(
+    salesforce_lead_id: str,
+    notes: str,
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Create a Task with call log notes in Salesforce.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID
+        notes: Call log notes
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    return await create_salesforce_task(
+        salesforce_lead_id=salesforce_lead_id,
+        subject="Power Dialer Call Notes",
+        description=notes,
+        call_duration_seconds=None,
+        access_token=access_token,
+        instance_url=instance_url
+    )
+
+
+async def log_call_to_salesforce_background(
+    lead_id: int,
+    rep_name: str,
+    attempt_number: int,
+    outcome: str,
+    duration_seconds: Optional[int],
+    facility_name: Optional[str],
+    campaign_name: Optional[str]
+) -> None:
+    """
+    Background task to log a call attempt to Salesforce.
+
+    This is the main entry point for automatic activity logging.
+    Creates a Task in Salesforce with call details.
+
+    Args:
+        lead_id: Power Dialer lead ID
+        rep_name: Rep display name
+        attempt_number: Which attempt this is (1, 2, 3, etc.)
+        outcome: Human-readable call outcome (e.g., "No Answer", "Connected", "Voicemail")
+        duration_seconds: Call duration in seconds
+        facility_name: Facility name if available
+        campaign_name: Campaign name if available
+
+    Note:
+        This runs as a background task and should never raise exceptions.
+        All errors are logged but do not propagate.
+    """
+    marketing_db = None
+
+    try:
+        # Check if feature is enabled
+        if not getattr(settings, 'SALESFORCE_ACTIVITY_LOGGING_ENABLED', True):
+            logger.debug("Salesforce activity logging is disabled")
+            return
+
+        # Check if Salesforce is configured
+        if not is_salesforce_configured():
+            logger.debug("Salesforce JWT not configured, skipping activity log")
+            return
+
+        # Create database session
+        marketing_db = MarketingSessionLocal()
+
+        # Get the lead
+        lead = marketing_db.query(PowerDialerLead).filter_by(id=lead_id).first()
+        if not lead:
+            logger.warning(f"Lead {lead_id} not found for Salesforce logging")
+            return
+
+        # Get Salesforce access token via JWT Bearer flow
+        try:
+            access_token, instance_url = await get_salesforce_access_token()
+        except SalesforceAPIError as e:
+            logger.warning(f"Failed to get Salesforce token: {e}")
+            return
+
+        # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility fallback
+        sf_lead_id = None
+
+        if lead.meta_lead_id:
+            sf_lead_id = await find_salesforce_lead_by_meta_id(
+                lead.meta_lead_id, access_token, instance_url
+            )
+            if sf_lead_id:
+                logger.info(f"SF-ACTIVITY: Found SF Lead by meta_lead_id={lead.meta_lead_id}: {sf_lead_id}")
+                # Cache for future use
+                if not lead.salesforce_lead_id:
+                    lead.salesforce_lead_id = sf_lead_id
+                    lead.salesforce_instance_url = instance_url
+                    lead.salesforce_link_source = "meta_lead_id"
+                    marketing_db.commit()
+
+        if not sf_lead_id:
+            sf_lead_id = await find_or_query_salesforce_lead_id(
+                lead, access_token, instance_url, marketing_db
+            )
+
+        if not sf_lead_id:
+            logger.info(f"Lead {lead_id} not found in Salesforce, skipping activity log")
+            return
+
+        # Build task description
+        description_parts = [
+            f"Rep: {rep_name}",
+            f"Attempt: #{attempt_number}",
+            f"Outcome: {outcome}"
+        ]
+
+        if facility_name:
+            description_parts.append(f"Facility: {facility_name}")
+
+        if campaign_name:
+            description_parts.append(f"Campaign: {campaign_name}")
+
+        if duration_seconds:
+            minutes = duration_seconds // 60
+            seconds = duration_seconds % 60
+            description_parts.append(f"Duration: {minutes}m {seconds}s")
+
+        description = "\n".join(description_parts)
+
+        # Create the Task in Salesforce
+        try:
+            success = await create_salesforce_task(
+                salesforce_lead_id=sf_lead_id,
+                subject="Power Dialer Call Attempt",
+                description=description,
+                call_duration_seconds=duration_seconds,
+                access_token=access_token,
+                instance_url=instance_url
+            )
+        except SalesforceAPIError as e:
+            if "ENTITY_IS_DELETED" in str(e):
+                # The cached Salesforce Lead ID is stale - clear it and retry
+                logger.warning(f"SF-ACTIVITY: Lead {lead_id} has stale SF ID {sf_lead_id}, clearing cache and retrying")
+                lead.salesforce_lead_id = None
+                lead.salesforce_instance_url = None
+                marketing_db.commit()
+
+                # Re-query Salesforce: try meta_lead_id first, then phone+facility
+                sf_lead_id = None
+                if lead.meta_lead_id:
+                    sf_lead_id = await find_salesforce_lead_by_meta_id(
+                        lead.meta_lead_id, access_token, instance_url
+                    )
+                if not sf_lead_id:
+                    sf_lead_id = await find_or_query_salesforce_lead_id(
+                        lead, access_token, instance_url, marketing_db
+                    )
+
+                if sf_lead_id:
+                    # Retry with the new ID
+                    try:
+                        success = await create_salesforce_task(
+                            salesforce_lead_id=sf_lead_id,
+                            subject="Power Dialer Call Attempt",
+                            description=description,
+                            call_duration_seconds=duration_seconds,
+                            access_token=access_token,
+                            instance_url=instance_url
+                        )
+                    except SalesforceAPIError:
+                        success = False
+                else:
+                    logger.info(f"SF-ACTIVITY: Lead {lead_id} not found in Salesforce after re-query")
+                    success = False
+            else:
+                success = False
+
+        if success:
+            # Update last synced timestamp
+            lead.salesforce_last_sync_at = datetime.utcnow()
+            marketing_db.commit()
+            logger.info(f"SF-ACTIVITY: Successfully logged call for lead {lead_id} to Salesforce")
+        else:
+            logger.warning(f"SF-ACTIVITY: Failed to log call for lead {lead_id} to Salesforce")
+
+    except Exception as e:
+        logger.error(f"SF-ACTIVITY: Unexpected error logging call for lead {lead_id}: {e}")
+
+    finally:
+        # Always close database session
+        if marketing_db:
+            try:
+                marketing_db.close()
+            except:
+                pass

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Download, AlertCircle } from 'lucide-react'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { Button } from '../components/ui/Button'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { ProfileButton } from '../components/ProfileButton'
@@ -98,16 +99,16 @@ export const ClientDashboard = () => {
           </div>
 
           <div className="flex items-center gap-4">
-            <select
-              value={dateRange}
-              onChange={(e) => setDateRange(Number(e.target.value))}
-              className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring"
-              disabled={isLoading}
-            >
-              <option value={7}>Last 7 days</option>
-              <option value={30}>Last 30 days</option>
-              <option value={90}>Last 90 days</option>
-            </select>
+            <Select value={dateRange.toString()} onValueChange={(val) => setDateRange(Number(val))} disabled={isLoading}>
+              <SelectTrigger className="px-4 py-2 bg-background border border-navy-500/50 text-white rounded-brand focus-ring">
+                <SelectValue placeholder="Last 30 days" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="7">Last 7 days</SelectItem>
+                <SelectItem value="30">Last 30 days</SelectItem>
+                <SelectItem value="90">Last 90 days</SelectItem>
+              </SelectContent>
+            </Select>
 
             {campaigns.length > 0 && (
               <Button variant="secondary" size="sm" onClick={handleExport} disabled={isLoading}>

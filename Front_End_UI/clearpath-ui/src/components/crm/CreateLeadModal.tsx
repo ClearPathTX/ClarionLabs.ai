@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { X, UserPlus, Phone, Mail, MapPin, FileText, Building2, Users } from 'lucide-react'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../ui/Select'
 import { crmApi } from '../../services/crmApi'
 import type { LeadCreateRequest, LeadDetail } from '../../services/crmApi'
 
@@ -283,17 +284,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Lead Source
                   </label>
-                  <select
-                    value={leadSource}
-                    onChange={(e) => setLeadSource(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {LEAD_SOURCES.map((source) => (
-                      <option key={source.value} value={source.value}>
-                        {source.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={leadSource} onValueChange={(val) => setLeadSource(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select source" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LEAD_SOURCES.map((source) => (
+                        <SelectItem key={source.value} value={source.value}>
+                          {source.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* Call Note */}
@@ -377,17 +379,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     <span className="text-red-400">*</span> Lead Status
                   </label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {LEAD_STATUSES.map((s) => (
-                      <option key={s.value} value={s.value}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={status} onValueChange={(val) => setStatus(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {LEAD_STATUSES.map((s) => (
+                        <SelectItem key={s.value} value={s.value}>
+                          {s.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* Disposition */}
@@ -395,17 +398,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Disposition
                   </label>
-                  <select
-                    value={disposition}
-                    onChange={(e) => setDisposition(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {DISPOSITIONS.map((d) => (
-                      <option key={d.value} value={d.value}>
-                        {d.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={disposition} onValueChange={(val) => setDisposition(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select disposition" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DISPOSITIONS.map((d) => (
+                        <SelectItem key={d.value} value={d.value}>
+                          {d.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* Facility */}
@@ -414,17 +418,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                     <Building2 className="h-4 w-4 inline mr-1" />
                     Facility
                   </label>
-                  <select
-                    value={facility}
-                    onChange={(e) => setFacility(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {FACILITIES.map((f) => (
-                      <option key={f.value} value={f.value}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={facility} onValueChange={(val) => setFacility(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select facility" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FACILITIES.map((f) => (
+                        <SelectItem key={f.value} value={f.value}>
+                          {f.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* Referred By */}
@@ -432,17 +437,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Referred By
                   </label>
-                  <select
-                    value={referredBy}
-                    onChange={(e) => setReferredBy(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {REFERRAL_SOURCES.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={referredBy} onValueChange={(val) => setReferredBy(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select referral source" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {REFERRAL_SOURCES.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {r.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 {/* Hotlist Note */}
@@ -464,17 +470,18 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     Alumni F/U Stage
                   </label>
-                  <select
-                    value={alumniStage}
-                    onChange={(e) => setAlumniStage(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    {ALUMNI_STAGES.map((a) => (
-                      <option key={a.value} value={a.value}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={alumniStage} onValueChange={(val) => setAlumniStage(val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="Select stage" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ALUMNI_STAGES.map((a) => (
+                        <SelectItem key={a.value} value={a.value}>
+                          {a.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
             </div>
@@ -564,18 +571,19 @@ const CreateLeadModal: React.FC<CreateLeadModalProps> = ({
                   <label className="block text-sm font-medium text-gray-300 mb-1">
                     State
                   </label>
-                  <select
-                    value={contactState}
-                    onChange={(e) => setContactState(e.target.value)}
-                    className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
-                  >
-                    <option value="">--</option>
-                    {US_STATES.map((state) => (
-                      <option key={state.code} value={state.code}>
-                        {state.code}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={contactState || '__none__'} onValueChange={(val) => setContactState(val === '__none__' ? '' : val)}>
+                    <SelectTrigger className="w-full bg-navy-800/50 border border-navy-600 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50">
+                      <SelectValue placeholder="--" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">--</SelectItem>
+                      {US_STATES.map((state) => (
+                        <SelectItem key={state.code} value={state.code}>
+                          {state.code}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div>
