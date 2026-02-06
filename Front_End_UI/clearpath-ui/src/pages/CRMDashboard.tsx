@@ -21,7 +21,6 @@ export const CRMDashboard = () => {
   const [activeTab, setActiveTab] = useState<'call-analytics' | 'geographic'>('call-analytics')
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
-  const [ctmLoading, setCtmLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -55,15 +54,12 @@ export const CRMDashboard = () => {
   }
 
   const loadCtmMetrics = async () => {
-    setCtmLoading(true)
     try {
       const ctmData = await crmApi.getCtmFirstCallMetrics(7)
       setCtmMetrics(ctmData)
     } catch (err) {
       console.error('Error loading CTM metrics:', err)
       // Don't set error state - this is optional data
-    } finally {
-      setCtmLoading(false)
     }
   }
 

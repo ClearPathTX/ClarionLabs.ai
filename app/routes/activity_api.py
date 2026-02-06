@@ -801,46 +801,62 @@ async def get_all_users_with_activity(
     - Online status
     - Recent activity stats
     """
-    seven_days_ago = datetime.utcnow() - timedelta(days=7)
+    try:
+        seven_days_ago = datetime.utcnow() - timedelta(days=7)
 
-    # Get all users
-    users = db.query(User).order_by(desc(User.last_login)).all()
+        # Get all users
+        users = db.query(User).order_by(desc(User.last_login)).all()
 
-    # Get online users
-    online_user_ids = set()
-    for ou in ActivityService.get_online_users():
-        if ou.get('user_id'):
-            online_user_ids.add(ou['user_id'])
+        # Get online users
+        online_user_ids = set()
+        for ou in ActivityService.get_online_users():
+            if ou.get('user_id'):
+                online_user_ids.add(ou['user_id'])
 
-    # Get activity counts for last 7 days
-    activity_counts = db.query(
-        UserActivity.user_id,
-        func.count(UserActivity.id).label('count'),
-        func.max(UserActivity.created_at).label('last_activity')
-    ).filter(
-        UserActivity.created_at >= seven_days_ago,
-        UserActivity.user_id.isnot(None)
-    ).group_by(UserActivity.user_id).all()
+        # Get activity counts for last 7 days
+        activity_counts = db.query(
+            UserActivity.user_id,
+            func.count(UserActivity.id).label('count'),
+            func.max(UserActivity.created_at).label('last_activity')
+        ).filter(
+            UserActivity.created_at >= seven_days_ago,
+            UserActivity.user_id.isnot(None)
+        ).group_by(UserActivity.user_id).all()
 
-    activity_map = {r.user_id: {'count': r.count, 'last': r.last_activity} for r in activity_counts}
+        activity_map = {r.user_id: {'count': r.count, 'last': r.last_activity} for r in activity_counts}
 
-    result = []
-    for user in users:
-        activity_data = activity_map.get(user.id, {'count': 0, 'last': None})
-        result.append(AllUsersListResponse(
-            id=user.id,
-            email=user.email,
-            full_name=user.full_name,
-            role=user.role,
-            is_active=user.is_active,
-            created_at=user.created_at,
-            last_login=user.last_login,
-            is_online=user.id in online_user_ids,
-            total_requests_7_days=activity_data['count'],
-            last_activity=activity_data['last'],
-        ))
+        result = []
+        for user in users:
+            activity_data = activity_map.get(user.id, {'count': 0, 'last': None})
+            result.append(AllUsersListResponse(
+                id=user.id,
+                email=user.email,
+                full_name=user.full_name,
+                role=user.role,
+                is_active=user.is_active,
+                created_at=user.created_at,
+                last_login=user.last_login,
+                is_online=user.id in online_user_ids,
+                total_requests_7_days=activity_data['count'],
+                last_activity=activity_data['last'],
+            ))
 
-    return result
+        return result
+    except Exception as e:
+        logger.error(f"Error fetching all users: {e}")
+        # Return just the current user if error
+        return [AllUsersListResponse(
+            id=current_user.id,
+            email=current_user.email,
+            full_name=current_user.full_name,
+            role=current_user.role,
+            is_active=current_user.is_active,
+            created_at=current_user.created_at,
+            last_login=current_user.last_login,
+            is_online=False,
+            total_requests_7_days=0,
+            last_activity=None,
+        )]
 
 
 # =============================================================================

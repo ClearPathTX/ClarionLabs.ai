@@ -602,7 +602,7 @@ export const Analyst = () => {
           role: 'assistant',
           content: response.response,
           timestamp: new Date(),
-          data: response.data_summary as InsightResponse['data_summary'],
+          data: response.data_summary as unknown as InsightResponse['data_summary'],
         }
       } else if (isCallQuestion) {
         // Use ML-powered call analysis API for Google Ads call performance questions

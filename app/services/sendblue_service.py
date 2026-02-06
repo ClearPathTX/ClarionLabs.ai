@@ -11,7 +11,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.services.sendblue_exceptions import (
+from app.services.message_provider_exceptions import (
     SendBlueError,
     SendBlueAPIKeyError,
     SendBlueRateLimitError,
@@ -226,16 +226,46 @@ async def send_lead_welcome_message(
             transfer_number=transfer_number or "",
         )
 
-        service = get_sendblue_service()
-        result = await service.send_message(
-            to_phone=phone_number,
-            content=message_content,
-            media_url=template_media_url,
-        )
+        # Try Mac mini fleet first if enabled
+        result = None
+        provider = None
 
+        from app.core.config import settings
+        if settings.MAC_MINI_ENABLED:
+            try:
+                from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+                fleet = get_mac_mini_fleet_manager()
+
+                logger.info(f"Attempting to send welcome message via Mac mini to lead {lead_id}")
+                result = await fleet.send_message(
+                    to_phone=phone_number,
+                    content=message_content,
+                    media_url=template_media_url,
+                )
+                provider = "mac_mini"
+
+                logger.info(f"Welcome message sent via Mac mini device {result.get('device_id')} to lead {lead_id}")
+
+            except Exception as e:
+                logger.warning(f"Mac mini fleet failed for lead {lead_id}, falling back to SendBlue: {e}")
+                provider = None
+                result = None
+
+        # SendBlue fallback or primary if Mac mini failed/disabled
+        if not result:
+            service = get_sendblue_service()
+            result = await service.send_message(
+                to_phone=phone_number,
+                content=message_content,
+                media_url=template_media_url,
+            )
+            provider = "sendblue"
+            logger.info(f"Welcome message sent via SendBlue to lead {lead_id}: {result.get('message_handle')}")
+
+        # Update lead with welcome message info
         lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
         if lead:
-            lead.welcome_message_id = result.get("message_handle")
+            lead.welcome_message_id = result.get("message_id") or result.get("message_handle")
             lead.welcome_message_sent_at = datetime.utcnow()
             lead.welcome_message_status = result.get("status", "sent")
             db.commit()
@@ -248,7 +278,10 @@ async def send_lead_welcome_message(
                     direction="outbound",
                     content=message_content,
                     media_url=template_media_url,
-                    sendblue_message_id=result.get("message_handle"),
+                    message_provider=provider,
+                    message_provider_id=result.get("message_id") or result.get("message_handle"),
+                    mac_mini_device_id=result.get("device_id") if provider == "mac_mini" else None,
+                    mac_mini_phone_number=result.get("from_phone") if provider == "mac_mini" else None,
                     status=result.get("status", "sent"),
                     to_phone=phone_number,
                     sent_by_user_id=None,  # Auto-welcome, not sent by a user
@@ -259,7 +292,6 @@ async def send_lead_welcome_message(
         except Exception as e:
             logger.error(f"Failed to create LeadMessage for lead {lead_id}: {e}")
 
-        logger.info(f"Welcome message sent to lead {lead_id}: {result.get('message_handle')}")
         return result
 
     except SendBlueError as e:

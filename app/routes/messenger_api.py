@@ -28,8 +28,13 @@ from app.models.messenger_schemas import (
     SendMessageResponse,
     SendBlueWebhookPayload,
 )
+from app.core.config import settings
 from app.services.sendblue_service import get_sendblue_service
-from app.services.sendblue_exceptions import SendBlueError
+from app.services.message_provider_exceptions import (
+    SendBlueError,
+    MacMiniAllDevicesFailedError,
+)
+from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +244,7 @@ async def send_message(
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):
-    """Send a message to a lead"""
+    """Send a message to a lead via Mac mini or SendBlue"""
 
     # Verify lead exists (in marketing database)
     lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
@@ -264,7 +269,44 @@ async def send_message(
     app_db.refresh(db_message)
 
     try:
-        # Send via SendBlue
+        # Try Mac mini fleet first if enabled
+        if settings.MAC_MINI_ENABLED:
+            try:
+                logger.info(f"Attempting to send via Mac mini fleet to lead {lead_id}")
+                fleet = get_mac_mini_fleet_manager()
+                result = await fleet.send_message(
+                    to_phone=lead.phone_number,
+                    content=message.content,
+                    media_url=message.media_url,
+                )
+
+                # Update message with Mac mini response
+                db_message.message_provider = 'mac_mini'
+                db_message.message_provider_id = result.get('message_id')
+                db_message.mac_mini_device_id = result.get('device_id')
+                db_message.mac_mini_phone_number = result.get('from_phone')
+                db_message.status = 'sent'
+                db_message.sent_at = datetime.utcnow()
+                app_db.commit()
+                app_db.refresh(db_message)
+
+                logger.info(
+                    f"Message sent to lead {lead_id} via Mac mini device {result.get('device_id')}"
+                )
+
+                return SendMessageResponse(
+                    success=True,
+                    message=MessageResponse.model_validate(db_message),
+                )
+
+            except MacMiniAllDevicesFailedError as e:
+                # All Mac minis failed, fall through to SendBlue
+                logger.warning(
+                    f"All Mac mini devices failed for lead {lead_id}, falling back to SendBlue: {e}"
+                )
+
+        # SendBlue fallback (or primary if Mac mini disabled)
+        logger.info(f"Sending via SendBlue to lead {lead_id}")
         service = get_sendblue_service()
         result = await service.send_message(
             to_phone=lead.phone_number,
@@ -273,13 +315,14 @@ async def send_message(
         )
 
         # Update message with SendBlue response
-        db_message.sendblue_message_id = result.get('message_handle')
+        db_message.message_provider = 'sendblue'
+        db_message.message_provider_id = result.get('message_handle')
         db_message.status = result.get('status', 'sent')
         db_message.sent_at = datetime.utcnow()
         app_db.commit()
         app_db.refresh(db_message)
 
-        logger.info(f"Message sent to lead {lead_id}: {result.get('message_handle')}")
+        logger.info(f"Message sent to lead {lead_id} via SendBlue: {result.get('message_handle')}")
 
         return SendMessageResponse(
             success=True,
@@ -303,11 +346,13 @@ async def send_message(
         db_message.status = 'failed'
         db_message.error_message = str(e)
         app_db.commit()
+        app_db.refresh(db_message)
 
-        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}")
+        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}", exc_info=True)
 
         return SendMessageResponse(
             success=False,
+            message=MessageResponse.model_validate(db_message),
             error=str(e),
         )
 
@@ -354,12 +399,16 @@ async def sendblue_webhook(
     app_db: Session = Depends(get_app_db),
 ):
     """
-    Receive inbound messages from SendBlue webhook.
+    [DEPRECATED] Receive inbound messages from SendBlue webhook.
+
+    This endpoint is deprecated and maintained for backward compatibility only.
+    New message handling uses Mac mini fleet polling via Celery tasks.
 
     SendBlue sends webhooks when:
     - A message is received (inbound)
     - A message status changes (delivery receipts)
     """
+    logger.warning("SendBlue webhook endpoint called - this endpoint is deprecated, use Mac mini polling instead")
     logger.info(f"SendBlue webhook received: {payload.number}, status: {payload.status}")
 
     # Normalize the phone number for lookup
@@ -399,7 +448,10 @@ async def sendblue_webhook(
     if payload.message_handle:
         existing_msg = (
             app_db.query(LeadMessage)
-            .filter(LeadMessage.sendblue_message_id == payload.message_handle)
+            .filter(
+                LeadMessage.message_provider_id == payload.message_handle,
+                LeadMessage.message_provider == 'sendblue'
+            )
             .first()
         )
 
@@ -419,7 +471,8 @@ async def sendblue_webhook(
             direction='inbound',
             content=payload.content or '',
             media_url=payload.media_url,
-            sendblue_message_id=payload.message_handle,
+            message_provider='sendblue',
+            message_provider_id=payload.message_handle,
             status='received',
             from_phone=payload.number,
             created_at=datetime.utcnow(),

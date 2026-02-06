@@ -238,6 +238,46 @@ class Settings(BaseSettings):
     SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
     SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
 
+    # ==========================================================================
+    # MAC MINI IMESSAGE FLEET - Alternative to SendBlue using local Mac minis
+    # ==========================================================================
+    # Enable/disable Mac mini fleet (fallback to SendBlue if disabled)
+    MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
+
+    # SSH Configuration for Mac mini fleet
+    MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
+    MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")
+    MAC_MINI_SSH_TIMEOUT: int = int(os.getenv("MAC_MINI_SSH_TIMEOUT", "10"))
+
+    # Fleet Configuration (comma-separated lists)
+    MAC_MINI_HOSTS: str = os.getenv("MAC_MINI_HOSTS", "")
+    MAC_MINI_PHONE_NUMBERS: str = os.getenv("MAC_MINI_PHONE_NUMBERS", "")
+
+    # Script and Database Paths (same on all devices)
+    MAC_MINI_SCRIPT_PATH: str = os.getenv(
+        "MAC_MINI_SCRIPT_PATH",
+        "/Users/bencastro/Phone farm/send_message.scpt"
+    )
+    MAC_MINI_DB_PATH: str = os.getenv(
+        "MAC_MINI_DB_PATH",
+        "/Users/bencastro/Library/Messages/chat.db"
+    )
+
+    # Polling Configuration
+    MAC_MINI_POLL_INTERVAL: int = int(os.getenv("MAC_MINI_POLL_INTERVAL", "30"))  # seconds
+    MAC_MINI_POLL_LOOKBACK: int = int(os.getenv("MAC_MINI_POLL_LOOKBACK", "300"))  # seconds
+    MAC_MINI_MAX_RETRY_ATTEMPTS: int = int(os.getenv("MAC_MINI_MAX_RETRY_ATTEMPTS", "2"))
+
+    @property
+    def get_mac_mini_hosts(self) -> list[str]:
+        """Parse MAC_MINI_HOSTS into a list of hostnames"""
+        return [host.strip() for host in self.MAC_MINI_HOSTS.split(",") if host.strip()]
+
+    @property
+    def get_mac_mini_phone_numbers(self) -> list[str]:
+        """Parse MAC_MINI_PHONE_NUMBERS into a list of phone numbers"""
+        return [phone.strip() for phone in self.MAC_MINI_PHONE_NUMBERS.split(",") if phone.strip()]
+
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file
     GOOGLE_SHEETS_CREDENTIALS_PATH: Optional[str] = os.getenv("GOOGLE_SHEETS_CREDENTIALS_PATH")
