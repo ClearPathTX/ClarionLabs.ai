@@ -115,6 +115,15 @@ export const Home = () => {
           gradient: 'from-indigo-500 to-purple-600',
           requiresAdmin: true,
         },
+        {
+          id: 'rep-monitor',
+          title: 'Rep Monitor',
+          description: 'Real-time dialer statistics',
+          icon: Phone,
+          path: '/rep-monitor',
+          gradient: 'from-yellow-500 to-orange-600',
+          requiresAdmin: true,
+        },
       ]
     },
     content: {
@@ -205,7 +214,7 @@ export const Home = () => {
         {
           id: 'sms-inbox',
           title: 'SMS Inbox',
-          description: 'Lead messaging via SendBlue',
+          description: 'Two-way lead messaging',
           icon: Send,
           path: '/sms-inbox',
           gradient: 'from-green-500 to-emerald-600',
@@ -217,14 +226,15 @@ export const Home = () => {
 
   // Filter modules based on user role
   const isClient = authApi.isClient()
+  const isRepAdmin = authApi.isRepAdmin()
   const filteredCategories = Object.entries(moduleCategories).reduce<Record<string, typeof moduleCategories.ai>>((acc, [key, category]) => {
     const filteredModules = category.modules.filter(m => {
       // Media Generator users can only see Media Generator, Meta Dashboard, and AI Analyst (Meta-only)
       if (isMediaGenerator) {
         return m.id === 'media-generator' || m.id === 'meta-dashboard' || m.id === 'analyst'
       }
-      // Reps can only see modules marked as repAccessible
-      if (isRep) {
+      // Reps and rep admins can see repAccessible modules
+      if (isRep || isRepAdmin) {
         return 'repAccessible' in m && m.repAccessible === true
       }
       // Clients can't see admin-only modules

@@ -4,6 +4,7 @@ Analyzes ad creative effectiveness for behavioral health marketing.
 """
 
 import os
+import time
 from anthropic import Anthropic
 from typing import Dict, Optional, List, Any
 from loguru import logger
@@ -12,6 +13,7 @@ from app.services.s3_meta_media import (
     get_image_with_metadata,
     get_image_base64_by_hash
 )
+from app.services.token_usage_service import TokenUsageTracker
 
 
 class CreativeAnalyzer:
@@ -127,6 +129,8 @@ Provide 3 specific, actionable suggestions to improve this creative's performanc
 
 Format your response as structured sections with clear headings."""
 
+        start_time = time.time()
+
         try:
             response = self.client.messages.create(
                 model=self.model,
@@ -154,6 +158,22 @@ Format your response as structured sections with clear headings."""
 
             analysis_text = response.content[0].text
 
+            # Track token usage
+            TokenUsageTracker.track_usage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/analyze",
+                call_type="non_streaming",
+                request_type="creative_analysis",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={
+                    "account_id": account_id,
+                    "image_hash": image_hash,
+                    "has_performance_context": performance_context is not None
+                }
+            )
+
             return {
                 "analysis": analysis_text,
                 "image_size_kb": round(size / 1024, 2),
@@ -168,6 +188,19 @@ Format your response as structured sections with clear headings."""
             }
 
         except Exception as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/analyze",
+                call_type="non_streaming",
+                request_type="creative_analysis",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={"account_id": account_id, "image_hash": image_hash},
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Claude Vision analysis failed: {e}")
             return {
                 "error": f"Analysis failed: {str(e)}",
@@ -280,6 +313,8 @@ Be specific about visual elements, messaging, colors, and emotional appeal. Refe
 
         image_contents.append({"type": "text", "text": prompt})
 
+        start_time = time.time()
+
         try:
             response = self.client.messages.create(
                 model=self.model,
@@ -292,6 +327,21 @@ Be specific about visual elements, messaging, colors, and emotional appeal. Refe
                 ]
             )
 
+            # Track token usage
+            TokenUsageTracker.track_usage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/compare",
+                call_type="non_streaming",
+                request_type="creative_comparison",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={
+                    "creatives_analyzed": successfully_loaded,
+                    "creatives_requested": len(creatives)
+                }
+            )
+
             return {
                 "comparison": response.content[0].text,
                 "creatives_analyzed": successfully_loaded,
@@ -300,6 +350,19 @@ Be specific about visual elements, messaging, colors, and emotional appeal. Refe
             }
 
         except Exception as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/compare",
+                call_type="non_streaming",
+                request_type="creative_comparison",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={"creatives_requested": len(creatives)},
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Creative comparison failed: {e}")
             return {
                 "error": f"Comparison failed: {str(e)}",
@@ -346,6 +409,8 @@ Provide ONLY a JSON response with these scores (1-10):
     "brief_note": "<one sentence summary>"
 }}"""
 
+        start_time = time.time()
+
         try:
             response = self.client.messages.create(
                 model=self.model,
@@ -369,6 +434,22 @@ Provide ONLY a JSON response with these scores (1-10):
                         ]
                     }
                 ]
+            )
+
+            # Track token usage
+            TokenUsageTracker.track_usage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/quick-score",
+                call_type="non_streaming",
+                request_type="creative_quick_score",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={
+                    "account_id": account_id,
+                    "image_hash": image_hash,
+                    "has_headline": headline is not None
+                }
             )
 
             # Try to parse JSON from response
@@ -398,6 +479,19 @@ Provide ONLY a JSON response with these scores (1-10):
             }
 
         except Exception as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint="/meta-analyst/creatives/quick-score",
+                call_type="non_streaming",
+                request_type="creative_quick_score",
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data={"account_id": account_id, "image_hash": image_hash},
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Quick score failed: {e}")
             return {
                 "error": f"Scoring failed: {str(e)}",

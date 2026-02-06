@@ -26,7 +26,11 @@ class MessageResponse(BaseModel):
     direction: str  # 'inbound' or 'outbound'
     content: str
     media_url: Optional[str] = None
-    sendblue_message_id: Optional[str] = None
+    # Message provider tracking (renamed from sendblue_message_id for generic support)
+    message_provider_id: Optional[str] = None  # message_handle from provider
+    message_provider: str = 'sendblue'  # 'sendblue' or 'mac_mini'
+    mac_mini_device_id: Optional[int] = None  # 1-4 for Mac mini, NULL for SendBlue
+    mac_mini_phone_number: Optional[str] = None  # Phone number used by Mac mini
     status: str  # pending, sent, delivered, failed, received
     error_message: Optional[str] = None
     from_phone: Optional[str] = None

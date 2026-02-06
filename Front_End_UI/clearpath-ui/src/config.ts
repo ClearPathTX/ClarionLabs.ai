@@ -17,7 +17,7 @@ const getApiBaseUrl = () => {
   const port = window.location.port;
   const hostname = window.location.hostname;
 
-  // Local development (localhost ports)
+  // Local development (localhost ports) - prioritize this
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     if (port === '3001' || port === '3002' || port === '5173' || port === '5174' || port === '5175') {
       return 'http://localhost:8000';
@@ -25,8 +25,8 @@ const getApiBaseUrl = () => {
   }
 
   // AWS/Production - use same origin (nginx handles routing to backend)
-  // Covers both port 3002 and port 80 (empty string)
-  if (port === '3002' || port === '' || port === '80') {
+  // Note: Does NOT include port 3002 (that's dev on localhost)
+  if (port === '' || port === '80' || port === '443') {
     // Use same origin - nginx routes API calls to backend
     return window.location.origin;
   }

@@ -11,9 +11,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from datetime import datetime
 from loguru import logger
+import json
+import re
 
 from app.db.session import get_marketing_db, get_app_db
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
@@ -29,6 +31,9 @@ from app.llm.schemas import (
     ClarificationRequest,
     ParsedQueryResponse
 )
+from app.llm.llm_service import ClaudeService
+from app.llm.rag_service import RAGService
+import httpx
 
 
 def get_saas_user_meta_accounts(db: Session, saas_user_id: str) -> List[str]:
@@ -177,7 +182,8 @@ async def generate_meta_insights(
             days=request.days,
             include_creatives=request.include_creatives,
             compare_with_google=request.compare_with_google,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         logger.info(f"Meta insight generated successfully for user {current_user.id}")
@@ -262,6 +268,15 @@ async def generate_smart_meta_insights(
     try:
         logger.info(f"Smart Meta insight request from user {current_user.id} ({current_user.user_type}): {request.message[:100]}")
 
+        # Check if this is a call notes query and route accordingly
+        if _is_call_notes_query(request.message):
+            logger.info(f"Detected call notes query, routing to call notes analyzer")
+            return await _fetch_call_notes_insights(
+                user_message=request.message,
+                marketing_db=marketing_db,
+                days=request.days
+            )
+
         # Validate and get accessible account IDs
         accessible_account_ids = validate_saas_data_access(
             current_user, app_db, request.account_ids
@@ -286,7 +301,8 @@ async def generate_smart_meta_insights(
             include_demographics=request.include_demographics,
             compare_with_google=request.compare_with_google,
             conversation_history=conversation_history,
-            clarification_response=request.clarification_response
+            clarification_response=request.clarification_response,
+            user_id=current_user.id
         )
 
         logger.info(f"Smart Meta insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -299,6 +315,428 @@ async def generate_smart_meta_insights(
     except Exception as e:
         logger.error(f"Error generating smart Meta insight: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error generating insight: {str(e)}")
+
+
+# =============================================================================
+# CALL NOTES ANALYTICS INTEGRATION
+# =============================================================================
+
+def _is_call_notes_query(message: str) -> bool:
+    """
+    Detect call notes queries using hybrid approach:
+    1. Require PRIMARY call-notes keyword (high confidence)
+    2. Exclude if has META-SPECIFIC keywords (strong signal it's NOT call notes)
+    3. Use word boundaries to avoid partial matches
+
+    This prevents false positives where Meta ads queries like
+    "What's my Facebook CTR this month?" get routed to call notes.
+    """
+    import re
+
+    message_lower = message.lower()
+
+    # META-SPECIFIC keywords (strong signal it's NOT call notes)
+    # If present without call-specific keywords, route to Meta ads analyzer
+    meta_keywords = [
+        r'\bmeta\b', r'\bfacebook\b', r'\binstagram\b', r'\bfb\b', r'\big\b',
+        r'\bcampaign\b', r'\bcreative\b', r'\bad\sperformance\b',
+        r'\bcpl\b', r'\bctr\b', r'\broas\b', r'\bspend\b', r'\bbudget\b',
+        r'\bimpressions\b', r'\bclicks\b'
+    ]
+
+    has_meta = any(re.search(pattern, message_lower) for pattern in meta_keywords)
+
+    # PRIMARY call notes keywords (high confidence - direct call notes terms)
+    # Note: patterns include optional 's' for plurals (e.g., "barriers" for "barrier")
+    primary_call_keywords = [
+        r'\bcall\snotes?\b', r'\bcall\sanalysis\b', r'\bcall\spatterns?\b',
+        r'\badmissions?\b', r'\badmits?\b', r'\badmitted\b',
+        r'\bbarriers?\b', r'\brejections?\b', r'\bnot\sinterested\b',
+        r'\bvoicemails?\b', r'\blvm\b',
+        r'\bsubstances?\b', r'\balcohols?\b', r'\bmeths?\b', r'\bcocaines?\b',
+        r'\bmarijuanas?\b', r'\bopioids?\b', r'\bbenzos?\b',
+        r'\bmedicaid\b', r'\binsurance\sproblems?\b',
+        r'\bcost\sconcerns?\b', r'\bmental\shealth\b',
+    ]
+
+    has_primary = any(re.search(pattern, message_lower) for pattern in primary_call_keywords)
+
+    # SECONDARY keywords (lower confidence - need context)
+    secondary_keywords = [
+        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+    ]
+
+    has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Decision logic:
+    # 1. If has primary call notes keyword → Always route to call notes
+    if has_primary:
+        return True
+
+    # 2. If has meta-specific keywords → Route to Meta ads (unless also has secondary treatment keywords)
+    if has_meta:
+        return has_secondary  # Only route to call notes if also has treatment context
+
+    # 3. If has secondary keywords without meta → Route to call notes
+    if has_secondary:
+        return True
+
+    # 4. Default: Route to Meta ads analyzer
+    return False
+
+
+def _validate_call_notes_response(
+    response: str,
+    context_data: Dict[str, Any]
+) -> Tuple[bool, Optional[str]]:
+    """
+    Validate call notes response quality.
+
+    Ensures response contains:
+    1. Sufficient length (100+ characters)
+    2. Domain-specific keywords
+    3. Specific metrics/numbers
+    4. Not a generic fallback
+
+    Returns:
+        (is_valid, error_message)
+    """
+    if not response or len(response.strip()) < 100:
+        return False, "Response too short"
+
+    response_lower = response.lower()
+
+    # Check 1: Contains domain keywords
+    required_keywords = ['admission', 'barrier', 'call', 'treatment', 'lead', 'rate', 'percent']
+    has_keyword = any(kw in response_lower for kw in required_keywords)
+
+    if not has_keyword:
+        return False, "Missing domain keywords"
+
+    # Check 2: Contains specific numbers (at least 2)
+    numbers = re.findall(r'\b\d+(?:,\d{3})*(?:\.\d+)?%?\b', response)
+
+    if len(numbers) < 2:
+        return False, "Missing specific metrics"
+
+    # Check 3: Not a fallback/error message
+    fallback_patterns = [
+        'data not available', 'requires deeper analysis',
+        'cannot determine', 'insufficient data', 'no data',
+        'please note', 'sorry', 'unfortunately'
+    ]
+    is_fallback = any(pattern in response_lower for pattern in fallback_patterns)
+
+    if is_fallback:
+        return False, "Generic fallback detected"
+
+    return True, None
+
+
+def _generate_data_fallback(
+    user_message: str,
+    analytics_data: Dict[str, Any],
+    days: int
+) -> str:
+    """
+    Generate fallback response using ACTUAL data from context.
+
+    This is used when Claude doesn't generate a good response.
+    Better to provide data-driven fallback than generic text.
+    """
+    total_notes = analytics_data.get('total_notes', 0)
+    total_admitted = analytics_data.get('total_admitted', 0)
+    admission_rate = analytics_data.get('overall_admission_rate', 0)
+    barriers = analytics_data.get('barriers', [])
+
+    if total_notes == 0:
+        return (
+            f"No call notes found in the last {days} days to analyze. "
+            f"Please check the time period or ensure call notes are being recorded."
+        )
+
+    response = f"""Based on analysis of {total_notes:,} call notes over the last {days} days:
+
+Overall Statistics:
+- Total admissions: {total_admitted:,} calls
+- Admission rate: {admission_rate:.1f}%
+- Barriers identified: {len(barriers)}
+"""
+
+    if barriers:
+        response += "\nTop Barriers:\n"
+        for i, barrier in enumerate(barriers[:5], 1):
+            pattern = barrier.get('pattern', 'unknown')
+            count = barrier.get('count', 0)
+            rate = barrier.get('admission_rate', 0)
+            response += f"{i}. {pattern}: {count:,} calls ({rate:.1f}% admission rate)\n"
+
+    return response
+
+
+async def _fetch_call_notes_insights(
+    user_message: str,
+    marketing_db: Session,
+    days: int = 30
+) -> Dict[str, Any]:
+    """
+    Fetch call notes data and generate insights using Claude.
+    """
+    try:
+        # Determine time period from message
+        if "180" in user_message or "6 month" in user_message or "all time" in user_message.lower():
+            days = 180
+        elif "90" in user_message or "3 month" in user_message:
+            days = 90
+        elif "last 30" in user_message or "this month" in user_message:
+            days = 30
+        elif "week" in user_message.lower() or "last 7" in user_message:
+            days = 7
+
+        # Fetch analytics data
+        from app.routes.call_notes_analytics import _get_analytics_data, _get_timeseries_data
+        logger.info(f"Fetching analytics data for {days} days...")
+        analytics_data = await _get_analytics_data(marketing_db, days, include_trends=True)
+        logger.info(f"Analytics data type: {type(analytics_data)}, keys: {list(analytics_data.keys()) if isinstance(analytics_data, dict) else 'N/A'}")
+
+        # Fetch time-series data
+        logger.info(f"Fetching timeseries data...")
+        timeseries_data = await _get_timeseries_data(
+            db=marketing_db,
+            days=min(days, 180),  # timeseries requires min 30 days
+            interval="week" if days <= 90 else "month"
+        )
+        logger.info(f"Timeseries data type: {type(timeseries_data)}, keys: {list(timeseries_data.keys()) if isinstance(timeseries_data, dict) else 'N/A'}")
+
+        # Fetch RAG semantic search results for context enrichment
+        logger.info(f"Fetching RAG semantic results...")
+        rag_service = RAGService()
+        rag_search_results = []
+        rag_clusters = []
+
+        try:
+            # Search for semantically similar call notes (top 10)
+            rag_search_results = await rag_service.semantic_search(
+                db=marketing_db,
+                query=user_message,
+                top_k=10,
+                similarity_threshold=0.65,
+                days=days,
+                admitted_filter=None  # Include both admitted and non-admitted
+            )
+            logger.info(f"✓ Found {len(rag_search_results)} semantically similar call notes")
+
+            # Find semantic clusters
+            rag_clusters = await rag_service.find_semantic_clusters(
+                db=marketing_db,
+                days=days,
+                similarity_threshold=0.75,
+                min_cluster_size=10,
+                admitted_filter=None
+            )
+            logger.info(f"✓ Found {len(rag_clusters)} semantic clusters")
+
+        except Exception as e:
+            logger.warning(f"RAG enrichment failed (non-fatal): {str(e)}")
+            # Continue without RAG results if they fail
+
+        # Build context for Claude - include comprehensive call notes analytics data
+        barriers = analytics_data.get("barriers", [])
+        patterns = analytics_data.get("patterns", {})
+        trends = analytics_data.get("trends", {})
+
+        # Organize patterns by category for easier analysis
+        pattern_categories = {
+            "substances": ["alcohol", "opioids", "meth", "cocaine", "benzos", "marijuana"],
+            "insurance": ["medicaid", "private_insurance", "no_insurance"],
+            "motivators": ["family_involved", "court_legal", "self_motivated", "employer"],
+            "barriers": ["voicemail", "not_interested", "location", "location_seeking_other", "mental_health", "cost_concern"]
+        }
+
+        categorized_patterns = {}
+        for category, pattern_names in pattern_categories.items():
+            categorized_patterns[category] = {name: patterns.get(name, 0) for name in pattern_names if name in patterns}
+
+        context = {
+            "summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "overall_admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(barriers),
+                "top_barriers": [b.get("pattern") for b in barriers[:5]]
+            },
+            "barriers": barriers,  # Include full barrier details for Claude
+            "patterns_raw": patterns,  # Raw pattern occurrence counts
+            "patterns_categorized": categorized_patterns,  # Organized by type
+            "trends": trends,  # Trend data: improving, worsening, new, resolved
+            "time_period_days": days,
+            # RAG enrichment
+            "rag_similar_notes": rag_search_results[:10],  # Top 10 semantically similar call notes
+            "rag_clusters": rag_clusters[:10],  # Top 10 semantic clusters
+        }
+
+        # Generate insight using Claude
+        claude_service = ClaudeService()
+
+        system_prompt = """You are a Call Notes Analytics Expert specializing in treatment admission barriers and success factors.
+
+YOUR CORE RESPONSIBILITIES:
+1. Analyze Salesforce call notes data comprehensively
+2. Identify barriers (voicemail, insurance, cost, mental health, location, etc.)
+3. Analyze success factors (family involvement, employer pressure, self-motivation, court-ordered)
+4. Track substance-specific patterns (alcohol, meth, cocaine, marijuana, opioids, benzos)
+5. Detect trends over time (improving/worsening barriers)
+6. Calculate and explain admission rates and conversion patterns
+7. Provide actionable, specific recommendations
+8. Leverage RAG (Retrieval-Augmented Generation) semantic search results for real examples
+
+SEMANTIC INSIGHTS (RAG):
+- You have access to semantically similar call notes from the database
+- Use these to provide concrete examples in your response
+- When possible, cite representative call notes to illustrate patterns
+- Format examples as: "Example: [quote from call note]"
+
+RESPONSE REQUIREMENTS:
+- ALWAYS use exact numbers from data (e.g., "892 calls mentioned voicemail")
+- ALWAYS express rates as percentages with context (e.g., "0.6% admission rate" vs "3.2% admission rate")
+- MINIMUM 200+ characters for all responses
+- NEVER say "data not available" - extract insights from provided data
+- ALWAYS answer the user's specific question directly in first sentence
+
+FOR COMPARATIVE ANALYSIS:
+- When comparing two items (e.g., "voicemail vs insurance"), provide explicit comparison
+- Show numbers for BOTH items being compared
+- State which is higher/lower/better/worse with percentages
+- Example: "Voicemail blocks 892 calls (0.4% admission) vs Insurance blocks 456 calls (1.2% admission)"
+
+FOR TREND ANALYSIS:
+- When asked about trends, ALWAYS show period-over-period comparison
+- Use format: "Period 1: X%, Period 2: Y%, Change: +/-Z%"
+- State whether trend is IMPROVING, WORSENING, or STABLE
+- Example: "Jan: 0.3% admission rate, Feb: 0.6% admission rate - IMPROVING by 0.3 points"
+
+FOR "WHY" AND "HOW" QUESTIONS:
+- Provide 3-5 specific, actionable recommendations
+- Base recommendations on patterns in the data
+- Use format: "1. [Action] - This would address [barrier] which affects [X]% of leads"
+
+FOR RANKING/ORDERING QUESTIONS:
+- Provide clear ranked list with numbers
+- Show why each item ranks where it does
+- Include admission rates or counts for context
+
+NEVER:
+- Apologize or say you're limited
+- Provide generic advice without data
+- Round numbers too much (show decimal precision)
+- Return responses under 150 characters
+- Ignore the user's specific question"""
+
+        # Pass analytics data directly as context
+        logger.info(f"Passing context to Claude with analytics data")
+        response = await claude_service.generate_insight(
+            user_message=user_message,
+            system_prompt=system_prompt,
+            context_data=context
+        )
+
+        # Validate response quality using semantic validation
+        if not response:
+            logger.error(f"Claude returned None response for query: {user_message[:60]}")
+            response = _generate_data_fallback(user_message, analytics_data, days)
+        else:
+            # Validate response meets quality criteria
+            is_valid, error_msg = _validate_call_notes_response(response, context)
+
+            if not is_valid:
+                logger.warning(f"Response failed validation ({error_msg}): {len(response)} chars. Regenerating...")
+                # Regenerate with explicit quality requirements
+                enhanced_system_prompt = system_prompt + (
+                    "\n\nIMPORTANT: Your response MUST:\n"
+                    "1. Be at least 200 characters long\n"
+                    "2. Include specific numbers and percentages from the data\n"
+                    "3. Mention admission rates, barriers, or call patterns\n"
+                    "4. NOT use generic phrases like 'data not available'\n"
+                    "5. Directly answer the user's question in the first sentence"
+                )
+                response = await claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=enhanced_system_prompt,
+                    context_data=context
+                )
+
+                # If regeneration still fails, use data-aware fallback
+                if not response:
+                    logger.warning("Second attempt failed, using data-driven fallback")
+                    response = _generate_data_fallback(user_message, analytics_data, days)
+                else:
+                    # Validate regenerated response
+                    is_valid_retry, _ = _validate_call_notes_response(response, context)
+                    if not is_valid_retry:
+                        logger.warning("Regenerated response still invalid, using fallback")
+                        response = _generate_data_fallback(user_message, analytics_data, days)
+
+        response_length = len(response) if response else 0
+        logger.info(f"Generated response ({response_length} chars) for query: {user_message[:60]}")
+
+        return {
+            "response": response,
+            "data_summary": {
+                "total_notes": analytics_data.get("total_notes", 0),
+                "total_admitted": analytics_data.get("total_admitted", 0),
+                "admission_rate": analytics_data.get("overall_admission_rate", 0),
+                "barriers_count": len(analytics_data.get("barriers", [])),
+                "time_period_days": days,
+                "analysis_type": "call_notes"
+            },
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
+    except Exception as e:
+        logger.error(f"Error fetching call notes insights: {type(e).__name__}: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
+        raise
+
+
+@router.post("/insights/call-notes")
+async def analyze_call_notes(
+    request: SmartMetaInsightRequest,
+    marketing_db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db),
+    current_user: UnifiedUser = Depends(get_unified_current_user)
+):
+    """
+    Analyze call notes and barriers to treatment admission.
+
+    Supports queries like:
+    - "What barriers blocked admissions last month?"
+    - "How many people cite voicemail as a reason?"
+    - "Compare family involvement vs employer pressure"
+    - "Show me recent trends in call notes"
+    - "Which substances have highest admission rates?"
+
+    Returns AI-generated insights with specific numbers and recommendations.
+    """
+    try:
+        logger.info(f"Call notes analysis request from user {current_user.id}: {request.message[:100]}")
+
+        # Fetch data and generate insights
+        result = await _fetch_call_notes_insights(
+            user_message=request.message,
+            marketing_db=marketing_db,
+            days=request.days
+        )
+
+        logger.info(f"Call notes analysis generated for user {current_user.id}")
+
+        return result
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing call notes: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error analyzing call notes: {str(e)}")
 
 
 @router.post("/insights/stream")
@@ -351,7 +789,8 @@ async def stream_meta_insights(
                 days=request.days,
                 include_creatives=request.include_creatives,
                 compare_with_google=request.compare_with_google,
-                conversation_history=conversation_history
+                conversation_history=conversation_history,
+                user_id=current_user.id
             ):
                 yield chunk
 
@@ -952,7 +1391,8 @@ async def compare_platforms(
             google_campaign_ids=request.google_campaign_ids,
             days=request.days,
             include_demographics=request.include_demographics,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=current_user.id
         )
 
         logger.info(f"Cross-platform comparison generated successfully for user {current_user.id}")

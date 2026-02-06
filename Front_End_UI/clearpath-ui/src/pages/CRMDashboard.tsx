@@ -17,6 +17,7 @@ export const CRMDashboard = () => {
   const navigate = useNavigate()
   const [callAnalytics, setCallAnalytics] = useState<CallAnalytics | null>(null)
   const [geoAnalytics, setGeoAnalytics] = useState<GeographicAnalytics | null>(null)
+  const [ctmMetrics, setCtmMetrics] = useState<any>(null)
   const [activeTab, setActiveTab] = useState<'call-analytics' | 'geographic'>('call-analytics')
   const [dateRange, setDateRange] = useState<number>(30)
   const [isLoading, setIsLoading] = useState(false)
@@ -46,6 +47,19 @@ export const CRMDashboard = () => {
       setError('Failed to load dashboard data')
     } finally {
       setIsLoading(false)
+    }
+
+    // Load CTM metrics separately (non-blocking)
+    loadCtmMetrics()
+  }
+
+  const loadCtmMetrics = async () => {
+    try {
+      const ctmData = await crmApi.getCtmFirstCallMetrics(7)
+      setCtmMetrics(ctmData)
+    } catch (err) {
+      console.error('Error loading CTM metrics:', err)
+      // Don't set error state - this is optional data
     }
   }
 
@@ -109,6 +123,121 @@ export const CRMDashboard = () => {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-6">
+        {/* CTM First-Call Metrics Section */}
+        {ctmMetrics && (
+          <div className="mb-6 rounded-2xl border-2 border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-navy-900/80 shadow-lg shadow-emerald-500/10 overflow-hidden">
+            <div className="px-6 py-4 border-b border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-teal-500/10">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-emerald-500/20 border border-emerald-500/30">
+                    <CheckCircle className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">📞 Actual First-Call Response Time</h3>
+                    <p className="text-emerald-400/70 text-sm">Accurate data from CTM API</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                {/* Average Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Average Response</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.avg_response_hours ? ctmMetrics.avg_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">
+                    {ctmMetrics.avg_response_hours ? (ctmMetrics.avg_response_hours / 24).toFixed(2) : '—'} days
+                  </p>
+                </div>
+
+                {/* Median Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Median Response</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.median_response_hours ? ctmMetrics.median_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">
+                    {ctmMetrics.median_response_hours ? (ctmMetrics.median_response_hours / 24).toFixed(2) : '—'} days
+                  </p>
+                </div>
+
+                {/* Min Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Fastest</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.min_response_hours ? ctmMetrics.min_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">Minimum time</p>
+                </div>
+
+                {/* Max Response */}
+                <div className="rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 border border-emerald-500/30 p-4">
+                  <p className="text-emerald-400/70 text-sm font-medium mb-2">Slowest</p>
+                  <p className="text-3xl font-bold text-emerald-300">
+                    {ctmMetrics.max_response_hours ? ctmMetrics.max_response_hours.toFixed(1) : '—'}h
+                  </p>
+                  <p className="text-emerald-400/50 text-xs mt-1">Maximum time</p>
+                </div>
+              </div>
+
+              {/* Comparison with Database */}
+              {ctmMetrics.comparison_with_database && ctmMetrics.comparison_with_database.database_avg_hours && (
+                <div className="rounded-xl bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border border-blue-500/30 p-4 mb-6">
+                  <div className="flex items-start gap-4">
+                    <div className="flex-1">
+                      <p className="text-blue-400 font-medium mb-3">📊 Comparison: First Call vs Last Call</p>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <p className="text-blue-400/70 text-sm mb-1">Database (Last Call)</p>
+                          <p className="text-2xl font-bold text-blue-300">
+                            {ctmMetrics.comparison_with_database.database_avg_hours.toFixed(1)}h
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-emerald-400/70 text-sm mb-1">CTM (First Call) ✅</p>
+                          <p className="text-2xl font-bold text-emerald-300">
+                            {ctmMetrics.avg_response_hours.toFixed(1)}h
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-lg font-bold text-cyan-300">
+                        {ctmMetrics.comparison_with_database.improvement_pct ?
+                          ctmMetrics.comparison_with_database.improvement_pct.toFixed(0) : '—'}%
+                      </p>
+                      <p className="text-cyan-400/70 text-sm">faster 🚀</p>
+                    </div>
+                  </div>
+                  <p className="text-blue-400/60 text-xs mt-3">
+                    💡 {ctmMetrics.comparison_with_database.note}
+                  </p>
+                </div>
+              )}
+
+              {/* Match Stats */}
+              <div className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="text-gray-400">
+                    Matched <span className="font-bold text-emerald-400">{ctmMetrics.matched_to_ctm}</span> of <span className="font-bold text-gray-300">{ctmMetrics.total_leads_analyzed}</span> leads ({ctmMetrics.match_percentage.toFixed(1)}%)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="h-2 bg-navy-700 rounded-full w-32 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-500"
+                      style={{ width: `${Math.min(ctmMetrics.match_percentage * 10, 100)}%` }}
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Modern Tabs */}
         <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-2 mb-6 shadow-lg">
           <div className="flex gap-2">

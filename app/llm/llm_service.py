@@ -5,10 +5,12 @@ Handles all interactions with Anthropic's Claude API for generating
 marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
+import time
 from typing import Optional, List, Dict, Any
 import anthropic
 from loguru import logger
 from app.core.config import settings
+from app.services.token_usage_service import TokenUsageTracker
 from app.llm.prompt_security import (
     sanitize_user_input,
     sanitize_context_data,
@@ -24,10 +26,26 @@ class ClaudeService:
 
     This class manages API calls, conversation context, and response formatting
     for the ClearPath Marketing Analytics platform.
+
+    Uses singleton pattern to reuse the same Anthropic client across all requests,
+    avoiding connection pool exhaustion.
     """
 
+    _instance: Optional['ClaudeService'] = None
+    _initialized: bool = False
+
+    def __new__(cls):
+        """Implement singleton pattern to reuse single ClaudeService instance."""
+        if cls._instance is None:
+            cls._instance = super(ClaudeService, cls).__new__(cls)
+        return cls._instance
+
     def __init__(self):
-        """Initialize the Claude service with API credentials."""
+        """Initialize the Claude service with API credentials (only once)."""
+        # Skip re-initialization if already initialized
+        if ClaudeService._initialized:
+            return
+
         self.api_key = settings.ANTHROPIC_API_KEY
         if not self.api_key:
             logger.warning("ANTHROPIC_API_KEY not found in environment variables")
@@ -36,14 +54,22 @@ class ClaudeService:
         self.client = anthropic.Anthropic(api_key=self.api_key)
         self.model = settings.ANTHROPIC_MODEL
         self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
-        logger.info(f"ClaudeService initialized with model: {self.model}")
+        ClaudeService._initialized = True
+        logger.info(f"ClaudeService initialized (singleton) with model: {self.model}")
 
     async def generate_insight(
         self,
         user_message: str,
         system_prompt: str,
         context_data: Optional[Dict[str, Any]] = None,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        # Token tracking parameters
+        endpoint: Optional[str] = None,
+        user_id: Optional[int] = None,
+        conversation_id: Optional[int] = None,
+        message_id: Optional[int] = None,
+        request_type: Optional[str] = None,
+        extra_data: Optional[Dict[str, Any]] = None
     ) -> str:
         """
         Generate an insight using Claude based on user query and context data.
@@ -53,10 +79,18 @@ class ClaudeService:
             system_prompt: System instructions for Claude
             context_data: Optional dictionary containing campaign/keyword data
             conversation_history: Optional list of previous messages for context
+            endpoint: API endpoint for tracking (e.g., "/meta-analyst/insights")
+            user_id: User ID who made the request
+            conversation_id: Conversation ID if part of chat
+            message_id: Message ID if saved to conversations
+            request_type: Type of request for analytics (e.g., "meta_insight_smart")
+            extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
 
         Returns:
             Claude's response as a string
         """
+        start_time = time.time()
+
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
             sanitized_message = sanitize_user_input(user_message)
@@ -109,10 +143,41 @@ class ClaudeService:
             # SECURITY: Filter output for potential system prompt leakage
             filtered_response = filter_output(response_text)
 
+            # Track token usage
+            TokenUsageTracker.track_usage(
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="non_streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data
+            )
+
             logger.info(f"Received response from Claude: {len(filtered_response)} characters")
             return filtered_response
 
         except anthropic.APIError as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="non_streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data,
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Anthropic API error: {str(e)}")
             raise
         except Exception as e:
@@ -124,7 +189,14 @@ class ClaudeService:
         user_message: str,
         system_prompt: str,
         context_data: Optional[Dict[str, Any]] = None,
-        conversation_history: Optional[List[Dict[str, str]]] = None
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        # Token tracking parameters
+        endpoint: Optional[str] = None,
+        user_id: Optional[int] = None,
+        conversation_id: Optional[int] = None,
+        message_id: Optional[int] = None,
+        request_type: Optional[str] = None,
+        extra_data: Optional[Dict[str, Any]] = None
     ):
         """
         Stream an insight using Claude for real-time responses.
@@ -134,10 +206,18 @@ class ClaudeService:
             system_prompt: System instructions for Claude
             context_data: Optional dictionary containing campaign/keyword data
             conversation_history: Optional list of previous messages for context
+            endpoint: API endpoint for tracking (e.g., "/meta-analyst/insights/stream")
+            user_id: User ID who made the request
+            conversation_id: Conversation ID if part of chat
+            message_id: Message ID if saved to conversations
+            request_type: Type of request for analytics (e.g., "meta_insight_stream")
+            extra_data: Additional context for tracking (campaign_ids, account_ids, etc.)
 
         Yields:
             Chunks of Claude's response as they arrive
         """
+        start_time = time.time()
+
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
             sanitized_message = sanitize_user_input(user_message)
@@ -173,12 +253,47 @@ class ClaudeService:
                 system=enhanced_system_prompt,
                 messages=messages
             ) as stream:
+                # Yield text chunks as they arrive
                 for text in stream.text_stream:
                     yield text
+
+                # After streaming completes, get final message for token counts
+                final_message = stream.get_final_message()
+
+                # Track token usage
+                TokenUsageTracker.track_usage(
+                    input_tokens=final_message.usage.input_tokens,
+                    output_tokens=final_message.usage.output_tokens,
+                    model=self.model,
+                    endpoint=endpoint or "/llm/unknown",
+                    call_type="streaming",
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    message_id=message_id,
+                    request_type=request_type,
+                    response_time_ms=int((time.time() - start_time) * 1000),
+                    extra_data=extra_data
+                )
 
             logger.info("Streaming response completed")
 
         except anthropic.APIError as e:
+            # Track failed API call
+            TokenUsageTracker.track_usage(
+                input_tokens=0,
+                output_tokens=0,
+                model=self.model,
+                endpoint=endpoint or "/llm/unknown",
+                call_type="streaming",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                message_id=message_id,
+                request_type=request_type,
+                response_time_ms=int((time.time() - start_time) * 1000),
+                extra_data=extra_data,
+                error=True,
+                error_message=str(e)
+            )
             logger.error(f"Anthropic API error during streaming: {str(e)}")
             raise
         except Exception as e:
@@ -262,6 +377,52 @@ class ClaudeService:
 
             context_parts.append("⚠️ IMPORTANT: Use these EXACT values in your response.\n")
             context_parts.append("=" * 80 + "\n\n")
+
+        # Check for Call Notes Analytics data (NEW)
+        if "summary" in context_data and isinstance(context_data["summary"], dict):
+            summary = context_data["summary"]
+            # Check if this looks like call notes data (not campaign data)
+            if "total_notes" in summary or "total_admitted" in summary:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("📞 CALL NOTES ANALYTICS DATA - USE THESE EXACT VALUES\n")
+                context_parts.append("=" * 80 + "\n\n")
+
+                context_parts.append("**OVERALL CALL NOTES METRICS:**\n")
+                context_parts.append(f"- Total Call Notes Analyzed: {summary.get('total_notes', 0):,}\n")
+                context_parts.append(f"- Total Admitted to Treatment: {summary.get('total_admitted', 0)}\n")
+                context_parts.append(f"- Overall Admission Rate: {summary.get('overall_admission_rate', 0):.1f}%\n")
+                context_parts.append(f"- Total Barriers Identified: {summary.get('barriers_count', 0)}\n\n")
+
+                # Add full barrier details if available
+                barriers = context_data.get("barriers", [])
+                if barriers:
+                    context_parts.append("**DETAILED BARRIER BREAKDOWN:**\n")
+                    for barrier in barriers[:15]:  # Show top 15 barriers
+                        pattern = barrier.get("pattern", "unknown")
+                        count = barrier.get("count", 0)
+                        admission_rate = barrier.get("admission_rate", 0)
+                        severity = barrier.get("severity", "MEDIUM")
+                        context_parts.append(f"- {pattern}: {count} mentions, {admission_rate:.1f}% admission rate [{severity}]\n")
+                    context_parts.append("\n")
+
+                # Add patterns if available
+                patterns = context_data.get("patterns", {})
+                if patterns:
+                    context_parts.append("**SUBSTANCE & SUCCESS FACTOR PATTERNS:**\n")
+                    substances = {k: v for k, v in patterns.items() if any(x in k.lower() for x in ['alcohol', 'meth', 'cocaine', 'marijuana', 'opioid'])}
+                    success_factors = {k: v for k, v in patterns.items() if any(x in k.lower() for x in ['family', 'employer', 'self', 'court'])}
+
+                    if substances:
+                        context_parts.append("Substances: ")
+                        context_parts.append(", ".join([f"{k} ({v})" for k, v in list(substances.items())[:5]]) + "\n")
+                    if success_factors:
+                        context_parts.append("Success Factors: ")
+                        context_parts.append(", ".join([f"{k} ({v})" for k, v in list(success_factors.items())[:5]]) + "\n")
+                    context_parts.append("\n")
+
+                context_parts.append("⚠️ IMPORTANT: Use these EXACT metrics when analyzing call notes. These are real data from Salesforce.\n")
+                context_parts.append("=" * 80 + "\n\n")
+                return "".join(context_parts)  # Return early for call notes
 
         # Check for Google Ads data in cross-platform context (google_data key)
         if "google_data" in context_data and context_data["google_data"]:
