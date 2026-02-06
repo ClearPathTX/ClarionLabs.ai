@@ -306,6 +306,7 @@ class MetaFatigueDetector:
         os.makedirs(model_dir, exist_ok=True)
 
         self.classifier = None
+        self.feature_columns = None  # Set during training, loaded from disk
 
     def create_fatigue_labels(self, df: pd.DataFrame) -> np.ndarray:
         """
@@ -340,12 +341,37 @@ class MetaFatigueDetector:
 
         return labels
 
-    def prepare_features(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Prepare features for training/prediction."""
-        # Select available feature columns
-        available_features = [col for col in self.FEATURE_COLUMNS if col in df.columns]
-        X = df[available_features].copy()
-        X = X.fillna(0)
+    def prepare_features(self, df: pd.DataFrame, is_training: bool = False) -> pd.DataFrame:
+        """
+        Prepare features for training/prediction.
+
+        Args:
+            df: Input DataFrame
+            is_training: If True, set feature_columns from available data
+
+        Returns:
+            Feature DataFrame
+        """
+        # Determine which feature columns to use
+        if is_training:
+            # During training: determine available features and save them
+            self.feature_columns = [col for col in self.FEATURE_COLUMNS if col in df.columns]
+            feature_cols = self.feature_columns
+        elif self.feature_columns is not None:
+            # During prediction: use saved feature columns
+            feature_cols = self.feature_columns
+        else:
+            # Fallback to class constant if not trained yet
+            feature_cols = [col for col in self.FEATURE_COLUMNS if col in df.columns]
+
+        # Build feature matrix with all required columns (fill missing with 0)
+        X = pd.DataFrame(index=df.index)
+        for col in feature_cols:
+            if col in df.columns:
+                X[col] = df[col].fillna(0)
+            else:
+                X[col] = 0
+
         return X
 
     def train(
@@ -369,7 +395,7 @@ class MetaFatigueDetector:
 
         # Create labels
         y = self.create_fatigue_labels(df)
-        X = self.prepare_features(df)
+        X = self.prepare_features(df, is_training=True)
 
         fatigued_count = int(y.sum())
         healthy_count = len(y) - fatigued_count
@@ -555,16 +581,31 @@ class MetaFatigueDetector:
             raise ValueError("No model to save")
 
         joblib.dump(self.classifier, os.path.join(self.model_dir, 'classifier.pkl'))
+
+        # Save feature columns to prevent version mismatch issues
+        if self.feature_columns is not None:
+            joblib.dump(self.feature_columns, os.path.join(self.model_dir, 'feature_columns.pkl'))
+
         logger.success(f"Fatigue detection model saved to {self.model_dir}")
 
     def load(self):
         """Load trained model from disk."""
         classifier_path = os.path.join(self.model_dir, 'classifier.pkl')
+        features_path = os.path.join(self.model_dir, 'feature_columns.pkl')
 
         if not os.path.exists(classifier_path):
             raise FileNotFoundError(f"No trained model found at {classifier_path}")
 
         self.classifier = joblib.load(classifier_path)
+
+        # Load feature columns if available (for backwards compatibility)
+        if os.path.exists(features_path):
+            self.feature_columns = joblib.load(features_path)
+        else:
+            # Fallback to class constant for old models
+            self.feature_columns = self.FEATURE_COLUMNS.copy()
+            logger.warning(f"Feature columns not found at {features_path} - using class default")
+
         logger.success(f"Fatigue detection model loaded from {self.model_dir}")
 
 

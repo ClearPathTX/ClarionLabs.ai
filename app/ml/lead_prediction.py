@@ -309,53 +309,67 @@ class LeadPredictionModel:
     Uses LightGBM regressor to predict expected leads.
     """
 
+    # All possible feature columns (based on correlation analysis)
+    ALL_FEATURE_COLUMNS = [
+        # Performance metrics (strongest predictors)
+        'conversions',      # r=0.92 - strongest predictor
+        'cost',             # r=0.88
+        'clicks',           # r=0.60
+        'impressions',      # r=0.69
+
+        # Quality metrics
+        'quality_score',    # r=0.46
+        'ctr',
+
+        # Derived features
+        'unique_keywords',  # r=0.76
+        'days_active',      # r=0.90
+        'cost_per_click',   # r=0.59
+        'conversion_rate',
+        'clicks_per_day',
+
+        # Position metrics
+        'impression_share',
+        'top_impression'
+    ]
+
     def __init__(self, model_dir: str = "./models/lead_prediction"):
         self.model_dir = model_dir
         os.makedirs(model_dir, exist_ok=True)
 
         self.regressor = None
-        self.feature_columns = None
+        self.feature_columns = None  # Set during training, loaded from disk
 
-    def prepare_features(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
+    def prepare_features(self, df: pd.DataFrame, is_training: bool = True) -> Tuple[pd.DataFrame, pd.Series]:
         """
-        Prepare features for training.
+        Prepare features for training or prediction.
 
         Args:
             df: Input dataframe
+            is_training: If True, determine feature columns from data. If False, use saved columns.
 
         Returns:
             Tuple of (X features, y target)
         """
-        # Define feature columns (based on correlation analysis)
-        self.feature_columns = [
-            # Performance metrics (strongest predictors)
-            'conversions',      # r=0.92 - strongest predictor
-            'cost',             # r=0.88
-            'clicks',           # r=0.60
-            'impressions',      # r=0.69
+        if is_training:
+            # During training: determine which features are available and save them
+            available_features = [col for col in self.ALL_FEATURE_COLUMNS if col in df.columns]
+            self.feature_columns = available_features
+            logger.info(f"Training with {len(self.feature_columns)} features")
+        else:
+            # During prediction: use saved feature columns
+            if self.feature_columns is None:
+                raise ValueError("Model not trained or loaded. feature_columns is None.")
 
-            # Quality metrics
-            'quality_score',    # r=0.46
-            'ctr',
+        # Build feature matrix with all required columns (fill missing with 0)
+        X = pd.DataFrame(index=df.index)
+        for col in self.feature_columns:
+            if col in df.columns:
+                X[col] = df[col].fillna(0)
+            else:
+                X[col] = 0
 
-            # Derived features
-            'unique_keywords',  # r=0.76
-            'days_active',      # r=0.90
-            'cost_per_click',   # r=0.59
-            'conversion_rate',
-            'clicks_per_day',
-
-            # Position metrics
-            'impression_share',
-            'top_impression'
-        ]
-
-        # Only use columns that exist
-        available_features = [col for col in self.feature_columns if col in df.columns]
-        self.feature_columns = available_features
-
-        X = df[self.feature_columns].copy()
-        y = df['leads']
+        y = df['leads'] if 'leads' in df.columns else pd.Series([0] * len(df))
 
         return X, y
 
@@ -449,8 +463,8 @@ class LeadPredictionModel:
         if self.regressor is None:
             raise ValueError("Model not trained. Call train() first.")
 
-        # Ensure features match training
-        X = df[self.feature_columns].copy()
+        # Prepare features using saved feature columns (is_training=False)
+        X, _ = self.prepare_features(df, is_training=False)
 
         # Predict
         predictions = self.regressor.predict(X)
@@ -518,6 +532,42 @@ class LeadPredictionModel:
         self.feature_columns = joblib.load(features_path)
 
         logger.success(f"Lead model loaded from {self.model_dir}")
+
+    def evaluate(self, df: pd.DataFrame) -> Dict:
+        """
+        Evaluate model performance on a dataset.
+
+        Args:
+            df: DataFrame with features and 'leads' target column
+
+        Returns:
+            Dictionary with regression metrics
+        """
+        if self.regressor is None:
+            raise ValueError("Model not loaded. Call load() first.")
+
+        # Prepare features using saved feature columns (is_training=False)
+        X, y = self.prepare_features(df, is_training=False)
+
+        # Predictions
+        y_pred = self.regressor.predict(X)
+        y_pred = np.maximum(y_pred, 0)  # No negative predictions
+
+        # Metrics
+        metrics = {
+            'mae': float(mean_absolute_error(y, y_pred)),
+            'rmse': float(np.sqrt(mean_squared_error(y, y_pred))),
+            'r2': float(r2_score(y, y_pred))
+        }
+
+        logger.info(f"Lead model evaluation: MAE={metrics['mae']:.4f}, R²={metrics['r2']:.4f}")
+
+        return {
+            'metrics': metrics,
+            'samples_evaluated': len(df),
+            'total_actual_leads': int(y.sum()),
+            'total_predicted_leads': int(y_pred.sum())
+        }
 
 
 class LeadOptimizationEngine:

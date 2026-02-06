@@ -405,7 +405,10 @@ class CallPredictionModel:
             predicted_volume = self.regressor.predict(X_features)
             predicted_volume = np.maximum(predicted_volume, 0)
         else:
+            # No regressor trained - combined_score will be zero
+            # This happens when training data had no samples with calls > 0
             predicted_volume = np.zeros(len(X))
+            logger.warning("Regressor not available - using call_probability only (combined_score will be zero)")
 
         # Combined score
         combined_score = call_probability * predicted_volume
@@ -433,6 +436,65 @@ class CallPredictionModel:
         self.feature_columns = joblib.load(os.path.join(self.model_dir, 'feature_columns.pkl'))
 
         logger.success(f"Models loaded from {self.model_dir}")
+
+    def evaluate(self, df: pd.DataFrame) -> Dict:
+        """
+        Evaluate model performance on a dataset.
+
+        Args:
+            df: DataFrame with features and targets (must have 'has_calls' and 'calls' columns)
+
+        Returns:
+            Dictionary with classification and regression metrics
+        """
+        if self.classifier is None:
+            raise ValueError("Model not loaded. Call load() first.")
+
+        # Build feature matrix with all required columns (fill missing with 0)
+        X = pd.DataFrame(index=df.index)
+        missing_features = []
+        for col in self.feature_columns:
+            if col in df.columns:
+                X[col] = df[col].fillna(0)
+            else:
+                X[col] = 0
+                missing_features.append(col)
+
+        if missing_features:
+            logger.warning(f"Missing {len(missing_features)} features (filled with 0): {missing_features[:5]}...")
+
+        y_class = df['has_calls'] if 'has_calls' in df.columns else (df['calls'] > 0).astype(int)
+        y_reg = df['calls']
+
+        # Classification metrics
+        y_class_pred = self.classifier.predict(X)
+        y_class_proba = self.classifier.predict_proba(X)[:, 1]
+
+        class_metrics = {
+            'auc': roc_auc_score(y_class, y_class_proba) if len(np.unique(y_class)) > 1 else 0.5,
+            'accuracy': float((y_class_pred == y_class).mean())
+        }
+
+        # Regression metrics
+        reg_metrics = {}
+        if self.regressor is not None:
+            y_reg_pred = self.regressor.predict(X)
+            y_reg_pred = np.maximum(y_reg_pred, 0)
+            y_reg_pred_combined = y_reg_pred * y_class_proba
+
+            reg_metrics = {
+                'mae': float(mean_absolute_error(y_reg, y_reg_pred_combined)),
+                'rmse': float(np.sqrt(mean_squared_error(y_reg, y_reg_pred_combined))),
+                'r2': float(r2_score(y_reg, y_reg_pred_combined))
+            }
+
+        logger.info(f"Evaluation complete: AUC={class_metrics['auc']:.4f}, Accuracy={class_metrics['accuracy']:.4f}")
+
+        return {
+            'classification': class_metrics,
+            'regression': reg_metrics,
+            'samples_evaluated': len(df)
+        }
 
 
 class CallOptimizationEngine:
