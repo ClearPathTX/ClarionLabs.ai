@@ -47,6 +47,7 @@ from app.config.agent_cadences import (
     get_age_group_for_lead,
     get_max_attempts_for_age_group
 )
+from app.services import salesforce_service
 
 # WebSocket manager for admin dashboard (set by admin_ws_api.py)
 _admin_websocket_manager = None
@@ -356,6 +357,9 @@ class AutoDialerService:
         self._round_robin_lock = asyncio.Lock()
         self._call_history_lock = asyncio.Lock()
 
+        # Per-rep CTM queue routing
+        self._ctm_queue_number: Optional[str] = None
+
         # Power Dialer restructuring: Age group selection and decision state
         self._selected_age_group: str = "all"
         self._pending_decision_lead_id: Optional[str] = None
@@ -409,7 +413,10 @@ class AutoDialerService:
                 self._state.paused_at = session.paused_at
                 if session.transfer_phone:
                     self._config.rep_phone_number = session.transfer_phone
-                logger.info(f"Restored session for rep {self._rep_id}: status={session.status}, available={session.is_available}")
+                if session.ctm_queue_number:
+                    self._ctm_queue_number = session.ctm_queue_number
+                    self._config.ctm_queue_number = session.ctm_queue_number
+                logger.info(f"Restored session for rep {self._rep_id}: status={session.status}, available={session.is_available}, ctm={session.ctm_queue_number or 'none'}")
             else:
                 # Create new session
                 new_session = RepDialerSessionDB(
@@ -442,6 +449,7 @@ class AutoDialerService:
                     session.active_calls = len(self._active_calls)
                     session.last_call_at = datetime.utcnow() if self._active_calls else session.last_call_at
                     session.transfer_phone = self._config.rep_phone_number
+                    session.ctm_queue_number = self._ctm_queue_number
                     session.rep_name = self._rep_name
                     session.updated_at = datetime.utcnow()
                     logger.debug(f"Synced session for rep {self._rep_id} to DB")
@@ -600,6 +608,9 @@ class AutoDialerService:
 
     def update_config(self, config: DialerConfig) -> DialerConfig:
         """Update dialer configuration."""
+        # Sync CTM queue number from config to instance variable
+        if config.ctm_queue_number is not None:
+            self._ctm_queue_number = config.ctm_queue_number or None
         self._config = config
         logger.info(f"Dialer config updated: {config.dict()}")
         return self._config
@@ -750,6 +761,9 @@ class AutoDialerService:
             retry_step=retry_step,
             # CRITICAL: Include created_at for retry cadence calculations
             created_at=db_lead.created_at or datetime.utcnow(),
+            # Salesforce integration (for direct link to SF Lead record)
+            salesforce_lead_id=db_lead.salesforce_lead_id,
+            salesforce_instance_url=db_lead.salesforce_instance_url,
         )
 
     def _update_lead_status_in_db(self, lead_id: str, dialer_status: str) -> bool:
@@ -1750,11 +1764,20 @@ class AutoDialerService:
         Get the transfer phone number for a lead.
 
         Priority order:
-        1. Lead's facility_transfer_number (from power_dialer_leads table)
-        2. Config rep_phone_number (global config)
-        3. Default transfer number
+        1. Rep's CTM queue number (per-rep CTM routing)
+        2. Lead's facility_transfer_number (from power_dialer_leads table)
+        3. Config rep_phone_number (global config)
+        4. Default transfer number
         """
-        # Priority 1: Facility-specific transfer number from the lead
+        # Priority 1: Rep's dedicated CTM queue number
+        if self._ctm_queue_number:
+            import sys
+            sys.stderr.write(f"[TRANSFER] Using rep CTM queue number: {self._ctm_queue_number} for rep {self._rep_id}\n")
+            sys.stderr.flush()
+            logger.info(f"[TRANSFER] Using rep CTM queue number: {self._ctm_queue_number} for rep {self._rep_id}")
+            return self._ctm_queue_number
+
+        # Priority 2: Facility-specific transfer number from the lead
         if hasattr(lead, 'facility_transfer_number') and lead.facility_transfer_number:
             transfer_num = lead.facility_transfer_number
             # Normalize to E.164 format (+1XXXXXXXXXX) for Twilio
@@ -1773,11 +1796,39 @@ class AutoDialerService:
             logger.info(f"[TRANSFER] Using facility transfer number: {transfer_num} for {lead.account_name}")
             return transfer_num
 
-        # Priority 2: Use config rep_phone_number if set
+        # Priority 3: Look up from Facility table by facility name
+        if hasattr(lead, 'account_name') and lead.account_name:
+            try:
+                from app.db.session import MarketingSessionLocal
+                from app.models.sqlalchemy_models import Facility as FacilityModel
+                with MarketingSessionLocal() as mkt_db:
+                    facility = mkt_db.query(FacilityModel).filter(
+                        FacilityModel.name == lead.account_name,
+                        FacilityModel.is_active == True
+                    ).first()
+                    if facility and facility.transfer_number:
+                        transfer_num = facility.transfer_number
+                        if not transfer_num.startswith('+'):
+                            digits = ''.join(c for c in transfer_num if c.isdigit())
+                            if len(digits) == 10:
+                                transfer_num = f"+1{digits}"
+                            elif len(digits) == 11 and digits.startswith('1'):
+                                transfer_num = f"+{digits}"
+                            else:
+                                transfer_num = f"+{digits}"
+                        import sys
+                        sys.stderr.write(f"[TRANSFER] Using facility table transfer number: {transfer_num} for {lead.account_name}\n")
+                        sys.stderr.flush()
+                        logger.info(f"[TRANSFER] Using facility table transfer number: {transfer_num} for {lead.account_name}")
+                        return transfer_num
+            except Exception as e:
+                logger.warning(f"[TRANSFER] Error looking up facility transfer number for {lead.account_name}: {e}")
+
+        # Priority 4: Use config rep_phone_number if set
         if self._config.rep_phone_number:
             return self._config.rep_phone_number
 
-        # Priority 3: Default transfer number
+        # Priority 5: Default transfer number
         return "+18447079193"
 
     async def _place_call(self, lead: DialerLead) -> Optional[DialerCall]:
@@ -2662,6 +2713,16 @@ class AutoDialerService:
             logger.info(f"Dialed rep {rep_number} for queue {queue_name}, "
                        f"caller_id={caller_id}, lead_name={lead_name}, lead_phone={lead_phone}")
 
+            # Log CTM transfer correlation for call matching
+            self._log_ctm_transfer_correlation(
+                twilio_from_number=caller_id,
+                ctm_tracking_number=rep_number,
+                call_sid=original_call_sid,
+                rep_call_sid=call.sid,
+                lead=lead,
+                call_record=call_record,
+            )
+
         except Exception as e:
             # If using lead's phone failed (Twilio rejected it), retry with Twilio number
             if lead_phone and caller_id == lead_phone and "from" in str(e).lower():
@@ -2679,6 +2740,16 @@ class AutoDialerService:
                     )
                     sys.stderr.write(f"[PARALLEL] Retry succeeded with Twilio number {fallback_caller_id}\n")
                     sys.stderr.flush()
+
+                    # Log CTM correlation with the fallback Twilio number
+                    self._log_ctm_transfer_correlation(
+                        twilio_from_number=fallback_caller_id,
+                        ctm_tracking_number=rep_number,
+                        call_sid=original_call_sid,
+                        rep_call_sid=call.sid,
+                        lead=lead,
+                        call_record=call_record,
+                    )
                     return
                 except Exception as retry_e:
                     logger.error(f"Retry also failed: {retry_e}")
@@ -2686,6 +2757,73 @@ class AutoDialerService:
             sys.stderr.write(f"[PARALLEL] ERROR dialing rep: {e}\n")
             sys.stderr.flush()
             logger.error(f"Failed to dial rep for queue: {e}")
+
+    def _log_ctm_transfer_correlation(
+        self,
+        twilio_from_number: str,
+        ctm_tracking_number: str,
+        call_sid: str,
+        rep_call_sid: Optional[str],
+        lead: Optional[DialerLead],
+        call_record: Optional[DialerCall],
+    ):
+        """
+        Log a transfer correlation record so CTM Lambda can match inbound calls.
+
+        Writes a pending record to ctm_transfer_correlations with denormalized
+        lead data. The CTM Lambda queries this table to identify which lead
+        is being transferred when Twilio's caller ID doesn't show the lead's phone.
+
+        Must not raise - transfer should proceed even if logging fails.
+        """
+        try:
+            from app.models.sqlalchemy_models import CTMTransferCorrelation
+
+            db = self._get_db_session()
+            correlation = CTMTransferCorrelation(
+                twilio_from_number=twilio_from_number,
+                ctm_tracking_number=ctm_tracking_number,
+                call_sid=call_sid,
+                rep_call_sid=rep_call_sid,
+                lead_id=int(lead.id) if lead else (int(call_record.lead_id) if call_record else 0),
+                lead_phone=lead.phone_number if lead else (call_record.to_number if call_record else ""),
+                lead_name=lead.name if lead else (call_record.lead_name if call_record else None),
+                lead_state=lead.state if lead else (call_record.lead_state if call_record else None),
+                facility_name=lead.account_name if lead and hasattr(lead, 'account_name') else (
+                    call_record.account_name if call_record else None
+                ),
+                form_responses=lead.form_responses if lead and hasattr(lead, 'form_responses') else (
+                    call_record.form_responses if call_record else None
+                ),
+                campaign_name=lead.campaign_name if lead and hasattr(lead, 'campaign_name') else (
+                    call_record.campaign_name if call_record else None
+                ),
+                ad_name=lead.ad_name if lead and hasattr(lead, 'ad_name') else (
+                    call_record.ad_name if call_record else None
+                ),
+                form_name=lead.form_name if lead and hasattr(lead, 'form_name') else (
+                    call_record.form_name if call_record else None
+                ),
+                rep_id=self._rep_id,
+                status='pending',
+            )
+            db.add(correlation)
+            db.commit()
+
+            sys.stderr.write(
+                f"[CTM-CORRELATION] Logged transfer: {twilio_from_number} -> {ctm_tracking_number}, "
+                f"call_sid={call_sid}, lead={lead.name if lead else 'unknown'}\n"
+            )
+            sys.stderr.flush()
+            logger.info(
+                f"[CTM-CORRELATION] Logged transfer: {twilio_from_number} -> {ctm_tracking_number}, "
+                f"call_sid={call_sid}, lead_id={correlation.lead_id}"
+            )
+        except Exception as e:
+            # Never fail the transfer - correlation is best-effort
+            logger.error(f"[CTM-CORRELATION] Failed to log transfer correlation: {e}")
+            sys.stderr.write(f"[CTM-CORRELATION] ERROR: {e}\n")
+            sys.stderr.flush()
 
     async def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""
@@ -2790,6 +2928,33 @@ class AutoDialerService:
             call.ended_at = datetime.utcnow()
             if duration:
                 call.duration_seconds = duration
+
+            # ==========================================================================
+            # Salesforce Activity Logging: Log completed call to Salesforce
+            # ==========================================================================
+            if lead:
+                # Determine call outcome for Salesforce
+                if call.was_transferred and duration and duration >= 50:
+                    sf_outcome = "Connected - Transferred to Rep"
+                elif call.was_transferred and duration and duration < 50:
+                    sf_outcome = "Answered - Short Call"
+                elif not call.was_transferred and duration and duration > 0:
+                    sf_outcome = "Answered - Not Transferred"
+                else:
+                    sf_outcome = "No Answer"
+
+                # Trigger background task to log to Salesforce (non-blocking)
+                asyncio.create_task(
+                    salesforce_service.log_call_to_salesforce_background(
+                        lead_id=int(lead.id),
+                        rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                        attempt_number=lead.attempts or 0,
+                        outcome=sf_outcome,
+                        duration_seconds=duration,
+                        facility_name=lead.account_name,
+                        campaign_name=getattr(lead, 'campaign_name', None)
+                    )
+                )
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:

@@ -4,10 +4,15 @@ Blogpost API Routes
 FastAPI endpoints for AI-powered blog post generation for treatment facilities.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Depends
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, AsyncGenerator
+from sqlalchemy.orm import Session
+
+from app.db.session import get_app_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 from loguru import logger
 import anthropic
 import os
@@ -246,7 +251,10 @@ class BlogpostResponse(BaseModel):
 
 
 @router.post("/analyze-csv", response_model=CSVAnalysisResponse)
-async def analyze_csv(request: CSVAnalysisRequest):
+async def analyze_csv(
+    request: CSVAnalysisRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Analyze CSV data with Claude to extract keyword insights and strategy.
 
@@ -356,7 +364,10 @@ IMPORTANT:
 
 
 @router.post("/generate", response_model=BlogpostResponse)
-async def generate_blogpost(request: BlogpostRequest):
+async def generate_blogpost(
+    request: BlogpostRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a blog post for a treatment facility using Claude AI.
 
@@ -463,7 +474,10 @@ async def generate_blogpost(request: BlogpostRequest):
 
 
 @router.post("/generate-stream")
-async def generate_blogpost_stream(request: BlogpostRequest):
+async def generate_blogpost_stream(
+    request: BlogpostRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a blog post with streaming support for real-time content updates.
 

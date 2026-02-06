@@ -1,7 +1,11 @@
 import { authApi } from './authApi'
 import { API_URL } from '../config'
 
-const API_KEY = import.meta.env.VITE_API_KEY || 'clearpath-ml-dev-key-2024'
+// API key must be provided via environment variable - no fallback to prevent accidental exposure
+const API_KEY = import.meta.env.VITE_API_KEY
+if (!API_KEY && import.meta.env.MODE === 'production') {
+  console.error('VITE_API_KEY environment variable is not set in production!')
+}
 
 // ============================================================================
 // Request Cache for Performance Optimization
@@ -297,6 +301,10 @@ class MetaAdsApiService {
     const token = authApi.getToken()
     if (token && !token.startsWith('mock-')) {
       return `Bearer ${token}`
+    }
+    // Require valid API key - throw if not configured
+    if (!this.apiKey) {
+      throw new Error('API key not configured. Please set VITE_API_KEY environment variable.')
     }
     return `Bearer ${this.apiKey}`
   }

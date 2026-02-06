@@ -30,6 +30,8 @@ from app.models.messenger_schemas import (
 )
 from app.services.sendblue_service import get_sendblue_service
 from app.services.sendblue_exceptions import SendBlueError
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +45,7 @@ async def list_conversations(
     has_unread: Optional[bool] = Query(None, description="Filter by unread messages"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """List all conversations (leads with message history)"""
@@ -153,7 +156,7 @@ async def list_conversations(
 
 
 @router.get("/stats", response_model=MessengerStats)
-async def get_stats(db: Session = Depends(get_app_db)):
+async def get_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_app_db)):
     """Get messenger statistics"""
 
     # Total messages sent (outbound)
@@ -204,6 +207,7 @@ async def get_messages(
     lead_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
+    current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):
@@ -236,6 +240,7 @@ async def get_messages(
 async def send_message(
     lead_id: int,
     message: MessageCreate,
+    current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):
@@ -316,6 +321,7 @@ async def send_message(
 async def mark_messages_read(
     lead_id: int,
     user_id: Optional[int] = Query(None, description="User marking as read"),
+    current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):
@@ -441,6 +447,7 @@ async def list_leads_for_messaging(
     filter_type: Optional[str] = Query(None, description="Filter: replied, new, no_reply"),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=1000),
+    current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):
@@ -510,16 +517,19 @@ async def list_leads_for_messaging(
             lead_ids_to_include = leads_with_no_reply
 
     # Build the final query with ID filtering
+    # Using parameterized queries to prevent SQL injection
     if lead_ids_to_include is not None:
         if not lead_ids_to_include:
             # No leads match the filter
             return ConversationListResponse(conversations=[], total=0)
-        # Add IN clause for included IDs
-        where_clauses.append(f"id IN ({','.join(str(id) for id in lead_ids_to_include)})")
+        # Add IN clause for included IDs using parameterized query
+        where_clauses.append("id = ANY(:include_ids)")
+        params["include_ids"] = list(lead_ids_to_include)
 
     if lead_ids_to_exclude is not None and lead_ids_to_exclude:
-        # Add NOT IN clause for excluded IDs
-        where_clauses.append(f"id NOT IN ({','.join(str(id) for id in lead_ids_to_exclude)})")
+        # Add NOT IN clause for excluded IDs using parameterized query
+        where_clauses.append("NOT (id = ANY(:exclude_ids))")
+        params["exclude_ids"] = list(lead_ids_to_exclude)
 
     where_sql = " AND ".join(where_clauses)
 
@@ -636,6 +646,7 @@ async def send_direct_message(
     media_url: Optional[str] = Query(None, description="Optional media URL"),
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
+    current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_marketing_db),
     app_db: Session = Depends(get_app_db),
 ):

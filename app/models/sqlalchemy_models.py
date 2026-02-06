@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric
+    Index, UniqueConstraint, func, Numeric
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 from sqlalchemy.orm import relationship, backref
 from app.db.session import Base
@@ -23,6 +23,8 @@ class User(Base):
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)
+    # Tokens issued before this time are invalid (set on password change/reset)
+    tokens_invalidated_at = Column(DateTime, nullable=True)
 
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
@@ -42,6 +44,29 @@ class User(Base):
     __table_args__ = (
         Index('ix_user_email_active', 'email', 'is_active'),
         Index('ix_user_role', 'role'),
+    )
+
+
+class RevokedToken(Base):
+    """
+    Stores revoked JWT tokens for internal users.
+    Tokens are checked against this table on each request to support logout/revocation.
+    Old entries are automatically cleaned up via scheduled job.
+    """
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(36), unique=True, nullable=False, index=True)  # JWT ID (UUID)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    revoked_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)  # Token's original expiry (for cleanup)
+    reason = Column(String(50), nullable=True)  # "logout", "password_change", "admin_revoke"
+
+    user = relationship("User", backref=backref("revoked_tokens", cascade="all, delete-orphan"))
+
+    __table_args__ = (
+        Index('ix_revoked_token_jti', 'jti'),
+        Index('ix_revoked_token_expires', 'expires_at'),  # For cleanup queries
     )
 
 
@@ -1962,6 +1987,18 @@ class PowerDialerLead(Base):
     status = Column(String(100), nullable=True)
     lead_source = Column(String(100), nullable=True)
 
+    # Salesforce Integration (added 2026-02-04)
+    # Note: salesforce_lead_id and salesforce_last_sync_at already existed in production
+    # Migration 027 added: salesforce_instance_url, salesforce_link_source
+    # Migration 028 added: salesforce_sync_attempted_at for retry logic
+    salesforce_lead_id = Column(String(18), nullable=True, index=True)  # 18-character SF Lead ID
+    salesforce_last_sync_at = Column(DateTime(timezone=True), nullable=True)  # Last successful SF sync (existing name)
+    salesforce_sync_status = Column(String(50), nullable=True)  # Sync status (existing column)
+    salesforce_sync_error = Column(Text, nullable=True)  # Sync error message (existing column)
+    salesforce_instance_url = Column(String(255), nullable=True)  # SF instance URL (new)
+    salesforce_link_source = Column(String(20), nullable=True)  # How SF ID was obtained (new)
+    salesforce_sync_attempted_at = Column(DateTime(timezone=True), nullable=True, index=True)  # First sync attempt time (for retry logic)
+
     __table_args__ = (
         # Unique constraint for deduplication (same lead from same form)
         UniqueConstraint('meta_lead_id', 'form_id', name='uq_power_dialer_lead_source'),
@@ -2201,6 +2238,7 @@ class RepDialerSessionDB(Base):
 
     # Rep config (cached from user for quick access)
     transfer_phone = Column(String(50), nullable=True)
+    ctm_queue_number = Column(String(50), nullable=True)  # Rep's dedicated CTM tracking number
     rep_name = Column(String(255), nullable=True)
 
     # Age group selection for dialing
@@ -2261,6 +2299,61 @@ class RepActiveCallDB(Base):
 
     __table_args__ = (
         Index('ix_rep_active_calls_rep_status', 'rep_id', 'status'),
+    )
+
+
+class CTMTransferCorrelation(Base):
+    """
+    Correlation records for matching Power Dialer transfers to CTM inbound calls.
+
+    When the dialer transfers a call to CTM, Twilio uses one of ~50 state-based
+    numbers as caller ID (not the lead's phone). This table bridges the gap:
+    the dialer logs the transfer intent here, and a CTM Lambda queries our API
+    to match the incoming call to the correct lead.
+
+    Matching key: twilio_from_number + ctm_tracking_number + timestamp window
+    """
+    __tablename__ = "ctm_transfer_correlations"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    # Correlation key fields
+    twilio_from_number = Column(String(20), nullable=False, index=True)
+    ctm_tracking_number = Column(String(20), nullable=False, index=True)
+
+    # Call identifiers
+    call_sid = Column(String(50), nullable=False, unique=True, index=True)
+    rep_call_sid = Column(String(50), nullable=True, index=True)
+
+    # Lead information (denormalized for fast CTM Lambda response)
+    lead_id = Column(Integer, nullable=False, index=True)
+    lead_phone = Column(String(20), nullable=False)
+    lead_name = Column(String(500), nullable=True)
+    lead_state = Column(String(10), nullable=True)
+    facility_name = Column(String(255), nullable=True)
+
+    # Additional context for CTM activity update
+    form_responses = Column(JSONB, nullable=True)
+    campaign_name = Column(String(500), nullable=True)
+    ad_name = Column(String(500), nullable=True)
+    form_name = Column(String(500), nullable=True)
+
+    # Rep info
+    rep_id = Column(Integer, nullable=True)
+    rep_name = Column(String(255), nullable=True)
+
+    # Status tracking: pending -> claimed -> completed | expired | collision
+    status = Column(String(20), default='pending', nullable=False, index=True)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    expired_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_ctm_correlation_lookup', 'twilio_from_number', 'ctm_tracking_number', 'status', 'created_at'),
+        Index('ix_ctm_correlation_status_created', 'status', 'created_at'),
     )
 
 

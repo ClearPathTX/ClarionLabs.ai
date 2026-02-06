@@ -270,10 +270,19 @@ def get_table_row_count(table_name: str, model, db: Session, use_cache: bool = T
 
     # Get fresh count from database
     try:
+        # Validate table_name is in allowed list (defense in depth)
+        if table_name not in TABLE_MODELS:
+            logger.warning(f"get_table_row_count called with invalid table: {table_name}")
+            count = db.query(model).count()
+            _row_count_cache[table_name] = (count, current_time)
+            return count or 0
+
         # Use PostgreSQL's fast approximate count for large tables
-        result = db.execute(text(
-            f"SELECT reltuples::bigint FROM pg_class WHERE relname = '{table_name}'"
-        ))
+        # Using parameterized query to prevent SQL injection
+        result = db.execute(
+            text("SELECT reltuples::bigint FROM pg_class WHERE relname = :table_name"),
+            {"table_name": table_name}
+        )
         count = result.scalar()
 
         # Fall back to exact count if approximate not available

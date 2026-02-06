@@ -24,6 +24,8 @@ from app.services.sendblue_service import (
     substitute_template_placeholders,
 )
 from app.services.sendblue_exceptions import SendBlueError
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,7 @@ async def list_templates(
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """List all message templates with optional filtering"""
@@ -61,6 +64,7 @@ async def list_templates(
 @router.post("", response_model=MessageTemplateResponse, status_code=201)
 async def create_template(
     template: MessageTemplateCreate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Create a new message template"""
@@ -86,6 +90,7 @@ async def create_template(
 @router.get("/{template_id}", response_model=MessageTemplateResponse)
 async def get_template(
     template_id: int,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Get a specific message template"""
@@ -99,6 +104,7 @@ async def get_template(
 async def update_template(
     template_id: int,
     updates: MessageTemplateUpdate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Update a message template"""
@@ -120,6 +126,7 @@ async def update_template(
 @router.delete("/{template_id}", status_code=204)
 async def delete_template(
     template_id: int,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Delete a message template"""
@@ -137,6 +144,7 @@ async def delete_template(
 @router.post("/test", response_model=SendTestMessageResponse)
 async def send_test_message(
     request: SendTestMessageRequest,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Send a test message using a template"""
@@ -188,6 +196,7 @@ async def send_test_message(
 
 @router.get("/facilities/list", response_model=list)
 async def list_facilities_with_templates(
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_app_db),
 ):
     """Get list of unique facility names that have templates"""

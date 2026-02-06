@@ -18,6 +18,8 @@ import anthropic
 from loguru import logger
 
 from app.core.config import settings
+from app.llm.prompt_security import sanitize_user_input, detect_injection
+from app.llm.cost_monitoring import track_usage
 # Note: MetaQueryParser and QueryParser imports removed - no longer using regex fallback
 
 
@@ -447,6 +449,9 @@ class SmartQueryParser:
             ParsedQuery with extracted information
         """
         try:
+            # SECURITY: Sanitize user input to detect/log prompt injection attempts
+            sanitized_query = sanitize_user_input(query)
+
             # Build the prompt with facility variations
             account_list = "\n".join([
                 f"- {acc['name']} (ID: {acc['account_id']})"
@@ -465,13 +470,14 @@ PREVIOUS CONTEXT:
 - Last intent: {conversation_context.get('last_intent', 'None')}
 """
 
+            # SECURITY: Use sanitized query to prevent prompt injection
             user_message = f"""AVAILABLE ACCOUNTS:
 {account_list}
 
 FACILITY ALIASES (use these to match abbreviations/typos to proper names):
 {facility_aliases}
 {context_summary}
-USER QUERY: "{query}"
+USER QUERY: "{sanitized_query}"
 
 IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
 
@@ -518,6 +524,16 @@ Parse this query and return ONLY the JSON:"""
                 messages=[{"role": "user", "content": user_message}]
             )
         )
+
+        # COST MONITORING: Track token usage for query parsing
+        if hasattr(response, 'usage'):
+            track_usage(
+                model=self.model,
+                input_tokens=response.usage.input_tokens,
+                output_tokens=response.usage.output_tokens,
+                request_type="query_parsing"
+            )
+
         return response.content[0].text
 
     def _extract_json(self, response: str) -> Optional[Dict]:
