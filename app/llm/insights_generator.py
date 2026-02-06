@@ -233,7 +233,7 @@ class InsightsGenerator:
             # BUT: Don't inherit if user explicitly wants "all campaigns" or "all" data
             user_wants_all = any(phrase in user_message.lower() for phrase in [
                 'all campaigns', 'all campaign', 'every campaign', 'all accounts',
-                'all facilities', 'entire account', 'whole account', 'everything'
+                'all facilities', 'entire account', 'whole account', 'everything', 'all'
             ])
 
             # ISS-010 FIX: When user explicitly asks for "all campaigns", ensure no campaign filter is applied
