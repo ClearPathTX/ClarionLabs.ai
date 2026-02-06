@@ -104,7 +104,7 @@ async def list_section_categories(
 # WEBSITE ENDPOINTS
 # =============================================================================
 
-@router.post("", response_model=WebsiteResponse)
+@router.post("/", response_model=WebsiteResponse)
 async def create_website(
     request: CreateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
@@ -171,8 +171,7 @@ async def create_website(
     )
 
 
-@router.get("", response_model=List[WebsiteSummary])
-@router.get("/", response_model=List[WebsiteSummary], include_in_schema=False)
+@router.get("/", response_model=List[WebsiteSummary])
 async def list_websites(
     status: Optional[str] = Query(None, description="Filter by status: draft, published, archived"),
     limit: int = Query(default=20, ge=1, le=100),

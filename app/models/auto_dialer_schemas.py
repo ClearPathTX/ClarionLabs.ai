@@ -119,9 +119,16 @@ class DialerCall(BaseModel):
     to_number: str
     status: CallOutcome = CallOutcome.PENDING
     duration_seconds: Optional[int] = None
+    started_at: Optional[datetime] = None  # When Twilio call was placed
+    answered_at: Optional[datetime] = None  # When call was answered (AMD analysis start)
     transferred_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+    # Timing metrics (calculated from timestamps above)
+    ring_time: Optional[int] = None  # Seconds from start to answer
+    wait_time: Optional[int] = None  # Seconds from start to transfer
+    talk_time: Optional[int] = None  # Seconds from transfer to end
 
     # Transfer/Rep info - where this call is being routed to
     transfer_to_number: Optional[str] = None  # Rep's phone number receiving the call

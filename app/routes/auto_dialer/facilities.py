@@ -59,7 +59,7 @@ async def require_rep_admin(current_user: User = Depends(get_current_user)) -> U
     - Control other reps' dialers
     - Manage facilities
     """
-    if current_user.role != 'rep_admin':
+    if current_user.role not in ('admin', 'rep_admin'):
         raise HTTPException(
             status_code=403,
             detail="Rep admin access required"

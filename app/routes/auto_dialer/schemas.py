@@ -1,30 +1,11 @@
 """
 Pydantic schemas for the auto dialer routes.
 
-This module contains:
-1. Local request/response models specific to the auto dialer API routes
-2. Re-exports of the main auto dialer schemas for convenience
+Local request/response models specific to the auto dialer API routes.
 """
 
-from pydantic import BaseModel
-
-# Re-export main schemas for convenience
-from app.models.auto_dialer_schemas import (
-    AutoDialerLead,
-    AutoDialerLeadCreate,
-    AutoDialerLeadUpdate,
-    AutoDialerLeadInDB,
-    AutoDialerLeadWithDetails,
-    CallAttempt,
-    CallAttemptCreate,
-    CallAttemptInDB,
-    DialerQueue,
-    DialerQueueCreate,
-    DialerQueueInDB,
-    RepAssignment,
-    RepAssignmentCreate,
-    RepAssignmentInDB,
-)
+from typing import Optional
+from pydantic import BaseModel, Field
 
 
 # Local request models for auto dialer API routes
@@ -40,3 +21,7 @@ class AgeGroupSelectionRequest(BaseModel):
 class LeadDecisionRequest(BaseModel):
     lead_id: str
     decision: str  # 'claim' or 'keep_in_dialer'
+    # Salesforce integration fields (all optional)
+    salesforce_status: Optional[str] = None
+    call_notes: Optional[str] = Field(None, max_length=5000)
+    call_log_notes: Optional[str] = Field(None, max_length=5000)

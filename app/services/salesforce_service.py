@@ -869,10 +869,15 @@ async def log_call_to_salesforce_background(
             logger.info(f"Lead {lead_id} not found in Salesforce, skipping activity log")
             return
 
+        # Use DB attempts (authoritative) instead of passed-in value which may be stale
+        db_attempts = lead.attempts or 0
+        if db_attempts > 0 and db_attempts != attempt_number:
+            logger.info(f"SF-ACTIVITY: Using DB attempts ({db_attempts}) over in-memory ({attempt_number}) for lead {lead_id}")
+
         # Build task description
         description_parts = [
             f"Rep: {rep_name}",
-            f"Attempt: #{attempt_number}",
+            f"Attempt: #{db_attempts}",
             f"Outcome: {outcome}"
         ]
 
