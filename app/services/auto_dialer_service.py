@@ -1796,11 +1796,39 @@ class AutoDialerService:
             logger.info(f"[TRANSFER] Using facility transfer number: {transfer_num} for {lead.account_name}")
             return transfer_num
 
-        # Priority 2: Use config rep_phone_number if set
+        # Priority 3: Look up from Facility table by facility name
+        if hasattr(lead, 'account_name') and lead.account_name:
+            try:
+                from app.db.session import MarketingSessionLocal
+                from app.models.sqlalchemy_models import Facility as FacilityModel
+                with MarketingSessionLocal() as mkt_db:
+                    facility = mkt_db.query(FacilityModel).filter(
+                        FacilityModel.name == lead.account_name,
+                        FacilityModel.is_active == True
+                    ).first()
+                    if facility and facility.transfer_number:
+                        transfer_num = facility.transfer_number
+                        if not transfer_num.startswith('+'):
+                            digits = ''.join(c for c in transfer_num if c.isdigit())
+                            if len(digits) == 10:
+                                transfer_num = f"+1{digits}"
+                            elif len(digits) == 11 and digits.startswith('1'):
+                                transfer_num = f"+{digits}"
+                            else:
+                                transfer_num = f"+{digits}"
+                        import sys
+                        sys.stderr.write(f"[TRANSFER] Using facility table transfer number: {transfer_num} for {lead.account_name}\n")
+                        sys.stderr.flush()
+                        logger.info(f"[TRANSFER] Using facility table transfer number: {transfer_num} for {lead.account_name}")
+                        return transfer_num
+            except Exception as e:
+                logger.warning(f"[TRANSFER] Error looking up facility transfer number for {lead.account_name}: {e}")
+
+        # Priority 4: Use config rep_phone_number if set
         if self._config.rep_phone_number:
             return self._config.rep_phone_number
 
-        # Priority 3: Default transfer number
+        # Priority 5: Default transfer number
         return "+18447079193"
 
     async def _place_call(self, lead: DialerLead) -> Optional[DialerCall]:

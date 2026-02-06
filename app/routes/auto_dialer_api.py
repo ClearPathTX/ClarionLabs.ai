@@ -1141,10 +1141,10 @@ async def require_rep_admin(current_user: User = Depends(get_current_active_user
     - Assign leads to reps
     - Control other reps' dialers
     """
-    if current_user.role != 'rep_admin':
+    if current_user.role not in ('rep_admin', 'admin'):
         raise HTTPException(
             status_code=403,
-            detail="Rep admin access required"
+            detail="Rep admin or admin access required"
         )
     return current_user
 
@@ -2231,11 +2231,15 @@ async def list_all_facilities(
         # Get today's start timestamp for calls_today calculation
         today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Get all distinct facility names with their lead counts and transfer numbers from power_dialer_leads
+        # Build lookup of facility records from the facilities table (source of truth)
+        facility_db_lookup = {}
+        for f in mkt_db.query(FacilityDB).all():
+            facility_db_lookup[f.name] = f
+
+        # Get all distinct facility names with their lead counts from power_dialer_leads
         facility_data = mkt_db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('total_leads'),
-            func.max(PowerDialerLead.facility_transfer_number).label('transfer_number')
         ).filter(
             PowerDialerLead.facility_name.isnot(None),
             PowerDialerLead.facility_name != ''
@@ -2253,7 +2257,7 @@ async def list_all_facilities(
                 assignments_by_facility[assignment.facility_name] = []
             assignments_by_facility[assignment.facility_name].append(assignment)
 
-        for facility_name, total_leads, transfer_number in facility_data:
+        for facility_name, total_leads in facility_data:
             # Get pending leads count
             pending_leads = mkt_db.query(func.count(PowerDialerLead.id)).filter(
                 PowerDialerLead.facility_name == facility_name,
@@ -2281,14 +2285,17 @@ async def list_all_facilities(
                     is_active=assignment.is_active
                 ))
 
+            # Get transfer number from facilities table (source of truth)
+            facility_record = facility_db_lookup.get(facility_name)
+
             results.append(FacilityResponse(
-                id=facility_name,  # Use facility name as ID (legacy system has no UUIDs)
+                id=facility_name,
                 name=facility_name,
-                transfer_number=transfer_number,
-                npi=None,  # Legacy system doesn't track NPI
-                is_active=True,  # Legacy system doesn't track is_active per facility
-                created_at=None,
-                updated_at=None,
+                transfer_number=facility_record.transfer_number if facility_record else None,
+                npi=facility_record.npi if facility_record else None,
+                is_active=facility_record.is_active if facility_record else True,
+                created_at=facility_record.created_at if facility_record else None,
+                updated_at=facility_record.updated_at if facility_record else None,
                 created_by=None,
                 total_leads=total_leads,
                 pending_leads=pending_leads,
@@ -2299,6 +2306,70 @@ async def list_all_facilities(
 
     # Sort by facility name
     return sorted(results, key=lambda f: f.name)
+
+
+class UpdateTransferNumberRequest(BaseModel):
+    transfer_number: str = Field(..., description="Transfer phone number for this facility")
+
+
+class UpdateTransferNumberResponse(BaseModel):
+    facility_name: str
+    transfer_number: str
+    leads_updated: int
+
+
+@router.patch("/facilities/{facility_name}/transfer-number", response_model=UpdateTransferNumberResponse)
+async def update_facility_transfer_number(
+    facility_name: str,
+    request: UpdateTransferNumberRequest,
+    current_user: User = Depends(require_rep_admin),
+):
+    """
+    Update a facility's transfer number.
+
+    Updates the Facility table (clarion_postgres) and backfills all leads
+    so the auto-dialer routes calls to the correct number.
+
+    Requires rep_admin role.
+    """
+    # Normalize the transfer number
+    transfer_number = request.transfer_number.strip()
+    if not transfer_number:
+        raise HTTPException(status_code=400, detail="Transfer number cannot be empty")
+
+    with MarketingSessionLocal() as mkt_db:
+        # Update or create the facility record
+        facility = mkt_db.query(FacilityDB).filter(FacilityDB.name == facility_name).first()
+        if facility:
+            facility.transfer_number = transfer_number
+        else:
+            facility = FacilityDB(
+                id=str(uuid.uuid4()),
+                name=facility_name,
+                transfer_number=transfer_number,
+                is_active=True,
+                created_at=datetime.utcnow(),
+            )
+            mkt_db.add(facility)
+
+        # Backfill all leads for this facility
+        leads_updated = mkt_db.query(PowerDialerLead).filter(
+            PowerDialerLead.facility_name == facility_name,
+            or_(
+                PowerDialerLead.facility_transfer_number.is_(None),
+                PowerDialerLead.facility_transfer_number != transfer_number,
+            )
+        ).update({PowerDialerLead.facility_transfer_number: transfer_number})
+
+        mkt_db.commit()
+
+    logger.info(f"Updated transfer number for '{facility_name}' to {transfer_number}, backfilled {leads_updated} leads")
+
+    return UpdateTransferNumberResponse(
+        facility_name=facility_name,
+        transfer_number=transfer_number,
+        leads_updated=leads_updated,
+    )
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)

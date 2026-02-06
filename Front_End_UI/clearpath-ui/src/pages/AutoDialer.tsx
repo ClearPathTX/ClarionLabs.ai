@@ -588,6 +588,9 @@ export const AutoDialer = () => {
   const [selectedRepsForAssignment, setSelectedRepsForAssignment] = useState<Set<number>>(new Set())
   const [repsWithStatus, setRepsWithStatus] = useState<RepWithStatus[]>([])
   const [repAssignmentLoading, _setRepAssignmentLoading] = useState(false)
+  const [editingTransferFacility, setEditingTransferFacility] = useState<string | null>(null)
+  const [transferNumberInput, setTransferNumberInput] = useState('')
+  const [savingTransferNumber, setSavingTransferNumber] = useState(false)
 
   // History Tab State
   const [historyData, setHistoryData] = useState<any[]>([])
@@ -1849,6 +1852,42 @@ export const AutoDialer = () => {
     }
   }
 
+  const handleSaveTransferNumber = async (facilityName: string) => {
+    const number = transferNumberInput.trim()
+    if (!number) {
+      toast.error('Transfer number cannot be empty')
+      return
+    }
+    setSavingTransferNumber(true)
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(facilityName)}/transfer-number`,
+        {
+          method: 'PATCH',
+          headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transfer_number: number }),
+        }
+      )
+      if (res.ok) {
+        const data = await res.json()
+        // Update local state
+        setFacilitiesData(prev => prev.map(f =>
+          f.name === facilityName ? { ...f, transfer_number: number } : f
+        ))
+        setEditingTransferFacility(null)
+        setTransferNumberInput('')
+        toast.success(`Transfer number updated for ${facilityName} (${data.leads_updated} leads backfilled)`)
+      } else {
+        const err = await res.json().catch(() => ({}))
+        throw new Error(err.detail || 'Failed to update transfer number')
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update transfer number')
+    } finally {
+      setSavingTransferNumber(false)
+    }
+  }
+
   // Load facilities data when switching to facilities tab
   useEffect(() => {
     if (activeTab === 'facilities') {
@@ -1987,7 +2026,7 @@ export const AutoDialer = () => {
 
     // POST only the new reps
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}/assign-reps`, {
+      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/assign-reps`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ rep_ids: newRepIds }),
@@ -4431,13 +4470,58 @@ export const AutoDialer = () => {
                     </div>
 
                     {/* Transfer Number */}
-                    {facility.transfer_number && (
-                      <div className="flex items-center gap-2 mb-4 text-sm">
-                        <Phone className="w-4 h-4 text-gray-500" />
-                        <span className="text-gray-400">Transfer:</span>
-                        <span className="text-cyan-400 font-mono">{formatPhoneDisplay(facility.transfer_number)}</span>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-2 mb-4 text-sm min-h-[28px]">
+                      {editingTransferFacility === facility.name ? (
+                        <>
+                          <Phone className="w-4 h-4 text-gray-500" />
+                          <input
+                            type="text"
+                            value={transferNumberInput}
+                            onChange={(e) => setTransferNumberInput(e.target.value)}
+                            placeholder="+18441234567"
+                            className="flex-1 bg-navy-800 border border-cyan-500/30 rounded px-2 py-1 text-cyan-400 font-mono text-sm focus:outline-none focus:border-cyan-500"
+                            autoFocus
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveTransferNumber(facility.name)
+                              if (e.key === 'Escape') { setEditingTransferFacility(null); setTransferNumberInput('') }
+                            }}
+                          />
+                          <button
+                            onClick={() => handleSaveTransferNumber(facility.name)}
+                            disabled={savingTransferNumber}
+                            className="p-1 text-green-400 hover:text-green-300 transition-colors"
+                          >
+                            {savingTransferNumber ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                          </button>
+                          <button
+                            onClick={() => { setEditingTransferFacility(null); setTransferNumberInput('') }}
+                            className="p-1 text-gray-400 hover:text-gray-300 transition-colors"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <Phone className="w-4 h-4 text-gray-500" />
+                          <span className="text-gray-400">Transfer:</span>
+                          {facility.transfer_number ? (
+                            <span className="text-cyan-400 font-mono">{formatPhoneDisplay(facility.transfer_number)}</span>
+                          ) : (
+                            <span className="text-gray-600 italic">Not set</span>
+                          )}
+                          <button
+                            onClick={() => {
+                              setEditingTransferFacility(facility.name)
+                              setTransferNumberInput(facility.transfer_number || '')
+                            }}
+                            className="ml-auto p-1 text-gray-500 hover:text-cyan-400 transition-colors"
+                            title="Edit transfer number"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
 
                     {/* Assigned Reps Preview */}
                     {facility.assigned_reps.length > 0 && (
@@ -4787,7 +4871,7 @@ export const AutoDialer = () => {
                             onClick={async () => {
                               try {
                                 // Call DELETE endpoint to actually remove the rep from the facility
-                                const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${selectedFacility.id}/reps/${repId}`, {
+                                const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/reps/${repId}`, {
                                   method: 'DELETE',
                                   headers: getAuthHeaders(),
                                 })

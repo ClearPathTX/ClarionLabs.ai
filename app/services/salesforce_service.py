@@ -496,11 +496,8 @@ async def sync_insurance_to_salesforce(
             logger.info(f"SF-SYNC: No Salesforce Lead found for lead {lead.id} (meta_lead_id={lead.meta_lead_id})")
             return None
 
-        # Update Insurance__c and Meta_Lead_ID__c on the SF lead
+        # Update Insurance__c on the SF lead (Meta_Lead_ID__c is set by SF workflow)
         update_fields = {"Insurance__c": insurance}
-        cleaned_meta_id = clean_meta_lead_id(lead.meta_lead_id)
-        if cleaned_meta_id:
-            update_fields["Meta_Lead_ID__c"] = cleaned_meta_id
 
         success = await update_salesforce_lead_fields(
             sf_lead_id, update_fields, access_token, instance_url

@@ -20,6 +20,7 @@ directly into the power_dialer_leads table for immediate dialing.
 import hashlib
 import hmac
 import os
+import re
 import httpx
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
@@ -30,7 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db, AppSessionLocal
+from app.db.session import get_marketing_db, MarketingSessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
 
 
@@ -92,6 +93,8 @@ FACILITY_NAME_NORMALIZATION = {
     "peak of possibility": "Peak Path Health",
     "stone river": "Stone River",
     "willow ridge": "Willow Ridge Recovery",
+    "seaside wellness": "Seaside Wellness",
+    "laguna view": "Laguna View",
 }
 
 # Page ID to canonical facility mapping
@@ -112,6 +115,7 @@ PAGE_FACILITY_MAP = {
     "110072224455805": "Spark To Recovery",
     "304108763852140": "Golden Road Recovery",
     "1714446985239159": "Quest 2 Recovery",
+    "847177095137081": "Seaside Wellness",
 }
 
 
@@ -658,8 +662,8 @@ async def bulk_sync_all_leads(
             page_name = form.get("page_name", "Unknown Page")
             page_token = form.get("page_token")
 
-            # Determine facility from form/page
-            facility_name = determine_facility_from_form(form_name, page_id)
+            # Determine facility from form/page/page_name
+            facility_name = determine_facility_from_form(form_name, page_id, page_name)
 
             # Look up transfer number from Facility table
             transfer_number = get_facility_transfer_number(facility_name)
@@ -1176,9 +1180,9 @@ def parse_iso_datetime(dt_str: Optional[str]) -> Optional[datetime]:
         return datetime.utcnow()
 
 
-def determine_facility_from_form(form_name: str, page_id: str) -> str:
+def determine_facility_from_form(form_name: str, page_id: str, page_name: Optional[str] = None) -> str:
     """
-    Determine canonical facility name from form name or page ID.
+    Determine canonical facility name from form name, page ID, or page name.
 
     Uses FACILITY_NAME_NORMALIZATION (defined at module level) to ensure
     all variations map to a single canonical name for consistent reporting
@@ -1187,15 +1191,15 @@ def determine_facility_from_form(form_name: str, page_id: str) -> str:
     Priority:
     1. Match form name against FACILITY_NAME_NORMALIZATION keywords
     2. Match page ID against PAGE_FACILITY_MAP
-    3. Default: clean up form name as facility name
+    3. Match page name against FACILITY_NAME_NORMALIZATION keywords
+    4. Default: derive clean facility name from page name (preferred) or page ID
     """
-    form_name_lower = (form_name or "").lower()
-
     # Sort by key length descending so longer matches take precedence
     # e.g., "forward recovery la" matches before "forward recovery"
     sorted_keywords = sorted(FACILITY_NAME_NORMALIZATION.keys(), key=len, reverse=True)
 
     # First try to match form name keywords
+    form_name_lower = (form_name or "").lower()
     for keyword in sorted_keywords:
         if keyword in form_name_lower:
             return FACILITY_NAME_NORMALIZATION[keyword]
@@ -1204,11 +1208,25 @@ def determine_facility_from_form(form_name: str, page_id: str) -> str:
     if page_id and page_id in PAGE_FACILITY_MAP:
         return PAGE_FACILITY_MAP[page_id]
 
-    # Default: clean up form name for use as facility
-    if form_name:
-        facility = form_name.replace("_", " ").replace("-", " ").strip()
-        facility = " ".join(word.capitalize() for word in facility.split())
-        return facility[:100]
+    # Try matching page name against normalization keywords
+    page_name_lower = (page_name or "").lower()
+    if page_name_lower:
+        for keyword in sorted_keywords:
+            if keyword in page_name_lower:
+                return FACILITY_NAME_NORMALIZATION[keyword]
+
+    # Default: derive clean name from page name (more stable than form name)
+    if page_name:
+        # Remove common suffixes like "of Palm Beach", "Inc", "Center", etc.
+        clean = page_name.strip()
+        for suffix in [" Inc", " Inc.", " LLC", " Center", " Treatment", " Detox and Recovery",
+                       " Detox & Recovery", " Health & Wellness", " Behavioral Health"]:
+            if clean.endswith(suffix):
+                clean = clean[:-len(suffix)].strip()
+        # Remove location qualifiers like "of <City>"
+        clean = re.sub(r'\s+of\s+\w[\w\s]*$', '', clean).strip()
+        if clean:
+            return clean[:100]
 
     return f"Meta Page {page_id[:20]}" if page_id else "Unknown Facility"
 
@@ -1230,8 +1248,8 @@ def get_facility_transfer_number(facility_name: str) -> Optional[str]:
         return None
 
     try:
-        with AppSessionLocal() as app_db:
-            facility = app_db.query(Facility).filter(
+        with MarketingSessionLocal() as mkt_db:
+            facility = mkt_db.query(Facility).filter(
                 Facility.name == facility_name,
                 Facility.is_active == True
             ).first()
@@ -1296,8 +1314,8 @@ def ensure_facility_exists(facility_name: str) -> None:
 
     try:
         import uuid
-        with AppSessionLocal() as app_db:
-            existing = app_db.query(Facility).filter(
+        with MarketingSessionLocal() as mkt_db:
+            existing = mkt_db.query(Facility).filter(
                 Facility.name == facility_name
             ).first()
 
@@ -1310,8 +1328,8 @@ def ensure_facility_exists(facility_name: str) -> None:
                 is_active=True,
                 created_at=datetime.utcnow()
             )
-            app_db.add(new_facility)
-            app_db.commit()
+            mkt_db.add(new_facility)
+            mkt_db.commit()
             logger.info(f"Auto-created facility '{facility_name}' from Meta webhook lead")
 
     except Exception as e:
