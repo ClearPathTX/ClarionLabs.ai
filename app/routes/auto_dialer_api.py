@@ -13,7 +13,7 @@ Endpoints for:
 
 import logging
 from typing import List, Optional
-from datetime import datetime
+from datetime import datetime, date, timedelta
 from fastapi import APIRouter, HTTPException, Request, Form, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -26,9 +26,11 @@ from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
     RepDialerSessionDB,
+    RepActiveCallDB,
     FacilityRepAssignmentDB,
     Facility as FacilityDB,
     FacilityRep as FacilityRepDB,
+    RepDailyStatsDB,
 )
 from app.models.auto_dialer_schemas import (
     DialerConfig,
@@ -52,6 +54,7 @@ from app.models.auto_dialer_schemas import (
     # Admin schemas
     RepSessionStatus,
     AdminDashboardResponse,
+    CallDurationStats,
     LeadAssignmentRequest,
     LeadAssignmentResponse,
     UnassignLeadsRequest,
@@ -1152,6 +1155,7 @@ async def get_all_reps_status(
     - List of all reps with their session status
     - Whether they're logged in, dialer active, available, on call
     - Total active calls across all reps
+    - NEW: Rep profile data, lead metrics, call breakdown, performance metrics
     """
     # Get session manager for live status
     manager = await RepDialerSessionManager.get_instance()
@@ -1165,18 +1169,162 @@ async def get_all_reps_status(
     with MarketingSessionLocal() as mkt_db:
         persisted_sessions = mkt_db.query(RepDialerSessionDB).all()
 
+        # Pre-fetch all data we need
+        rep_ids = [s.rep_id for s in persisted_sessions]
+
+        # 1. Get user profiles (email, last_login)
+        user_profiles = {
+            u.id: u for u in db.query(User).filter(User.id.in_(rep_ids)).all()
+        }
+
+        # 2. Get facility assignments
+        facility_assignments = {}
+        for fa in db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.rep_id.in_(rep_ids),
+            FacilityRepAssignmentDB.is_active == True
+        ).all():
+            if fa.rep_id not in facility_assignments:
+                facility_assignments[fa.rep_id] = []
+            facility_assignments[fa.rep_id].append(fa.facility_name)
+
+        # 3. Get lead status breakdown per rep
+        lead_status_query = db.query(
+            PowerDialerLead.assigned_rep_id,
+            PowerDialerLead.dialer_status,
+            func.count().label('count')
+        ).filter(
+            PowerDialerLead.assigned_rep_id.isnot(None)
+        ).group_by(
+            PowerDialerLead.assigned_rep_id,
+            PowerDialerLead.dialer_status
+        ).all()
+
+        lead_status_by_rep = {}
+        for rep_id, status, count in lead_status_query:
+            if rep_id not in lead_status_by_rep:
+                lead_status_by_rep[rep_id] = {}
+            lead_status_by_rep[rep_id][status] = count
+
+        # 4. Get lead outcome stats per rep
+        lead_outcome_query = db.query(
+            PowerDialerLead.claimed_by_rep_id,
+            PowerDialerLead.last_outcome,
+            func.count().label('count')
+        ).filter(
+            PowerDialerLead.claimed_by_rep_id.isnot(None),
+            PowerDialerLead.last_outcome.isnot(None)
+        ).group_by(
+            PowerDialerLead.claimed_by_rep_id,
+            PowerDialerLead.last_outcome
+        ).all()
+
+        lead_outcomes_by_rep = {}
+        for rep_id, outcome, count in lead_outcome_query:
+            if rep_id not in lead_outcomes_by_rep:
+                lead_outcomes_by_rep[rep_id] = {}
+            lead_outcomes_by_rep[rep_id][outcome] = count
+
+        # 5. Get active call status breakdown per rep
+        active_call_query = db.query(
+            RepActiveCallDB.rep_id,
+            RepActiveCallDB.status,
+            func.count().label('count')
+        ).filter(
+            RepActiveCallDB.ended_at.isnot(None) is False  # Only active calls
+        ).group_by(
+            RepActiveCallDB.rep_id,
+            RepActiveCallDB.status
+        ).all()
+
+        call_status_by_rep = {}
+        for rep_id, status, count in active_call_query:
+            if rep_id not in call_status_by_rep:
+                call_status_by_rep[rep_id] = {}
+            call_status_by_rep[rep_id][status] = count
+
+        # 6. Get call duration stats per rep
+        call_duration_query = db.query(
+            RepActiveCallDB.rep_id,
+            func.avg(RepActiveCallDB.duration_seconds).label('avg_duration'),
+            func.min(RepActiveCallDB.duration_seconds).label('min_duration'),
+            func.max(RepActiveCallDB.duration_seconds).label('max_duration'),
+        ).filter(
+            RepActiveCallDB.status.in_(['answered', 'transferred', 'completed']),
+            RepActiveCallDB.duration_seconds.isnot(None)
+        ).group_by(
+            RepActiveCallDB.rep_id
+        ).all()
+
+        call_duration_by_rep = {}
+        for rep_id, avg_dur, min_dur, max_dur in call_duration_query:
+            call_duration_by_rep[rep_id] = {
+                'avg': int(avg_dur) if avg_dur else 0,
+                'min': int(min_dur) if min_dur else 0,
+                'max': int(max_dur) if max_dur else 0,
+            }
+
+        # 7. Get timing metrics (ring time, wait time, talk time) from today's daily stats
+        from datetime import date as date_type
+        today = date_type.today()
+        timing_stats_by_rep = {}
+        logger.info(f"[TIMING] Fetching timing stats for today: {today}")
+        try:
+            timing_stats = mkt_db.query(
+                RepDailyStatsDB.rep_id,
+                RepDailyStatsDB.avg_ring_time,
+                RepDailyStatsDB.avg_wait_time,
+                RepDailyStatsDB.avg_talk_time,
+            ).filter(
+                RepDailyStatsDB.stat_date == today
+            ).all()
+
+            logger.info(f"[TIMING] Query returned {len(timing_stats)} rows")
+
+            for rep_id, avg_ring, avg_wait, avg_talk in timing_stats:
+                timing_stats_by_rep[rep_id] = {
+                    'avg_ring_time': int(avg_ring) if avg_ring else None,
+                    'avg_wait_time': int(avg_wait) if avg_wait else None,
+                    'avg_talk_time': int(avg_talk) if avg_talk else None,
+                }
+                logger.info(f"[TIMING] Rep {rep_id}: ring={avg_ring}, wait={avg_wait}, talk={avg_talk}")
+            logger.info(f"[TIMING] Loaded timing stats for {len(timing_stats_by_rep)} reps from daily stats")
+        except Exception as e:
+            logger.error(f"[TIMING] Failed to load timing stats: {e}", exc_info=True)
+            timing_stats_by_rep = {}
+
         for persisted in persisted_sessions:
             rep_id = persisted.rep_id
             processed_rep_ids.add(rep_id)
 
-            # Check if this user is a rep or rep_admin (not a regular admin)
-            user = db.query(User).filter(User.id == rep_id).first()
-            if not user or user.role not in ['rep', 'rep_admin']:
-                # Skip non-rep users (like admins)
+            # Note: Reps are stored as RepDialerSessionDB records and may not have User records
+            # Only filter out if a User record exists but has the wrong role
+            user = user_profiles.get(rep_id)
+            if user and user.role not in ['rep', 'rep_admin']:
+                # Skip if user exists but isn't a rep or rep_admin (e.g., admin, client)
                 continue
 
             # Check live session first, then use persisted
             live = live_sessions.get(rep_id)
+
+            # Get lead and call metrics
+            lead_statuses = lead_status_by_rep.get(rep_id, {})
+            lead_outcomes = lead_outcomes_by_rep.get(rep_id, {})
+            call_statuses = call_status_by_rep.get(rep_id, {})
+            call_durations = call_duration_by_rep.get(rep_id, {})
+            timing_stats = timing_stats_by_rep.get(rep_id, {})
+            facilities = facility_assignments.get(rep_id, [])
+
+            # Merge timing metrics into call_durations
+            call_durations.update(timing_stats)
+
+            # Calculate performance metrics
+            total_calls = sum(call_statuses.values()) if call_statuses else 0
+            answered_calls = call_statuses.get('answered', 0)
+            transferred_calls = call_statuses.get('transferred', 0)
+
+            answer_rate = (answered_calls / total_calls * 100) if total_calls > 0 else 0
+            transfer_success_rate = (transferred_calls / answered_calls * 100) if answered_calls > 0 else 0
+            queue_depth = lead_statuses.get('new', 0) + lead_statuses.get('queued', 0)
 
             if live:
                 status = RepSessionStatus(
@@ -1200,6 +1348,20 @@ async def get_all_reps_status(
                     selected_age_group=live.get('selected_age_group'),
                     created_at=live.get('created_at'),
                     updated_at=live.get('updated_at'),
+                    # NEW: Rep profile
+                    email=user.email if user else None,
+                    facilities=facilities,
+                    last_login=user.last_login if user else None,
+                    # NEW: Lead metrics
+                    lead_status_breakdown=lead_statuses,
+                    lead_outcome_breakdown=lead_outcomes,
+                    # NEW: Call metrics
+                    call_status_breakdown=call_statuses,
+                    call_duration_stats=CallDurationStats(**call_durations) if call_durations else None,
+                    # NEW: Calculated metrics
+                    answer_rate=answer_rate,
+                    transfer_success_rate=transfer_success_rate,
+                    queue_depth=queue_depth,
                 )
                 total_active += live.get('active_calls', 0)
             else:
@@ -1224,6 +1386,20 @@ async def get_all_reps_status(
                     selected_age_group=persisted.selected_age_group,
                     created_at=persisted.created_at,
                     updated_at=persisted.updated_at,
+                    # NEW: Rep profile
+                    email=user.email if user else None,
+                    facilities=facilities,
+                    last_login=user.last_login if user else None,
+                    # NEW: Lead metrics
+                    lead_status_breakdown=lead_statuses,
+                    lead_outcome_breakdown=lead_outcomes,
+                    # NEW: Call metrics
+                    call_status_breakdown=call_statuses,
+                    call_duration_stats=CallDurationStats(**call_durations) if call_durations else None,
+                    # NEW: Calculated metrics
+                    answer_rate=answer_rate,
+                    transfer_success_rate=transfer_success_rate,
+                    queue_depth=queue_depth,
                 )
 
             rep_statuses.append(status)
@@ -1246,6 +1422,82 @@ async def get_all_reps_status(
         total_reps_online=total_reps_online,
         total_reps_dialing=total_reps_dialing,
     )
+
+
+@router.get("/admin/reps/{rep_id}/history")
+async def get_rep_history(
+    rep_id: int,
+    days: int = Query(7, ge=1, le=90),
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_marketing_db),
+):
+    """
+    Get historical daily stats for a rep over the past N days.
+
+    Returns daily aggregates with trend analysis.
+
+    Args:
+        rep_id: Rep ID to get history for
+        days: Number of days to retrieve (1-90, default 7)
+    """
+    from datetime import timedelta
+
+    end_date = date.today()
+    start_date = end_date - timedelta(days=days - 1)
+
+    # Fetch daily stats for the date range
+    daily_stats = db.query(RepDailyStatsDB).filter(
+        RepDailyStatsDB.rep_id == rep_id,
+        RepDailyStatsDB.stat_date >= start_date,
+        RepDailyStatsDB.stat_date <= end_date,
+    ).order_by(RepDailyStatsDB.stat_date.asc()).all()
+
+    # Calculate weekly averages
+    week_ago = end_date - timedelta(days=7)
+    this_week_stats = [s for s in daily_stats if s.stat_date > week_ago]
+    last_week_stats = [s for s in daily_stats if s.stat_date <= week_ago]
+
+    def calc_avg(stats_list, field):
+        values = [getattr(s, field) for s in stats_list if getattr(s, field)]
+        return int(sum(values) / len(values)) if values else 0
+
+    # Format response
+    history_data = {
+        "rep_id": rep_id,
+        "date_range": {"start": str(start_date), "end": str(end_date)},
+        "daily_stats": [
+            {
+                "date": str(s.stat_date),
+                "total_calls": s.total_calls,
+                "calls_answered": s.calls_answered,
+                "calls_transferred": s.calls_transferred,
+                "answer_rate": s.answer_rate,
+                "transfer_rate": s.transfer_rate,
+                "avg_ring_time": s.avg_ring_time,
+                "avg_wait_time": s.avg_wait_time,
+                "avg_talk_time": s.avg_talk_time,
+            }
+            for s in daily_stats
+        ],
+        "this_week_average": {
+            "avg_ring_time": calc_avg(this_week_stats, "avg_ring_time"),
+            "avg_wait_time": calc_avg(this_week_stats, "avg_wait_time"),
+            "avg_talk_time": calc_avg(this_week_stats, "avg_talk_time"),
+            "answer_rate": calc_avg(this_week_stats, "answer_rate"),
+            "transfer_rate": calc_avg(this_week_stats, "transfer_rate"),
+            "total_calls": sum(s.total_calls for s in this_week_stats),
+        },
+        "last_week_average": {
+            "avg_ring_time": calc_avg(last_week_stats, "avg_ring_time"),
+            "avg_wait_time": calc_avg(last_week_stats, "avg_wait_time"),
+            "avg_talk_time": calc_avg(last_week_stats, "avg_talk_time"),
+            "answer_rate": calc_avg(last_week_stats, "answer_rate"),
+            "transfer_rate": calc_avg(last_week_stats, "transfer_rate"),
+            "total_calls": sum(s.total_calls for s in last_week_stats),
+        },
+    }
+
+    return history_data
 
 
 @router.post("/admin/leads/assign", response_model=LeadAssignmentResponse)

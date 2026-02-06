@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric
+    Index, UniqueConstraint, Numeric, func
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
 # Optional pgvector support (for RAG/embeddings)
@@ -2103,8 +2103,9 @@ class MessageTemplate(Base):
 
 class LeadMessage(Base):
     """
-    Two-way message history for lead conversations via SendBlue.
+    Two-way message history for lead conversations.
 
+    Supports multiple message providers (SendBlue SMS/iMessage, Mac mini iMessage).
     Stores both outbound messages (sent to leads) and inbound messages
     (replies from leads) to enable rep conversations.
     """
@@ -2122,10 +2123,15 @@ class LeadMessage(Base):
     content = Column(Text, nullable=False)
     media_url = Column(String(500), nullable=True)
 
-    # SendBlue tracking
-    sendblue_message_id = Column(String(100), nullable=True, index=True)  # message_handle from SendBlue
+    # Message provider tracking (renamed from sendblue_message_id)
+    message_provider = Column(String(20), default='sendblue', nullable=False, index=True)  # 'sendblue' or 'mac_mini'
+    message_provider_id = Column(String(100), nullable=True, index=True)  # message_handle from SendBlue or Mac mini ID
     status = Column(String(50), default='pending', nullable=False, index=True)  # pending, sent, delivered, failed, received
     error_message = Column(Text, nullable=True)
+
+    # Mac mini specific fields
+    mac_mini_device_id = Column(Integer, nullable=True)  # 1, 2, 3, or 4 (NULL for SendBlue)
+    mac_mini_phone_number = Column(String(50), nullable=True)  # Phone number used by Mac mini for sending
 
     # For inbound messages, store the sender phone
     from_phone = Column(String(50), nullable=True)
@@ -2150,6 +2156,76 @@ class LeadMessage(Base):
         Index('ix_lead_message_lead_created', 'lead_id', 'created_at'),
         Index('ix_lead_message_direction_status', 'direction', 'status'),
         Index('ix_lead_message_unread', 'is_read', 'direction'),  # For finding unread inbound
+        Index('ix_lead_message_provider', 'message_provider', 'mac_mini_device_id'),  # For provider queries
+    )
+
+
+# =============================================================================
+# MAC MINI IMESSAGE FLEET MANAGEMENT
+# =============================================================================
+
+class MacMiniDevice(Base):
+    """
+    Mac mini device in the iMessage fleet.
+
+    Represents a single Mac mini running AppleScript to send iMessages.
+    Each device has a unique phone number for SMS/iMessage sending.
+    """
+    __tablename__ = "mac_mini_devices"
+
+    id = Column(Integer, primary_key=True)
+    device_name = Column(String(50), nullable=False)
+    hostname = Column(String(255), nullable=False, unique=True)
+    phone_number = Column(String(50), nullable=False, unique=True)
+
+    # Device status
+    is_active = Column(Boolean, default=True, nullable=False)
+    is_healthy = Column(Boolean, default=True, nullable=False, index=True)
+
+    # Health tracking
+    last_health_check = Column(DateTime(timezone=True), nullable=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True, index=True)
+
+    # Statistics
+    total_messages_sent = Column(Integer, default=0, nullable=False)
+    total_messages_failed = Column(Integer, default=0, nullable=False)
+
+    # Timestamps
+    created_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    # Relationships
+    health_logs = relationship("MacMiniHealthLog", backref="device", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_mac_mini_device_health', 'is_active', 'is_healthy'),
+        Index('ix_mac_mini_device_usage', 'last_used_at'),
+    )
+
+
+class MacMiniHealthLog(Base):
+    """
+    Health check log for Mac mini devices.
+
+    Records all health checks to track device availability and performance.
+    """
+    __tablename__ = "mac_mini_health_log"
+
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False)
+
+    # Health check details
+    check_type = Column(String(50), nullable=False)  # ssh, applescript, database
+    status = Column(String(20), nullable=False)  # success, failed
+    error_message = Column(Text, nullable=True)
+    response_time_ms = Column(Integer, nullable=True)
+
+    # Timestamp
+    checked_at = Column(DateTime(timezone=True), default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_mac_mini_health_device_checked', 'device_id', 'checked_at'),
+        Index('ix_mac_mini_health_status', 'status', 'checked_at'),
     )
 
 
@@ -3285,3 +3361,205 @@ class WebsiteAssessment(Base):
     contact_company = Column(String(255), nullable=True)
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+# =============================================================================
+# REP ANALYTICS TRACKING MODELS
+# =============================================================================
+
+class DialerCallAttemptDB(Base):
+    """
+    Historical record of every call attempt placed by the dialer.
+    Tracks complete call lifecycle with timing metrics for analytics.
+    """
+    __tablename__ = "dialer_call_attempts"
+
+    # Primary Key
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # Call identifiers
+    call_sid = Column(String(50), nullable=False, unique=True, index=True)  # Twilio call SID
+    lead_id = Column(Integer, nullable=True, index=True)  # FK to power_dialer_leads
+
+    # Rep/Session linkage (cross-db references - no FK constraints)
+    rep_id = Column(Integer, nullable=False, index=True)  # References users.id in app DB
+    session_id = Column(Integer, nullable=True, index=True)  # References rep_dialer_sessions.id
+
+    # Phone numbers
+    from_number = Column(String(50), nullable=False)  # Caller ID
+    to_number = Column(String(50), nullable=False)  # Lead's phone number
+
+    # Call timing (all in seconds)
+    ring_time = Column(Integer, nullable=True)  # Time from dial to answer
+    wait_time = Column(Integer, nullable=True)  # Time from answer to transfer
+    talk_time = Column(Integer, nullable=True)  # Time rep was on call
+    total_duration = Column(Integer, nullable=True)  # Total call duration from Twilio
+
+    # Call Status Progression
+    status = Column(String(30), nullable=False, index=True)  # dialing, ringing, answered, etc.
+    outcome = Column(String(50), nullable=True, index=True)  # transferred, no_answer, busy, etc.
+
+    # Timestamps (timezone-aware)
+    started_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+    ringing_at = Column(DateTime(timezone=True), nullable=True)
+    answered_at = Column(DateTime(timezone=True), nullable=True)
+    transferred_at = Column(DateTime(timezone=True), nullable=True)
+    ended_at = Column(DateTime(timezone=True), nullable=True, index=True)
+
+    # Lead Context (denormalized for fast queries)
+    lead_name = Column(String(255), nullable=True)
+    lead_state = Column(String(10), nullable=True, index=True)
+    facility_name = Column(String(255), nullable=True, index=True)
+
+    # Attempt tracking
+    attempt_number = Column(Integer, nullable=True)  # Which attempt (1, 2, 3...)
+    total_attempts = Column(Integer, nullable=True)  # Total attempts on this lead
+
+    # Transfer details
+    transfer_to_number = Column(String(50), nullable=True)
+    transfer_success = Column(Boolean, nullable=True)  # Did transfer complete?
+
+    # Metadata
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        # Time-series queries
+        Index('ix_dialer_call_attempts_rep_date', 'rep_id', 'started_at'),
+        Index('ix_dialer_call_attempts_ended_at', 'ended_at'),
+
+        # Performance analysis
+        Index('ix_dialer_call_attempts_outcome', 'outcome', 'started_at'),
+        Index('ix_dialer_call_attempts_status_outcome', 'status', 'outcome'),
+
+        # Rep analytics
+        Index('ix_dialer_call_attempts_rep_status', 'rep_id', 'status', 'started_at'),
+        Index('ix_dialer_call_attempts_rep_outcome', 'rep_id', 'outcome', 'started_at'),
+
+        # Facility performance
+        Index('ix_dialer_call_attempts_facility_date', 'facility_name', 'started_at'),
+
+        # Lead history
+        Index('ix_dialer_call_attempts_lead_date', 'lead_id', 'started_at'),
+    )
+
+
+class RepSessionEventDB(Base):
+    """
+    Event log for session state changes (login/logout/pause/resume).
+    Used to calculate active time and audit session lifecycle.
+    """
+    __tablename__ = "rep_session_events"
+
+    # Primary Key
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # Session linkage
+    session_id = Column(Integer, ForeignKey('rep_dialer_sessions.id', ondelete='CASCADE'), nullable=False, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # Cross-db reference: users.id in app DB
+
+    # Event details
+    event_type = Column(String(20), nullable=False, index=True)  # login, logout, start, pause, resume, stop
+    previous_status = Column(String(20), nullable=True)  # stopped, running, paused
+    new_status = Column(String(20), nullable=False)  # stopped, running, paused
+    previous_availability = Column(Boolean, nullable=True)
+    new_availability = Column(Boolean, nullable=False)
+
+    # Metadata
+    event_timestamp = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), index=True)
+    triggered_by = Column(String(50), nullable=True)  # 'user', 'system', 'admin'
+    reason = Column(String(255), nullable=True)  # Optional reason for event
+
+    # Stats snapshot at time of event (for delta calculation)
+    active_calls_at_event = Column(Integer, nullable=True)
+    completed_today_at_event = Column(Integer, nullable=True)
+    transferred_today_at_event = Column(Integer, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        # Session history queries
+        Index('ix_rep_session_events_session_time', 'session_id', 'event_timestamp'),
+        Index('ix_rep_session_events_rep_time', 'rep_id', 'event_timestamp'),
+
+        # Event type analysis
+        Index('ix_rep_session_events_type_time', 'event_type', 'event_timestamp'),
+
+        # Status transitions
+        Index('ix_rep_session_events_status_transition', 'previous_status', 'new_status', 'event_timestamp'),
+    )
+
+
+class RepDailyStatsDB(Base):
+    """
+    Daily aggregated metrics per rep.
+    One row per rep per day. Pre-calculated for fast dashboard queries.
+    """
+    __tablename__ = "rep_daily_stats"
+
+    # Composite Primary Key
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    rep_id = Column(Integer, nullable=False, index=True)  # Cross-db reference: users.id in app DB
+    stat_date = Column(Date, nullable=False, index=True)  # Date in UTC
+
+    # Session metrics
+    total_session_time_seconds = Column(Integer, nullable=False, server_default='0')
+    total_available_time_seconds = Column(Integer, nullable=False, server_default='0')
+    total_paused_time_seconds = Column(Integer, nullable=False, server_default='0')
+    login_count = Column(Integer, nullable=False, server_default='0')
+    logout_count = Column(Integer, nullable=False, server_default='0')
+
+    # Call volume metrics
+    total_calls = Column(Integer, nullable=False, server_default='0')
+    calls_answered = Column(Integer, nullable=False, server_default='0')
+    calls_transferred = Column(Integer, nullable=False, server_default='0')
+    calls_completed = Column(Integer, nullable=False, server_default='0')
+
+    # Outcome breakdown
+    no_answers = Column(Integer, nullable=False, server_default='0')
+    busy_signals = Column(Integer, nullable=False, server_default='0')
+    voicemails = Column(Integer, nullable=False, server_default='0')
+    screening_detected = Column(Integer, nullable=False, server_default='0')
+    failed_calls = Column(Integer, nullable=False, server_default='0')
+
+    # Timing aggregates (all in seconds)
+    total_ring_time = Column(Integer, nullable=False, server_default='0')
+    total_wait_time = Column(Integer, nullable=False, server_default='0')
+    total_talk_time = Column(Integer, nullable=False, server_default='0')
+    avg_ring_time = Column(Integer, nullable=True)
+    avg_wait_time = Column(Integer, nullable=True)
+    avg_talk_time = Column(Integer, nullable=True)
+
+    # Performance metrics (calculated)
+    answer_rate = Column(Float, nullable=True)  # calls_answered / total_calls
+    transfer_rate = Column(Float, nullable=True)  # calls_transferred / calls_answered
+    completion_rate = Column(Float, nullable=True)  # calls_completed / calls_transferred
+
+    # Lead metrics
+    unique_leads_called = Column(Integer, nullable=False, server_default='0')
+    leads_claimed = Column(Integer, nullable=False, server_default='0')
+
+    # Facility breakdown (JSONB for flexibility)
+    calls_by_facility = Column(JSONB, nullable=True)  # {"Maple Moon": 12, "Forward Recovery": 8}
+    transfers_by_facility = Column(JSONB, nullable=True)
+
+    # Hourly distribution (for peak time analysis)
+    calls_by_hour = Column(JSONB, nullable=True)  # {"14": 5, "15": 8, "16": 3}
+
+    # Timestamps
+    first_call_at = Column(DateTime(timezone=True), nullable=True)
+    last_call_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        # Unique constraint on rep + date
+        UniqueConstraint('rep_id', 'stat_date', name='uq_rep_daily_stats_rep_date'),
+
+        # Date range queries
+        Index('ix_rep_daily_stats_date', 'stat_date'),
+        Index('ix_rep_daily_stats_rep_date', 'rep_id', 'stat_date'),
+
+        # Performance queries
+        Index('ix_rep_daily_stats_answer_rate', 'answer_rate', 'stat_date'),
+        Index('ix_rep_daily_stats_transfer_rate', 'transfer_rate', 'stat_date'),
+    )

@@ -42,6 +42,7 @@ from app.models.auto_dialer_schemas import (
 )
 from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
 from app.db.session import MarketingSessionLocal
+from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
     get_retry_cadence_for_age_group,
     get_age_group_for_lead,
@@ -1949,6 +1950,26 @@ class AutoDialerService:
                 sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
                 sys.stderr.flush()
 
+            # Track call attempt for analytics (Phase 1 Integration Point 1: Call Initiation)
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    RepAnalyticsService.create_call_attempt(
+                        call_sid=call.sid,
+                        lead_id=int(lead.id) if str(lead.id).isdigit() else None,
+                        rep_id=self.rep_id,
+                        session_id=self.session_id,
+                        from_number=from_number,
+                        to_number=lead.phone_number,
+                        lead_name=lead.name if hasattr(lead, 'name') else None,
+                        lead_state=lead.state if hasattr(lead, 'state') else None,
+                        facility_name=lead.facility_name if hasattr(lead, 'facility_name') else None,
+                        attempt_number=lead.attempts,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics tracking failed for call {call.sid}: {e}")
+                # Don't let analytics failures break dialer
+
             # Track this call (single-agent model)
             self._current_call_sid = call.sid
             logger.debug(f"Tracking current call: {call.sid}")
@@ -2772,7 +2793,26 @@ class AutoDialerService:
             # The actual human detection happens in the "answered" webhook with AnsweredBy parameter
             # So we just mark the call as potentially answered, but DON'T set rep unavailable yet
             call.status = CallOutcome.ANSWERED
+            call.answered_at = datetime.utcnow()  # Capture answer detection timestamp
             call.transferred_at = datetime.utcnow()
+
+            # ⏱️ TIMING CALCULATION - Ring Time (from call start to answer detection)
+            if call.started_at and call.answered_at:
+                call.ring_time = int((call.answered_at - call.started_at).total_seconds())
+                logger.info(f"[TIMING] Call {call_sid} ring_time: {call.ring_time}s")
+
+            # Track call transferred (Phase 1 Integration Point 2: Call Transferred)
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    RepAnalyticsService.update_call_status(
+                        call_sid=call_sid,
+                        status='transferred',
+                        timestamp=call.transferred_at,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics status tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer
 
             # Update database: call connected (tentatively - AMD still analyzing)
             if lead:
@@ -2790,6 +2830,39 @@ class AutoDialerService:
             call.ended_at = datetime.utcnow()
             if duration:
                 call.duration_seconds = duration
+
+            # ⏱️ TIMING CALCULATIONS - Wait Time & Talk Time
+            # Wait Time: From call start to transfer/rep answer (how long lead waited to talk to rep)
+            if call.started_at and call.transferred_at:
+                call.wait_time = int((call.transferred_at - call.started_at).total_seconds())
+                logger.info(f"[TIMING] Call {call_sid} wait_time: {call.wait_time}s")
+
+            # Talk Time: From transfer/rep answer to call end (actual conversation duration)
+            if call.transferred_at and call.ended_at:
+                call.talk_time = int((call.ended_at - call.transferred_at).total_seconds())
+                logger.info(f"[TIMING] Call {call_sid} talk_time: {call.talk_time}s")
+                logger.info(f"[TIMING] Call {call_sid} SUMMARY - ring:{call.ring_time}s, wait:{call.wait_time}s, talk:{call.talk_time}s, total:{call.duration_seconds}s")
+
+            # Track call completion (Phase 1 Integration Point 3: Call Completion)
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome='completed',
+                        ended_at=call.ended_at,
+                        transfer_success=call.was_transferred,
+                        db=analytics_db
+                    )
+                    # Update daily stats for this rep
+                    if lead:
+                        RepAnalyticsService.update_daily_stats_for_call(
+                            rep_id=self.rep_id,
+                            call_attempt=None,  # We'll fetch it by call_sid
+                            db=analytics_db
+                        )
+            except Exception as e:
+                logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
@@ -2882,6 +2955,21 @@ class AutoDialerService:
             call.status = CallOutcome.SCREENING if screening_detected else CallOutcome.NO_ANSWER
             self._state.no_answers_today += 1
 
+            # Track no-answer/canceled/screening outcome (Phase 1 Integration Point 4: No-Answer)
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    outcome = 'screening_detected' if screening_detected else 'no_answer'
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome=outcome,
+                        ended_at=datetime.utcnow(),
+                        transfer_success=False,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics no-answer tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer
+
             # RETRY CADENCE: Schedule retry if under max attempts
             if lead:
                 lead.last_outcome = CallOutcome.SCREENING if screening_detected else CallOutcome.NO_ANSWER
@@ -2910,6 +2998,20 @@ class AutoDialerService:
         elif status == "busy":
             call.status = CallOutcome.BUSY
 
+            # Track busy outcome (Phase 1 Integration Point 5: Other Outcomes)
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome='busy',
+                        ended_at=datetime.utcnow(),
+                        transfer_success=False,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics busy tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer
+
             # RETRY CADENCE: Schedule retry for busy as well
             if lead:
                 lead.last_outcome = CallOutcome.BUSY
@@ -2937,6 +3039,20 @@ class AutoDialerService:
             # AMD detected voicemail/machine - we've already hung up both calls
             call.status = CallOutcome.VOICEMAIL
             self._state.no_answers_today += 1
+
+            # Track voicemail outcome
+            try:
+                with MarketingSessionLocal() as analytics_db:
+                    RepAnalyticsService.complete_call_attempt(
+                        call_sid=call_sid,
+                        outcome='voicemail',
+                        ended_at=datetime.utcnow(),
+                        transfer_success=False,
+                        db=analytics_db
+                    )
+            except Exception as e:
+                logger.error(f"Analytics voicemail tracking failed for call {call_sid}: {e}")
+                # Don't let analytics failures break dialer
 
             sys.stderr.write(f"[STATUS] Call {call_sid} detected as VOICEMAIL by AMD\n")
             sys.stderr.flush()

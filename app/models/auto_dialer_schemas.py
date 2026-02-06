@@ -337,6 +337,17 @@ class FacilitySelectionRequest(BaseModel):
 # ADMIN DASHBOARD SCHEMAS (Per-Rep Session Management)
 # =============================================================================
 
+class CallDurationStats(BaseModel):
+    """Call duration statistics (average, min, max in seconds)."""
+    avg: int = 0  # Average duration in seconds
+    min: int = 0  # Minimum duration
+    max: int = 0  # Maximum duration
+    # NEW: Timing breakdown
+    avg_ring_time: Optional[int] = None  # Average ring time (seconds)
+    avg_wait_time: Optional[int] = None  # Average wait time from start to transfer (seconds)
+    avg_talk_time: Optional[int] = None  # Average talk time with rep (seconds)
+
+
 class RepSessionStatus(BaseModel):
     """Status of a single rep's dialer session for admin dashboard."""
     rep_id: int
@@ -350,6 +361,36 @@ class RepSessionStatus(BaseModel):
     stats_today: Optional[Dict[str, int]] = None  # completed, transferred, no_answers
     started_at: Optional[datetime] = None
     paused_at: Optional[datetime] = None
+    last_call_at: Optional[datetime] = None  # When the last call was made
+    stats_reset_at: Optional[datetime] = None  # When stats were last reset
+    transfer_phone: Optional[str] = None  # Transfer phone number
+    selected_age_group: Optional[str] = None  # Age group being targeted: new, recent, older, stale, all
+    created_at: Optional[datetime] = None  # Session creation timestamp
+    updated_at: Optional[datetime] = None  # Session last update timestamp
+
+    # NEW: Rep profile data
+    email: Optional[str] = None
+    facilities: List[str] = []
+    last_login: Optional[datetime] = None
+
+    # NEW: Lead metrics
+    lead_status_breakdown: Dict[str, int] = {}
+    # Example: {"new": 8, "queued": 12, "calling": 2, "contacted": 5}
+
+    lead_outcome_breakdown: Dict[str, int] = {}
+    # Example: {"no-answer": 5, "busy": 2, "voicemail": 3, "answered": 4}
+
+    # NEW: Call metrics
+    call_status_breakdown: Dict[str, int] = {}
+    # Example: {"dialing": 1, "ringing": 2, "answered": 2, "transferred": 1}
+
+    call_duration_stats: Optional[CallDurationStats] = None
+    # Example: {"avg": 180, "min": 45, "max": 360}
+
+    # NEW: Calculated metrics
+    answer_rate: float = 0.0  # Percentage (0-100)
+    transfer_success_rate: float = 0.0  # Percentage (0-100)
+    queue_depth: int = 0  # Number of leads waiting
 
 
 class AdminDashboardResponse(BaseModel):
