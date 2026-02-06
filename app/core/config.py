@@ -1,5 +1,5 @@
 import os
-from typing import Optional
+from typing import Optional, Dict
 
 from pydantic_settings import BaseSettings
 from dotenv import load_dotenv
@@ -132,6 +132,24 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
     ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+
+    # Anthropic API Pricing (cents per million tokens)
+    # Updated: 2026-02-03
+    # Source: https://www.anthropic.com/pricing
+    ANTHROPIC_PRICING: Dict[str, Dict[str, int]] = {
+        "claude-sonnet-4-5-20250929": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "claude-3-5-sonnet-20241022": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
+        "default": {
+            "input_per_mtok_cents": 300,
+            "output_per_mtok_cents": 1500
+        }
+    }
 
     # Google Places API settings (for Lead Prospector)
     GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")
@@ -270,6 +288,46 @@ class Settings(BaseSettings):
     SENDBLUE_SECRET_KEY: Optional[str] = os.getenv("SENDBLUE_SECRET_KEY")
     SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
     SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
+
+    # ==========================================================================
+    # MAC MINI IMESSAGE FLEET - Alternative to SendBlue using local Mac minis
+    # ==========================================================================
+    # Enable/disable Mac mini fleet (fallback to SendBlue if disabled)
+    MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
+
+    # SSH Configuration for Mac mini fleet
+    MAC_MINI_SSH_USER: str = os.getenv("MAC_MINI_SSH_USER", "bencastro")
+    MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")
+    MAC_MINI_SSH_TIMEOUT: int = int(os.getenv("MAC_MINI_SSH_TIMEOUT", "10"))
+
+    # Fleet Configuration (comma-separated lists)
+    MAC_MINI_HOSTS: str = os.getenv("MAC_MINI_HOSTS", "")
+    MAC_MINI_PHONE_NUMBERS: str = os.getenv("MAC_MINI_PHONE_NUMBERS", "")
+
+    # Script and Database Paths (same on all devices)
+    MAC_MINI_SCRIPT_PATH: str = os.getenv(
+        "MAC_MINI_SCRIPT_PATH",
+        "/Users/bencastro/Phone farm/send_message.scpt"
+    )
+    MAC_MINI_DB_PATH: str = os.getenv(
+        "MAC_MINI_DB_PATH",
+        "/Users/bencastro/Library/Messages/chat.db"
+    )
+
+    # Polling Configuration
+    MAC_MINI_POLL_INTERVAL: int = int(os.getenv("MAC_MINI_POLL_INTERVAL", "30"))  # seconds
+    MAC_MINI_POLL_LOOKBACK: int = int(os.getenv("MAC_MINI_POLL_LOOKBACK", "300"))  # seconds
+    MAC_MINI_MAX_RETRY_ATTEMPTS: int = int(os.getenv("MAC_MINI_MAX_RETRY_ATTEMPTS", "2"))
+
+    @property
+    def get_mac_mini_hosts(self) -> list[str]:
+        """Parse MAC_MINI_HOSTS into a list of hostnames"""
+        return [host.strip() for host in self.MAC_MINI_HOSTS.split(",") if host.strip()]
+
+    @property
+    def get_mac_mini_phone_numbers(self) -> list[str]:
+        """Parse MAC_MINI_PHONE_NUMBERS into a list of phone numbers"""
+        return [phone.strip() for phone in self.MAC_MINI_PHONE_NUMBERS.split(",") if phone.strip()]
 
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file

@@ -1117,6 +1117,24 @@ class CRMApiService {
 
     return response.json()
   }
+
+  /**
+   * Get CTM first-call response metrics (accurate first-call times)
+   */
+  async getCtmFirstCallMetrics(days: number = 7): Promise<any> {
+    const params = new URLSearchParams()
+    params.append('days', days.toString())
+
+    const response = await fetch(`${this.baseUrl}/response-metrics/ctm-first-calls?${params.toString()}`, {
+      headers: this.getHeaders(),
+    })
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch CTM first-call metrics')
+    }
+
+    return response.json()
+  }
 }
 
 // Export singleton instance

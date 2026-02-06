@@ -309,6 +309,29 @@ class MetaAnalystApiService {
   }
 
   /**
+   * Generate smart insight with RAG (Retrieval-Augmented Generation)
+   * Detects query type (call notes, Meta ads, comparison) and routes accordingly
+   */
+  async generateSmartInsight(
+    request: MetaInsightRequest,
+    signal?: AbortSignal
+  ): Promise<MetaInsightResponse> {
+    const response = await fetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(request),
+      signal,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to generate smart insight')
+    }
+
+    return response.json()
+  }
+
+  /**
    * List available Meta ad accounts
    */
   async listAccounts(): Promise<MetaAccount[]> {

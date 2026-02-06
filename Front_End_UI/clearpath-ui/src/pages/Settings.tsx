@@ -1,16 +1,19 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2 } from 'lucide-react'
+import { User, Lock, Bell, Database, Save, AlertCircle, Mail, Plus, Trash2, Check, X, TrendingUp, Building2, Shield, DollarSign, Calendar, Edit2, Coins, Zap, BarChart3, Clock, ArrowLeft, Settings as SettingsIcon } from 'lucide-react'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
+// Card components removed - using styled divs for new UI
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { authApi } from '../services/authApi'
 import notificationApi, { type EmailPreference, type CampaignAlert, type CampaignOption } from '../services/notificationApi'
+import * as tokenUsageApi from '../services/tokenUsageApi'
+import type { TokenUsageSummary, EndpointUsage, DailyUsage } from '../services/tokenUsageApi'
 import { API_URL } from '../config'
 
-type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts'
+type TabType = 'account' | 'facility' | 'preferences' | 'notifications' | 'emails' | 'alerts' | 'usage'
 
 interface FacilitySettings {
   facility_name: string | null
@@ -126,7 +129,14 @@ export const Settings = () => {
   const [editingRate, setEditingRate] = useState<number>(0)
   const [editingStayDays, setEditingStayDays] = useState<number>(30)
 
-  // Fetch email preferences, campaign alerts, and facility settings
+  // Token Usage State
+  const [usageSummary, setUsageSummary] = useState<TokenUsageSummary | null>(null)
+  const [usageByEndpoint, setUsageByEndpoint] = useState<EndpointUsage[]>([])
+  const [dailyTrend, setDailyTrend] = useState<DailyUsage[]>([])
+  const [usageDays, setUsageDays] = useState(30)
+  const [isUsageLoading, setIsUsageLoading] = useState(false)
+
+  // Fetch email preferences, campaign alerts, facility settings, and token usage
   useEffect(() => {
     if (activeTab === 'emails') {
       fetchEmailPreferences()
@@ -136,8 +146,29 @@ export const Settings = () => {
     } else if (activeTab === 'facility') {
       fetchFacilitySettings()
       fetchServiceRates()
+    } else if (activeTab === 'usage') {
+      fetchTokenUsage()
     }
-  }, [activeTab])
+  }, [activeTab, usageDays])
+
+  const fetchTokenUsage = async () => {
+    setIsUsageLoading(true)
+    try {
+      const [summary, byEndpoint, trend] = await Promise.all([
+        tokenUsageApi.getUsageSummary(usageDays),
+        tokenUsageApi.getUsageByEndpoint(usageDays),
+        tokenUsageApi.getDailyTrend(usageDays)
+      ])
+      setUsageSummary(summary)
+      setUsageByEndpoint(byEndpoint)
+      setDailyTrend(trend)
+    } catch (error) {
+      console.error('Failed to fetch token usage:', error)
+      setErrorMessage('Failed to load token usage data')
+    } finally {
+      setIsUsageLoading(false)
+    }
+  }
 
   const fetchFacilitySettings = async () => {
     setIsFacilityLoading(true)
@@ -519,61 +550,55 @@ export const Settings = () => {
     { id: 'preferences' as TabType, label: 'Preferences', icon: Database },
     { id: 'emails' as TabType, label: 'Email Management', icon: Mail },
     { id: 'alerts' as TabType, label: 'Campaign Alerts', icon: Bell },
+    { id: 'usage' as TabType, label: 'Token Usage', icon: Coins },
   ]
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
       {/* Header */}
-      <header className="bg-gradient-to-r from-navy-900/95 via-navy-800/95 to-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-50 relative shadow-lg shadow-cyan-500/5">
-        {/* Subtle top glow line */}
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/30 to-transparent"></div>
-
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-6">
-            {/* Logo */}
-            <div className="relative group">
-              <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-30 group-hover:opacity-50 blur transition duration-300"></div>
-              <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-11 w-11 object-contain" />
-            </div>
-
-            {/* Back Button */}
-            <Button
-              variant="tertiary"
-              size="sm"
+      <header className="bg-navy-900/80 border-b border-cyan-500/20 px-6 py-4 sticky top-0 z-40 backdrop-blur-xl">
+        <div className="max-w-6xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            {/* Logo - links to home */}
+            <button
               onClick={() => navigate('/home')}
-              className="hover:bg-cyan-500/10 hover:border-cyan-500/30 transition-all duration-200"
+              className="flex items-center gap-3 p-2 -ml-2 hover:bg-navy-700/50 rounded-xl transition-colors group"
+              title="Back to Command Center"
             >
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Back to Home
-            </Button>
-
-            {/* Title */}
-            <div className="h-8 w-px bg-gradient-to-b from-transparent via-cyan-500/30 to-transparent"></div>
-            <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent">
-              Settings
-            </h1>
+              <div className="relative">
+                <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-xl opacity-20 group-hover:opacity-40 blur transition duration-300" />
+                <img src="/clearpath-logo.png" alt="ClarionLabs.AI Logo" className="relative h-9 w-9 object-contain" />
+              </div>
+              <ArrowLeft className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
+            </button>
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center">
+                <SettingsIcon className="w-5 h-5 text-white" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold text-white">Settings</h1>
+                <p className="text-xs text-gray-400">Manage your account & preferences</p>
+              </div>
+            </div>
           </div>
 
           <ProfileButton />
         </div>
-
-        {/* Bottom subtle glow line */}
-        <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent"></div>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-6 py-8">
+      <main className="max-w-6xl mx-auto px-6 py-6">
         {/* Success/Error Messages */}
         {successMessage && (
-          <div className="mb-6 p-4 bg-green-500/10 border border-green-500/30 rounded-lg text-green-400 flex items-center gap-2">
-            <Check className="w-5 h-5" />
+          <div className="mb-4 p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl text-emerald-400 flex items-center gap-2 text-sm">
+            <Check className="w-4 h-4" />
             {successMessage}
           </div>
         )}
 
         {errorMessage && (
-          <div className="mb-6 p-4 bg-red-500/10 border border-red-500/30 rounded-lg text-red-400 flex items-center gap-2">
-            <AlertCircle className="w-5 h-5" />
+          <div className="mb-4 p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400 flex items-center gap-2 text-sm">
+            <AlertCircle className="w-4 h-4" />
             {errorMessage}
           </div>
         )}
@@ -581,44 +606,45 @@ export const Settings = () => {
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Sidebar Navigation */}
           <div className="lg:col-span-1">
-            <Card>
-              <CardContent className="p-4">
-                <nav className="space-y-2">
-                  {tabs.map((tab) => {
-                    const Icon = tab.icon
-                    return (
-                      <button
-                        key={tab.id}
-                        onClick={() => {
-                          setActiveTab(tab.id)
-                          clearMessages()
-                        }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                          activeTab === tab.id
-                            ? 'bg-primary-500/20 text-primary-400 border border-primary-500/30'
-                            : 'text-gray-400 hover:text-white hover:bg-navy-700'
-                        }`}
-                      >
-                        <Icon className="w-5 h-5" />
-                        <span className="font-medium">{tab.label}</span>
-                      </button>
-                    )
-                  })}
-                </nav>
-              </CardContent>
-            </Card>
+            <div className="sticky top-24">
+              <nav className="space-y-1">
+                {tabs.map((tab) => {
+                  const Icon = tab.icon
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => {
+                        setActiveTab(tab.id)
+                        clearMessages()
+                      }}
+                      className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl transition-all ${
+                        activeTab === tab.id
+                          ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400'
+                          : 'text-gray-400 hover:text-white hover:bg-white/5'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                      <span className="text-sm font-medium">{tab.label}</span>
+                    </button>
+                  )
+                })}
+              </nav>
+            </div>
           </div>
 
           {/* Content Area */}
-          <div className="lg:col-span-3 space-y-6">
+          <div className="lg:col-span-3 space-y-4">
             {/* Account Settings */}
             {activeTab === 'account' && (
               <>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Profile Information</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center gap-3 mb-5">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                      <User className="w-5 h-5 text-white" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Profile Information</h3>
+                  </div>
+                  <div className="space-y-4">
                     <Input
                       label="Full Name"
                       value={fullName}
@@ -633,7 +659,7 @@ export const Settings = () => {
                       placeholder="your@email.com"
                       disabled
                     />
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-gray-500">
                       Email changes require contacting support
                     </p>
                     <Button
@@ -644,14 +670,17 @@ export const Settings = () => {
                       <Save className="w-4 h-4 mr-2" />
                       Update Profile
                     </Button>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Change Password</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center gap-3 mb-5">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                      <Lock className="w-5 h-5 text-white" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Change Password</h3>
+                  </div>
+                  <div className="space-y-4">
                     <Input
                       label="Current Password"
                       type="password"
@@ -682,43 +711,45 @@ export const Settings = () => {
                       <Lock className="w-4 h-4 mr-2" />
                       Change Password
                     </Button>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               </>
             )}
 
             {/* Facility Settings (for B.E.N. Insurance Eligibility) */}
             {activeTab === 'facility' && (
               <>
-                <Card>
-                  <CardHeader>
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 bg-primary-500/20 rounded-lg">
-                        <Building2 className="w-6 h-6 text-primary-400" />
-                      </div>
-                      <div>
-                        <CardTitle>Facility Configuration</CardTitle>
-                        <p className="text-sm text-gray-400 mt-1">
-                          Configure your facility's information for insurance eligibility checks (B.E.N.)
-                        </p>
-                      </div>
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center gap-3 mb-6">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
+                      <Building2 className="w-6 h-6 text-white" />
                     </div>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
+                    <div>
+                      <h3 className="text-lg font-semibold text-white">Facility Configuration</h3>
+                      <p className="text-sm text-gray-400">
+                        Configure your facility's information for insurance eligibility checks (B.E.N.)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="space-y-6">
                     {/* Status Banner */}
                     {facilitySettings.is_configured ? (
-                      <div className="p-4 bg-green-500/10 border border-green-500/30 rounded-lg flex items-center gap-3">
-                        <Shield className="w-5 h-5 text-green-400" />
+                      <div className="p-4 bg-emerald-500/10 rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center">
+                          <Shield className="w-5 h-5 text-emerald-400" />
+                        </div>
                         <div>
-                          <p className="text-green-400 font-medium">Facility Configured</p>
+                          <p className="text-emerald-400 font-medium">Facility Configured</p>
                           <p className="text-sm text-gray-400">Your facility information is set up for insurance eligibility checks.</p>
                         </div>
                       </div>
                     ) : (
-                      <div className="p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-center gap-3">
-                        <AlertCircle className="w-5 h-5 text-yellow-400" />
+                      <div className="p-4 bg-amber-500/10 rounded-2xl flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center">
+                          <AlertCircle className="w-5 h-5 text-amber-400" />
+                        </div>
                         <div>
-                          <p className="text-yellow-400 font-medium">Configuration Required</p>
+                          <p className="text-amber-400 font-medium">Configuration Required</p>
                           <p className="text-sm text-gray-400">Enter your facility's NPI and details to enable accurate insurance eligibility checks.</p>
                         </div>
                       </div>
@@ -883,24 +914,23 @@ export const Settings = () => {
                       <Save className="w-4 h-4 mr-2" />
                       Save Facility Settings
                     </Button>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
                 {/* Service Rates Card */}
-                <Card>
-                  <CardHeader>
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-green-500/20 rounded-lg">
-                          <DollarSign className="w-6 h-6 text-green-400" />
-                        </div>
-                        <div>
-                          <CardTitle>Service Rates</CardTitle>
-                          <p className="text-sm text-gray-400 mt-1">
-                            Set your daily rates to calculate patient cost estimates
-                          </p>
-                        </div>
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                        <DollarSign className="w-6 h-6 text-white" />
                       </div>
+                      <div>
+                        <h3 className="text-lg font-semibold text-white">Service Rates</h3>
+                        <p className="text-sm text-gray-400">
+                          Set your daily rates to calculate patient cost estimates
+                        </p>
+                      </div>
+                    </div>
                       {serviceRates.length === 0 && (
                         <Button
                           onClick={initializeDefaultServices}
@@ -912,8 +942,7 @@ export const Settings = () => {
                         </Button>
                       )}
                     </div>
-                  </CardHeader>
-                  <CardContent>
+                  <div className="mt-5">
                     {isServiceRatesLoading ? (
                       <div className="text-center py-8 text-gray-400">
                         <div className="animate-spin w-8 h-8 border-2 border-primary-500 border-t-transparent rounded-full mx-auto mb-3"></div>
@@ -1024,10 +1053,12 @@ export const Settings = () => {
                         ))}
 
                         {/* Summary */}
-                        <div className="mt-4 p-4 bg-green-500/10 border border-green-500/30 rounded-lg">
+                        <div className="mt-4 p-4 bg-emerald-500/10 rounded-2xl">
                           <div className="flex items-center gap-2 mb-2">
-                            <DollarSign className="w-5 h-5 text-green-400" />
-                            <span className="font-medium text-green-400">Cost Estimation Ready</span>
+                            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center">
+                              <DollarSign className="w-4 h-4 text-emerald-400" />
+                            </div>
+                            <span className="font-medium text-emerald-400">Cost Estimation Ready</span>
                           </div>
                           <p className="text-sm text-gray-300">
                             With rates configured, B.E.N. can now calculate estimated patient costs based on their
@@ -1036,15 +1067,13 @@ export const Settings = () => {
                         </div>
                       </div>
                     )}
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
 
                 {/* Info Card */}
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-base">Why is this needed?</CardTitle>
-                  </CardHeader>
-                  <CardContent>
+                <div className="bg-gradient-to-br from-navy-800/60 to-navy-900/40 rounded-3xl p-6 backdrop-blur-sm">
+                  <h3 className="text-base font-semibold text-white mb-4">Why is this needed?</h3>
+                  <div>
                     <div className="space-y-3 text-sm text-gray-300">
                       <p>
                         When checking insurance eligibility through B.E.N., insurance companies need to know which
@@ -1060,18 +1089,24 @@ export const Settings = () => {
                         accurate in-network/out-of-network information.
                       </p>
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               </>
             )}
 
             {/* Preferences */}
             {activeTab === 'preferences' && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Dashboard Preferences</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-6">
+              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20">
+                    <Database className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">Dashboard Preferences</h3>
+                    <p className="text-sm text-gray-400">Customize your dashboard experience</p>
+                  </div>
+                </div>
+                <div className="space-y-6">
                   <div>
                     <label className="block text-sm font-medium text-gray-300 mb-2">
                       Default Date Range
@@ -1105,7 +1140,7 @@ export const Settings = () => {
                     </Select>
                   </div>
 
-                  <div className="flex items-center justify-between p-4 bg-navy-800/50 rounded-lg">
+                  <div className="flex items-center justify-between p-4 bg-white/5 rounded-2xl">
                     <div>
                       <div className="text-sm font-medium text-white">Auto-refresh Data</div>
                       <div className="text-xs text-gray-400">Automatically refresh dashboard data every 5 minutes</div>
@@ -1128,22 +1163,25 @@ export const Settings = () => {
                     <Save className="w-4 h-4 mr-2" />
                     Save Preferences
                   </Button>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             )}
 
             {/* Email Management */}
             {activeTab === 'emails' && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Email Management</CardTitle>
-                  <p className="text-sm text-gray-400 mt-2">
-                    Add and manage email addresses for receiving notifications
-                  </p>
-                </CardHeader>
-                <CardContent className="space-y-6">
+              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-pink-500 to-rose-600 flex items-center justify-center shadow-lg shadow-pink-500/20">
+                    <Mail className="w-6 h-6 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-lg font-semibold text-white">Email Management</h3>
+                    <p className="text-sm text-gray-400">Add and manage email addresses for receiving notifications</p>
+                  </div>
+                </div>
+                <div className="space-y-6">
                   {/* Add New Email */}
-                  <div className="p-4 bg-navy-800/50 rounded-lg border border-navy-500/30">
+                  <div className="p-4 bg-white/5 rounded-2xl">
                     <div className="flex gap-2">
                       <Input
                         placeholder="Enter email address"
@@ -1175,15 +1213,15 @@ export const Settings = () => {
                       emailPreferences.map((emailPref) => (
                         <div
                           key={emailPref.id}
-                          className="p-4 bg-navy-800/50 rounded-lg border border-navy-500/30"
+                          className="p-4 bg-white/5 rounded-2xl"
                         >
                           <div className="flex items-start justify-between">
                             <div className="flex-1">
                               <div className="flex items-center gap-2 mb-2">
-                                <Mail className="w-4 h-4 text-primary-400" />
+                                <Mail className="w-4 h-4 text-pink-400" />
                                 <span className="font-medium text-white">{emailPref.email}</span>
                                 {emailPref.is_primary && (
-                                  <span className="px-2 py-0.5 text-xs bg-primary-500/20 text-primary-400 rounded">
+                                  <span className="px-2 py-0.5 text-xs bg-pink-500/20 text-pink-400 rounded">
                                     Primary
                                   </span>
                                 )}
@@ -1231,34 +1269,35 @@ export const Settings = () => {
                       ))
                     )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
             )}
 
             {/* Campaign Alerts */}
             {activeTab === 'alerts' && (
-              <Card>
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle>Campaign Alerts</CardTitle>
-                      <p className="text-sm text-gray-400 mt-2">
-                        Set up alerts for campaign performance thresholds
-                      </p>
+              <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                      <Bell className="w-6 h-6 text-white" />
                     </div>
-                    <Button
-                      onClick={() => setShowAlertForm(!showAlertForm)}
-                      size="sm"
-                    >
-                      <Plus className="w-4 h-4 mr-2" />
-                      New Alert
-                    </Button>
+                    <div>
+                      <h3 className="text-lg font-semibold text-white">Campaign Alerts</h3>
+                      <p className="text-sm text-gray-400">Set up alerts for campaign performance thresholds</p>
+                    </div>
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-6">
+                  <Button
+                    onClick={() => setShowAlertForm(!showAlertForm)}
+                    size="sm"
+                  >
+                    <Plus className="w-4 h-4 mr-2" />
+                    New Alert
+                  </Button>
+                </div>
+                <div className="space-y-6">
                   {/* Alert Creation Form */}
                   {showAlertForm && (
-                    <div className="p-4 bg-navy-800/50 rounded-lg border border-primary-500/30 space-y-4">
+                    <div className="p-5 bg-white/5 rounded-2xl space-y-4">
                       <h4 className="font-medium text-white">Create New Alert</h4>
 
                       <div>
@@ -1439,8 +1478,219 @@ export const Settings = () => {
                       ))
                     )}
                   </div>
-                </CardContent>
-              </Card>
+                </div>
+              </div>
+            )}
+
+            {/* Token Usage */}
+            {activeTab === 'usage' && (
+              <>
+                {/* Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                        <Zap className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-400">Total Tokens</p>
+                        <p className="text-xl font-bold text-white">
+                          {isUsageLoading ? '...' : tokenUsageApi.formatTokens(usageSummary?.total_tokens || 0)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                        <DollarSign className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-400">Total Cost</p>
+                        <p className="text-xl font-bold text-white">
+                          {isUsageLoading ? '...' : usageSummary?.total_cost_usd || '$0.00'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 flex items-center justify-center shadow-lg shadow-violet-500/20">
+                        <BarChart3 className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-400">API Calls</p>
+                        <p className="text-xl font-bold text-white">
+                          {isUsageLoading ? '...' : usageSummary?.total_api_calls?.toLocaleString() || '0'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-5 backdrop-blur-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-amber-500/20">
+                        <Clock className="w-6 h-6 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-xs text-gray-400">Avg Cost/Call</p>
+                        <p className="text-xl font-bold text-white">
+                          {isUsageLoading ? '...' : tokenUsageApi.formatCost(usageSummary?.avg_cost_per_call_cents || 0)}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Date Range Selector */}
+                <div className="bg-gradient-to-br from-navy-800/60 to-navy-900/40 rounded-3xl p-5 mb-4 backdrop-blur-sm">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-white font-medium">Time Period</h3>
+                    <div className="flex gap-2">
+                      {[7, 14, 30, 90].map((days) => (
+                        <button
+                          key={days}
+                          onClick={() => setUsageDays(days)}
+                          className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
+                            usageDays === days
+                              ? 'bg-gradient-to-r from-cyan-500 to-blue-500 text-white shadow-lg shadow-cyan-500/25'
+                              : 'bg-white/5 text-gray-400 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          {days}d
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Daily Trend Chart */}
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 mb-4 backdrop-blur-sm">
+                  <div className="flex items-center gap-3 mb-5">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                      <TrendingUp className="w-5 h-5 text-white" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Daily Token Usage</h3>
+                  </div>
+                  <div>
+                    {isUsageLoading ? (
+                      <div className="h-64 flex items-center justify-center text-gray-400">
+                        <div className="animate-spin w-8 h-8 border-2 border-cyan-500 border-t-transparent rounded-full"></div>
+                      </div>
+                    ) : dailyTrend.length === 0 ? (
+                      <div className="h-64 flex items-center justify-center text-gray-400">
+                        <div className="text-center">
+                          <BarChart3 className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                          <p>No usage data available</p>
+                          <p className="text-sm mt-1">Start using AI features to see your usage</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart data={dailyTrend}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
+                            <XAxis
+                              dataKey="date"
+                              stroke="#9CA3AF"
+                              tick={{ fill: '#9CA3AF', fontSize: 12 }}
+                              tickFormatter={(value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                            />
+                            <YAxis
+                              stroke="#9CA3AF"
+                              tick={{ fill: '#9CA3AF', fontSize: 12 }}
+                              tickFormatter={(value: number) => tokenUsageApi.formatTokens(value)}
+                            />
+                            <Tooltip
+                              contentStyle={{
+                                backgroundColor: '#1F2937',
+                                border: '1px solid #374151',
+                                borderRadius: '8px'
+                              }}
+                              labelStyle={{ color: '#9CA3AF' }}
+                              formatter={(value: number, name: string) => [
+                                name === 'total_tokens' ? tokenUsageApi.formatTokens(value) : tokenUsageApi.formatCost(value),
+                                name === 'total_tokens' ? 'Tokens' : 'Cost'
+                              ]}
+                            />
+                            <Legend />
+                            <Line
+                              type="monotone"
+                              dataKey="total_tokens"
+                              name="Tokens"
+                              stroke="#06B6D4"
+                              strokeWidth={2}
+                              dot={{ fill: '#06B6D4', strokeWidth: 2 }}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="total_cost_cents"
+                              name="Cost (cents)"
+                              stroke="#10B981"
+                              strokeWidth={2}
+                              dot={{ fill: '#10B981', strokeWidth: 2 }}
+                            />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Usage by Feature */}
+                <div className="bg-gradient-to-br from-navy-800/80 to-navy-900/50 rounded-3xl p-6 backdrop-blur-sm">
+                  <div className="flex items-center gap-3 mb-5">
+                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center shadow-lg shadow-purple-500/20">
+                      <Coins className="w-5 h-5 text-white" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-white">Usage by Feature</h3>
+                  </div>
+                  <div>
+                    {isUsageLoading ? (
+                      <div className="py-8 text-center text-gray-400">
+                        <div className="animate-spin w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full mx-auto"></div>
+                      </div>
+                    ) : usageByEndpoint.length === 0 ? (
+                      <div className="py-8 text-center text-gray-400">
+                        <Coins className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                        <p>No usage data yet</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {usageByEndpoint.map((endpoint, index) => {
+                          const maxTokens = Math.max(...usageByEndpoint.map(e => e.total_tokens))
+                          const percentage = (endpoint.total_tokens / maxTokens) * 100
+                          return (
+                            <div key={index} className="p-4 bg-white/5 rounded-2xl">
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="text-white font-medium">
+                                  {tokenUsageApi.getEndpointName(endpoint.endpoint)}
+                                </span>
+                                <span className="text-emerald-400 font-semibold">
+                                  {endpoint.total_cost_usd}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-4 text-sm text-gray-400">
+                                <span>{endpoint.total_calls} calls</span>
+                                <span>{tokenUsageApi.formatTokens(endpoint.total_tokens)} tokens</span>
+                                <span>{Math.round(endpoint.avg_tokens_per_call)} avg/call</span>
+                              </div>
+                              <div className="mt-3 h-2 bg-navy-700 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-gradient-to-r from-cyan-500 to-purple-500 rounded-full transition-all"
+                                  style={{ width: `${percentage}%` }}
+                                />
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
             )}
           </div>
         </div>

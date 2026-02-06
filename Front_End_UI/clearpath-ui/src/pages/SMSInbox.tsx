@@ -384,7 +384,7 @@ export const SMSInbox = () => {
                 </div>
                 <div>
                   <h1 className="text-xl font-bold text-white">SMS Inbox</h1>
-                  <p className="text-xs text-cyan-500/70">Lead Messaging via SendBlue</p>
+                  <p className="text-xs text-cyan-500/70">Lead Messaging</p>
                 </div>
               </div>
             </div>

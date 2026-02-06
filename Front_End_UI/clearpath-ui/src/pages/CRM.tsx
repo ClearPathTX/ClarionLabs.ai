@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye } from 'lucide-react'
+import { Search, Phone, CheckCircle, XCircle, Users, BarChart3, X, Filter, Calendar, Globe, Megaphone, UserPlus, Eye, TrendingUp } from 'lucide-react'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -364,6 +364,14 @@ export const CRM = () => {
               >
                 <BarChart3 className="w-4 h-4 mr-2" />
                 Dashboard & Analytics
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => navigate('/crm/call-notes-analytics')}
+              >
+                <TrendingUp className="w-4 h-4 mr-2" />
+                Call Notes Analytics
               </Button>
               <ProfileButton />
             </div>
