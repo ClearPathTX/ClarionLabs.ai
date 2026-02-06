@@ -20,6 +20,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.encryption import encrypt_token, decrypt_token
 from app.db.session import get_app_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection, SaaSRefreshToken
 from app.core.saas_security import (
