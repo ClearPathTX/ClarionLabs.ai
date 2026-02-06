@@ -129,16 +129,28 @@ class AuthApiService {
 
   /**
    * Logout user
+   * Clears both internal and SaaS user data
    */
   logout(): void {
+    // Clear internal user data
     localStorage.removeItem(this.tokenKey)
     localStorage.removeItem(this.userKey)
+    // Clear SaaS user data
+    localStorage.removeItem('saas_token')
+    localStorage.removeItem('saas_user')
+    localStorage.removeItem('is_saas_user')
   }
 
   /**
    * Get current auth token
+   * Checks both internal (auth_token) and SaaS (saas_token) storage
    */
   getToken(): string | null {
+    // Check if SaaS user
+    if (localStorage.getItem('is_saas_user') === 'true') {
+      return localStorage.getItem('saas_token')
+    }
+    // Default to internal user token
     return localStorage.getItem(this.tokenKey)
   }
 

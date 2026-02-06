@@ -154,6 +154,11 @@ def is_token_encrypted(token: str) -> bool:
     return token.startswith('gAAAAA') and len(token) > 100
 
 
+# Aliases for compatibility with main branch code
+is_encrypted = is_token_encrypted
+encrypt_if_needed = lambda value: value if not value or is_encrypted(value) else encrypt_token(value)
+
+
 # =============================================================================
 # Migration Utilities
 # =============================================================================

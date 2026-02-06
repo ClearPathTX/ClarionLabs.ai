@@ -276,6 +276,17 @@ class PowerDialerLeadResponse(BaseModel):
     hotlist_note: Optional[str] = None
     is_hotlist: Optional[bool] = None
 
+    # Dialer Control
+    keep_in_dialer: Optional[bool] = None
+
+    # Salesforce Integration
+    salesforce_lead_id: Optional[str] = None
+    salesforce_last_sync_at: Optional[datetime] = None  # Note: using existing column name
+    salesforce_sync_status: Optional[str] = None
+    salesforce_sync_error: Optional[str] = None
+    salesforce_instance_url: Optional[str] = None
+    salesforce_link_source: Optional[str] = None
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -316,6 +327,11 @@ class FacilityLeadCount(BaseModel):
 class LeadStatusUpdate(BaseModel):
     """Request to update lead status."""
     status: DialerLeadStatus
+
+
+class KeepInDialerToggle(BaseModel):
+    """Request to toggle whether a lead should be kept in the dialer queue."""
+    keep_in_dialer: bool = Field(..., description="True to keep lead in dialer queue, False to remove")
 
 
 class PowerDialerLeadUpdate(BaseModel):
@@ -442,5 +458,8 @@ class PowerDialerLeadUpdate(BaseModel):
     call_note: Optional[str] = None
     hotlist_note: Optional[str] = None
     is_hotlist: Optional[bool] = None
+
+    # Dialer Control
+    keep_in_dialer: Optional[bool] = None
 
     model_config = ConfigDict(extra="forbid")

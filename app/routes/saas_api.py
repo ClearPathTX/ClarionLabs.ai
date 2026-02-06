@@ -34,6 +34,11 @@ from app.core.saas_security import (
     ACCESS_TOKEN_EXPIRE_MINUTES
 )
 from app.services.email_service import email_service
+from app.services.oauth_token_service import (
+    get_valid_token,
+    validate_and_refresh_connection,
+    TokenRefreshError
+)
 
 router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 
@@ -740,7 +745,7 @@ async def salesforce_callback(
         existing_connection.error_message = None
         existing_connection.updated_at = now
     else:
-        # Create new connection
+        # Create new connection (encrypt tokens at rest)
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="salesforce",
@@ -835,10 +840,20 @@ async def test_connection(
             detail=f"No active connection found for {service}"
         )
 
-    # TODO: Implement actual health check for each service
     logger.info(f"Testing {service} connection for user: {current_user.id}")
 
-    return {"service": service, "healthy": connection.is_healthy, "message": "Connection test completed"}
+    # Validate connection and refresh token if needed
+    is_valid, error_message = await validate_and_refresh_connection(connection, db)
+
+    if not is_valid:
+        return {
+            "service": service,
+            "healthy": False,
+            "message": f"Connection test failed: {error_message}",
+            "requires_reauth": "expired" in error_message.lower() or "revoked" in error_message.lower()
+        }
+
+    return {"service": service, "healthy": True, "message": "Connection test passed"}
 
 
 @router.delete("/connections/{service}")
@@ -904,7 +919,7 @@ async def connect_ctm(
         existing.updated_at = datetime.utcnow()
         db.commit()
     else:
-        # Create new
+        # Create new (encrypt API credentials at rest)
         connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="ctm",
@@ -1028,7 +1043,7 @@ async def connect_meta_with_token(
         existing.error_message = None
         existing.updated_at = now
     else:
-        # Create new connection
+        # Create new connection (encrypt token at rest)
         new_connection = SaaSoAuthConnection(
             user_id=current_user.id,
             service="meta_ads",
@@ -1252,7 +1267,7 @@ async def meta_ads_callback(
         existing_connection.updated_at = datetime.utcnow()
         # Don't change account_id/account_name - let user select
     else:
-        # Create new connection (no account selected)
+        # Create new connection (encrypt token at rest, no account selected)
         new_connection = SaaSoAuthConnection(
             user_id=user_id,
             service="meta_ads",
@@ -1301,11 +1316,14 @@ async def get_meta_ad_accounts(
 
     # Fetch current ad accounts from Meta API
     try:
+        # Get valid token (decrypts and refreshes if needed)
+        access_token = await get_valid_token(connection, db)
+
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.get_access_token(),
+                    "access_token": access_token,
                     "fields": "id,name,account_status,currency,business_name"
                 }
             )
@@ -1380,11 +1398,14 @@ async def select_meta_ad_account(
 
     # Verify the account belongs to this user
     try:
+        # Get valid token (decrypts and refreshes if needed)
+        access_token = await get_valid_token(connection, db)
+
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
-                    "access_token": connection.get_access_token(),
+                    "access_token": access_token,
                     "fields": "id,name"
                 }
             )

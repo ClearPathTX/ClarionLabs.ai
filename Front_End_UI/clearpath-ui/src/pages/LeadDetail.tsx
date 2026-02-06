@@ -4,6 +4,7 @@ import { List, Mail, Copy, MoreHorizontal, CheckCircle, XCircle, Phone, Calendar
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { ProfileButton } from '../components/ProfileButton'
 import { crmApi } from '../services/crmApi'
 import { formatNumber } from '../lib/utils'
@@ -83,18 +84,19 @@ const EditLeadModal = ({ isOpen, onClose, lead, onSave }: EditLeadModalProps) =>
           {/* Status */}
           <div>
             <label className="block text-xs text-gray-400 uppercase tracking-wider mb-2">Status</label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="w-full px-3 py-2 bg-navy-800 border border-navy-500/50 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
-            >
-              <option value="">Select status...</option>
-              {statusOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt.charAt(0).toUpperCase() + opt.slice(1)}
-                </option>
-              ))}
-            </select>
+            <Select value={status || '__none__'} onValueChange={(val) => setStatus(val === '__none__' ? '' : val)}>
+              <SelectTrigger className="w-full px-3 py-2 bg-navy-800 border border-navy-500/50 text-white rounded-lg focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500">
+                <SelectValue placeholder="Select status..." />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">Select status...</SelectItem>
+                {statusOptions.map((opt) => (
+                  <SelectItem key={opt} value={opt}>
+                    {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
           {/* VOB Verified */}

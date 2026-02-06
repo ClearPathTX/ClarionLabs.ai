@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional, Union, List
 import uuid
-from fastapi import HTTPException, Security, Depends
+from fastapi import HTTPException, Security, Depends, Query
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
@@ -442,6 +442,78 @@ async def verify_zapier_webhook(
     raise HTTPException(
         status_code=403,
         detail="Invalid webhook credentials. Provide X-Webhook-Secret or X-API-Key header."
+    )
+
+
+# =============================================================================
+# CTM (Call Tracking Metrics) Lambda Webhook Authentication
+# =============================================================================
+
+async def verify_ctm_webhook(
+    webhook_secret: Optional[str] = Security(zapier_webhook_header),  # Reuse X-Webhook-Secret header
+    x_api_key: Optional[str] = Security(x_api_key_header)
+) -> str:
+    """
+    Verify CTM Lambda webhook request.
+
+    Accepts either:
+    1. X-Webhook-Secret header with CTM_WEBHOOK_SECRET
+    2. X-API-Key header with standard API_KEY (for testing)
+
+    Uses a separate secret from Zapier for least-privilege isolation.
+    """
+    if webhook_secret:
+        expected = getattr(settings, 'CTM_WEBHOOK_SECRET', None)
+        if expected and webhook_secret == expected:
+            return webhook_secret
+
+    if x_api_key:
+        if x_api_key == settings.API_KEY:
+            return x_api_key
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid CTM webhook credentials. Provide X-Webhook-Secret or X-API-Key header."
+    )
+
+
+# =============================================================================
+# Salesforce DNC Webhook Authentication
+# =============================================================================
+
+async def verify_salesforce_webhook(
+    secret: Optional[str] = Query(None),  # Query param for SF Outbound Messages (can't send custom headers)
+    webhook_secret: Optional[str] = Security(zapier_webhook_header),  # Reuse X-Webhook-Secret header
+    x_api_key: Optional[str] = Security(x_api_key_header)
+) -> str:
+    """
+    Verify Salesforce Outbound Message webhook request.
+
+    Accepts any of:
+    1. ?secret= query parameter (for Salesforce Outbound Messages which can't send custom headers)
+    2. X-Webhook-Secret header with SALESFORCE_WEBHOOK_SECRET
+    3. X-API-Key header with standard API_KEY (for testing)
+
+    Uses a separate secret from Zapier/CTM for least-privilege isolation.
+    """
+    expected = getattr(settings, 'SALESFORCE_WEBHOOK_SECRET', None)
+
+    # Try query param first (primary method for SF Outbound Messages)
+    if secret and expected and secret == expected:
+        return secret
+
+    # Try webhook secret header
+    if webhook_secret and expected and webhook_secret == expected:
+        return webhook_secret
+
+    # Fall back to API key for testing/admin access
+    if x_api_key:
+        if x_api_key == settings.API_KEY:
+            return x_api_key
+
+    raise HTTPException(
+        status_code=403,
+        detail="Invalid Salesforce webhook credentials. Provide ?secret= query param, X-Webhook-Secret, or X-API-Key header."
     )
 
 
