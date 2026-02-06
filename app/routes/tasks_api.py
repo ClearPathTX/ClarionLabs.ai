@@ -11,7 +11,7 @@ import logging
 from datetime import datetime, date
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import and_, or_, func, case
 from pydantic import BaseModel, Field
 
@@ -230,7 +230,8 @@ async def get_tasks(
         Task.created_at.desc()
     )
 
-    tasks = query.offset(offset).limit(limit).all()
+    # Eager load tags to avoid N+1 queries
+    tasks = query.options(selectinload(Task.tags)).offset(offset).limit(limit).all()
     return [task_to_response(t) for t in tasks]
 
 

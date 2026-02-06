@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import { SectionPreview } from '../components/WebsiteBuilder/SectionPreview'
 import { websiteBuilderApi } from '../services/websiteBuilderApi'
 import { authApi } from '../services/authApi'
@@ -101,18 +102,22 @@ export const WebsitePreview = () => {
       <div className="bg-primary text-primary-content text-center py-2 text-sm sticky top-0 z-50">
         Preview Mode - {website.name}
         {website.pages && website.pages.length > 1 && (
-          <select
-            className="ml-4 select select-xs bg-primary-focus text-primary-content"
-            value={currentPage.id}
-            onChange={(e) => {
-              const page = website.pages?.find(p => p.id === parseInt(e.target.value))
+          <Select
+            value={currentPage.id.toString()}
+            onValueChange={(val) => {
+              const page = website.pages?.find(p => p.id === parseInt(val))
               if (page) setCurrentPage(page)
             }}
           >
-            {website.pages.map(page => (
-              <option key={page.id} value={page.id}>{page.name}</option>
-            ))}
-          </select>
+            <SelectTrigger className="ml-4 select select-xs bg-primary-focus text-primary-content">
+              <SelectValue placeholder="Select page" />
+            </SelectTrigger>
+            <SelectContent>
+              {website.pages.map(page => (
+                <SelectItem key={page.id} value={page.id.toString()}>{page.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
       </div>
 

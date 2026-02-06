@@ -1,0 +1,72 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "ClarionLabs Keep in Dialer API",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://makhi-imitable-pathognomonically.ngrok-free.dev"
+    }
+  ],
+  "paths": {
+    "/salesforce/keep-in-dialer": {
+      "post": {
+        "summary": "Update Keep in Dialer Flag",
+        "operationId": "updateKeepInDialer",
+        "parameters": [
+          {
+            "name": "secret",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phone": {
+                    "type": "string"
+                  },
+                  "keep_in_dialer": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["phone", "keep_in_dialer"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "updated_count": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

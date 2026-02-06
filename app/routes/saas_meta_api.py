@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_app_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection
 from app.core.saas_security import get_current_saas_user
-from app.core.encryption import decrypt_token
+from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
 
@@ -92,14 +92,25 @@ async def get_user_meta_connection(
     ).first()
 
 
+class MetaConnectionWithToken:
+    """Container for Meta connection and its valid access token."""
+    def __init__(self, connection: SaaSoAuthConnection, access_token: str):
+        self.connection = connection
+        self.access_token = access_token
+
+
 async def require_meta_connection(
     current_user: SaaSUser = Depends(get_current_saas_user),
     db: Session = Depends(get_app_db)
-) -> SaaSoAuthConnection:
+) -> MetaConnectionWithToken:
     """
     Dependency that requires a valid Meta Ads connection with selected account.
 
-    System User tokens don't expire, so we just verify the connection exists.
+    Automatically refreshes tokens if needed (for OAuth tokens).
+    System User tokens don't expire.
+
+    Returns:
+        MetaConnectionWithToken with connection and valid access token
     """
     connection = await get_user_meta_connection(current_user.id, db)
 
@@ -121,7 +132,21 @@ async def require_meta_connection(
             detail="No ad account selected. Please select an ad account to view data."
         )
 
-    return connection
+    # Get valid token (refreshes if needed)
+    try:
+        access_token = await get_valid_token(connection, db)
+    except TokenRefreshError as e:
+        if e.requires_reauth:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Meta Ads token expired. Please reconnect your account. ({e.message})"
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to refresh Meta token: {e.message}"
+        )
+
+    return MetaConnectionWithToken(connection, access_token)
 
 
 def extract_leads_from_actions(actions: List[Dict]) -> int:
@@ -165,16 +190,17 @@ async def get_connection_status(
 
 @router.get("/accounts", response_model=List[SaaSMetaAccount])
 async def get_available_accounts(
-    connection: SaaSoAuthConnection = Depends(require_meta_connection),
+    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     db: Session = Depends(get_app_db)
 ):
     """Get available Meta ad accounts for the connected user"""
+    connection = meta_conn.connection
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 f"{META_GRAPH_API_BASE}/me/adaccounts",
                 params={
-                    "access_token": decrypt_token(connection.access_token_encrypted),
+                    "access_token": meta_conn.access_token,
                     "fields": "id,name,currency,business_name,account_status"
                 }
             )
@@ -213,10 +239,11 @@ async def get_available_accounts(
 @router.get("/kpis", response_model=SaaSMetaKPIs)
 async def get_kpis(
     days: int = Query(30, ge=1, le=90),
-    connection: SaaSoAuthConnection = Depends(require_meta_connection),
+    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     db: Session = Depends(get_app_db)
 ):
     """Get KPI metrics for the selected Meta ad account"""
+    connection = meta_conn.connection
     try:
         end_date = datetime.now().strftime("%Y-%m-%d")
         start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -226,7 +253,7 @@ async def get_kpis(
             response = await client.get(
                 f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": decrypt_token(connection.access_token_encrypted),
+                    "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,frequency,actions",
                     "level": "account"
@@ -286,10 +313,11 @@ async def get_kpis(
 async def get_campaigns(
     days: int = Query(30, ge=1, le=90),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
-    connection: SaaSoAuthConnection = Depends(require_meta_connection),
+    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     db: Session = Depends(get_app_db)
 ):
     """Get campaign performance data for the selected Meta ad account"""
+    connection = meta_conn.connection
     try:
         end_date = datetime.now().strftime("%Y-%m-%d")
         start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -299,7 +327,7 @@ async def get_campaigns(
             campaigns_response = await client.get(
                 f"{META_GRAPH_API_BASE}/{connection.account_id}/campaigns",
                 params={
-                    "access_token": decrypt_token(connection.access_token_encrypted),
+                    "access_token": meta_conn.access_token,
                     "fields": "id,name,status,objective",
                     "limit": 100
                 }
@@ -338,7 +366,7 @@ async def get_campaigns(
             insights_response = await client.get(
                 f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": decrypt_token(connection.access_token_encrypted),
+                    "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "campaign_id,campaign_name,spend,impressions,clicks,actions",
                     "level": "campaign",
@@ -420,10 +448,11 @@ async def get_campaigns(
 @router.get("/daily-breakdown")
 async def get_daily_breakdown(
     days: int = Query(30, ge=1, le=90),
-    connection: SaaSoAuthConnection = Depends(require_meta_connection),
+    meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
     db: Session = Depends(get_app_db)
 ):
     """Get daily performance breakdown for the selected Meta ad account"""
+    connection = meta_conn.connection
     try:
         end_date = datetime.now().strftime("%Y-%m-%d")
         start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
@@ -432,7 +461,7 @@ async def get_daily_breakdown(
             response = await client.get(
                 f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
-                    "access_token": decrypt_token(connection.access_token_encrypted),
+                    "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
                     "fields": "spend,impressions,clicks,reach,actions",
                     "level": "account",

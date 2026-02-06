@@ -190,8 +190,14 @@ async def get_user_or_none(
         try:
             user = await get_current_user(credentials, app_db)
             return user
-        except:
-            pass
+        except HTTPException:
+            # Token invalid or expired - user not authenticated
+            logger.debug("User authentication failed: invalid or expired token")
+            return None
+        except Exception as e:
+            # Unexpected error - log it but don't crash
+            logger.warning(f"Unexpected error during user authentication: {e}")
+            return None
     return None
 
 
@@ -307,7 +313,8 @@ async def get_meta_kpis(
         impressions = sum(int(r.impressions or 0) for r in current_data)
         clicks = sum(int(r.clicks or 0) for r in current_data)
         reach = sum(int(r.reach or 0) for r in current_data)
-        frequency = sum(float(r.frequency or 0) for r in current_data) / max(len(current_data), 1)
+        # Frequency = impressions / reach (correct mathematical formula)
+        frequency = impressions / reach if reach > 0 else 0
         leads = sum(extract_leads_from_actions(r.actions) for r in current_data)
 
         # Aggregate previous period
@@ -315,18 +322,20 @@ async def get_meta_kpis(
         prev_impressions = sum(int(r.impressions or 0) for r in prev_data)
         prev_clicks = sum(int(r.clicks or 0) for r in prev_data)
         prev_reach = sum(int(r.reach or 0) for r in prev_data)
+        prev_frequency = prev_impressions / prev_reach if prev_reach > 0 else 0
         prev_leads = sum(extract_leads_from_actions(r.actions) for r in prev_data)
 
-        # Build daily aggregates for trends
+        # Build daily aggregates for trends (including reach for proper frequency calculation)
         daily_data = {}
         for row in current_data:
             d = row.date
             if d not in daily_data:
-                daily_data[d] = {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0}
+                daily_data[d] = {'spend': 0, 'impressions': 0, 'clicks': 0, 'leads': 0, 'reach': 0}
             daily_data[d]['spend'] += float(row.spend or 0)
             daily_data[d]['impressions'] += int(row.impressions or 0)
             daily_data[d]['clicks'] += int(row.clicks or 0)
             daily_data[d]['leads'] += extract_leads_from_actions(row.actions)
+            daily_data[d]['reach'] += int(row.reach or 0)
 
         # Sort by date and get last 7 days
         sorted_dates = sorted(daily_data.keys())[-7:]
@@ -350,6 +359,13 @@ async def get_meta_kpis(
         impressions_trend = [daily_data[d]['impressions'] for d in sorted_dates]
         clicks_trend = [daily_data[d]['clicks'] for d in sorted_dates]
         ctr_trend = [(daily_data[d]['clicks'] / max(daily_data[d]['impressions'], 1) * 100) for d in sorted_dates]
+        # Real reach trend from daily data
+        reach_trend = [daily_data[d]['reach'] for d in sorted_dates]
+        # Real frequency trend: impressions / reach per day
+        frequency_trend = [
+            daily_data[d]['impressions'] / max(daily_data[d]['reach'], 1)
+            for d in sorted_dates
+        ]
 
         return MetaKPIResponse(
             spend=MetaKPIData(
@@ -385,12 +401,12 @@ async def get_meta_kpis(
             reach=MetaKPIData(
                 value=reach,
                 delta=calc_delta(reach, prev_reach),
-                trend=impressions_trend  # Use impressions as proxy for reach trend
+                trend=reach_trend  # Now using real reach data
             ),
             frequency=MetaKPIData(
                 value=frequency,
-                delta=0,
-                trend=[1.0] * len(sorted_dates)
+                delta=calc_delta(frequency, prev_frequency),
+                trend=frequency_trend  # Now using real frequency data
             )
         )
     except Exception as e:
@@ -405,9 +421,12 @@ async def get_conversion_funnel(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_marketing_db),
+    app_db: Session = Depends(get_app_db)
 ):
     """Get conversion funnel data"""
+    from app.models.sqlalchemy_models import PowerDialerLead
+
     try:
         start, end = get_date_range(days, start_date, end_date)
 
@@ -427,13 +446,25 @@ async def get_conversion_funnel(
         all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).all()
         leads = sum(extract_leads_from_actions(i.actions) for i in all_insights)
 
+        # Get vob_verified and admitted counts from PowerDialerLead table
+        # Filter for Meta leads (sheet_name starts with 'meta_') in the date range
+        lead_filter = [
+            PowerDialerLead.created_at.between(start, end),
+            PowerDialerLead.meta_lead_id.isnot(None)
+        ]
+
+        lead_counts = app_db.query(
+            func.coalesce(func.sum(case((PowerDialerLead.vob_verified == True, 1), else_=0)), 0).label('vob_count'),
+            func.coalesce(func.sum(case((PowerDialerLead.admitted == True, 1), else_=0)), 0).label('admitted_count')
+        ).filter(*lead_filter).first()
+
         return ConversionFunnel(
             impressions=int(insights.impressions or 0),
             clicks=int(insights.clicks or 0),
             landing_page_views=int(insights.lpv or 0),
             leads=leads,
-            vob_verified=0,  # Would need to join with leads table
-            admitted=0
+            vob_verified=int(lead_counts.vob_count or 0) if lead_counts else 0,
+            admitted=int(lead_counts.admitted_count or 0) if lead_counts else 0
         )
     except Exception as e:
         logger.error(f"Error getting funnel: {e}")
@@ -447,9 +478,11 @@ async def get_timeseries(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=365, description="Max data points to return"),
+    offset: int = Query(0, ge=0, description="Number of data points to skip"),
     db: Session = Depends(get_marketing_db)
 ):
-    """Get time series data for charts"""
+    """Get time series data for charts with optional pagination"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
@@ -480,8 +513,16 @@ async def get_timeseries(
             daily_data[d]['leads'] += extract_leads_from_actions(row.actions)
 
         # Build results sorted by date
+        sorted_dates = sorted(daily_data.keys())
+
+        # Apply pagination
+        if offset:
+            sorted_dates = sorted_dates[offset:]
+        if limit:
+            sorted_dates = sorted_dates[:limit]
+
         results = []
-        for d in sorted(daily_data.keys()):
+        for d in sorted_dates:
             data = daily_data[d]
             spend = data['spend']
             leads = data['leads']
@@ -506,6 +547,9 @@ async def get_campaigns(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
+    limit: Optional[int] = Query(None, ge=1, le=500, description="Max campaigns to return"),
+    offset: int = Query(0, ge=0, description="Number of campaigns to skip"),
+    sort_by: str = Query("spend", description="Sort by: spend, leads, cpl, impressions, clicks"),
     db: Session = Depends(get_marketing_db)
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
@@ -570,6 +614,23 @@ async def get_campaigns(
                 cpl=spend / max(leads, 1),
                 ctr=(clicks / max(impressions, 1)) * 100
             ))
+
+        # Apply sorting
+        sort_key_map = {
+            'spend': lambda x: x.spend,
+            'leads': lambda x: x.leads,
+            'cpl': lambda x: x.cpl if x.leads > 0 else float('inf'),
+            'impressions': lambda x: x.impressions,
+            'clicks': lambda x: x.clicks
+        }
+        sort_key = sort_key_map.get(sort_by.lower(), sort_key_map['spend'])
+        result.sort(key=sort_key, reverse=(sort_by.lower() != 'cpl'))
+
+        # Apply pagination
+        if offset:
+            result = result[offset:]
+        if limit:
+            result = result[:limit]
 
         return result
     except Exception as e:
@@ -862,44 +923,39 @@ async def get_performance_by_age(
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.age,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend'),
-            func.sum(MetaAdsInsightsDemographics.clicks).label('clicks')
-        ).filter(*base_filter).group_by(MetaAdsInsightsDemographics.age).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.clicks,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        # Get leads from actions for each age group
-        results = []
-        total_leads = 0
-
-        for d in demo:
-            if not d.age:
+        # Aggregate in Python to avoid N+1 queries
+        age_data = {}
+        for row in all_data:
+            if not row.age:
                 continue
-            # Get leads from actions JSONB for this age group
-            age_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.age == d.age,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in age_insights)
-            total_leads += leads
+            if row.age not in age_data:
+                age_data[row.age] = {'spend': 0, 'clicks': 0, 'leads': 0}
+            age_data[row.age]['spend'] += float(row.spend or 0)
+            age_data[row.age]['clicks'] += int(row.clicks or 0)
+            age_data[row.age]['leads'] += extract_leads_from_actions(row.actions)
 
-            results.append({
-                'segment': d.age,
-                'leads': leads,
-                'spend': float(d.spend or 0),
-                'cpl': float(d.spend or 0) / max(leads, 1)
-            })
+        total_leads = sum(d['leads'] for d in age_data.values())
 
-        return [
+        results = [
             DemographicPerformance(
-                segment=r['segment'],
-                leads=r['leads'],
-                spend=r['spend'],
-                cpl=r['cpl'],
-                percentage=round((r['leads'] / max(total_leads, 1)) * 100, 1)
+                segment=age,
+                leads=data['leads'],
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(data['leads'], 1), 2),
+                percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
             )
-            for r in results
+            for age, data in sorted(age_data.items())
         ]
+
+        return results
     except Exception as e:
         logger.error(f"Error getting age demographics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -922,42 +978,40 @@ async def get_performance_by_gender(
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.gender,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend'),
-            func.sum(MetaAdsInsightsDemographics.clicks).label('clicks')
-        ).filter(*base_filter).group_by(MetaAdsInsightsDemographics.gender).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.clicks,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        results = []
-        total_leads = 0
-
-        for d in demo:
-            if not d.gender:
+        # Aggregate in Python to avoid N+1 queries
+        gender_data = {}
+        for row in all_data:
+            if not row.gender:
                 continue
-            gender_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.gender == d.gender,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in gender_insights)
-            total_leads += leads
+            gender_key = row.gender.capitalize()
+            if gender_key not in gender_data:
+                gender_data[gender_key] = {'spend': 0, 'clicks': 0, 'leads': 0}
+            gender_data[gender_key]['spend'] += float(row.spend or 0)
+            gender_data[gender_key]['clicks'] += int(row.clicks or 0)
+            gender_data[gender_key]['leads'] += extract_leads_from_actions(row.actions)
 
-            results.append({
-                'segment': d.gender.capitalize() if d.gender else 'Unknown',
-                'leads': leads,
-                'spend': float(d.spend or 0),
-                'cpl': float(d.spend or 0) / max(leads, 1)
-            })
+        total_leads = sum(d['leads'] for d in gender_data.values())
 
-        return [
+        results = [
             DemographicPerformance(
-                segment=r['segment'],
-                leads=r['leads'],
-                spend=r['spend'],
-                cpl=r['cpl'],
-                percentage=round((r['leads'] / max(total_leads, 1)) * 100, 1)
+                segment=gender,
+                leads=data['leads'],
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(data['leads'], 1), 2),
+                percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
             )
-            for r in results
+            for gender, data in sorted(gender_data.items())
         ]
+
+        return results
     except Exception as e:
         logger.error(f"Error getting gender demographics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -980,40 +1034,32 @@ async def get_age_gender_heatmap(
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
-        demo = db.query(
+        # OPTIMIZED: Fetch all data including actions in ONE query
+        all_data = db.query(
             MetaAdsInsightsDemographics.age,
             MetaAdsInsightsDemographics.gender,
-            func.sum(MetaAdsInsightsDemographics.spend).label('spend')
-        ).filter(*base_filter).group_by(
-            MetaAdsInsightsDemographics.age,
-            MetaAdsInsightsDemographics.gender
-        ).all()
+            MetaAdsInsightsDemographics.spend,
+            MetaAdsInsightsDemographics.actions
+        ).filter(*base_filter).all()
 
-        # Get leads for each age/gender combo
+        # Aggregate in Python to avoid N+1 queries
         age_groups = {}
-        for d in demo:
-            if not d.age:
+        for row in all_data:
+            if not row.age:
                 continue
-            if d.age not in age_groups:
-                age_groups[d.age] = {'male': {'spend': 0, 'leads': 0}, 'female': {'spend': 0, 'leads': 0}}
+            if row.age not in age_groups:
+                age_groups[row.age] = {'male': {'spend': 0, 'leads': 0}, 'female': {'spend': 0, 'leads': 0}}
 
-            # Get leads
-            combo_insights = db.query(MetaAdsInsightsDemographics.actions).filter(
-                MetaAdsInsightsDemographics.age == d.age,
-                MetaAdsInsightsDemographics.gender == d.gender,
-                *base_filter
-            ).all()
-            leads = sum(extract_leads_from_actions(i.actions) for i in combo_insights)
-
-            if d.gender and d.gender.lower() in ['male', 'female']:
-                age_groups[d.age][d.gender.lower()]['spend'] += float(d.spend or 0)
-                age_groups[d.age][d.gender.lower()]['leads'] += leads
+            if row.gender and row.gender.lower() in ['male', 'female']:
+                gender_key = row.gender.lower()
+                age_groups[row.age][gender_key]['spend'] += float(row.spend or 0)
+                age_groups[row.age][gender_key]['leads'] += extract_leads_from_actions(row.actions)
 
         return [
             AgeGenderHeatmap(
                 age_group=age,
-                male_cpl=data['male']['spend'] / max(data['male']['leads'], 1),
-                female_cpl=data['female']['spend'] / max(data['female']['leads'], 1)
+                male_cpl=round(data['male']['spend'] / max(data['male']['leads'], 1), 2),
+                female_cpl=round(data['female']['spend'] / max(data['female']['leads'], 1), 2)
             )
             for age, data in sorted(age_groups.items())
         ]

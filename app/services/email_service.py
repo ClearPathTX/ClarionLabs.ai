@@ -295,19 +295,23 @@ You're receiving this weekly digest because you have it enabled in your preferen
     def send_verification_email(
         self,
         to_email: str,
-        verification_token: str
+        verification_token: str,
+        user_name: str = None
     ) -> bool:
         """
-        Send email verification link
+        Send email verification link for SaaS user registration
 
         Args:
             to_email: Email to verify
             verification_token: Verification token
+            user_name: User's name for personalization (optional)
 
         Returns:
             bool: True if sent successfully
         """
-        verification_url = f"https://your-app-domain.com/verify-email?token={verification_token}"
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'https://www.clarionlabs.ai')
+        verification_url = f"{frontend_url}/verify-email?token={verification_token}"
+        display_name = user_name or "there"
         subject = "Verify Your Email Address"
 
         body_html = f"""
@@ -332,8 +336,8 @@ You're receiving this weekly digest because you have it enabled in your preferen
                         <h1 style="margin: 0;">Verify Your Email</h1>
                     </div>
                     <div class="content">
-                        <p>Thank you for adding this email address to your ClearPath account!</p>
-                        <p>Please click the button below to verify your email address:</p>
+                        <p>Hi {display_name},</p>
+                        <p>Thank you for signing up for ClarionLabs.AI! Please click the button below to verify your email address:</p>
 
                         <p style="text-align: center; margin: 30px 0;">
                             <a href="{verification_url}" class="button">Verify Email Address</a>

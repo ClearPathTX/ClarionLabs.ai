@@ -105,6 +105,10 @@ def is_encrypted(value: str) -> bool:
     return value.startswith('gAAAAA') and len(value) >= 100
 
 
+# Alias for compatibility with code using the longer name
+is_token_encrypted = is_encrypted
+
+
 def encrypt_token(plaintext: str) -> str:
     """
     Encrypt a token for secure storage.
@@ -224,6 +228,10 @@ def is_encryption_enabled() -> bool:
     return _get_fernet() is not None
 
 
+# Alias for compatibility
+is_encryption_configured = is_encryption_enabled
+
+
 def is_key_rotation_active() -> bool:
     """Check if key rotation is in progress (previous key is configured)."""
     _, previous = _initialize_fernets()
@@ -268,6 +276,10 @@ def validate_encryption_config() -> dict:
         )
 
     return result
+
+
+# Alias for compatibility with migration script
+validate_encryption_setup = validate_encryption_config
 
 
 def require_encryption_in_production():

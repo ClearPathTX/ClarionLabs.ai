@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSON
 
 revision = '022_add_stripe_billing_fields'
-down_revision = '021_add_saas_onboarding_tables'
+down_revision = '020_add_facilities_tables'  # Updated: skip 021 (local dev only)
 branch_labels = None
 depends_on = None
 

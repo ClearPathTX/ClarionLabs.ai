@@ -32,6 +32,7 @@ from app.models.power_dialer_schemas import (
     LeadStatusUpdate,
     DialerLeadStatus,
     PowerDialerLeadUpdate,
+    KeepInDialerToggle,
 )
 from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
@@ -631,6 +632,127 @@ async def update_lead(
     db.refresh(lead)
 
     return PowerDialerLeadResponse.model_validate(lead)
+
+
+@router.patch("/{lead_id}/keep-in-dialer")
+async def toggle_keep_in_dialer(
+    lead_id: int,
+    toggle_data: KeepInDialerToggle,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Toggle whether a lead should be kept in the dialer queue.
+
+    This allows reps to manually control whether leads are callable in the dialer,
+    independent of Salesforce status changes. Useful when a rep is manually working
+    a lead and doesn't want the dialer calling them.
+
+    The keep_in_dialer field is checked by the auto-dialer service when selecting
+    leads to call. Setting it to False removes the lead from the queue without
+    changing their actual status.
+    """
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    if not lead:
+        raise HTTPException(status_code=404, detail="Lead not found")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        if lead.facility_name not in assigned_facilities:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads from this facility"
+            )
+
+    # Update the keep_in_dialer flag
+    lead.keep_in_dialer = toggle_data.keep_in_dialer
+    lead.updated_at = datetime.utcnow()
+    db.commit()
+
+    logger.info(
+        f"Rep {current_user.id} toggled keep_in_dialer={toggle_data.keep_in_dialer} "
+        f"for lead {lead_id} ({lead.phone_number})"
+    )
+
+    return {
+        "success": True,
+        "lead_id": lead_id,
+        "keep_in_dialer": toggle_data.keep_in_dialer,
+        "message": f"Lead {'added to' if toggle_data.keep_in_dialer else 'removed from'} dialer queue"
+    }
+
+
+@router.patch("/by-phone/{phone_number}/keep-in-dialer")
+async def toggle_keep_in_dialer_by_phone(
+    phone_number: str,
+    toggle_data: KeepInDialerToggle,
+    db: Session = Depends(get_marketing_db),
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Toggle keep_in_dialer by phone number (for Salesforce Flow integration).
+
+    This endpoint is designed for Salesforce Flows to call when the Keep_in_Dialer__c
+    checkbox changes. It looks up leads by phone number and updates all matching leads.
+
+    Accepts phone in any format (E.164 or 10-digit).
+    """
+    from app.routes.salesforce_webhook_api import normalize_phone_to_e164
+
+    # Normalize phone to both E.164 and 10-digit formats for matching
+    phones_to_check = []
+    normalized = normalize_phone_to_e164(phone_number)
+    if normalized:
+        phones_to_check.append(normalized)
+        ten_digit = normalized.replace('+1', '')
+        phones_to_check.append(ten_digit)
+    else:
+        # Try as-is if normalization fails
+        phones_to_check.append(phone_number)
+
+    # Find all matching leads
+    matching_leads = db.query(PowerDialerLead).filter(
+        PowerDialerLead.phone_number.in_(phones_to_check)
+    ).all()
+
+    if not matching_leads:
+        raise HTTPException(status_code=404, detail=f"No leads found with phone number {phone_number}")
+
+    # Check facility-based access control for non-admin users
+    if not is_admin_user(current_user):
+        assigned_facilities = get_rep_facility_names(current_user.id, db)
+        # Filter to only leads in assigned facilities
+        matching_leads = [
+            lead for lead in matching_leads
+            if lead.facility_name in assigned_facilities
+        ]
+        if not matching_leads:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have access to leads with this phone number"
+            )
+
+    # Update all matching leads
+    updated_count = 0
+    for lead in matching_leads:
+        lead.keep_in_dialer = toggle_data.keep_in_dialer
+        lead.updated_at = datetime.utcnow()
+        updated_count += 1
+
+    db.commit()
+
+    logger.info(
+        f"Salesforce Flow toggled keep_in_dialer={toggle_data.keep_in_dialer} "
+        f"for {updated_count} lead(s) with phone {phone_number}"
+    )
+
+    return {
+        "success": True,
+        "updated_count": updated_count,
+        "keep_in_dialer": toggle_data.keep_in_dialer,
+        "message": f"{updated_count} lead(s) {'added to' if toggle_data.keep_in_dialer else 'removed from'} dialer queue"
+    }
 
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])

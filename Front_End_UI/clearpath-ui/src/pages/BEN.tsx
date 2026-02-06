@@ -50,6 +50,7 @@ import {
   Cell,
 } from 'recharts'
 import { USMapChart } from '../components/USMapChart'
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 import type { StatePerformance } from '../services/metaAdsApi'
 
 const API_BASE = API_URL
@@ -1587,23 +1588,27 @@ export const BEN = () => {
                   <div className="pt-4">
                     <div className="mb-4">
                       <label className="block text-sm font-medium text-gray-300 mb-1">Insurance Payer</label>
-                      <select
-                        value={formData.payer_id}
-                        onChange={(e) => {
-                          const payer = payers.find(p => p.id === e.target.value)
+                      <Select
+                        value={formData.payer_id || '__none__'}
+                        onValueChange={(val) => {
+                          const payer = payers.find(p => p.id === val)
                           setFormData({
                             ...formData,
-                            payer_id: e.target.value,
+                            payer_id: val === '__none__' ? '' : val,
                             payer_name: payer?.name || '',
                           })
                         }}
-                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
                       >
-                        <option value="">Select Payer</option>
-                        {payers.map((payer) => (
-                          <option key={payer.id} value={payer.id}>{payer.name}</option>
-                        ))}
-                      </select>
+                        <SelectTrigger className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+                          <SelectValue placeholder="Select Payer" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Select Payer</SelectItem>
+                          {payers.map((payer) => (
+                            <SelectItem key={payer.id} value={payer.id}>{payer.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     <div className="mb-4">
@@ -1619,16 +1624,17 @@ export const BEN = () => {
 
                     <div className="mb-4">
                       <label className="block text-sm font-medium text-gray-300 mb-1">Gender</label>
-                      <select
-                        value={formData.gender}
-                        onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
-                        className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
-                      >
-                        <option value="">Select Gender</option>
-                        <option value="M">Male</option>
-                        <option value="F">Female</option>
-                        <option value="U">Unknown</option>
-                      </select>
+                      <Select value={formData.gender || '__none__'} onValueChange={(val) => setFormData({ ...formData, gender: val === '__none__' ? '' : val })}>
+                        <SelectTrigger className="w-full px-4 py-3 bg-navy-800 border border-navy-600 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500">
+                          <SelectValue placeholder="Select Gender" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__none__">Select Gender</SelectItem>
+                          <SelectItem value="M">Male</SelectItem>
+                          <SelectItem value="F">Female</SelectItem>
+                          <SelectItem value="U">Unknown</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
 
                     <div>
@@ -1665,30 +1671,31 @@ export const BEN = () => {
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
-                          <select
-                            value={formData.state}
-                            onChange={(e) => setFormData({ ...formData, state: e.target.value })}
-                            className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                          >
-                            <option value="">State</option>
-                            <option value="AL">AL</option><option value="AK">AK</option><option value="AZ">AZ</option>
-                            <option value="AR">AR</option><option value="CA">CA</option><option value="CO">CO</option>
-                            <option value="CT">CT</option><option value="DE">DE</option><option value="FL">FL</option>
-                            <option value="GA">GA</option><option value="HI">HI</option><option value="ID">ID</option>
-                            <option value="IL">IL</option><option value="IN">IN</option><option value="IA">IA</option>
-                            <option value="KS">KS</option><option value="KY">KY</option><option value="LA">LA</option>
-                            <option value="ME">ME</option><option value="MD">MD</option><option value="MA">MA</option>
-                            <option value="MI">MI</option><option value="MN">MN</option><option value="MS">MS</option>
-                            <option value="MO">MO</option><option value="MT">MT</option><option value="NE">NE</option>
-                            <option value="NV">NV</option><option value="NH">NH</option><option value="NJ">NJ</option>
-                            <option value="NM">NM</option><option value="NY">NY</option><option value="NC">NC</option>
-                            <option value="ND">ND</option><option value="OH">OH</option><option value="OK">OK</option>
-                            <option value="OR">OR</option><option value="PA">PA</option><option value="RI">RI</option>
-                            <option value="SC">SC</option><option value="SD">SD</option><option value="TN">TN</option>
-                            <option value="TX">TX</option><option value="UT">UT</option><option value="VT">VT</option>
-                            <option value="VA">VA</option><option value="WA">WA</option><option value="WV">WV</option>
-                            <option value="WI">WI</option><option value="WY">WY</option><option value="DC">DC</option>
-                          </select>
+                          <Select value={formData.state || '__none__'} onValueChange={(val) => setFormData({ ...formData, state: val === '__none__' ? '' : val })}>
+                            <SelectTrigger className="w-full px-3 py-2.5 bg-navy-800 border border-navy-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                              <SelectValue placeholder="State" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__none__">State</SelectItem>
+                              <SelectItem value="AL">AL</SelectItem><SelectItem value="AK">AK</SelectItem><SelectItem value="AZ">AZ</SelectItem>
+                              <SelectItem value="AR">AR</SelectItem><SelectItem value="CA">CA</SelectItem><SelectItem value="CO">CO</SelectItem>
+                              <SelectItem value="CT">CT</SelectItem><SelectItem value="DE">DE</SelectItem><SelectItem value="FL">FL</SelectItem>
+                              <SelectItem value="GA">GA</SelectItem><SelectItem value="HI">HI</SelectItem><SelectItem value="ID">ID</SelectItem>
+                              <SelectItem value="IL">IL</SelectItem><SelectItem value="IN">IN</SelectItem><SelectItem value="IA">IA</SelectItem>
+                              <SelectItem value="KS">KS</SelectItem><SelectItem value="KY">KY</SelectItem><SelectItem value="LA">LA</SelectItem>
+                              <SelectItem value="ME">ME</SelectItem><SelectItem value="MD">MD</SelectItem><SelectItem value="MA">MA</SelectItem>
+                              <SelectItem value="MI">MI</SelectItem><SelectItem value="MN">MN</SelectItem><SelectItem value="MS">MS</SelectItem>
+                              <SelectItem value="MO">MO</SelectItem><SelectItem value="MT">MT</SelectItem><SelectItem value="NE">NE</SelectItem>
+                              <SelectItem value="NV">NV</SelectItem><SelectItem value="NH">NH</SelectItem><SelectItem value="NJ">NJ</SelectItem>
+                              <SelectItem value="NM">NM</SelectItem><SelectItem value="NY">NY</SelectItem><SelectItem value="NC">NC</SelectItem>
+                              <SelectItem value="ND">ND</SelectItem><SelectItem value="OH">OH</SelectItem><SelectItem value="OK">OK</SelectItem>
+                              <SelectItem value="OR">OR</SelectItem><SelectItem value="PA">PA</SelectItem><SelectItem value="RI">RI</SelectItem>
+                              <SelectItem value="SC">SC</SelectItem><SelectItem value="SD">SD</SelectItem><SelectItem value="TN">TN</SelectItem>
+                              <SelectItem value="TX">TX</SelectItem><SelectItem value="UT">UT</SelectItem><SelectItem value="VT">VT</SelectItem>
+                              <SelectItem value="VA">VA</SelectItem><SelectItem value="WA">WA</SelectItem><SelectItem value="WV">WV</SelectItem>
+                              <SelectItem value="WI">WI</SelectItem><SelectItem value="WY">WY</SelectItem><SelectItem value="DC">DC</SelectItem>
+                            </SelectContent>
+                          </Select>
                           <input
                             type="text"
                             placeholder="ZIP"
@@ -2905,24 +2912,28 @@ export const BEN = () => {
                   })()}
                 </button>
                 {/* Sort */}
-                <select
+                <Select
                   value={`${sortBy}-${sortOrder}`}
-                  onChange={(e) => {
-                    const [by, order] = e.target.value.split('-')
+                  onValueChange={(val) => {
+                    const [by, order] = val.split('-')
                     setSortBy(by as 'date' | 'name' | 'status' | 'payer' | 'facility')
                     setSortOrder(order as 'asc' | 'desc')
                   }}
-                  className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 >
-                  <option value="date-desc">Newest First</option>
-                  <option value="date-asc">Oldest First</option>
-                  <option value="name-asc">Name A-Z</option>
-                  <option value="name-desc">Name Z-A</option>
-                  <option value="payer-asc">Payer A-Z</option>
-                  <option value="payer-desc">Payer Z-A</option>
-                  <option value="facility-asc">Facility A-Z</option>
-                  <option value="status-asc">Status</option>
-                </select>
+                  <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <SelectValue placeholder="Sort by" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="date-desc">Newest First</SelectItem>
+                    <SelectItem value="date-asc">Oldest First</SelectItem>
+                    <SelectItem value="name-asc">Name A-Z</SelectItem>
+                    <SelectItem value="name-desc">Name Z-A</SelectItem>
+                    <SelectItem value="payer-asc">Payer A-Z</SelectItem>
+                    <SelectItem value="payer-desc">Payer Z-A</SelectItem>
+                    <SelectItem value="facility-asc">Facility A-Z</SelectItem>
+                    <SelectItem value="status-asc">Status</SelectItem>
+                  </SelectContent>
+                </Select>
                 {/* Export */}
                 <button
                   onClick={exportToCSV}
@@ -2941,72 +2952,77 @@ export const BEN = () => {
                   {/* Status Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Coverage Status</label>
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => { setStatusFilter(e.target.value as typeof statusFilter); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="all">All Statuses</option>
-                      <option value="active">Active Coverage</option>
-                      <option value="inactive">Inactive Coverage</option>
-                      <option value="error">Errors</option>
-                    </select>
+                    <Select value={statusFilter} onValueChange={(val) => { setStatusFilter(val as typeof statusFilter); setCurrentPage(1) }}>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <SelectValue placeholder="All Statuses" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Statuses</SelectItem>
+                        <SelectItem value="active">Active Coverage</SelectItem>
+                        <SelectItem value="inactive">Inactive Coverage</SelectItem>
+                        <SelectItem value="error">Errors</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                   {/* Insurance Company Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Insurance Company</label>
-                    <select
-                      value={payerFilter}
-                      onChange={(e) => { setPayerFilter(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]"
-                    >
-                      <option value="">All Payers</option>
-                      {filterOptions?.payers.map(payer => (
-                        <option key={payer} value={payer}>{payer}</option>
-                      ))}
-                    </select>
+                    <Select value={payerFilter || '__all__'} onValueChange={(val) => { setPayerFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
+                        <SelectValue placeholder="All Payers" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All Payers</SelectItem>
+                        {filterOptions?.payers.map(payer => (
+                          <SelectItem key={payer} value={payer}>{payer}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   {/* Plan Type Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Plan Type</label>
-                    <select
-                      value={planTypeFilter}
-                      onChange={(e) => { setPlanTypeFilter(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="">All Types</option>
-                      {filterOptions?.plan_types.map(type => (
-                        <option key={type} value={type}>{type}</option>
-                      ))}
-                    </select>
+                    <Select value={planTypeFilter || '__all__'} onValueChange={(val) => { setPlanTypeFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <SelectValue placeholder="All Types" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All Types</SelectItem>
+                        {filterOptions?.plan_types.map(type => (
+                          <SelectItem key={type} value={type}>{type}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   {/* Facility Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Facility</label>
-                    <select
-                      value={facilityFilter}
-                      onChange={(e) => { setFacilityFilter(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]"
-                    >
-                      <option value="">All Facilities</option>
-                      {filterOptions?.facilities.map(facility => (
-                        <option key={facility} value={facility}>{facility}</option>
-                      ))}
-                    </select>
+                    <Select value={facilityFilter || '__all__'} onValueChange={(val) => { setFacilityFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[200px]">
+                        <SelectValue placeholder="All Facilities" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All Facilities</SelectItem>
+                        {filterOptions?.facilities.map(facility => (
+                          <SelectItem key={facility} value={facility}>{facility}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   {/* User Filter */}
                   <div>
                     <label className="block text-xs text-gray-500 mb-1">Verified By</label>
-                    <select
-                      value={userFilter}
-                      onChange={(e) => { setUserFilter(e.target.value); setCurrentPage(1) }}
-                      className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      <option value="">All Users</option>
-                      {filterOptions?.users.map(user => (
-                        <option key={user.id} value={user.id}>{user.name}</option>
-                      ))}
-                    </select>
+                    <Select value={userFilter || '__all__'} onValueChange={(val) => { setUserFilter(val === '__all__' ? '' : val); setCurrentPage(1) }}>
+                      <SelectTrigger className="px-3 py-2 bg-navy-900 border border-navy-600 rounded-lg text-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <SelectValue placeholder="All Users" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__all__">All Users</SelectItem>
+                        {filterOptions?.users.map(user => (
+                          <SelectItem key={user.id} value={user.id}>{user.name}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-end gap-4 mt-3">

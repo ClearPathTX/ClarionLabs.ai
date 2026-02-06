@@ -52,12 +52,30 @@ class Settings(BaseSettings):
                 "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
                 "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
             )
-        if self.APP_DB_NAME != "clearpath_app_db":
+        # Allow both clearpath_app_db (legacy) and clarion_postgres (consolidated)
+        allowed_app_dbs = ["clearpath_app_db", "clarion_postgres"]
+        if self.APP_DB_NAME not in allowed_app_dbs:
             raise ValueError(
                 "❌ INVALID APPLICATION DATABASE NAME.\n"
-                "This application requires connection to 'clearpath_app_db'.\n"
+                f"This application requires connection to one of: {allowed_app_dbs}.\n"
                 f"Current APP_DB_NAME: {self.APP_DB_NAME}"
             )
+
+        # Validate SECRET_KEY in production
+        env = os.getenv("ENVIRONMENT", "development")
+        if env == "production":
+            if not self.SECRET_KEY or "dev-only" in self.SECRET_KEY or "CHANGE-THIS" in self.SECRET_KEY:
+                raise ValueError(
+                    "❌ SECRET_KEY NOT CONFIGURED FOR PRODUCTION.\n"
+                    "Please set a secure SECRET_KEY in .env file.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
+            if len(self.SECRET_KEY) < 32:
+                raise ValueError(
+                    "❌ SECRET_KEY TOO SHORT.\n"
+                    "SECRET_KEY must be at least 32 characters for security.\n"
+                    "Generate one with: openssl rand -hex 32"
+                )
 
     @property
     def DATABASE_URI(self) -> str:
@@ -75,14 +93,27 @@ class Settings(BaseSettings):
     # Zapier Webhook Authentication (for Power Dialer lead ingestion)
     ZAPIER_WEBHOOK_SECRET: Optional[str] = os.getenv("ZAPIER_WEBHOOK_SECRET")
 
-    # JWT Authentication settings
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-CHANGE-THIS-in-production-use-openssl-rand-hex-32")
-    JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
+    # CTM (Call Tracking Metrics) Lambda Webhook Authentication
+    CTM_WEBHOOK_SECRET: Optional[str] = os.getenv("CTM_WEBHOOK_SECRET")
 
-    # Encryption key for sensitive data (OAuth tokens, API keys)
+    # Salesforce DNC Webhook Authentication
+    SALESFORCE_WEBHOOK_SECRET: Optional[str] = os.getenv("SALESFORCE_WEBHOOK_SECRET")
+    SALESFORCE_DNC_STATUSES: str = os.getenv("SALESFORCE_DNC_STATUSES", "Do Not Call,Not Valid,Deceased")
+    SALESFORCE_DIALABLE_STATUSES: str = os.getenv(
+        "SALESFORCE_DIALABLE_STATUSES",
+        "Open,Not Answering,Needs Follow Up,Needs Follow Up - Insurance,Missed Call,Booked and Backed Out,Hang Up/Dead Air,Looking for treatment in there area"
+    )
+
+    # JWT Authentication settings
+    # SECURITY: In production, this MUST be set via environment variable (validated in __init__)
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
+
+    # OAuth Token Encryption
+    # SECURITY: Used to encrypt OAuth tokens at rest (Fernet symmetric encryption)
     # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     ENCRYPTION_KEY: Optional[str] = os.getenv("ENCRYPTION_KEY")
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
 
     # Previous encryption key for key rotation (optional)
     # Set this when rotating keys to allow decryption of old tokens
@@ -169,6 +200,24 @@ class Settings(BaseSettings):
         "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
     )
 
+    # Salesforce Integration Features
+    SALESFORCE_ACTIVITY_LOGGING_ENABLED: bool = os.getenv(
+        "SALESFORCE_ACTIVITY_LOGGING_ENABLED",
+        "true"
+    ).lower() in ("true", "1", "yes")
+
+    # ==========================================================================
+    # SALESFORCE JWT BEARER FLOW - For Power Dialer Integration
+    # ==========================================================================
+    # Uses a service account (Connected App with JWT) for all dialer users
+    # Setup: Create Connected App with "Use digital signatures" enabled
+    # ==========================================================================
+    SALESFORCE_LOGIN_URL: str = os.getenv("SALESFORCE_LOGIN_URL", "https://login.salesforce.com")
+    SALESFORCE_CONSUMER_KEY: Optional[str] = os.getenv("SALESFORCE_CONSUMER_KEY")
+    SALESFORCE_USERNAME: Optional[str] = os.getenv("SALESFORCE_USERNAME")
+    SALESFORCE_PRIVATE_KEY: Optional[str] = os.getenv("SALESFORCE_PRIVATE_KEY_CONTENT")
+    SALESFORCE_INSTANCE_URL: Optional[str] = os.getenv("SALESFORCE_INSTANCE_URL")  # Optional override
+
     # ==========================================================================
     # AI OUTBOUND CALLING SYSTEM - Twilio + OpenAI (HIPAA Compliant)
     # ==========================================================================
@@ -202,6 +251,15 @@ class Settings(BaseSettings):
     # ElevenLabs API for high-quality voice synthesis
     ELEVENLABS_API_KEY: Optional[str] = os.getenv("ELEVENLABS_API_KEY")
     ELEVENLABS_VOICE_ID: str = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM")  # Rachel - warm female
+
+    # ==========================================================================
+    # CTM (CallTrackingMetrics) API - Webhook handshake for lead info transfer
+    # ==========================================================================
+    CTM_BASIC_AUTH_TOKEN: Optional[str] = os.getenv("CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN")
+    CTM_ACCESS_KEY: Optional[str] = os.getenv("CTM_ACCESS_KEY")
+    CTM_SECRET_KEY: Optional[str] = os.getenv("CTM_SECRET_KEY")
+    CTM_ACCOUNT_ID: Optional[str] = os.getenv("CALL_TRACKING_METRICS_ACCOUNT_ID")
+    CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
 
     # ==========================================================================
     # SENDBLUE API - iMessage/SMS Messaging for Lead Auto-Response
@@ -245,6 +303,20 @@ class Settings(BaseSettings):
 
     # S3 bucket for call recordings (optional - for HIPAA-compliant storage)
     CALL_RECORDINGS_S3_BUCKET: Optional[str] = os.getenv("CALL_RECORDINGS_S3_BUCKET")
+
+    @property
+    def get_salesforce_dnc_statuses(self) -> list:
+        """Parse SALESFORCE_DNC_STATUSES into a lowercase list for case-insensitive matching."""
+        if not self.SALESFORCE_DNC_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DNC_STATUSES.split(",") if s.strip()]
+
+    @property
+    def get_salesforce_dialable_statuses(self) -> list:
+        """Parse SALESFORCE_DIALABLE_STATUSES into a lowercase list for allowlist matching."""
+        if not self.SALESFORCE_DIALABLE_STATUSES:
+            return []
+        return [s.strip().lower() for s in self.SALESFORCE_DIALABLE_STATUSES.split(",") if s.strip()]
 
     @property
     def get_allowed_origins(self) -> list[str]:

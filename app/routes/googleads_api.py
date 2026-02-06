@@ -5,9 +5,14 @@ FastAPI endpoints for AI-powered Google Ads content generation.
 Generates landing pages, ad descriptions, and sitelinks for treatment facilities.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel, Field, validator
 from typing import List, Optional, Dict
+from sqlalchemy.orm import Session
+
+from app.db.session import get_app_db
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User
 from loguru import logger
 import anthropic
 import os
@@ -89,7 +94,10 @@ class LandingPageResponse(BaseModel):
 
 
 @router.post("/generate-landing-page", response_model=LandingPageResponse)
-async def generate_landing_page(request: LandingPageRequest):
+async def generate_landing_page(
+    request: LandingPageRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate a landing page based on a reference URL and new keywords.
 
@@ -220,7 +228,10 @@ class AdHeadlinesResponse(BaseModel):
 
 
 @router.post("/generate-headlines", response_model=AdHeadlinesResponse)
-async def generate_ad_headlines(request: AdHeadlinesRequest):
+async def generate_ad_headlines(
+    request: AdHeadlinesRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads headlines for drug/alcohol treatment programs.
 
@@ -512,7 +523,10 @@ class AdDescriptionsResponse(BaseModel):
 
 
 @router.post("/generate-uplifting-descriptions", response_model=AdDescriptionsResponse)
-async def generate_uplifting_descriptions(request: AdDescriptionsRequest):
+async def generate_uplifting_descriptions(
+    request: AdDescriptionsRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate uplifting Google Ads descriptions for drug/alcohol treatment programs.
 
@@ -648,7 +662,10 @@ Generate {request.count} unique, compelling descriptions now. COUNT EVERY CHARAC
 
 
 @router.post("/generate-descriptions", response_model=AdDescriptionsResponse)
-async def generate_ad_descriptions(request: AdDescriptionsRequest):
+async def generate_ad_descriptions(
+    request: AdDescriptionsRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads descriptions (max 90 characters each).
 
@@ -795,7 +812,10 @@ class SitelinksResponse(BaseModel):
 
 
 @router.post("/generate-sitelinks", response_model=SitelinksResponse)
-async def generate_sitelinks(request: SitelinksRequest):
+async def generate_sitelinks(
+    request: SitelinksRequest,
+    current_user: User = Depends(get_current_user),
+):
     """
     Generate Google Ads sitelinks with titles and descriptions.
 
