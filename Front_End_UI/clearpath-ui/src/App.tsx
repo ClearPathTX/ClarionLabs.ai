@@ -32,6 +32,7 @@ import { MetaDashboard } from './pages/MetaDashboard'
 import { BEN } from './pages/BEN'
 import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
+import { RepMonitor } from './pages/RepMonitor'
 import { SMSInbox } from './pages/SMSInbox'
 import { authApi } from './services/authApi'
 
@@ -46,9 +47,19 @@ import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
+// Allows rep_admin users to access admin pages
 const RepGuard = ({ children }: { children: React.ReactNode }) => {
-  if (authApi.isRep()) {
+  if (authApi.isRep() && !authApi.isRepAdmin()) {
     return <Navigate to="/auto-dialer" replace />
+  }
+  return <>{children}</>
+}
+
+// Route guard: Only allows Admin users
+// Used for Rep Monitor and admin-only features
+const AdminOnlyGuard = ({ children }: { children: React.ReactNode }) => {
+  if (!authApi.isAdmin()) {
+    return <Navigate to="/home" replace />
   }
   return <>{children}</>
 }
@@ -120,6 +131,9 @@ function App() {
 
         {/* Activity Dashboard - admin only */}
         <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Rep Monitor - admin only */}
+        <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />

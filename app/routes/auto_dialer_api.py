@@ -1124,17 +1124,18 @@ async def list_twilio_phone_numbers():
 
 async def require_rep_admin(current_user: User = Depends(get_current_active_user)) -> User:
     """
-    Dependency to require rep_admin role.
+    Dependency to require admin role for rep monitoring features.
 
-    Rep admins can:
+    Admins can:
     - View all reps' session status
     - Assign leads to reps
     - Control other reps' dialers
     """
-    if current_user.role != 'rep_admin':
+    # Only allow admin role
+    if current_user.role != 'admin':
         raise HTTPException(
             status_code=403,
-            detail="Rep admin access required"
+            detail="Admin access required"
         )
     return current_user
 
@@ -1152,67 +1153,98 @@ async def get_all_reps_status(
     - Whether they're logged in, dialer active, available, on call
     - Total active calls across all reps
     """
-    # Get all rep users from app database
-    reps = db.query(User).filter(
-        User.role.in_(['rep', 'rep_admin']),
-        User.is_active == True
-    ).all()
-
     # Get session manager for live status
     manager = await RepDialerSessionManager.get_instance()
     live_sessions = {s['rep_id']: s for s in manager.get_all_sessions_status()}
 
     # Get persisted sessions from marketing database
-    with MarketingSessionLocal() as mkt_db:
-        persisted_sessions = mkt_db.query(RepDialerSessionDB).all()
-        persisted_map = {s.rep_id: s for s in persisted_sessions}
-
     rep_statuses = []
     total_active = 0
+    processed_rep_ids = set()
 
-    for rep in reps:
-        # Check live session first, then persisted
-        live = live_sessions.get(rep.id)
-        persisted = persisted_map.get(rep.id)
+    with MarketingSessionLocal() as mkt_db:
+        persisted_sessions = mkt_db.query(RepDialerSessionDB).all()
 
-        if live:
-            status = RepSessionStatus(
-                rep_id=rep.id,
-                rep_name=rep.full_name or rep.email,
-                dialer_status=live.get('status', 'stopped'),
-                is_available=live.get('is_available', False),
-                active_calls=live.get('active_calls', 0),
-                completed_today=live.get('completed_today', 0),
-                transferred_today=live.get('transferred_today', 0),
-                no_answers_today=live.get('no_answers_today', 0),
-            )
-            total_active += live.get('active_calls', 0)
-        elif persisted:
-            status = RepSessionStatus(
-                rep_id=rep.id,
-                rep_name=rep.full_name or rep.email,
-                dialer_status=persisted.status,
-                is_available=persisted.is_available,
-                active_calls=persisted.active_calls,
-                completed_today=persisted.completed_today,
-                transferred_today=persisted.transferred_today,
-                no_answers_today=persisted.no_answers_today,
-            )
-        else:
-            # No session exists yet for this rep
-            status = RepSessionStatus(
-                rep_id=rep.id,
-                rep_name=rep.full_name or rep.email,
-                dialer_status='stopped',
-                is_available=False,
-                active_calls=0,
-            )
+        for persisted in persisted_sessions:
+            rep_id = persisted.rep_id
+            processed_rep_ids.add(rep_id)
 
-        rep_statuses.append(status)
+            # Check if this user is a rep or rep_admin (not a regular admin)
+            user = db.query(User).filter(User.id == rep_id).first()
+            if not user or user.role not in ['rep', 'rep_admin']:
+                # Skip non-rep users (like admins)
+                continue
+
+            # Check live session first, then use persisted
+            live = live_sessions.get(rep_id)
+
+            if live:
+                status = RepSessionStatus(
+                    rep_id=rep_id,
+                    rep_name=live.get('rep_name') or persisted.rep_name,
+                    is_logged_in=True,
+                    dialer_active=live.get('status') == 'running',
+                    dialer_status=live.get('status', 'stopped'),
+                    is_available=live.get('is_available', False),
+                    active_calls=live.get('active_calls', 0),
+                    stats_today={
+                        'completed': live.get('completed_today', 0),
+                        'transferred': live.get('transferred_today', 0),
+                        'no_answers': live.get('no_answers_today', 0),
+                    },
+                    started_at=live.get('started_at'),
+                    paused_at=live.get('paused_at'),
+                    last_call_at=live.get('last_call_at'),
+                    stats_reset_at=live.get('stats_reset_at'),
+                    transfer_phone=live.get('transfer_phone'),
+                    selected_age_group=live.get('selected_age_group'),
+                    created_at=live.get('created_at'),
+                    updated_at=live.get('updated_at'),
+                )
+                total_active += live.get('active_calls', 0)
+            else:
+                status = RepSessionStatus(
+                    rep_id=rep_id,
+                    rep_name=persisted.rep_name,
+                    is_logged_in=True,
+                    dialer_active=persisted.status == 'running',
+                    dialer_status=persisted.status,
+                    is_available=persisted.is_available,
+                    active_calls=persisted.active_calls,
+                    stats_today={
+                        'completed': persisted.completed_today or 0,
+                        'transferred': persisted.transferred_today or 0,
+                        'no_answers': persisted.no_answers_today or 0,
+                    },
+                    started_at=persisted.started_at,
+                    paused_at=persisted.paused_at,
+                    last_call_at=persisted.last_call_at,
+                    stats_reset_at=persisted.stats_reset_at,
+                    transfer_phone=persisted.transfer_phone,
+                    selected_age_group=persisted.selected_age_group,
+                    created_at=persisted.created_at,
+                    updated_at=persisted.updated_at,
+                )
+
+            rep_statuses.append(status)
+
+    # Calculate aggregate stats
+    total_completed = sum(
+        (rep.stats_today.get('completed', 0) if rep.stats_today else 0)
+        for rep in rep_statuses
+    )
+    total_reps_online = sum(1 for rep in rep_statuses if rep.dialer_status != 'stopped')
+    total_reps_dialing = sum(1 for rep in rep_statuses if rep.dialer_active)
+
+    # Log for debugging
+    logger.info(f"Rep Monitor Dashboard: {len(rep_statuses)} reps, {total_active} active calls, {total_completed} completed")
 
     return AdminDashboardResponse(
         reps=rep_statuses,
         total_active_calls=total_active,
+        total_completed_today=total_completed,
+        total_reps_online=total_reps_online,
+        total_reps_dialing=total_reps_dialing,
     )
 
 
