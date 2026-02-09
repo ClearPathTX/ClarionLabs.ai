@@ -12,6 +12,9 @@ export interface CallDurationStats {
   avg: number  // Average duration in seconds
   min: number  // Minimum duration
   max: number  // Maximum duration
+  avg_ring_time?: number  // Average ring time in seconds
+  avg_wait_time?: number  // Average wait time in seconds
+  avg_talk_time?: number  // Average talk time in seconds
 }
 
 /**

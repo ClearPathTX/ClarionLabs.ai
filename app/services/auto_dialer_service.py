@@ -89,6 +89,8 @@ async def broadcast_call_transferred(
     last_outcome: Optional[str] = None,
     agent_id: Optional[int] = None,
     agent_name: Optional[str] = None,
+    salesforce_lead_id: Optional[str] = None,
+    salesforce_instance_url: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event when a lead answers and is being transferred.
@@ -116,6 +118,8 @@ async def broadcast_call_transferred(
             last_outcome=last_outcome,
             agent_id=agent_id,
             agent_name=agent_name,
+            salesforce_lead_id=salesforce_lead_id,
+            salesforce_instance_url=salesforce_instance_url,
         )
         logger.info(f"Broadcasted call_transferred for {lead_phone} to rep {rep_id}")
     except Exception as e:
@@ -2734,6 +2738,8 @@ class AutoDialerService:
                 last_outcome=lead_last_outcome,
                 agent_id=call_record.agent_id,
                 agent_name=call_record.agent_name,
+                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
             ))
         except Exception as e:
             logger.warning(f"Failed to broadcast call_transferred: {e}")

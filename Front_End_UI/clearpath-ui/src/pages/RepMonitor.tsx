@@ -10,7 +10,7 @@ import {
   Clock,
   RefreshCw,
 } from 'lucide-react'
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend } from 'recharts'
+import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from 'recharts'
 import { getAllRepsStatus } from '../services/dialerAdminApi'
 import type { AdminDashboardResponse, RepSessionStatus } from '../services/dialerAdminApi'
 import { RepDetailModal } from '../components/dialer/RepDetailModal'
@@ -617,7 +617,7 @@ export const RepMonitor = () => {
                             outerRadius={50}
                             label={({ name, value }) => `${name}: ${value}`}
                           >
-                            {Object.entries(getExpandedRep()?.lead_status_breakdown || {}).map(([name], index) => (
+                            {Object.entries(getExpandedRep()?.lead_status_breakdown || {}).map(([name]) => (
                               <Cell
                                 key={`cell-${name}`}
                                 fill={

@@ -752,74 +752,82 @@ async def submit_lead_decision(
     marketing_db.commit()
 
     # ==========================================================================
-    # Salesforce Integration: Sync data to Salesforce if fields are provided
+    # Salesforce Integration: Always sync keep_in_dialer + optional fields
     # ==========================================================================
     salesforce_synced = False
 
-    if request.salesforce_status or request.call_notes or request.call_log_notes:
-        try:
-            if salesforce_service.is_salesforce_configured():
-                try:
-                    access_token, instance_url = await salesforce_service.get_salesforce_access_token()
+    try:
+        if salesforce_service.is_salesforce_configured():
+            try:
+                access_token, instance_url = await salesforce_service.get_salesforce_access_token()
 
-                    # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
-                    sf_lead_id = None
-                    if lead.meta_lead_id:
-                        sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
-                            lead.meta_lead_id, access_token, instance_url
+                # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
+                sf_lead_id = None
+                if lead.meta_lead_id:
+                    sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
+                        lead.meta_lead_id, access_token, instance_url
+                    )
+                    if sf_lead_id and not lead.salesforce_lead_id:
+                        lead.salesforce_lead_id = sf_lead_id
+                        lead.salesforce_instance_url = instance_url
+                        lead.salesforce_link_source = "meta_lead_id"
+                        marketing_db.commit()
+
+                if not sf_lead_id:
+                    sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
+                        lead, access_token, instance_url, marketing_db
+                    )
+
+                if sf_lead_id:
+                    sync_tasks = []
+
+                    # Always sync keep_in_dialer to SF custom checkbox field
+                    keep_in_dialer_value = request.decision == 'keep_in_dialer'
+                    success = await salesforce_service.update_lead_keep_in_dialer(
+                        sf_lead_id, keep_in_dialer_value, access_token, instance_url
+                    )
+                    if success:
+                        sync_tasks.append("keep_in_dialer")
+                        logger.info(f"Updated Salesforce Lead {sf_lead_id} Keep_in_Dialer__c to: {keep_in_dialer_value}")
+
+                    if request.salesforce_status:
+                        success = await salesforce_service.update_lead_status(
+                            sf_lead_id, request.salesforce_status, access_token, instance_url
                         )
-                        if sf_lead_id and not lead.salesforce_lead_id:
-                            lead.salesforce_lead_id = sf_lead_id
-                            lead.salesforce_instance_url = instance_url
-                            lead.salesforce_link_source = "meta_lead_id"
-                            marketing_db.commit()
+                        if success:
+                            sync_tasks.append("status")
+                            logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
 
-                    if not sf_lead_id:
-                        sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
-                            lead, access_token, instance_url, marketing_db
+                    if request.call_notes:
+                        success = await salesforce_service.append_to_lead_description(
+                            sf_lead_id, request.call_notes, access_token, instance_url
                         )
+                        if success:
+                            sync_tasks.append("notes")
+                            logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
 
-                    if sf_lead_id:
-                        sync_tasks = []
+                    if request.call_log_notes:
+                        success = await salesforce_service.create_task_with_notes(
+                            sf_lead_id, request.call_log_notes, access_token, instance_url
+                        )
+                        if success:
+                            sync_tasks.append("task")
+                            logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
 
-                        if request.salesforce_status:
-                            success = await salesforce_service.update_lead_status(
-                                sf_lead_id, request.salesforce_status, access_token, instance_url
-                            )
-                            if success:
-                                sync_tasks.append("status")
-                                logger.info(f"Updated Salesforce Lead {sf_lead_id} status to: {request.salesforce_status}")
+                    if sync_tasks:
+                        salesforce_synced = True
+                        lead.salesforce_last_sync_at = datetime.utcnow()
+                        marketing_db.commit()
+                        logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
 
-                        if request.call_notes:
-                            success = await salesforce_service.append_to_lead_description(
-                                sf_lead_id, request.call_notes, access_token, instance_url
-                            )
-                            if success:
-                                sync_tasks.append("notes")
-                                logger.info(f"Appended call notes to Salesforce Lead {sf_lead_id}")
+                else:
+                    logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
 
-                        if request.call_log_notes:
-                            success = await salesforce_service.create_task_with_notes(
-                                sf_lead_id, request.call_log_notes, access_token, instance_url
-                            )
-                            if success:
-                                sync_tasks.append("task")
-                                logger.info(f"Created Salesforce Task for Lead {sf_lead_id}")
+            except salesforce_service.SalesforceAPIError as e:
+                logger.warning(f"Failed to get Salesforce token: {e}")
 
-                        if sync_tasks:
-                            salesforce_synced = True
-                            lead.salesforce_last_sync_at = datetime.utcnow()
-                            marketing_db.commit()
-                            logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
-
-                    else:
-                        logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
-
-                except salesforce_service.SalesforceAPIError as e:
-                    logger.warning(f"Failed to get Salesforce token: {e}")
-
-        except Exception as e:
-            logger.error(f"Error syncing to Salesforce: {e}")
+    except Exception as e:
+        logger.error(f"Error syncing to Salesforce: {e}")
 
     return {
         "status": "ok",
