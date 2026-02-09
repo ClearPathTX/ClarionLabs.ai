@@ -45,33 +45,34 @@ def upgrade() -> None:
         sa.Column('sent_at', sa.DateTime(timezone=True), nullable=True),
     ]
 
-    op.create_table('lead_messages', *columns)
+    if 'lead_messages' not in existing_tables:
+        op.create_table('lead_messages', *columns)
 
-    # Add FK constraint only if power_dialer_leads exists
-    if has_power_dialer_leads:
-        op.create_foreign_key(
-            'fk_lead_messages_lead_id',
-            'lead_messages', 'power_dialer_leads',
-            ['lead_id'], ['id'],
-            ondelete='CASCADE'
+        # Add FK constraint only if power_dialer_leads exists
+        if has_power_dialer_leads:
+            op.create_foreign_key(
+                'fk_lead_messages_lead_id',
+                'lead_messages', 'power_dialer_leads',
+                ['lead_id'], ['id'],
+                ondelete='CASCADE'
+            )
+
+        # Create composite indexes
+        op.create_index(
+            'ix_lead_message_lead_created',
+            'lead_messages',
+            ['lead_id', 'created_at']
         )
-
-    # Create composite indexes
-    op.create_index(
-        'ix_lead_message_lead_created',
-        'lead_messages',
-        ['lead_id', 'created_at']
-    )
-    op.create_index(
-        'ix_lead_message_direction_status',
-        'lead_messages',
-        ['direction', 'status']
-    )
-    op.create_index(
-        'ix_lead_message_unread',
-        'lead_messages',
-        ['is_read', 'direction']
-    )
+        op.create_index(
+            'ix_lead_message_direction_status',
+            'lead_messages',
+            ['direction', 'status']
+        )
+        op.create_index(
+            'ix_lead_message_unread',
+            'lead_messages',
+            ['is_read', 'direction']
+        )
 
 
 def downgrade() -> None:

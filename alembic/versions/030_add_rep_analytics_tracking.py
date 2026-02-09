@@ -15,6 +15,7 @@ All tables stored in marketing DB for proximity to power_dialer_leads.
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql
 
 revision = '030_add_rep_analytics_tracking'
@@ -25,10 +26,16 @@ depends_on = None
 
 def upgrade() -> None:
     """Create rep analytics tracking tables"""
+    bind = op.get_bind()
+    inspector = inspect(bind)
+    existing_tables = inspector.get_table_names()
 
     # ==========================================================================
     # 1. Create dialer_call_attempts table
     # ==========================================================================
+    if 'dialer_call_attempts' in existing_tables:
+        return
+
     op.create_table(
         'dialer_call_attempts',
         sa.Column('id', sa.BigInteger(), nullable=False, autoincrement=True),

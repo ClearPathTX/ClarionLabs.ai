@@ -1,7 +1,7 @@
 """Add LLM token usage tracking table
 
 Revision ID: 026_add_llm_token_usage
-Revises: 025_add_organization_model
+Revises: 024_add_lead_messages_table
 Create Date: 2026-02-03
 
 This migration adds token usage tracking for Anthropic API calls:
@@ -11,16 +11,24 @@ This migration adds token usage tracking for Anthropic API calls:
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 from sqlalchemy.dialects.postgresql import JSONB
 
 # revision identifiers, used by Alembic.
 revision = '026_add_llm_token_usage'
-down_revision = '025_add_organization_model'
+down_revision = '024_add_lead_messages_table'
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = inspect(bind)
+    existing_tables = inspector.get_table_names()
+
+    if 'llm_token_usage' in existing_tables:
+        return
+
     # =========================================================================
     # Table: llm_token_usage - Track Anthropic API Token Usage
     # =========================================================================

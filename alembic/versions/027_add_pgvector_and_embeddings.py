@@ -7,6 +7,7 @@ Create Date: 2026-02-05 00:00:00.000000
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
@@ -17,50 +18,48 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """
-    Upgrade function to:
-    1. Enable pgvector extension (for vector similarity search)
-    2. Add embedding columns to crm_enhancement table
-    3. Create HNSW index for fast vector similarity search
-    4. Add performance index on lead_created_at
-    """
+    bind = op.get_bind()
+    inspector = inspect(bind)
+    existing_tables = inspector.get_table_names()
 
     # Enable pgvector extension
     op.execute('CREATE EXTENSION IF NOT EXISTS vector')
 
-    # Add embedding columns to crm_enhancement table
-    op.add_column('crm_enhancement', sa.Column(
-        'call_note_embedding',
-        postgresql.JSON(),  # Using JSON for portability; ideally use Vector(1536)
-        nullable=True
-    ))
-    op.add_column('crm_enhancement', sa.Column(
-        'embedding_generated_at',
-        sa.DateTime(),
-        nullable=True
-    ))
-    op.add_column('crm_enhancement', sa.Column(
-        'embedding_model',
-        sa.String(length=50),
-        nullable=True,
-        server_default='text-embedding-3-small'
-    ))
+    # Only add columns if crm_enhancement table exists (it may be in marketing DB)
+    if 'crm_enhancement' not in existing_tables:
+        return
 
-    # Create index on embedding generation timestamp
-    op.create_index(
-        'ix_crm_embedding_generated',
-        'crm_enhancement',
-        ['embedding_generated_at'],
-        postgresql_using='btree'
-    )
+    existing_columns = {col['name'] for col in inspector.get_columns('crm_enhancement')}
 
-    # Create index on lead_created_at for analytics queries
-    op.create_index(
-        'ix_crm_lead_created_at',
-        'crm_enhancement',
-        ['lead_created_at'],
-        postgresql_using='btree'
-    )
+    if 'call_note_embedding' not in existing_columns:
+        op.add_column('crm_enhancement', sa.Column(
+            'call_note_embedding',
+            postgresql.JSON(),
+            nullable=True
+        ))
+    if 'embedding_generated_at' not in existing_columns:
+        op.add_column('crm_enhancement', sa.Column(
+            'embedding_generated_at',
+            sa.DateTime(),
+            nullable=True
+        ))
+    if 'embedding_model' not in existing_columns:
+        op.add_column('crm_enhancement', sa.Column(
+            'embedding_model',
+            sa.String(length=50),
+            nullable=True,
+            server_default='text-embedding-3-small'
+        ))
+
+    # Create indexes (use IF NOT EXISTS via raw SQL to be safe)
+    op.execute("""
+        CREATE INDEX IF NOT EXISTS ix_crm_embedding_generated
+        ON crm_enhancement USING btree (embedding_generated_at)
+    """)
+    op.execute("""
+        CREATE INDEX IF NOT EXISTS ix_crm_lead_created_at
+        ON crm_enhancement USING btree (lead_created_at)
+    """)
 
 
 def downgrade() -> None:

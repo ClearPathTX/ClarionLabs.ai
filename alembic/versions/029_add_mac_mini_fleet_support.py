@@ -55,48 +55,46 @@ def upgrade() -> None:
             )
 
     # Create mac_mini_devices table
-    op.create_table(
-        'mac_mini_devices',
-        sa.Column('id', sa.Integer, primary_key=True),
-        sa.Column('device_name', sa.String(50), nullable=False),
-        sa.Column('hostname', sa.String(255), nullable=False, unique=True),
-        sa.Column('phone_number', sa.String(50), nullable=False, unique=True),
-        sa.Column('is_active', sa.Boolean, server_default='true', nullable=False),
-        sa.Column('is_healthy', sa.Boolean, server_default='true', nullable=False),
-        sa.Column('last_health_check', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('last_used_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('total_messages_sent', sa.Integer, server_default='0', nullable=False),
-        sa.Column('total_messages_failed', sa.Integer, server_default='0', nullable=False),
-        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False, onupdate=sa.func.now()),
-    )
+    existing_tables = inspector.get_table_names()
 
-    # Create indexes on mac_mini_devices
-    op.create_index('ix_mac_mini_device_health', 'mac_mini_devices', ['is_active', 'is_healthy'])
-    op.create_index('ix_mac_mini_device_usage', 'mac_mini_devices', ['last_used_at'])
+    if 'mac_mini_devices' not in existing_tables:
+        op.create_table(
+            'mac_mini_devices',
+            sa.Column('id', sa.Integer, primary_key=True),
+            sa.Column('device_name', sa.String(50), nullable=False),
+            sa.Column('hostname', sa.String(255), nullable=False, unique=True),
+            sa.Column('phone_number', sa.String(50), nullable=False, unique=True),
+            sa.Column('is_active', sa.Boolean, server_default='true', nullable=False),
+            sa.Column('is_healthy', sa.Boolean, server_default='true', nullable=False),
+            sa.Column('last_health_check', sa.DateTime(timezone=True), nullable=True),
+            sa.Column('last_used_at', sa.DateTime(timezone=True), nullable=True),
+            sa.Column('total_messages_sent', sa.Integer, server_default='0', nullable=False),
+            sa.Column('total_messages_failed', sa.Integer, server_default='0', nullable=False),
+            sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+            sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False, onupdate=sa.func.now()),
+        )
+        op.create_index('ix_mac_mini_device_health', 'mac_mini_devices', ['is_active', 'is_healthy'])
+        op.create_index('ix_mac_mini_device_usage', 'mac_mini_devices', ['last_used_at'])
 
-    # Create mac_mini_health_log table
-    op.create_table(
-        'mac_mini_health_log',
-        sa.Column('id', sa.Integer, primary_key=True),
-        sa.Column('device_id', sa.Integer, sa.ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False),
-        sa.Column('check_type', sa.String(50), nullable=False),  # ssh, applescript, database
-        sa.Column('status', sa.String(20), nullable=False),  # success, failed
-        sa.Column('error_message', sa.Text, nullable=True),
-        sa.Column('response_time_ms', sa.Integer, nullable=True),
-        sa.Column('checked_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-    )
-
-    # Create indexes on mac_mini_health_log
-    op.create_index('ix_mac_mini_health_device_checked', 'mac_mini_health_log', ['device_id', 'checked_at'])
-    op.create_index('ix_mac_mini_health_status', 'mac_mini_health_log', ['status', 'checked_at'])
+    if 'mac_mini_health_log' not in existing_tables:
+        op.create_table(
+            'mac_mini_health_log',
+            sa.Column('id', sa.Integer, primary_key=True),
+            sa.Column('device_id', sa.Integer, sa.ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False),
+            sa.Column('check_type', sa.String(50), nullable=False),
+            sa.Column('status', sa.String(20), nullable=False),
+            sa.Column('error_message', sa.Text, nullable=True),
+            sa.Column('response_time_ms', sa.Integer, nullable=True),
+            sa.Column('checked_at', sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        )
+        op.create_index('ix_mac_mini_health_device_checked', 'mac_mini_health_log', ['device_id', 'checked_at'])
+        op.create_index('ix_mac_mini_health_status', 'mac_mini_health_log', ['status', 'checked_at'])
 
     # Create composite index on lead_messages for message provider queries
-    op.create_index(
-        'ix_lead_message_provider',
-        'lead_messages',
-        ['message_provider', 'mac_mini_device_id']
-    )
+    op.execute("""
+        CREATE INDEX IF NOT EXISTS ix_lead_message_provider
+        ON lead_messages (message_provider, mac_mini_device_id)
+    """)
 
 
 def downgrade() -> None:
