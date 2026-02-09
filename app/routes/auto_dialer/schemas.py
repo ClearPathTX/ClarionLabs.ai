@@ -10,20 +10,18 @@ from pydantic import BaseModel
 
 # Re-export main schemas for convenience
 from app.models.auto_dialer_schemas import (
-    AutoDialerLead,
-    AutoDialerLeadCreate,
-    AutoDialerLeadUpdate,
-    AutoDialerLeadInDB,
-    AutoDialerLeadWithDetails,
-    CallAttempt,
-    CallAttemptCreate,
-    CallAttemptInDB,
-    DialerQueue,
-    DialerQueueCreate,
-    DialerQueueInDB,
-    RepAssignment,
-    RepAssignmentCreate,
-    RepAssignmentInDB,
+    DialerLead,
+    DialerCall,
+    DialerConfig,
+    DialerState,
+    StartDialerRequest,
+    PauseDialerRequest,
+    AddLeadsRequest,
+    DialerStatsResponse,
+    Facility,
+    FacilityRepAssignment,
+    AssignRepToFacilityRequest,
+    RemoveRepFromFacilityRequest,
 )
 
 

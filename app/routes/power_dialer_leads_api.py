@@ -152,9 +152,10 @@ async def _send_welcome_message_background(
 
     try:
         # Get current hour to determine business hours message
-        now = datetime.utcnow()
+        # Using local system time (Pacific/Eastern)
+        now = datetime.now()
         hour = now.hour
-        in_business_hours = 10 <= hour < 18  # 10 AM - 6 PM UTC
+        in_business_hours = 10 <= hour < 18  # 10 AM - 6 PM local time
 
         # Build welcome message based on business hours
         if in_business_hours:
@@ -165,7 +166,7 @@ async def _send_welcome_message_background(
         # Send message via Mac Mini fleet
         fleet_manager = get_mac_mini_fleet_manager()
         result = await fleet_manager.send_message(
-            phone_number=phone_number,
+            to_phone=phone_number,
             content=message,
         )
 

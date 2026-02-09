@@ -73,7 +73,7 @@ async def send_message_to_lead(lead_id: int, marketing_db, app_db) -> bool:
         # Send message via Mac Mini fleet
         fleet_manager = get_mac_mini_fleet_manager()
         result = await fleet_manager.send_message(
-            phone_number=lead.phone_number,
+            to_phone=lead.phone_number,
             content=message,
         )
 

@@ -41,6 +41,10 @@ class MacMiniDevice:
     device_id: int  # 1-4
     hostname: str
     phone_number: str
+    state: str  # "CA", "FL", "NY", "IL"
+    area_code: str  # "312", "424", "561", "917"
+    latitude: float  # Device location for distance calculation
+    longitude: float
     ssh_user: str
     ssh_key_path: str
     script_path: str
@@ -81,33 +85,49 @@ class MacMiniFleetManager:
             self._initialized = True
 
     def _initialize_devices(self) -> None:
-        """Initialize devices from configuration"""
-        hosts = settings.get_mac_mini_hosts()
-        phones = settings.get_mac_mini_phone_numbers()
+        """Initialize devices from configuration (per-device geographic settings)"""
+        devices_config = settings.get_mac_mini_devices
 
-        if not hosts or not phones:
-            logger.warning("Mac mini fleet disabled: missing configuration")
+        if not devices_config:
+            logger.warning("Mac mini fleet disabled: missing device configuration")
             return
 
-        if len(hosts) != len(phones) or len(hosts) != 4:
-            raise ValueError(
-                f"Expected 4 Mac mini devices, got {len(hosts)} hosts and {len(phones)} phones"
-            )
-
         for device_id in range(1, 5):
+            config = devices_config.get(device_id)
+            if not config:
+                raise ValueError(f"Missing configuration for device {device_id}")
+
+            # Validate required fields
+            required_fields = ["host", "phone", "state", "area_code", "lat", "lon"]
+            for field in required_fields:
+                if not config.get(field):
+                    raise ValueError(
+                        f"Device {device_id} missing required field: {field}. "
+                        f"Check MAC_MINI_DEVICE_{device_id}_* environment variables"
+                    )
+
             device = MacMiniDevice(
                 device_id=device_id,
-                hostname=hosts[device_id - 1],
-                phone_number=phones[device_id - 1],
-                ssh_user=settings.MAC_MINI_SSH_USER,
+                hostname=config["host"],
+                phone_number=config["phone"],
+                state=config["state"],
+                area_code=config["area_code"],
+                latitude=float(config["lat"]),
+                longitude=float(config["lon"]),
+                ssh_user=config.get("ssh_user", settings.MAC_MINI_SSH_USER),
                 ssh_key_path=settings.MAC_MINI_SSH_KEY_PATH,
-                script_path=settings.MAC_MINI_SCRIPT_PATH,
-                db_path=settings.MAC_MINI_DB_PATH,
+                script_path=config.get("script_path", settings.MAC_MINI_SCRIPT_PATH),
+                db_path=config.get("db_path", settings.MAC_MINI_DB_PATH),
             )
             self._devices[device_id] = device
             self._rotation_queue.append(device)
 
-        logger.info(f"Initialized Mac mini fleet with {len(self._devices)} devices")
+            logger.info(
+                f"Initialized Device {device_id}: {config['state']} "
+                f"({config['phone']}) at {config['host']}"
+            )
+
+        logger.info(f"Mac mini fleet initialized with {len(self._devices)} devices")
 
     @classmethod
     async def get_instance(cls) -> "MacMiniFleetManager":
@@ -123,22 +143,33 @@ class MacMiniFleetManager:
         to_phone: str,
         content: str,
         media_url: Optional[str] = None,
+        lead_location: Optional[Any] = None,  # LeadLocation from location_service
+        use_geographic_routing: bool = True,
         max_retries: int = 3,
     ) -> Dict[str, Any]:
         """
         Send a message via the Mac mini fleet.
 
-        Implements round-robin rotation: Get device from front of queue, use it,
-        move to back. If device fails, try next device.
+        Supports two routing strategies:
+        1. Geographic routing (if enabled and lead_location provided):
+           - Exact state match: use device in same state
+           - Closest distance: use geographically closest device
+           - Fallback: use round-robin if no location detected
+
+        2. Round-robin rotation (default fallback):
+           - Get device from front of queue, use it, move to back
+           - If device fails, try next device
 
         Args:
             to_phone: Recipient phone number
             content: Message content
             media_url: Optional media URL attachment
+            lead_location: LeadLocation object with state/coordinates (for geographic routing)
+            use_geographic_routing: Enable geographic routing strategy
             max_retries: Number of devices to try before giving up
 
         Returns:
-            Dict with keys: device_id, from_phone, message_id, status
+            Dict with keys: device_id, from_phone, message_id, status, routing_type, device_state
 
         Raises:
             MacMiniAllDevicesFailedError: If all available devices fail
@@ -152,6 +183,48 @@ class MacMiniFleetManager:
         # Normalize phone number
         to_phone = self._normalize_phone(to_phone)
 
+        # === GEOGRAPHIC ROUTING (if enabled) ===
+        if use_geographic_routing and lead_location and settings.MAC_MINI_USE_GEOGRAPHIC_ROUTING:
+            from app.services.location_service import LocationService
+
+            healthy_devices = [d for d in self._devices.values() if d.is_healthy]
+            closest_device, distance, strategy = LocationService.find_closest_device(
+                lead_location, healthy_devices
+            )
+
+            if closest_device:
+                try:
+                    logger.info(
+                        f"Geographic routing: Device {closest_device.device_id} "
+                        f"({closest_device.state}) for lead in {lead_location.state} "
+                        f"(strategy: {strategy})"
+                    )
+
+                    message_id = await self._execute_applescript(
+                        closest_device, to_phone, content
+                    )
+
+                    closest_device.last_used_at = datetime.utcnow()
+                    closest_device.total_messages_sent += 1
+
+                    return {
+                        "device_id": closest_device.device_id,
+                        "from_phone": closest_device.phone_number,
+                        "message_id": message_id,
+                        "status": "sent",
+                        "routing_type": strategy,
+                        "device_state": closest_device.state,
+                        "distance_miles": distance,
+                    }
+
+                except (MacMiniSSHError, MacMiniScriptError) as e:
+                    logger.warning(
+                        f"Geographic device {closest_device.device_id} failed: {e}, "
+                        f"falling back to round-robin"
+                    )
+                    # Fall through to round-robin fallback
+
+        # === FALLBACK: ROUND-ROBIN ROUTING ===
         failed_devices = []
         retries = 0
         max_attempts = min(max_retries, len(self._devices))
@@ -192,6 +265,9 @@ class MacMiniFleetManager:
                         "from_phone": device.phone_number,
                         "message_id": message_id,
                         "status": "sent",
+                        "routing_type": "round_robin",
+                        "device_state": device.state,
+                        "distance_miles": None,
                     }
 
                 except (MacMiniSSHError, MacMiniScriptError) as e:
