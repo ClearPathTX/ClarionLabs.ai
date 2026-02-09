@@ -1931,8 +1931,8 @@ class PowerDialerLead(Base):
     keep_in_dialer = Column(Boolean, default=True, server_default='true', index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
-    # SendBlue welcome message tracking
-    welcome_message_id = Column(String(100), nullable=True)  # SendBlue message_handle
+    # Welcome message tracking
+    welcome_message_id = Column(String(100), nullable=True)  # Message handle from iMessage provider
     welcome_message_sent_at = Column(DateTime(timezone=True), nullable=True)
     welcome_message_status = Column(String(50), nullable=True)  # sent, delivered, failed
     welcome_message_error = Column(Text, nullable=True)  # Error message if failed
@@ -2094,7 +2094,7 @@ class PowerDialerLead(Base):
 
 class MessageTemplate(Base):
     """
-    Message templates for SendBlue auto-messaging when leads arrive.
+    Message templates for Mac Mini iMessage auto-messaging when leads arrive.
 
     Templates are matched to incoming leads by facility_name and/or form_id.
     The template with the highest priority and most specific match is used.
@@ -2142,7 +2142,7 @@ class LeadMessage(Base):
     """
     Two-way message history for lead conversations.
 
-    Supports multiple message providers (SendBlue SMS/iMessage, Mac mini iMessage).
+    Supports Mac mini iMessage fleet for messaging.
     Stores both outbound messages (sent to leads) and inbound messages
     (replies from leads) to enable rep conversations.
     """
@@ -2160,15 +2160,21 @@ class LeadMessage(Base):
     content = Column(Text, nullable=False)
     media_url = Column(String(500), nullable=True)
 
-    # Message provider tracking (renamed from sendblue_message_id)
-    message_provider = Column(String(20), default='sendblue', nullable=False, index=True)  # 'sendblue' or 'mac_mini'
-    message_provider_id = Column(String(100), nullable=True, index=True)  # message_handle from SendBlue or Mac mini ID
+    # Message provider tracking
+    message_provider = Column(String(20), default='mac_mini', nullable=False, index=True)  # 'mac_mini'
+    message_provider_id = Column(String(100), nullable=True, index=True)  # Mac mini message ID
     status = Column(String(50), default='pending', nullable=False, index=True)  # pending, sent, delivered, failed, received
     error_message = Column(Text, nullable=True)
 
     # Mac mini specific fields
-    mac_mini_device_id = Column(Integer, nullable=True)  # 1, 2, 3, or 4 (NULL for SendBlue)
+    mac_mini_device_id = Column(Integer, nullable=True)  # 1, 2, 3, or 4
     mac_mini_phone_number = Column(String(50), nullable=True)  # Phone number used by Mac mini for sending
+
+    # Geographic routing tracking
+    routing_type = Column(String(50), nullable=True, index=True)  # 'geographic', 'round_robin', 'closest_distance'
+    routing_state = Column(String(2), nullable=True, index=True)  # State matched: 'CA', 'FL', 'NY', 'IL'
+    routing_source = Column(String(50), nullable=True)  # How location was detected: 'phone_number', 'address', 'form_responses'
+    routing_distance_miles = Column(Float, nullable=True)  # Distance from lead to selected device
 
     # For inbound messages, store the sender phone
     from_phone = Column(String(50), nullable=True)

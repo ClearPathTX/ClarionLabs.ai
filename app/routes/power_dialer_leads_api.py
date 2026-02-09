@@ -36,7 +36,8 @@ from app.models.power_dialer_schemas import (
 )
 from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
-from app.services.sendblue_service import send_lead_welcome_message
+from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+from app.models.sqlalchemy_models import LeadMessage
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
@@ -129,33 +130,79 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
         logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
 
 
+# =============================================================================
+# Background Tasks
+# =============================================================================
+
 async def _send_welcome_message_background(
     lead_id: int,
     phone_number: str,
     full_name: str = None,
     facility_name: str = None,
-    form_id: str = None,
 ):
     """
-    Background task to send welcome message via SendBlue.
+    Background task to send welcome message via Mac Mini fleet.
     Uses a new DB session since background tasks run after response is sent.
     """
     from app.db.session import MarketingSessionLocal
+    import asyncio
 
-    db = MarketingSessionLocal()
+    marketing_db = MarketingSessionLocal()
+    app_db = AppSessionLocal()
+
     try:
-        await send_lead_welcome_message(
-            db=db,
-            lead_id=lead_id,
+        # Get current hour to determine business hours message
+        now = datetime.utcnow()
+        hour = now.hour
+        in_business_hours = 10 <= hour < 18  # 10 AM - 6 PM UTC
+
+        # Build welcome message based on business hours
+        if in_business_hours:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call shortly."
+        else:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call once our offices open."
+
+        # Send message via Mac Mini fleet
+        fleet_manager = get_mac_mini_fleet_manager()
+        result = await fleet_manager.send_message(
             phone_number=phone_number,
-            full_name=full_name,
-            facility_name=facility_name,
-            form_id=form_id,
+            content=message,
         )
+
+        if result:
+            # Record message in app database
+            db_message = LeadMessage(
+                lead_id=lead_id,
+                direction='outbound',
+                content=message,
+                message_provider='mac_mini',
+                mac_mini_device_id=result.get('device_id'),
+                mac_mini_phone_number=result.get('from_phone'),
+                status='sent',
+                sent_at=datetime.utcnow(),
+            )
+            app_db.add(db_message)
+            app_db.commit()
+
+            # Update lead's welcome message tracking
+            lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+            if lead:
+                lead.welcome_message_sent_at = datetime.utcnow()
+                lead.welcome_message_id = result.get('message_id')
+                lead.welcome_message_status = 'sent'
+                marketing_db.commit()
+
+            logger.info(f"Sent welcome message to lead {lead_id} ({full_name}) at {facility_name}")
+        else:
+            logger.error(f"Failed to send welcome message to lead {lead_id}")
+
     except Exception as e:
         logger.error(f"Background task failed to send welcome message for lead {lead_id}: {e}")
+        import traceback
+        traceback.print_exc()
     finally:
-        db.close()
+        marketing_db.close()
+        app_db.close()
 
 
 # =============================================================================
@@ -268,7 +315,7 @@ async def ingest_lead_webhook(
         db.commit()
         db.refresh(new_lead)
 
-        # Auto-send welcome message via SendBlue
+        # Send welcome message via Mac Mini fleet (only for new, non-duplicate leads)
         if not existing_by_phone:  # Only send for non-duplicate leads
             background_tasks.add_task(
                 _send_welcome_message_background,
@@ -276,7 +323,6 @@ async def ingest_lead_webhook(
                 phone_number=new_lead.phone_number,
                 full_name=new_lead.full_name,
                 facility_name=new_lead.facility_name,
-                form_id=new_lead.form_id,
             )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)

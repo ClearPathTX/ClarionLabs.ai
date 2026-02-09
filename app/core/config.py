@@ -280,19 +280,8 @@ class Settings(BaseSettings):
     CTM_API_BASE_URL: str = os.getenv("CTM_API_BASE_URL", "https://api.calltrackingmetrics.com")
 
     # ==========================================================================
-    # SENDBLUE API - iMessage/SMS Messaging for Lead Auto-Response
+    # MAC MINI IMESSAGE FLEET - iMessage/SMS Messaging for Lead Auto-Response
     # ==========================================================================
-    # Dashboard: https://dashboard.sendblue.com/
-    # ==========================================================================
-    SENDBLUE_API_KEY: Optional[str] = os.getenv("SENDBLUE_API_KEY")
-    SENDBLUE_SECRET_KEY: Optional[str] = os.getenv("SENDBLUE_SECRET_KEY")
-    SENDBLUE_API_URL: str = os.getenv("SENDBLUE_API_URL", "https://api.sendblue.co/api")
-    SENDBLUE_FROM_NUMBER: Optional[str] = os.getenv("SENDBLUE_FROM_NUMBER")
-
-    # ==========================================================================
-    # MAC MINI IMESSAGE FLEET - Alternative to SendBlue using local Mac minis
-    # ==========================================================================
-    # Enable/disable Mac mini fleet (fallback to SendBlue if disabled)
     MAC_MINI_ENABLED: bool = os.getenv("MAC_MINI_ENABLED", "false").lower() == "true"
 
     # SSH Configuration for Mac mini fleet
@@ -300,9 +289,57 @@ class Settings(BaseSettings):
     MAC_MINI_SSH_KEY_PATH: str = os.getenv("MAC_MINI_SSH_KEY_PATH", "/home/ubuntu/.ssh/mac_mini_fleet")
     MAC_MINI_SSH_TIMEOUT: int = int(os.getenv("MAC_MINI_SSH_TIMEOUT", "10"))
 
-    # Fleet Configuration (comma-separated lists)
+    # Fleet Configuration (comma-separated lists - legacy, or per-device below)
     MAC_MINI_HOSTS: str = os.getenv("MAC_MINI_HOSTS", "")
     MAC_MINI_PHONE_NUMBERS: str = os.getenv("MAC_MINI_PHONE_NUMBERS", "")
+
+    # Geographic Routing Configuration (per-device with state/coordinates)
+    # Device 1: Illinois (Chicago)
+    MAC_MINI_DEVICE_1_HOST: str = os.getenv("MAC_MINI_DEVICE_1_HOST", "")
+    MAC_MINI_DEVICE_1_PHONE: str = os.getenv("MAC_MINI_DEVICE_1_PHONE", "")
+    MAC_MINI_DEVICE_1_STATE: str = os.getenv("MAC_MINI_DEVICE_1_STATE", "IL")
+    MAC_MINI_DEVICE_1_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_1_AREA_CODE", "312")
+    MAC_MINI_DEVICE_1_LAT: float = float(os.getenv("MAC_MINI_DEVICE_1_LAT", "41.8781"))
+    MAC_MINI_DEVICE_1_LON: float = float(os.getenv("MAC_MINI_DEVICE_1_LON", "-87.6298"))
+    MAC_MINI_DEVICE_1_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_1_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_1_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_1_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_1_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_1_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Device 2: California (Los Angeles)
+    MAC_MINI_DEVICE_2_HOST: str = os.getenv("MAC_MINI_DEVICE_2_HOST", "")
+    MAC_MINI_DEVICE_2_PHONE: str = os.getenv("MAC_MINI_DEVICE_2_PHONE", "")
+    MAC_MINI_DEVICE_2_STATE: str = os.getenv("MAC_MINI_DEVICE_2_STATE", "CA")
+    MAC_MINI_DEVICE_2_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_2_AREA_CODE", "424")
+    MAC_MINI_DEVICE_2_LAT: float = float(os.getenv("MAC_MINI_DEVICE_2_LAT", "34.0522"))
+    MAC_MINI_DEVICE_2_LON: float = float(os.getenv("MAC_MINI_DEVICE_2_LON", "-118.2437"))
+    MAC_MINI_DEVICE_2_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_2_SSH_USER", "jimsmith")
+    MAC_MINI_DEVICE_2_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_2_SCRIPT_PATH", "/Users/jimsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_2_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_2_DB_PATH", "/Users/jimsmith/Library/Messages/chat.db")
+
+    # Device 3: Florida (West Palm Beach)
+    MAC_MINI_DEVICE_3_HOST: str = os.getenv("MAC_MINI_DEVICE_3_HOST", "")
+    MAC_MINI_DEVICE_3_PHONE: str = os.getenv("MAC_MINI_DEVICE_3_PHONE", "")
+    MAC_MINI_DEVICE_3_STATE: str = os.getenv("MAC_MINI_DEVICE_3_STATE", "FL")
+    MAC_MINI_DEVICE_3_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_3_AREA_CODE", "561")
+    MAC_MINI_DEVICE_3_LAT: float = float(os.getenv("MAC_MINI_DEVICE_3_LAT", "26.7153"))
+    MAC_MINI_DEVICE_3_LON: float = float(os.getenv("MAC_MINI_DEVICE_3_LON", "-80.0534"))
+    MAC_MINI_DEVICE_3_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_3_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_3_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_3_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_3_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_3_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Device 4: New York (Manhattan)
+    MAC_MINI_DEVICE_4_HOST: str = os.getenv("MAC_MINI_DEVICE_4_HOST", "")
+    MAC_MINI_DEVICE_4_PHONE: str = os.getenv("MAC_MINI_DEVICE_4_PHONE", "")
+    MAC_MINI_DEVICE_4_STATE: str = os.getenv("MAC_MINI_DEVICE_4_STATE", "NY")
+    MAC_MINI_DEVICE_4_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_4_AREA_CODE", "917")
+    MAC_MINI_DEVICE_4_LAT: float = float(os.getenv("MAC_MINI_DEVICE_4_LAT", "40.7128"))
+    MAC_MINI_DEVICE_4_LON: float = float(os.getenv("MAC_MINI_DEVICE_4_LON", "-74.0060"))
+    MAC_MINI_DEVICE_4_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_4_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_4_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_4_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_4_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_4_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
+
+    # Geographic Routing Toggle
+    MAC_MINI_USE_GEOGRAPHIC_ROUTING: bool = os.getenv("MAC_MINI_USE_GEOGRAPHIC_ROUTING", "true").lower() == "true"
 
     # Script and Database Paths (same on all devices)
     MAC_MINI_SCRIPT_PATH: str = os.getenv(
@@ -328,6 +365,56 @@ class Settings(BaseSettings):
     def get_mac_mini_phone_numbers(self) -> list[str]:
         """Parse MAC_MINI_PHONE_NUMBERS into a list of phone numbers"""
         return [phone.strip() for phone in self.MAC_MINI_PHONE_NUMBERS.split(",") if phone.strip()]
+
+    @property
+    def get_mac_mini_devices(self) -> dict:
+        """Get all Mac mini devices with geographic metadata"""
+        return {
+            1: {
+                "host": self.MAC_MINI_DEVICE_1_HOST,
+                "phone": self.MAC_MINI_DEVICE_1_PHONE,
+                "state": self.MAC_MINI_DEVICE_1_STATE,
+                "area_code": self.MAC_MINI_DEVICE_1_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_1_LAT,
+                "lon": self.MAC_MINI_DEVICE_1_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_1_SSH_USER,
+                "script_path": self.MAC_MINI_DEVICE_1_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_1_DB_PATH,
+            },
+            2: {
+                "host": self.MAC_MINI_DEVICE_2_HOST,
+                "phone": self.MAC_MINI_DEVICE_2_PHONE,
+                "state": self.MAC_MINI_DEVICE_2_STATE,
+                "area_code": self.MAC_MINI_DEVICE_2_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_2_LAT,
+                "lon": self.MAC_MINI_DEVICE_2_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_2_SSH_USER,
+                "script_path": self.MAC_MINI_DEVICE_2_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_2_DB_PATH,
+            },
+            3: {
+                "host": self.MAC_MINI_DEVICE_3_HOST,
+                "phone": self.MAC_MINI_DEVICE_3_PHONE,
+                "state": self.MAC_MINI_DEVICE_3_STATE,
+                "area_code": self.MAC_MINI_DEVICE_3_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_3_LAT,
+                "lon": self.MAC_MINI_DEVICE_3_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_3_SSH_USER,
+                "script_path": self.MAC_MINI_DEVICE_3_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_3_DB_PATH,
+            },
+            4: {
+                "host": self.MAC_MINI_DEVICE_4_HOST,
+                "phone": self.MAC_MINI_DEVICE_4_PHONE,
+                "state": self.MAC_MINI_DEVICE_4_STATE,
+                "area_code": self.MAC_MINI_DEVICE_4_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_4_LAT,
+                "lon": self.MAC_MINI_DEVICE_4_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_4_SSH_USER,
+                "script_path": self.MAC_MINI_DEVICE_4_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_4_DB_PATH,
+            },
+        }
 
     # Google Sheets API (for lead polling)
     # Path to service account JSON credentials file
