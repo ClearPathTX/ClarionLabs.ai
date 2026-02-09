@@ -373,6 +373,9 @@ class RepSessionStatus(BaseModel):
     active_calls: int = 0
     current_call: Optional[DialerCall] = None
     stats_today: Optional[Dict[str, int]] = None  # completed, transferred, no_answers
+    completed_today: int = 0
+    transferred_today: int = 0
+    no_answers_today: int = 0
     started_at: Optional[datetime] = None
     paused_at: Optional[datetime] = None
     last_call_at: Optional[datetime] = None  # When the last call was made
@@ -415,6 +418,42 @@ class AdminDashboardResponse(BaseModel):
     total_completed_today: int = 0
     total_reps_online: int = 0
     total_reps_dialing: int = 0
+
+
+class RepDailyStatEntry(BaseModel):
+    """Single day stats for history endpoint."""
+    date: str
+    total_calls: int = 0
+    calls_answered: int = 0
+    calls_transferred: int = 0
+    no_answers: int = 0
+    busy_signals: int = 0
+    voicemails: int = 0
+    screening_detected: int = 0
+    answer_rate: float = 0.0
+    transfer_rate: float = 0.0
+    avg_ring_time: Optional[float] = None
+    avg_wait_time: Optional[float] = None
+    avg_talk_time: Optional[float] = None
+
+
+class RepWeeklyAverage(BaseModel):
+    """Averaged stats for a week period."""
+    avg_ring_time: float = 0.0
+    avg_wait_time: float = 0.0
+    avg_talk_time: float = 0.0
+    answer_rate: float = 0.0
+    transfer_rate: float = 0.0
+    total_calls: int = 0
+
+
+class RepHistoryResponse(BaseModel):
+    """History response for rep detail modal."""
+    rep_id: int
+    date_range: Dict[str, str]
+    daily_stats: List[RepDailyStatEntry]
+    this_week_average: RepWeeklyAverage
+    last_week_average: RepWeeklyAverage
 
 
 class LeadAssignmentRequest(BaseModel):

@@ -289,7 +289,7 @@ async def salesforce_dnc_webhook(
                     logger.info(f"[SF-WEBHOOK] No matching dialer leads for {match_desc}")
                     continue
 
-                reason = f"salesforce_dnc:{status}"
+                reason = f"salesforce_dnc:{status}"[:200]
                 for lead in matching_leads:
                     lead.dialer_status = 'do_not_call'
                     lead.blocked_at = datetime.utcnow()
@@ -314,7 +314,7 @@ async def salesforce_dnc_webhook(
                 logger.info(f"[SF-WEBHOOK] No matching active dialer leads for {match_desc}")
                 continue
 
-            reason = f"salesforce_status:{status}"
+            reason = f"salesforce_status:{status}"[:200]
             for lead in matching_leads:
                 lead.dialer_status = 'contacted'
                 lead.blocked_at = datetime.utcnow()

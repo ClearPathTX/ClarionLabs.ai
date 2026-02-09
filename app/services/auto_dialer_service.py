@@ -479,8 +479,15 @@ class AutoDialerService:
             "is_available": self._state.rep_available,
             "is_paused": self._state.is_paused,
             "active_calls": len(self._active_calls),
+            "completed_today": self._state.completed_today,
+            "transferred_today": self._state.transferred_today,
+            "no_answers_today": self._state.no_answers_today,
+            "queued_leads": len(self._lead_queue),
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "paused_at": self._state.paused_at.isoformat() if self._state.paused_at else None,
+            "last_call_at": self._state.last_call_at.isoformat() if self._state.last_call_at else None,
+            "transfer_phone": getattr(self._config, 'transfer_number', None),
+            "selected_age_group": getattr(self, '_selected_age_group', 'all'),
         }
 
     # =========================================================================
@@ -3065,16 +3072,10 @@ class AutoDialerService:
                         call_sid=call_sid,
                         outcome='completed',
                         ended_at=call.ended_at,
+                        total_duration=duration,
                         transfer_success=call.was_transferred,
                         db=analytics_db
                     )
-                    # Update daily stats for this rep
-                    if lead:
-                        RepAnalyticsService.update_daily_stats_for_call(
-                            rep_id=self.rep_id,
-                            call_attempt=None,  # We'll fetch it by call_sid
-                            db=analytics_db
-                        )
             except Exception as e:
                 logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
                 # Don't let analytics failures break dialer
@@ -3178,6 +3179,7 @@ class AutoDialerService:
                         call_sid=call_sid,
                         outcome=outcome,
                         ended_at=datetime.utcnow(),
+                        total_duration=duration,
                         transfer_success=False,
                         db=analytics_db
                     )

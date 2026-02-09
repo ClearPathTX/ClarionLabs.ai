@@ -788,7 +788,7 @@ async def submit_lead_decision(
                     )
                     if success:
                         sync_tasks.append("keep_in_dialer")
-                        logger.info(f"Updated Salesforce Lead {sf_lead_id} Keep_in_Dialer__c to: {keep_in_dialer_value}")
+                        logger.info(f"Updated Salesforce Lead {sf_lead_id} Keep_In_Dialer_Clarion__c to: {keep_in_dialer_value}")
 
                     if request.salesforce_status:
                         success = await salesforce_service.update_lead_status(

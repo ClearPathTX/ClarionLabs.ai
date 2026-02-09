@@ -723,7 +723,7 @@ async def update_lead_keep_in_dialer(
     instance_url: str
 ) -> bool:
     """
-    Update the Keep_in_Dialer__c checkbox field on a Salesforce Lead.
+    Update the Keep_In_Dialer_Clarion__c checkbox field on a Salesforce Lead.
 
     Args:
         salesforce_lead_id: The Salesforce Lead ID
@@ -738,7 +738,7 @@ async def update_lead_keep_in_dialer(
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.patch(
                 f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
-                json={"Keep_in_Dialer__c": keep_in_dialer},
+                json={"Keep_In_Dialer_Clarion__c": keep_in_dialer},
                 headers={
                     "Authorization": f"Bearer {access_token}",
                     "Content-Type": "application/json"
@@ -746,14 +746,14 @@ async def update_lead_keep_in_dialer(
             )
 
             if response.status_code not in [200, 204]:
-                logger.error(f"Salesforce Keep_in_Dialer__c update failed: {response.status_code} {response.text}")
+                logger.error(f"Salesforce Keep_In_Dialer_Clarion__c update failed: {response.status_code} {response.text}")
                 return False
 
-            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} Keep_in_Dialer__c to: {keep_in_dialer}")
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} Keep_In_Dialer_Clarion__c to: {keep_in_dialer}")
             return True
 
     except Exception as e:
-        logger.error(f"Error updating Salesforce Keep_in_Dialer__c: {e}")
+        logger.error(f"Error updating Salesforce Keep_In_Dialer_Clarion__c: {e}")
         return False
 
 

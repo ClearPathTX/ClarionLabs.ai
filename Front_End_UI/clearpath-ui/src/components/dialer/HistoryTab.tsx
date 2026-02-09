@@ -1,5 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts'
+import axios from 'axios'
+import { API_URL } from '../../config'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
 
 interface HistoryTabProps {
@@ -14,6 +16,10 @@ interface HistoryData {
     total_calls: number
     calls_answered: number
     calls_transferred: number
+    no_answers: number
+    busy_signals: number
+    voicemails: number
+    screening_detected: number
     answer_rate: number
     transfer_rate: number
     avg_ring_time: number | null
@@ -58,19 +64,16 @@ export const HistoryTab = ({ rep }: HistoryTabProps) => {
   useEffect(() => {
     const fetchHistory = async () => {
       try {
-        const token = localStorage.getItem('access_token')
+        const token = localStorage.getItem('auth_token')
         if (!token) return
 
-        const response = await fetch(
-          `http://localhost:8000/auto-dialer/admin/reps/${rep.rep_id}/history?days=14`,
+        const response = await axios.get<HistoryData>(
+          `${API_URL}/auto-dialer/admin/reps/${rep.rep_id}/history?days=14`,
           {
             headers: { Authorization: `Bearer ${token}` },
           }
         )
-        if (response.ok) {
-          const data = await response.json()
-          setHistoryData(data)
-        }
+        setHistoryData(response.data)
       } catch (error) {
         console.error('Failed to fetch history:', error)
       } finally {
