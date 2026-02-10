@@ -149,30 +149,30 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
       {/* Call Timing Breakdown */}
       {rep.call_duration_stats && (
         <div className="bg-navy-700/30 rounded-lg p-6 border border-navy-600/20">
-          <h3 className="text-lg font-semibold text-cyan-400 mb-4">Call Timing Breakdown (Avg)</h3>
+          <h3 className="text-lg font-semibold text-cyan-400 mb-4">Call Duration Statistics</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">⏱️ Ring Time</p>
+              <p className="text-gray-500 text-sm mb-2">⏱️ Average Duration</p>
               <p className="text-2xl font-bold text-amber-400">
-                {rep.call_duration_stats.avg_ring_time ? `${rep.call_duration_stats.avg_ring_time}s` : '—'}
+                {rep.call_duration_stats.avg ? `${rep.call_duration_stats.avg.toFixed(1)}s` : '—'}
               </p>
-              <p className="text-xs text-gray-500 mt-1">Time until answered</p>
+              <p className="text-xs text-gray-500 mt-1">Average call length</p>
             </div>
 
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">⏳ Wait Time</p>
+              <p className="text-gray-500 text-sm mb-2">📊 Minimum Duration</p>
               <p className="text-2xl font-bold text-blue-400">
-                {rep.call_duration_stats.avg_wait_time ? `${rep.call_duration_stats.avg_wait_time}s` : '—'}
+                {rep.call_duration_stats.min ? `${rep.call_duration_stats.min.toFixed(1)}s` : '—'}
               </p>
-              <p className="text-xs text-gray-500 mt-1">Until transfer to rep</p>
+              <p className="text-xs text-gray-500 mt-1">Shortest call</p>
             </div>
 
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">💬 Talk Time</p>
+              <p className="text-gray-500 text-sm mb-2">📈 Maximum Duration</p>
               <p className="text-2xl font-bold text-green-400">
-                {rep.call_duration_stats.avg_talk_time ? `${rep.call_duration_stats.avg_talk_time}s` : '—'}
+                {rep.call_duration_stats.max ? `${rep.call_duration_stats.max.toFixed(1)}s` : '—'}
               </p>
-              <p className="text-xs text-gray-500 mt-1">Conversation duration</p>
+              <p className="text-xs text-gray-500 mt-1">Longest call</p>
             </div>
           </div>
         </div>
