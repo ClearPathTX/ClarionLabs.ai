@@ -11,7 +11,7 @@ from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime
 
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.core.security import verify_api_key, get_current_active_user
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.models.sqlalchemy_models import User, Conversation, Message
@@ -59,7 +59,7 @@ async def health_check():
 @router.post("/insights", response_model=InsightResponse)
 async def generate_insight(
     request: InsightRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -126,7 +126,7 @@ async def generate_insight(
 @router.post("/insights/smart")
 async def generate_smart_google_insights(
     request: GoogleSmartInsightRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -197,7 +197,7 @@ async def generate_smart_google_insights(
 @router.post("/insights/stream")
 async def stream_insight(
     request: InsightRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -263,7 +263,7 @@ async def stream_insight(
 @router.post("/analyze/campaign", response_model=InsightResponse)
 async def analyze_campaign(
     request: CampaignAnalysisRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -301,7 +301,7 @@ async def analyze_campaign(
 @router.post("/analyze/keywords", response_model=InsightResponse)
 async def analyze_keywords(
     request: KeywordAnalysisRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -341,7 +341,7 @@ async def analyze_keywords(
 @router.post("/compare", response_model=InsightResponse)
 async def compare_performance(
     request: ComparisonRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -428,8 +428,8 @@ async def compare_performance(
 async def chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -548,8 +548,8 @@ async def chat_with_assistant(
 async def stream_chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):

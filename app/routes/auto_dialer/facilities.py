@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import (
     User,
     FacilityRepAssignmentDB,
@@ -86,7 +86,7 @@ async def get_current_active_user(current_user: User = Depends(get_current_user)
 def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
     """Helper to get lead stats for a facility from marketing database."""
     try:
-        with MarketingSessionLocal() as mkt_db:
+        with SessionLocal() as mkt_db:
             # Get today's start timestamp (UTC)
             today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -255,7 +255,7 @@ async def list_all_facilities(
     limit: int = Query(100, ge=1, le=500, description="Maximum facilities to return"),
     offset: int = Query(0, ge=0, description="Number of facilities to skip"),
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     include_inactive: bool = False,
 ):
     """
@@ -281,7 +281,7 @@ async def list_all_facilities(
 async def create_facility(
     request: FacilityCreateRequest,
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Create a new facility.
@@ -320,7 +320,7 @@ async def update_facility(
     facility_id: str,
     request: FacilityUpdateRequest,
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Update a facility.
@@ -367,7 +367,7 @@ async def assign_reps_to_facility(
     facility_id: str,
     request: FacilityAssignRepsRequest,
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Assign reps to a facility.
@@ -433,7 +433,7 @@ async def assign_reps_to_facility(
     # This table is used by power_dialer_leads_api.py for lead filtering
     if assigned_rep_info:
         try:
-            with MarketingSessionLocal() as mkt_db:
+            with SessionLocal() as mkt_db:
                 for rep_id, rep_name in assigned_rep_info:
                     # Check if record exists
                     existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
@@ -480,7 +480,7 @@ async def assign_reps_to_facility(
 async def get_facility_reps(
     facility_id: str,
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     include_inactive: bool = False,
 ):
     """
@@ -515,7 +515,7 @@ async def remove_rep_from_facility(
     facility_id: str,
     rep_id: int,
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Remove a rep from a facility.
@@ -557,7 +557,7 @@ async def remove_rep_from_facility(
     # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
     # This table is used by power_dialer_leads_api.py for lead filtering
     try:
-        with MarketingSessionLocal() as mkt_db:
+        with SessionLocal() as mkt_db:
             existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
                 FacilityRepAssignmentDB.facility_name == facility.name,
                 FacilityRepAssignmentDB.rep_id == rep_id

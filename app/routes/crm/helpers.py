@@ -5,7 +5,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User
 
 security = HTTPBearer(auto_error=False)
@@ -13,7 +13,7 @@ security = HTTPBearer(auto_error=False)
 
 async def get_user_or_api_key(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    app_db: Session = Depends(get_app_db)
+    app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """
     Accept either JWT token (for user auth) or API key (legacy).

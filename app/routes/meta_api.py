@@ -13,7 +13,7 @@ from sqlalchemy import func, distinct, case, and_, desc, cast, Date, Integer
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     MetaAdsAccount,
@@ -183,7 +183,7 @@ def extract_leads_from_actions(actions) -> int:
 
 async def get_user_or_none(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    app_db: Session = Depends(get_app_db)
+    app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """Get current user if authenticated, or None for API key auth"""
     if credentials:
@@ -207,7 +207,7 @@ async def get_user_or_none(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def get_meta_accounts(
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get all Meta Ads accounts with summary stats"""
     try:
@@ -268,7 +268,7 @@ async def get_meta_kpis(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_none)
 ):
     """Get Meta Ads KPI metrics with trends"""
@@ -421,8 +421,8 @@ async def get_conversion_funnel(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db)
 ):
     """Get conversion funnel data"""
     from app.models.sqlalchemy_models import PowerDialerLead
@@ -480,7 +480,7 @@ async def get_timeseries(
     campaign_id: Optional[str] = Query(None),
     limit: Optional[int] = Query(None, ge=1, le=365, description="Max data points to return"),
     offset: int = Query(0, ge=0, description="Number of data points to skip"),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get time series data for charts with optional pagination"""
     try:
@@ -550,7 +550,7 @@ async def get_campaigns(
     limit: Optional[int] = Query(None, ge=1, le=500, description="Max campaigns to return"),
     offset: int = Query(0, ge=0, description="Number of campaigns to skip"),
     sort_by: str = Query("spend", description="Sort by: spend, leads, cpl, impressions, clicks"),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
     try:
@@ -642,7 +642,7 @@ async def get_campaigns(
 async def get_top_campaigns(
     days: int = Query(30, ge=1, le=365),
     limit: int = Query(5, ge=1, le=20),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get top performing campaigns by leads"""
     campaigns = await get_campaigns(days=days, db=db)
@@ -657,7 +657,7 @@ async def get_top_ads_by_leads(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get top ads by lead count with S3 media URLs from creatives"""
     from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
@@ -787,7 +787,7 @@ async def get_top_ads_by_efficiency(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get top ads by CPL efficiency (lowest CPL with minimum leads)"""
     ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db)
@@ -803,7 +803,7 @@ async def get_ads_gallery(
     sort_order: str = Query("desc", description="Sort order: asc or desc"),
     status: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, or all"),
     limit: int = Query(100, ge=1, le=200),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get all ads for an account with their images and performance data.
@@ -913,7 +913,7 @@ async def get_performance_by_age(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance breakdown by age group"""
     try:
@@ -968,7 +968,7 @@ async def get_performance_by_gender(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance breakdown by gender"""
     try:
@@ -1024,7 +1024,7 @@ async def get_age_gender_heatmap(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get age x gender CPL heatmap data"""
     try:
@@ -1075,7 +1075,7 @@ async def get_performance_by_interest(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by interest targeting from adset targeting data"""
     try:
@@ -1193,7 +1193,7 @@ async def get_performance_by_location(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by location from adset targeting data"""
     try:
@@ -1286,7 +1286,7 @@ async def get_performance_by_state(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by US state for map visualization.
 
@@ -1433,7 +1433,7 @@ async def get_performance_by_city(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by city for map markers.
 
@@ -1574,7 +1574,7 @@ async def get_quality_rankings(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get quality ranking distribution for ads"""
     try:
@@ -1633,7 +1633,7 @@ async def get_cta_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by CTA type using meta_ads_creatives table"""
     try:
@@ -1728,7 +1728,7 @@ async def get_landing_page_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get performance by landing page - link_url data not yet synced from Meta API"""
     # Check if we have any landing page data
@@ -1770,7 +1770,7 @@ async def list_account_media(
 @router.get("/media/ad/{ad_id}")
 async def get_ad_media(
     ad_id: str,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get media URLs for a specific ad"""
     from app.services.s3_meta_media import get_ad_media_urls
@@ -1846,7 +1846,7 @@ async def get_creative_performance(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get ad creatives with their S3 images and performance data.
@@ -1926,7 +1926,7 @@ async def get_image_performance(
     days: int = Query(30, ge=1, le=365),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get performance data for a specific image.

@@ -36,7 +36,7 @@ from app.services.visual_patterns_service import visual_patterns_service
 from app.services.prompt_recommendation_service import prompt_recommendation_service
 from app.services.copy_learning_service import copy_learning_service
 from app.services.google_veo_service import google_veo_service
-from app.db.session import AppSessionLocal, get_app_db
+from app.db.session import SessionLocal, get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from sqlalchemy.orm import Session
@@ -897,7 +897,7 @@ async def generate_media_with_ai(prompt: str, media_type: str, video_length: Opt
 async def generate_media(
     request: GenerateMediaRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.IMAGE_GENERATION))
 ):
     """
@@ -1378,7 +1378,7 @@ async def generate_media(
 async def chat_with_assistant(
     request: MediaChatRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
 ):
     """
@@ -1641,7 +1641,7 @@ async def get_media_history(limit: int = 20, offset: int = 0, current_user: User
     """
     Get user's media generation history.
     """
-    db = AppSessionLocal()
+    db = SessionLocal()
     try:
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
@@ -1673,7 +1673,7 @@ async def get_media_history(limit: int = 20, offset: int = 0, current_user: User
 
 
 @router.get("/file/{media_id}")
-async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_app_db)):
+async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """
     Serve locally stored media file.
 
@@ -1729,7 +1729,7 @@ async def delete_media(media_id: str, current_user: User = Depends(get_current_u
     Returns:
         dict: Confirmation of deletion
     """
-    db = AppSessionLocal()
+    db = SessionLocal()
     try:
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
@@ -1787,7 +1787,7 @@ class VideoEditRequest(BaseModel):
 async def edit_video(
     request: VideoEditRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.VIDEO_GENERATION))
 ):
     """

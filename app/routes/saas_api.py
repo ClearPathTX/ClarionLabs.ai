@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection, SaaSRefreshToken
 from app.core.saas_security import (
     get_password_hash,
@@ -132,7 +132,7 @@ class OAuthUrlResponse(BaseModel):
 async def register(
     request: SaaSRegisterRequest,
     http_request: Request,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Register a new SaaS user account.
@@ -211,7 +211,7 @@ async def register(
 async def login(
     request: SaaSLoginRequest,
     http_request: Request,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Authenticate SaaS user.
@@ -286,7 +286,7 @@ class ResendVerificationRequest(BaseModel):
 @router.post("/verify-email")
 async def verify_email(
     request: VerifyEmailRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Verify user's email address using the token from verification email.
@@ -336,7 +336,7 @@ async def verify_email(
 @router.post("/resend-verification")
 async def resend_verification_email(
     request: ResendVerificationRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Resend email verification link.
@@ -422,7 +422,7 @@ async def get_profile(
 async def refresh_token(
     request: SaaSRefreshRequest,
     http_request: Request,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Refresh access token using refresh token.
@@ -476,7 +476,7 @@ async def refresh_token(
 @router.post("/logout")
 async def logout(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Logout user and revoke all refresh tokens.
@@ -517,7 +517,7 @@ async def google_ads_authorize(
 async def google_ads_callback(
     code: str,
     state: str,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Handle Google Ads OAuth callback.
@@ -553,7 +553,7 @@ async def ga4_authorize(
 async def ga4_callback(
     code: str,
     state: str,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Handle GA4 OAuth callback.
@@ -623,7 +623,7 @@ async def salesforce_callback(
     state: Optional[str] = None,
     error: Optional[str] = None,
     error_description: Optional[str] = None,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Handle Salesforce OAuth callback.
@@ -780,7 +780,7 @@ async def salesforce_callback(
 @router.get("/connections/status", response_model=ConnectionStatusResponse)
 async def get_connection_status(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get status of all service connections.
@@ -817,7 +817,7 @@ async def get_connection_status(
 async def test_connection(
     service: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Test a service connection health.
@@ -861,7 +861,7 @@ async def test_connection(
 async def disconnect_service(
     service: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Disconnect a service.
@@ -897,7 +897,7 @@ async def disconnect_service(
 async def connect_ctm(
     request: CTMConnectionRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Connect Call Tracking Metrics using API credentials (not OAuth).
@@ -946,7 +946,7 @@ async def connect_ctm(
 async def connect_meta_with_token(
     request: MetaTokenConnectionRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Connect Meta Ads using a System User access token.
@@ -1135,7 +1135,7 @@ async def meta_ads_callback(
     state: Optional[str] = None,
     error: Optional[str] = None,
     error_description: Optional[str] = None,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Handle Meta Ads OAuth callback.
@@ -1298,7 +1298,7 @@ async def meta_ads_callback(
 @router.get("/oauth/meta-ads/accounts")
 async def get_meta_ad_accounts(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get list of connected Meta ad accounts for the current user.
@@ -1371,7 +1371,7 @@ async def get_meta_ad_accounts(
 async def select_meta_ad_account(
     request: Request,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Select which Meta ad account to use for this user.

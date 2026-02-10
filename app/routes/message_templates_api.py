@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import MessageTemplate
 from app.models.message_template_schemas import (
     MessageTemplateCreate,
@@ -39,7 +39,7 @@ async def list_templates(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """List all message templates with optional filtering"""
     query = db.query(MessageTemplate)
@@ -65,7 +65,7 @@ async def list_templates(
 async def create_template(
     template: MessageTemplateCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Create a new message template"""
     db_template = MessageTemplate(
@@ -91,7 +91,7 @@ async def create_template(
 async def get_template(
     template_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Get a specific message template"""
     template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
@@ -105,7 +105,7 @@ async def update_template(
     template_id: int,
     updates: MessageTemplateUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Update a message template"""
     template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
@@ -127,7 +127,7 @@ async def update_template(
 async def delete_template(
     template_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Delete a message template"""
     template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
@@ -145,7 +145,7 @@ async def delete_template(
 async def send_test_message(
     request: SendTestMessageRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Send a test message using a template"""
     template = db.query(MessageTemplate).filter(MessageTemplate.id == request.template_id).first()
@@ -197,7 +197,7 @@ async def send_test_message(
 @router.get("/facilities/list", response_model=list)
 async def list_facilities_with_templates(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """Get list of unique facility names that have templates"""
     facilities = db.query(MessageTemplate.facility_name).filter(

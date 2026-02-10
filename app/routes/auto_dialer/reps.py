@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Request, Depends, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, PowerDialerLead
 from app.core.security import get_current_user
 from app.core.config import settings
@@ -55,7 +55,7 @@ class SheetsImportRequest(BaseModel):
 async def list_reps(
     limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
     offset: int = Query(0, ge=0, description="Number of reps to skip"),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get all users with rep or rep_admin role with pagination.

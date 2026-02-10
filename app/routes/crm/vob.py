@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     CRMEnhancement,
@@ -33,7 +33,7 @@ router = APIRouter(tags=["CRM - VOB Integration"])
 @router.get("/leads/{lead_id}/ben-eligibility", response_model=BenEligibilityData)
 async def get_lead_ben_eligibility(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -151,7 +151,7 @@ async def get_lead_ben_eligibility(
 async def run_vob_check_from_lead(
     lead_id: int = Path(..., description="Lead database ID"),
     request: RunVobCheckRequest = ...,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """

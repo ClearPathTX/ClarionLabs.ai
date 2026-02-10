@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from .helpers import get_user_or_api_key
 from .schemas import CallListItem, CallDetail
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CallLevelData
 
 
@@ -29,7 +29,7 @@ async def get_calls(
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
     limit: int = Query(100, ge=1, le=500, description="Max results"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -74,7 +74,7 @@ async def get_calls(
 @router.get("/calls/{call_id}", response_model=CallDetail)
 async def get_call_by_id(
     call_id: int = Path(..., description="Call ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """

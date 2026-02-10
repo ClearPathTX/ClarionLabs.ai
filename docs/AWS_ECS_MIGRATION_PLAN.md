@@ -3,6 +3,7 @@
 > **Goal:** Migrate from single EC2 instance to scalable ECS Fargate architecture to eliminate disk space issues and enable auto-scaling.
 
 **Created:** 2026-01-23
+**Updated:** 2026-02-09
 **Status:** Planning
 **Priority:** Medium (not urgent, but sooner is better)
 
@@ -10,16 +11,39 @@
 
 ## Table of Contents
 
-1. [Current Architecture](#current-architecture)
-2. [Target Architecture](#target-architecture)
-3. [Migration Phases](#migration-phases)
-4. [Phase 1: Immediate Cleanup](#phase-1-immediate-cleanup)
-5. [Phase 2: AWS Infrastructure Setup](#phase-2-aws-infrastructure-setup)
-6. [Phase 3: Containerize & Deploy to ECS](#phase-3-containerize--deploy-to-ecs)
-7. [Phase 4: Cutover & Cleanup](#phase-4-cutover--cleanup)
-8. [Cost Estimate](#cost-estimate)
-9. [Rollback Plan](#rollback-plan)
-10. [Checklist](#checklist)
+1. [Migration Scope](#migration-scope)
+2. [Current Architecture](#current-architecture)
+3. [Target Architecture](#target-architecture)
+4. [Critical Issues & Resolutions](#critical-issues--resolutions)
+5. [Migration Phases](#migration-phases)
+6. [Phase 1: Immediate Cleanup](#phase-1-immediate-cleanup)
+7. [Phase 2: AWS Infrastructure Setup](#phase-2-aws-infrastructure-setup)
+8. [Phase 3: Containerize & Deploy to ECS](#phase-3-containerize--deploy-to-ecs)
+9. [Phase 4: Cutover & Cleanup](#phase-4-cutover--cleanup)
+10. [Cost Estimate](#cost-estimate)
+11. [Rollback Plan](#rollback-plan)
+12. [Verification Plan](#verification-plan)
+13. [Checklist](#checklist)
+14. [Post-Migration Follow-ups](#post-migration-follow-ups)
+
+---
+
+## Migration Scope
+
+**In scope:** Main EC2 instance only (`18.224.18.240`) running Docker Compose with:
+- FastAPI Backend
+- React Frontend (nginx)
+- Celery Workers (x2 replicas)
+- Celery Beat
+- Redis
+- Nginx reverse proxy
+
+**Out of scope (not affected):**
+- **CPTS Backend ECS container** -- separate repo, separate Redis broker, separate codebase. No changes needed.
+- **Meta Ads Celery Worker EC2** -- separate Redis broker, separate codebase. No changes needed.
+- **AWS RDS PostgreSQL** -- already external, stays as-is.
+
+All three systems use **separate Redis brokers** and **separate codebases**, so migrating the main EC2 has zero impact on the others.
 
 ---
 
@@ -31,12 +55,19 @@
 │                     18.224.18.240                            │
 │  ┌─────────────────────────────────────────────────────┐    │
 │  │  Docker Compose                                      │    │
-│  │  ├── FastAPI Backend (app)                          │    │
-│  │  ├── React Frontend (nginx)                         │    │
-│  │  ├── Celery Worker                                  │    │
-│  │  ├── Celery Beat                                    │    │
-│  │  └── Redis                                          │    │
+│  │  ├── Nginx Reverse Proxy (SSL, ~30 location blocks) │    │
+│  │  ├── FastAPI Backend (uvicorn, single worker)        │    │
+│  │  ├── React Frontend (nginx serving static)           │    │
+│  │  ├── Celery Worker x2 (concurrency=4 each)          │    │
+│  │  ├── Celery Beat (scheduler)                         │    │
+│  │  └── Redis (password-protected)                      │    │
 │  └─────────────────────────────────────────────────────┘    │
+│                                                              │
+│  Volumes:                                                    │
+│  - ./logs:/app/logs (log files)                             │
+│  - ./models:/app/models (8 ML model directories)            │
+│  - ./nginx/ssl:/etc/nginx/ssl (SSL certificates)            │
+│  - redis_data (persistent Redis AOF)                        │
 │                                                              │
 │  Issues:                                                     │
 │  - Docker images accumulating (eating disk space)           │
@@ -44,6 +75,7 @@
 │  - Single point of failure                                  │
 │  - Manual scaling only (increase EBS size)                  │
 │  - Deployments require SSH + manual steps                   │
+│  - In-memory auto-dialer state prevents multi-worker        │
 └─────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -51,6 +83,8 @@
                  │   AWS RDS PostgreSQL    │
                  │   (Already External)    │
                  │   clarion-postgres      │
+                 │   ├── clarion_postgres  │
+                 │   └── clearpath_app_db  │
                  └─────────────────────────┘
 ```
 
@@ -63,6 +97,8 @@
 | Single EC2 instance | No redundancy, downtime during deploys |
 | Fixed resources | Can't scale up during high load |
 | Manual deployments | Time-consuming, error-prone |
+| In-memory dialer state | Backend locked to single worker; can't horizontally scale |
+| ML models on local disk | 8 model directories loaded via joblib; lost on container restart |
 
 ---
 
@@ -75,14 +111,9 @@
                          └────────┬─────────┘
                                   │
                          ┌────────▼─────────┐
-                         │   CloudFront     │
-                         │   (CDN + SSL)    │
-                         │   (Optional)     │
-                         └────────┬─────────┘
-                                  │
-                         ┌────────▼─────────┐
                          │       ALB        │
                          │ (Load Balancer)  │
+                         │ (ACM SSL Cert)   │
                          └────────┬─────────┘
                                   │
         ┌─────────────────────────┼─────────────────────────┐
@@ -90,8 +121,9 @@
         ▼                         ▼                         ▼
 ┌───────────────┐        ┌───────────────┐        ┌───────────────┐
 │ ECS Fargate   │        │ ECS Fargate   │        │ ECS Fargate   │
-│ Backend Task  │        │ Backend Task  │        │ Celery Worker │
-│ (Auto-scales) │        │ (Auto-scales) │        │ (Auto-scales) │
+│ Backend Task  │        │ Celery Worker │        │ Celery Beat   │
+│ (nginx sidecar│        │ (x2 tasks)    │        │ (exactly 1)   │
+│  + backend)   │        │               │        │               │
 └───────┬───────┘        └───────┬───────┘        └───────┬───────┘
         │                         │                         │
         └─────────────────────────┼─────────────────────────┘
@@ -100,27 +132,143 @@
         │                         │                         │
         ▼                         ▼                         ▼
 ┌───────────────┐        ┌───────────────┐        ┌───────────────┐
-│ RDS Postgres  │        │ ElastiCache   │        │      S3       │
-│ (Already have)│        │   (Redis)     │        │ (Logs/Media)  │
+│ RDS Postgres  │        │ ElastiCache   │        │     EFS       │
+│ (Already have)│        │   (Redis)     │        │ (ML Models)   │
 └───────────────┘        └───────────────┘        └───────────────┘
                                   │
-                                  ▼
-                         ┌───────────────┐
-                         │  CloudWatch   │
-                         │    Logs       │
-                         └───────────────┘
+                         ┌────────┼────────┐
+                         │                 │
+                         ▼                 ▼
+                 ┌───────────────┐ ┌───────────────┐
+                 │  CloudWatch   │ │      S3       │
+                 │    Logs       │ │ (Logs/Media)  │
+                 └───────────────┘ └───────────────┘
 ```
 
 ### Benefits of Target Architecture
 
 | Benefit | Description |
 |---------|-------------|
-| No disk space issues | Images in ECR, logs in CloudWatch, media in S3 |
-| Auto-scaling | Scale backend from 1-10 tasks based on load |
-| High availability | Multiple tasks across availability zones |
+| No disk space issues | Images in ECR, logs in CloudWatch, media in S3, models on EFS |
 | Zero-downtime deploys | Rolling deployments with health checks |
 | Better observability | CloudWatch dashboards, alarms, log insights |
-| Simplified deployments | Push to ECR → ECS auto-deploys |
+| Simplified deployments | Push to ECR, ECS auto-deploys |
+| Managed SSL | ACM auto-renewing certificates on ALB (no more manual cert files) |
+| Persistent ML models | EFS mount shared across all tasks, survives restarts |
+
+> **Note on auto-scaling:** Backend auto-scaling is **deferred** until the in-memory dialer state is migrated to Redis (see Critical Issue #1). Backend starts at `desiredCount=1`. Celery workers can scale independently.
+
+---
+
+## Critical Issues & Resolutions
+
+These issues were identified through codebase analysis and **must be addressed** for a successful migration.
+
+### Issue 1: In-Memory Auto-Dialer State (BLOCKER for horizontal scaling)
+
+**File:** `app/services/auto_dialer_service.py` (line ~4001)
+
+The `RepDialerSessionManager` is a per-process singleton holding a `Dict[int, AutoDialerService]` of all active rep dialer sessions **entirely in memory**. Each `AutoDialerService` instance holds:
+
+- `_lead_queue` -- deque of leads to call
+- `_active_calls` -- Dict of call_sid to DialerCall
+- `_call_history` -- list of recent calls
+- `_pending_decision_lead_id` -- lead awaiting claim/keep
+- `_scheduled_leads` -- leads waiting for retry
+- `_blocked_numbers` -- DNC list
+- `_dialing_task` -- asyncio background loop
+- Per-rep config, facility assignments, round-robin tracking
+
+**Why this breaks with multiple tasks:** Twilio webhooks (`POST /auto-dialer/webhook/call-status?call_sid=XXX`) need to find the rep session that owns a call_sid. If ALB routes the webhook to a different ECS task than the one holding the session, the call event is **lost**. Admin WebSocket dashboard also reads from this in-memory state.
+
+**Resolution: Run backend at `desiredCount=1` initially.** This matches current behavior (single uvicorn worker). You still get all other ECS benefits: no disk issues, CloudWatch logs, managed infra, zero-downtime rolling deploys (ECS spins up new task, health-checks it, then drains old). Migrate state to Redis as a follow-up project to unlock horizontal scaling.
+
+---
+
+### Issue 2: ML Models Loaded from Disk (BLOCKER for Fargate)
+
+**8 ML model directories** under `./models/` are loaded via `joblib.load()`:
+
+| Model | Directory | Loaded By |
+|-------|-----------|-----------|
+| Call Prediction | `./models/call_prediction/` | `app/ml/call_prediction.py` |
+| Lead Prediction | `./models/lead_prediction/` | `app/ml/lead_prediction.py` |
+| Meta Lead Prediction | `./models/meta_lead_prediction/` | `app/ml/meta_lead_prediction.py` |
+| Meta Anomaly Detection | `./models/meta_anomaly_detection/` | `app/ml/meta_anomaly_detection.py` |
+| Meta Demographic Optimizer | `./models/meta_demographic_optimizer/` | `app/ml/meta_demographic_optimizer.py` |
+| Meta Creative Prediction | `./models/meta_creative_prediction/` | `app/ml/meta_creative_prediction.py` |
+| Meta Fatigue Detection | `./models/meta_fatigue_detection/` | `app/ml/meta_fatigue_detection.py` |
+| Model Versioning Metadata | `./models/metadata/` | `app/ml/model_versioning.py` |
+
+Fargate has **no persistent disk**. Models disappear on container restart.
+
+**Resolution: Use EFS (Elastic File System) mounted at `/app/models`.** Persistent shared filesystem across all ECS tasks. Models survive restarts. Celery workers that retrain models write to the same filesystem. Cost: ~$1-2/month for ~1GB.
+
+---
+
+### Issue 3: Log File Writes
+
+Only **one file** writes to disk: `app/workers/call_note_analysis_tasks.py` (lines 18-21) writes to `logs/call_note_analysis.log` via loguru. All other logging goes to stdout.
+
+**Resolution:** Remove the `logger.add("logs/...")` call before deployment. CloudWatch captures all stdout/stderr automatically.
+
+---
+
+### Issue 4: Nginx Routing Complexity
+
+The `nginx/nginx.conf` has **~30 location blocks** with features ALB cannot replicate:
+- Regex-based routing (`/crm/(.+)$` goes to backend, `/crm` goes to frontend)
+- Method-based routing (`GET /tasks` serves frontend, `POST /tasks` goes to backend)
+- WebSocket upgrade for 3 endpoints (`/ws`, `/admin/ws/dashboard`, `/rep/ws/calls`)
+- Custom timeouts per route (60s to 600s)
+- Security headers (CSP, HSTS, X-Frame-Options, Permissions-Policy)
+
+**Resolution: Keep nginx as a sidecar container in the backend ECS task definition.** ALB does SSL termination only, forwards all traffic to nginx on port 80. Nginx routes to `localhost:8000` (backend) or to the frontend service. Preserves all existing routing logic exactly as-is.
+
+**Backend task structure:**
+```
+Task: clearpath-backend
+├── Container: nginx (port 80, ALB target)
+│   └── Custom nginx image with baked-in nginx.conf
+├── Container: backend (port 8000, reachable by nginx via localhost)
+│   └── EFS volume at /app/models
+└── Shared: awsvpc networking, CloudWatch logs
+```
+
+---
+
+### Issue 5: WebSocket Sticky Sessions
+
+Three WebSocket endpoints: `/ws`, `/admin/ws/dashboard`, `/rep/ws/calls`.
+
+**Resolution:** Not an immediate problem with `desiredCount=1`. When scaling later, enable ALB sticky sessions (`stickiness.enabled=true` on the target group) so WebSocket connections stay on the same task.
+
+---
+
+### Issue 6: SSL Certificate Management
+
+Currently nginx mounts `./nginx/ssl/` with manually managed cert files.
+
+**Resolution:** Use **AWS Certificate Manager (ACM)** for free auto-renewing SSL certificates on the ALB. No more manual cert renewal. Request cert for `clarionlabs.ai` and `*.clarionlabs.ai` during Phase 2.
+
+---
+
+### Issue 7: ~60 Environment Variables
+
+The backend and celery services have ~60 environment variables (see `docker-compose.prod.yml`).
+
+**Resolution:**
+- **One JSON secret in Secrets Manager** containing all sensitive values (API keys, passwords, tokens)
+- **Plain environment vars in task definition** for non-sensitive config (hostnames, regions, feature flags)
+- Reference individual keys from the single secret ARN using `valueFrom` in container definitions
+
+---
+
+### Issue 8: Resource Sizing
+
+The original plan suggested 0.5 vCPU / 1GB. The actual `docker-compose.prod.yml` reserves `cpus=1, memory=2G` with limits of `cpus=2, memory=4G`.
+
+**Resolution:** Use realistic sizing based on current resource reservations (see updated Cost Estimate).
 
 ---
 
@@ -129,7 +277,7 @@
 | Phase | Description | Duration | Risk |
 |-------|-------------|----------|------|
 | **Phase 1** | Immediate cleanup on current EC2 | 1-2 hours | Low |
-| **Phase 2** | Set up AWS infrastructure (ECR, ECS, ALB, etc.) | 1 day | Low |
+| **Phase 2** | Set up AWS infrastructure (ECR, ECS, ALB, EFS, etc.) | 1 day | Low |
 | **Phase 3** | Containerize, test, deploy to ECS | 1-2 days | Medium |
 | **Phase 4** | Cutover DNS, decommission EC2 | 1 hour | Medium |
 
@@ -223,6 +371,11 @@ aws ecr create-repository \
 aws ecr create-repository \
   --repository-name clearpath/celery-worker \
   --region us-east-2
+
+# Nginx sidecar (custom image with baked-in config)
+aws ecr create-repository \
+  --repository-name clearpath/nginx \
+  --region us-east-2
 ```
 
 ### 2.2 Create ECS Cluster
@@ -246,41 +399,98 @@ aws elasticache create-cache-cluster \
   --region us-east-2
 ```
 
-Or use the AWS Console for easier configuration with VPC settings.
+**Important:** Must be in the **same VPC** as RDS. Enable auth token and encryption in transit (TLS). Redis URLs change from `redis://:password@redis:6379/0` to `rediss://:auth-token@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0` (note `rediss://` for TLS).
 
-### 2.4 Create S3 Bucket for Logs/Media
+### 2.4 Create EFS Filesystem (NEW)
+
+```bash
+# Create filesystem
+aws efs create-file-system \
+  --performance-mode generalPurpose \
+  --throughput-mode bursting \
+  --encrypted \
+  --tags Key=Name,Value=clearpath-models \
+  --region us-east-2
+
+# Create mount targets in each subnet (same VPC as RDS)
+aws efs create-mount-target \
+  --file-system-id fs-xxxxxxxxx \
+  --subnet-id subnet-xxx \
+  --security-groups sg-efs-xxx
+
+aws efs create-mount-target \
+  --file-system-id fs-xxxxxxxxx \
+  --subnet-id subnet-yyy \
+  --security-groups sg-efs-xxx
+```
+
+Then copy models from EC2:
+```bash
+# On EC2, mount EFS and copy models
+sudo mount -t efs fs-xxxxxxxxx:/ /mnt/efs
+sudo cp -r /home/ubuntu/ClarionLabs.ai/models/* /mnt/efs/
+```
+
+### 2.5 Request ACM SSL Certificate (NEW)
+
+```bash
+aws acm request-certificate \
+  --domain-name clarionlabs.ai \
+  --subject-alternative-names "*.clarionlabs.ai" \
+  --validation-method DNS \
+  --region us-east-2
+```
+
+Validate via Route 53 DNS records. Certificate auto-renews.
+
+### 2.6 Create Security Groups (NEW)
+
+Create 4 security groups in the RDS VPC:
+
+| Security Group | Inbound Rules |
+|---------------|---------------|
+| `clearpath-alb-sg` | 80/443 from 0.0.0.0/0 |
+| `clearpath-ecs-sg` | 8000 from ALB SG, 80 from ALB SG |
+| `clearpath-redis-sg` | 6379 from ECS SG |
+| `clearpath-efs-sg` | 2049 (NFS) from ECS SG |
+
+Update existing RDS security group: allow inbound 5432 from `clearpath-ecs-sg`.
+
+### 2.7 Create S3 Bucket for Logs/Media
 
 ```bash
 aws s3 mb s3://clearpath-logs-prod --region us-east-2
 aws s3 mb s3://clearpath-media-prod --region us-east-2
 ```
 
-### 2.5 Create CloudWatch Log Groups
+### 2.8 Create CloudWatch Log Groups
 
 ```bash
 aws logs create-log-group --log-group-name /ecs/clearpath-backend --region us-east-2
+aws logs create-log-group --log-group-name /ecs/clearpath-nginx --region us-east-2
 aws logs create-log-group --log-group-name /ecs/clearpath-frontend --region us-east-2
 aws logs create-log-group --log-group-name /ecs/clearpath-celery --region us-east-2
+aws logs create-log-group --log-group-name /ecs/clearpath-celery-beat --region us-east-2
 
 # Set retention (30 days)
-aws logs put-retention-policy --log-group-name /ecs/clearpath-backend --retention-in-days 30
-aws logs put-retention-policy --log-group-name /ecs/clearpath-frontend --retention-in-days 30
-aws logs put-retention-policy --log-group-name /ecs/clearpath-celery --retention-in-days 30
+for group in backend nginx frontend celery celery-beat; do
+  aws logs put-retention-policy --log-group-name /ecs/clearpath-$group --retention-in-days 30
+done
 ```
 
-### 2.6 Create Application Load Balancer
+### 2.9 Create Application Load Balancer
 
-This is easier via AWS Console:
+Via AWS Console or CLI:
 
-1. Go to EC2 → Load Balancers → Create
-2. Choose "Application Load Balancer"
-3. Name: `clearpath-alb`
-4. Scheme: Internet-facing
-5. Listeners: HTTPS (443)
-6. VPC: Same as RDS
-7. Create target groups for backend (port 8000) and frontend (port 80)
+1. Create ALB: `clearpath-alb`, internet-facing, in RDS VPC subnets
+2. Listener: HTTPS (443) with ACM certificate from step 2.5
+3. HTTP (80) listener redirecting to HTTPS
+4. Target group: `clearpath-backend-tg`, port 80, health check path `/health`
+5. Attach `clearpath-alb-sg` security group
 
-### 2.7 Create IAM Roles
+> **Note:** Only one target group needed. ALB forwards everything to the nginx sidecar on port 80, which handles all routing internally.
+
+### 2.10 Create IAM Roles
 
 **ECS Task Execution Role:**
 ```json
@@ -298,6 +508,13 @@ This is easier via AWS Console:
         "logs:PutLogEvents"
       ],
       "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": "arn:aws:secretsmanager:us-east-2:*:secret:clearpath/*"
     }
   ]
 }
@@ -317,39 +534,59 @@ This is easier via AWS Console:
       ],
       "Resource": [
         "arn:aws:s3:::clearpath-media-prod/*",
-        "arn:aws:s3:::clearpath-logs-prod/*"
+        "arn:aws:s3:::clearpath-logs-prod/*",
+        "arn:aws:s3:::clarion-meta-ads-media/*"
       ]
     },
     {
       "Effect": "Allow",
       "Action": [
-        "secretsmanager:GetSecretValue"
+        "elasticfilesystem:ClientMount",
+        "elasticfilesystem:ClientWrite"
       ],
-      "Resource": "arn:aws:secretsmanager:us-east-2:*:secret:clearpath/*"
+      "Resource": "arn:aws:elasticfilesystem:us-east-2:*:file-system/fs-xxxxxxxxx"
     }
   ]
 }
 ```
 
-### 2.8 Store Secrets in AWS Secrets Manager
+### 2.11 Store Secrets in AWS Secrets Manager
 
 ```bash
-# Store all sensitive env vars
+# Store all sensitive env vars as a single JSON secret
 aws secretsmanager create-secret \
   --name clearpath/prod/env \
   --secret-string file://secrets.json \
   --region us-east-2
 ```
 
-Where `secrets.json` contains:
+Where `secrets.json` contains all sensitive values:
 ```json
 {
   "POSTGRES_PASSWORD": "...",
   "SECRET_KEY": "...",
+  "API_KEY": "...",
   "ANTHROPIC_API_KEY": "...",
-  "META_ACCESS_TOKEN": "...",
+  "OPENAI_API_KEY": "...",
   "TWILIO_AUTH_TOKEN": "...",
-  ...
+  "TWILIO_ACCOUNT_SID": "...",
+  "META_ACCESS_TOKEN": "...",
+  "FIREFLIES_API_KEY": "...",
+  "STEDI_API_KEY": "...",
+  "REDIS_PASSWORD": "...",
+  "SMTP_PASSWORD": "...",
+  "ZAPIER_WEBHOOK_SECRET": "...",
+  "SALESFORCE_WEBHOOK_SECRET": "...",
+  "SALESFORCE_PRIVATE_KEY_CONTENT": "...",
+  "SALESFORCE_CONSUMER_KEY": "...",
+  "SALESFORCE_CLIENT_SECRET": "...",
+  "GOOGLE_ADS_CLIENT_SECRET": "...",
+  "GOOGLE_ADS_REFRESH_TOKEN": "...",
+  "GITHUB_TOKEN": "...",
+  "VERCEL_TOKEN": "...",
+  "RUNWAY_API_KEY": "...",
+  "ELEVENLABS_API_KEY": "...",
+  "FREEPIK_API_KEY": "..."
 }
 ```
 
@@ -359,44 +596,37 @@ Where `secrets.json` contains:
 
 > **Goal:** Build images, push to ECR, create task definitions, deploy services.
 
-### 3.1 Update Dockerfiles (if needed)
+### 3.1 Code Changes Before Deployment
 
-Ensure Dockerfiles are production-ready:
-
-**Backend Dockerfile:**
-```dockerfile
-FROM python:3.11-slim
-
-WORKDIR /app
-
-# Install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy application
-COPY app/ ./app/
-COPY alembic/ ./alembic/
-COPY alembic.ini .
-
-# Run with gunicorn for production
-CMD ["gunicorn", "app.main:app", "-w", "4", "-k", "uvicorn.workers.UvicornWorker", "-b", "0.0.0.0:8000"]
+**Remove disk-based log file (1 line):**
+In `app/workers/call_note_analysis_tasks.py`, remove:
+```python
+logger.add("logs/call_note_analysis.log", rotation="1 MB", retention="7 days")
 ```
 
-**Celery Worker Dockerfile:**
+**Verify ML model paths:** Confirm all `app/ml/*.py` files use `./models/` (relative) which will resolve to the EFS mount at `/app/models`.
+
+### 3.2 Dockerfiles
+
+Existing Dockerfiles are already well-structured. Key notes:
+
+- **`Dockerfile` (backend):** Multi-stage build with Poetry. Uses non-root user. Health check included. Keep `uvicorn` single worker (required for in-memory dialer state). Copies `area_code_to_state_mapping.py` to root (required).
+- **`Dockerfile.celery` (worker):** Poetry-based. Runs `celery -A app.worker worker --concurrency=4`.
+- **`Front_End_UI/clearpath-ui/Dockerfile` (frontend):** Multi-stage Node build, serves via nginx:alpine.
+
+**New: Nginx sidecar Dockerfile (`Dockerfile.nginx`):**
 ```dockerfile
-FROM python:3.11-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY app/ ./app/
-
-CMD ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=info"]
+FROM nginx:alpine
+COPY nginx/nginx.conf /etc/nginx/nginx.conf
+EXPOSE 80
+HEALTHCHECK --interval=10s --timeout=5s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://127.0.0.1/health || exit 1
+CMD ["nginx", "-g", "daemon off;"]
 ```
 
-### 3.2 Build and Push Images
+> **Note:** The nginx.conf will need minor edits for ECS: change `upstream frontend { server frontend:80; }` to point to the frontend ECS service's service discovery DNS name, and change `upstream backend { server backend:8000; }` to `server 127.0.0.1:8000;` (since backend is a sidecar on localhost).
+
+### 3.3 Build and Push Images
 
 ```bash
 # Login to ECR
@@ -406,6 +636,11 @@ aws ecr get-login-password --region us-east-2 | docker login --username AWS --pa
 docker build -t clearpath/backend:latest -f Dockerfile .
 docker tag clearpath/backend:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
 docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
+
+# Build and push nginx sidecar
+docker build -t clearpath/nginx:latest -f Dockerfile.nginx .
+docker tag clearpath/nginx:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
+docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
 
 # Build and push celery worker
 docker build -t clearpath/celery-worker:latest -f Dockerfile.celery .
@@ -419,47 +654,81 @@ docker tag clearpath/frontend:latest <account-id>.dkr.ecr.us-east-2.amazonaws.co
 docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest
 ```
 
-### 3.3 Create ECS Task Definitions
+### 3.4 Create ECS Task Definitions
 
-**Backend Task Definition (`ecs-task-backend.json`):**
+**4 task definitions required:**
+
+#### Backend + Nginx Sidecar (`ecs-task-backend.json`)
+
 ```json
 {
   "family": "clearpath-backend",
   "networkMode": "awsvpc",
   "requiresCompatibilities": ["FARGATE"],
-  "cpu": "512",
-  "memory": "1024",
+  "cpu": "1024",
+  "memory": "2048",
   "executionRoleArn": "arn:aws:iam::<account-id>:role/ecsTaskExecutionRole",
   "taskRoleArn": "arn:aws:iam::<account-id>:role/clearpathTaskRole",
+  "volumes": [
+    {
+      "name": "models",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-xxxxxxxxx",
+        "transitEncryption": "ENABLED"
+      }
+    }
+  ],
   "containerDefinitions": [
+    {
+      "name": "nginx",
+      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest",
+      "essential": true,
+      "portMappings": [
+        { "containerPort": 80, "protocol": "tcp" }
+      ],
+      "dependsOn": [
+        { "containerName": "backend", "condition": "HEALTHY" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-nginx",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    },
     {
       "name": "backend",
       "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest",
+      "essential": true,
       "portMappings": [
-        {
-          "containerPort": 8000,
-          "protocol": "tcp"
-        }
+        { "containerPort": 8000, "protocol": "tcp" }
+      ],
+      "mountPoints": [
+        { "sourceVolume": "models", "containerPath": "/app/models" }
       ],
       "environment": [
         {"name": "ENVIRONMENT", "value": "production"},
         {"name": "POSTGRES_SERVER", "value": "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com"},
         {"name": "POSTGRES_DB", "value": "clarion_postgres"},
-        {"name": "REDIS_URL", "value": "redis://clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"}
+        {"name": "POSTGRES_USER", "value": "postgres"},
+        {"name": "POSTGRES_PORT", "value": "5432"},
+        {"name": "REDIS_URL", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_BROKER_URL", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
+        {"name": "ALLOWED_ORIGINS", "value": "https://clarionlabs.ai,https://www.clarionlabs.ai"},
+        {"name": "FRONTEND_URL", "value": "https://www.clarionlabs.ai"},
+        {"name": "AWS_REGION", "value": "us-east-2"},
+        {"name": "S3_META_ADS_BUCKET", "value": "clarion-meta-ads-media"}
       ],
       "secrets": [
-        {
-          "name": "POSTGRES_PASSWORD",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:POSTGRES_PASSWORD::"
-        },
-        {
-          "name": "SECRET_KEY",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:SECRET_KEY::"
-        },
-        {
-          "name": "ANTHROPIC_API_KEY",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:ANTHROPIC_API_KEY::"
-        }
+        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:POSTGRES_PASSWORD::"},
+        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:SECRET_KEY::"},
+        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:API_KEY::"},
+        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:ANTHROPIC_API_KEY::"},
+        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:TWILIO_AUTH_TOKEN::"},
+        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:TWILIO_ACCOUNT_SID::"}
       ],
       "logConfiguration": {
         "logDriver": "awslogs",
@@ -481,29 +750,37 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
 }
 ```
 
-**Celery Worker Task Definition (`ecs-task-celery.json`):**
+> **Note:** Full env vars and secrets lists are abbreviated above. See `docker-compose.prod.yml` for complete list. All `*_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD` vars go into `secrets`. Everything else goes into `environment`.
+
+#### Celery Worker (`ecs-task-celery.json`)
+
 ```json
 {
   "family": "clearpath-celery",
   "networkMode": "awsvpc",
   "requiresCompatibilities": ["FARGATE"],
-  "cpu": "512",
-  "memory": "1024",
+  "cpu": "1024",
+  "memory": "2048",
   "executionRoleArn": "arn:aws:iam::<account-id>:role/ecsTaskExecutionRole",
   "taskRoleArn": "arn:aws:iam::<account-id>:role/clearpathTaskRole",
+  "volumes": [
+    {
+      "name": "models",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-xxxxxxxxx",
+        "transitEncryption": "ENABLED"
+      }
+    }
+  ],
   "containerDefinitions": [
     {
       "name": "celery-worker",
       "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest",
-      "environment": [
-        {"name": "CELERY_BROKER_URL", "value": "redis://clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"}
+      "mountPoints": [
+        { "sourceVolume": "models", "containerPath": "/app/models" }
       ],
-      "secrets": [
-        {
-          "name": "POSTGRES_PASSWORD",
-          "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:POSTGRES_PASSWORD::"
-        }
-      ],
+      "environment": ["... same DB, Redis, API vars as backend ..."],
+      "secrets": ["... same secrets as backend ..."],
       "logConfiguration": {
         "logDriver": "awslogs",
         "options": {
@@ -517,53 +794,134 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
 }
 ```
 
-### 3.4 Register Task Definitions
+#### Celery Beat (`ecs-task-celery-beat.json`)
 
-```bash
-aws ecs register-task-definition --cli-input-json file://ecs-task-backend.json
-aws ecs register-task-definition --cli-input-json file://ecs-task-celery.json
+Same as celery worker but with command override:
+```json
+{
+  "family": "clearpath-celery-beat",
+  "containerDefinitions": [
+    {
+      "name": "celery-beat",
+      "command": ["celery", "-A", "app.worker", "beat", "--loglevel=info"],
+      "... same image, env, secrets as celery worker ..."
+    }
+  ]
+}
 ```
 
-### 3.5 Create ECS Services
+> **CRITICAL:** Celery Beat must run as **exactly 1 task**. Never scale. Duplicate beat instances cause duplicate scheduled tasks.
+
+#### Frontend (`ecs-task-frontend.json`)
+
+```json
+{
+  "family": "clearpath-frontend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "containerDefinitions": [
+    {
+      "name": "frontend",
+      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest",
+      "portMappings": [
+        { "containerPort": 80, "protocol": "tcp" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-frontend",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "healthCheck": {
+        "command": ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1/health || exit 1"],
+        "interval": 30,
+        "timeout": 3,
+        "retries": 3,
+        "startPeriod": 10
+      }
+    }
+  ]
+}
+```
+
+### 3.5 Enable ECS Service Discovery (for nginx to find frontend)
 
 ```bash
-# Backend service (with ALB)
+# Create private DNS namespace
+aws servicediscovery create-private-dns-namespace \
+  --name clearpath.local \
+  --vpc vpc-xxxxxxxx \
+  --region us-east-2
+```
+
+Register the frontend service so nginx can resolve `frontend.clearpath.local` to reach it.
+
+### 3.6 Create ECS Services
+
+```bash
+# Backend service (with ALB) -- desiredCount=1 due to in-memory dialer state
 aws ecs create-service \
   --cluster clearpath-prod \
   --service-name clearpath-backend \
   --task-definition clearpath-backend \
-  --desired-count 2 \
+  --desired-count 1 \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-xxx],assignPublicIp=ENABLED}" \
-  --load-balancers "targetGroupArn=arn:aws:elasticloadbalancing:...,containerName=backend,containerPort=8000"
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}" \
+  --load-balancers "targetGroupArn=arn:aws:elasticloadbalancing:...,containerName=nginx,containerPort=80" \
+  --deployment-configuration "maximumPercent=200,minimumHealthyPercent=100"
 
-# Celery worker service (no ALB needed)
+# Celery worker service (no ALB, can use FARGATE_SPOT)
 aws ecs create-service \
   --cluster clearpath-prod \
   --service-name clearpath-celery \
   --task-definition clearpath-celery \
+  --desired-count 2 \
+  --capacity-provider-strategy "capacityProvider=FARGATE_SPOT,weight=1" \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+
+# Celery beat service (exactly 1, never scale)
+aws ecs create-service \
+  --cluster clearpath-prod \
+  --service-name clearpath-celery-beat \
+  --task-definition clearpath-celery-beat \
   --desired-count 1 \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-xxx],assignPublicIp=ENABLED}"
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+
+# Frontend service (with service discovery)
+aws ecs create-service \
+  --cluster clearpath-prod \
+  --service-name clearpath-frontend \
+  --task-definition clearpath-frontend \
+  --desired-count 1 \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}" \
+  --service-registries "registryArn=arn:aws:servicediscovery:..."
 ```
 
-### 3.6 Configure Auto-Scaling
+### 3.7 Configure Auto-Scaling (Celery Workers Only)
+
+> **Note:** Backend auto-scaling is deferred until dialer state is migrated to Redis.
 
 ```bash
-# Register scalable target
+# Register celery workers as scalable target
 aws application-autoscaling register-scalable-target \
   --service-namespace ecs \
-  --resource-id service/clearpath-prod/clearpath-backend \
+  --resource-id service/clearpath-prod/clearpath-celery \
   --scalable-dimension ecs:service:DesiredCount \
   --min-capacity 1 \
-  --max-capacity 10
+  --max-capacity 5
 
-# Create scaling policy (CPU-based)
+# CPU-based scaling for celery workers
 aws application-autoscaling put-scaling-policy \
   --service-namespace ecs \
-  --resource-id service/clearpath-prod/clearpath-backend \
+  --resource-id service/clearpath-prod/clearpath-celery \
   --scalable-dimension ecs:service:DesiredCount \
-  --policy-name cpu-scaling \
+  --policy-name celery-cpu-scaling \
   --policy-type TargetTrackingScaling \
   --target-tracking-scaling-policy-configuration '{
     "TargetValue": 70.0,
@@ -575,6 +933,19 @@ aws application-autoscaling put-scaling-policy \
   }'
 ```
 
+### 3.8 Database Migrations
+
+Run Alembic as a one-off ECS task before deploying new versions:
+
+```bash
+aws ecs run-task \
+  --cluster clearpath-prod \
+  --task-definition clearpath-backend \
+  --overrides '{"containerOverrides":[{"name":"backend","command":["alembic","upgrade","head"]}]}' \
+  --launch-type FARGATE \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+```
+
 ---
 
 ## Phase 4: Cutover & Cleanup
@@ -583,10 +954,20 @@ aws application-autoscaling put-scaling-policy \
 
 ### 4.1 Test ECS Deployment
 
-1. Access ALB DNS directly to test backend: `http://clearpath-alb-xxx.us-east-2.elb.amazonaws.com`
-2. Run smoke tests against all critical endpoints
+1. Access ALB DNS directly: `https://clearpath-alb-xxx.us-east-2.elb.amazonaws.com`
+2. Run smoke tests against all critical API endpoints
 3. Verify Celery tasks are running (check CloudWatch logs)
-4. Test webhook endpoints (Meta leads, Twilio)
+4. **Test ALL webhook endpoints:**
+   - Twilio call status webhooks (`/auto-dialer/webhook/call-status`)
+   - Salesforce DNC/status webhooks (`/salesforce/...`)
+   - Meta Lead Ads webhooks (`/meta-leads/...`)
+   - Zapier power-dialer-leads webhook (`/power-dialer-leads/...`)
+5. **Test WebSocket connections:**
+   - Admin dashboard (`/admin/ws/dashboard`)
+   - Rep call notifications (`/rep/ws/calls`)
+   - General notifications (`/ws`)
+6. **Test auto-dialer session** for a test rep -- verify calls connect and webhooks route back correctly
+7. **Test ML model loading** -- hit prediction endpoints to confirm EFS mount works
 
 ### 4.2 Update DNS
 
@@ -597,18 +978,14 @@ Type: A (Alias)
 Alias Target: clearpath-alb-xxx.us-east-2.elb.amazonaws.com
 ```
 
-Or if using CloudFront:
-```
-Type: A (Alias)
-Alias Target: dxxxxx.cloudfront.net
-```
-
 ### 4.3 Monitor
 
 Watch for 24-48 hours:
 - CloudWatch metrics (CPU, memory, request count)
 - Error rates in logs
 - Application behavior
+- Auto-dialer call quality
+- Celery Beat scheduled task execution
 
 ### 4.4 Decommission EC2
 
@@ -626,6 +1003,7 @@ aws ec2 terminate-instances --instance-ids i-xxxxxxxxx
 
 - Remove old security groups
 - Delete unused EBS volumes
+- Remove old SSL certificate files from repo
 - Update documentation
 
 ---
@@ -634,17 +1012,23 @@ aws ec2 terminate-instances --instance-ids i-xxxxxxxxx
 
 | Service | Specs | Monthly Cost (Est.) |
 |---------|-------|---------------------|
-| ECS Fargate (Backend) | 2 tasks, 0.5 vCPU, 1GB | ~$30 |
-| ECS Fargate (Celery) | 1 task, 0.5 vCPU, 1GB | ~$15 |
+| ECS Fargate (Backend + Nginx) | 1 task, 1 vCPU, 2GB | ~$35 |
+| ECS Fargate (Celery Workers) | 2 tasks, 1 vCPU, 2GB each (SPOT) | ~$50 |
+| ECS Fargate (Celery Beat) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
+| ECS Fargate (Frontend) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
 | ElastiCache Redis | cache.t3.micro | ~$12 |
 | ALB | Per hour + LCU | ~$20 |
-| CloudWatch Logs | 10GB/month | ~$5 |
+| EFS | ~1GB storage | ~$1 |
+| CloudWatch Logs | ~10GB/month | ~$5 |
 | ECR | Image storage | ~$1 |
-| **Total** | | **~$83/month** |
+| ACM | SSL certificate | Free |
+| **Total** | | **~$144/month** |
 
 Compare to current EC2 (t3.medium + EBS): ~$40-60/month
 
-**Net increase:** ~$20-40/month for auto-scaling, HA, and no disk management.
+**Net increase:** ~$85-100/month for managed infra, zero-downtime deploys, CloudWatch observability, and no disk space management.
+
+> **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Further savings possible by moving frontend to S3+CloudFront (~$1/month vs $10).
 
 ---
 
@@ -655,6 +1039,26 @@ If issues occur during migration:
 1. **DNS Rollback:** Point `clarionlabs.ai` back to EC2 IP `18.224.18.240`
 2. **EC2 is still running:** Just restart Docker Compose
 3. **Data is safe:** RDS is external, no data migration needed
+4. **Redis is separate:** ElastiCache is new; EC2's Redis still has its data
+
+---
+
+## Verification Plan
+
+After ECS deployment, **before DNS cutover**:
+
+| # | Test | How |
+|---|------|-----|
+| 1 | API smoke tests | Hit ALB DNS with requests to all major route prefixes |
+| 2 | Auto-dialer session | Start a dialer session, make a test call, verify webhook callbacks |
+| 3 | Celery Beat | Check CloudWatch logs for scheduled task output |
+| 4 | ML models | Hit `/ml/` prediction endpoints, verify models load from EFS |
+| 5 | Salesforce webhook | Send test payload to `/salesforce/webhook/...` |
+| 6 | WebSocket connections | Connect to `/admin/ws/dashboard` and `/rep/ws/calls` |
+| 7 | CloudWatch logs | Verify all 5 log groups are receiving data |
+| 8 | Frontend routing | Navigate all major SPA routes, check no broken API calls |
+| 9 | File uploads | Upload media via `/media/` endpoint, verify S3 storage |
+| 10 | Auth flow | Login, token refresh, password reset email |
 
 ---
 
@@ -664,46 +1068,73 @@ If issues occur during migration:
 - [ ] SSH into EC2
 - [ ] Run `docker system prune -a --volumes -f`
 - [ ] Truncate large log files
-- [ ] Set up Docker log rotation
+- [ ] Set up Docker log rotation (`daemon.json`)
 - [ ] Add weekly prune cron job
 - [ ] Verify disk space freed
 
 ### Phase 2: Infrastructure
-- [ ] Create ECR repositories
-- [ ] Create ECS cluster
-- [ ] Create ElastiCache Redis cluster
+- [ ] Create ECR repositories (4: backend, nginx, celery-worker, frontend)
+- [ ] Create ECS cluster (`clearpath-prod`)
+- [ ] Create ElastiCache Redis cluster (same VPC as RDS, auth + TLS enabled)
+- [ ] Create EFS filesystem + mount targets (same VPC, copy models from EC2)
+- [ ] Request ACM SSL certificate (clarionlabs.ai + *.clarionlabs.ai)
+- [ ] Create security groups (ALB, ECS, Redis, EFS)
+- [ ] Update RDS security group (allow from ECS SG)
 - [ ] Create S3 buckets
-- [ ] Create CloudWatch log groups
-- [ ] Create ALB + target groups
-- [ ] Create IAM roles
-- [ ] Store secrets in Secrets Manager
+- [ ] Create CloudWatch log groups (5 groups)
+- [ ] Create ALB + target group + HTTPS listener with ACM cert
+- [ ] Create IAM roles (execution + task)
+- [ ] Store secrets in Secrets Manager (single JSON secret)
+- [ ] Create service discovery namespace (`clearpath.local`)
 
 ### Phase 3: Deploy
-- [ ] Update Dockerfiles if needed
-- [ ] Build and push images to ECR
-- [ ] Create task definitions
-- [ ] Register task definitions
-- [ ] Create ECS services
-- [ ] Configure auto-scaling
-- [ ] Test all endpoints via ALB
+- [ ] Remove `logger.add("logs/...")` from `call_note_analysis_tasks.py`
+- [ ] Create `Dockerfile.nginx` with baked-in config
+- [ ] Update nginx.conf for ECS (backend = localhost, frontend = service discovery)
+- [ ] Build and push all 4 images to ECR
+- [ ] Create 4 task definitions (backend+nginx, celery, celery-beat, frontend)
+- [ ] Run Alembic migration as one-off ECS task
+- [ ] Create ECS services (backend desiredCount=1, celery=2, beat=1, frontend=1)
+- [ ] Configure auto-scaling for celery workers only
+- [ ] Test all endpoints via ALB DNS
 
 ### Phase 4: Cutover
-- [ ] Update DNS to ALB
+- [ ] Test all webhook endpoints (Twilio, Salesforce, Meta, Zapier)
+- [ ] Test WebSocket connections (admin dashboard, rep calls)
+- [ ] Test auto-dialer session end-to-end
+- [ ] Test ML model predictions via EFS
+- [ ] Update DNS to ALB (Route 53)
 - [ ] Monitor for 24-48 hours
 - [ ] Stop EC2 instance
 - [ ] Wait 1 week
 - [ ] Terminate EC2 instance
-- [ ] Clean up unused resources
-- [ ] Update documentation
+- [ ] Clean up unused resources (EBS volumes, old security groups)
+
+---
+
+## Post-Migration Follow-ups
+
+These are separate projects to pursue after the migration is stable:
+
+| Priority | Project | Benefit |
+|----------|---------|---------|
+| High | Migrate auto-dialer state to Redis | Enables horizontal backend scaling (desiredCount > 1) |
+| Medium | Move frontend to S3 + CloudFront | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
+| Medium | Set up CI/CD pipeline | Push to ECR triggers automatic ECS rolling deploy |
+| Low | Replace AWS access keys with IAM task role | More secure, no key rotation needed |
+| Low | Add CloudWatch alarms and dashboard | Proactive monitoring for CPU, memory, error rates |
 
 ---
 
 ## Notes
 
-- **WebSocket Support:** ALB supports WebSockets natively. Ensure sticky sessions are configured if needed for the voice calling feature.
-- **Celery Beat:** Only run 1 instance of Celery Beat to avoid duplicate scheduled tasks. Use a separate task definition or ECS service with `desired-count=1`.
+- **WebSocket Support:** ALB supports WebSockets natively. Sticky sessions needed when scaling backend beyond 1 task.
+- **Celery Beat:** Only run 1 instance. Use a separate task definition/service with `desired-count=1` and **never auto-scale**.
 - **Database Migrations:** Run Alembic migrations as a one-off ECS task before deploying new versions.
 - **Secrets Rotation:** Consider setting up automatic rotation for sensitive credentials in Secrets Manager.
+- **In-Memory State:** Backend must run as single task until `RepDialerSessionManager` state is migrated to Redis. This is the primary blocker for horizontal scaling.
+- **EFS Performance:** General Purpose mode with bursting throughput is sufficient for ML model loading. Models are read-heavy, write-infrequent.
+- **FARGATE_SPOT:** Use for celery workers (tolerant of interruption). Do NOT use for backend or celery beat.
 
 ---
 
@@ -713,3 +1144,6 @@ If issues occur during migration:
 - [Fargate Pricing](https://aws.amazon.com/fargate/pricing/)
 - [ECS Task Definitions](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task_definitions.html)
 - [CloudWatch Logs](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/)
+- [EFS with ECS](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/efs-volumes.html)
+- [ACM Certificate Manager](https://docs.aws.amazon.com/acm/latest/userguide/)
+- [ECS Service Discovery](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-discovery.html)

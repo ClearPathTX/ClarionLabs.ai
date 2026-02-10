@@ -10,7 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     Prospect,
@@ -36,7 +36,7 @@ router = APIRouter()
 )
 async def get_custom_columns(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get all custom columns with their values for the current user's organization.
@@ -92,7 +92,7 @@ async def get_custom_columns(
 async def create_custom_column(
     column_data: CustomColumnCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Create a new custom column for the current user's organization.
@@ -163,7 +163,7 @@ async def create_custom_column(
 async def delete_custom_column(
     column_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Delete a custom column and all its associated values.
@@ -215,7 +215,7 @@ async def update_custom_column_value(
     column_id: int,
     value_data: CustomColumnValueUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Update or create a custom column value for a specific prospect.

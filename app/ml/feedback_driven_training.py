@@ -5,14 +5,13 @@ Uses learnings extracted from successful Google Ads changes (Stage 2)
 to improve model training via sample weighting and feature importance.
 """
 
-import os
 import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, Tuple, Optional, List
 from loguru import logger
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
 
+from app.db.session import SessionLocal
 from app.ml.call_prediction import CallPredictionFeatureEngineer, CallPredictionModel
 from app.ml.lead_prediction import LeadPredictionFeatureEngineer, LeadPredictionModel
 from app.ml.model_versioning import (
@@ -21,21 +20,8 @@ from app.ml.model_versioning import (
 
 
 def get_db_session(db_type: str = "marketing"):
-    """Create a database session"""
-    if db_type == "marketing":
-        db_url = (
-            f"postgresql://{os.getenv('POSTGRES_USER')}:{os.getenv('POSTGRES_PASSWORD')}"
-            f"@{os.getenv('POSTGRES_SERVER')}:{os.getenv('POSTGRES_PORT')}/{os.getenv('POSTGRES_DB')}"
-        )
-    else:
-        db_url = (
-            f"postgresql://{os.getenv('APP_DB_USER')}:{os.getenv('APP_DB_PASSWORD')}"
-            f"@{os.getenv('APP_DB_SERVER')}:{os.getenv('APP_DB_PORT')}/{os.getenv('APP_DB_NAME')}"
-        )
-
-    engine = create_engine(db_url)
-    Session = sessionmaker(bind=engine)
-    return Session()
+    """Create a database session - consolidated to single DB"""
+    return SessionLocal()
 
 
 def calculate_sample_weights(df, learnings_db, model_type: str) -> np.ndarray:

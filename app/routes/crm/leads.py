@@ -33,7 +33,7 @@ from .schemas import (
 )
 from .helpers import get_user_or_api_key
 from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
 
 
@@ -61,7 +61,7 @@ async def get_leads(
     page_size: int = Query(50, ge=1, le=500, description="Items per page"),
     sort_by: str = Query("lead_created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -148,7 +148,7 @@ async def get_leads(
 async def get_deleted_leads(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -183,7 +183,7 @@ async def get_deleted_leads(
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -260,8 +260,8 @@ async def get_lead_by_id(
 @router.post("/leads", response_model=LeadDetail)
 async def create_lead(
     lead_data: LeadCreateRequest,
-    db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -331,7 +331,7 @@ async def create_lead(
 @router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
 async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -408,7 +408,7 @@ async def bulk_update_leads(
 @router.delete("/leads/{lead_id}")
 async def delete_lead(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -446,7 +446,7 @@ async def delete_lead(
 @router.delete("/leads/bulk", response_model=BulkUpdateResponse)
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -504,7 +504,7 @@ async def bulk_delete_leads(
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
 async def restore_lead(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -543,7 +543,7 @@ async def restore_lead(
 async def update_lead_status(
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -624,7 +624,7 @@ async def update_lead_status(
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """

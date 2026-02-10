@@ -9,8 +9,13 @@ try:
     from pgvector.sqlalchemy import Vector
     PGVECTOR_AVAILABLE = True
 except ImportError:
-    # Fallback to Text if pgvector not installed
-    Vector = Text  # type: ignore
+    # Fallback: create a Vector-like type that ignores the dimension argument
+    # Text() in PostgreSQL doesn't accept a length, so we wrap it
+    class _TextVector(Text):
+        """Fallback for Vector when pgvector is not installed."""
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+    Vector = _TextVector  # type: ignore
     PGVECTOR_AVAILABLE = False
 
 from sqlalchemy.orm import relationship, backref
@@ -2846,7 +2851,7 @@ class BenEligibilityCheck(Base):
     payer_notes = Column(Text, nullable=True)
 
     # Team features
-    assigned_to = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     priority = Column(String(20), default='normal')  # urgent, high, normal, low
     tags = Column(ARRAY(Text), default=[])
     internal_notes = Column(Text, nullable=True)
@@ -2983,7 +2988,7 @@ class BenCheckNote(Base):
 
     id = Column(String(36), primary_key=True)  # UUID
     check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
-    user_id = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
     note_type = Column(String(20), default='comment')  # comment, system, alert, resolution
     is_pinned = Column(Boolean, default=False)
@@ -3516,23 +3521,15 @@ class DialerCallAttemptDB(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        # Time-series queries
-        Index('ix_dialer_call_attempts_rep_date', 'rep_id', 'started_at'),
-        Index('ix_dialer_call_attempts_ended_at', 'ended_at'),
-
-        # Performance analysis
-        Index('ix_dialer_call_attempts_outcome', 'outcome', 'started_at'),
-        Index('ix_dialer_call_attempts_status_outcome', 'status', 'outcome'),
-
-        # Rep analytics
-        Index('ix_dialer_call_attempts_rep_status', 'rep_id', 'status', 'started_at'),
-        Index('ix_dialer_call_attempts_rep_outcome', 'rep_id', 'outcome', 'started_at'),
-
-        # Facility performance
-        Index('ix_dialer_call_attempts_facility_date', 'facility_name', 'started_at'),
-
-        # Lead history
-        Index('ix_dialer_call_attempts_lead_date', 'lead_id', 'started_at'),
+        # Composite indexes for multi-column queries
+        # Note: single-column indexes are created by Column(index=True) above
+        Index('ix_dca_rep_started', 'rep_id', 'started_at'),
+        Index('ix_dca_outcome_started', 'outcome', 'started_at'),
+        Index('ix_dca_status_outcome', 'status', 'outcome'),
+        Index('ix_dca_rep_status_started', 'rep_id', 'status', 'started_at'),
+        Index('ix_dca_rep_outcome_started', 'rep_id', 'outcome', 'started_at'),
+        Index('ix_dca_facility_started', 'facility_name', 'started_at'),
+        Index('ix_dca_lead_started', 'lead_id', 'started_at'),
     )
 
 
@@ -3656,3 +3653,199 @@ class RepDailyStatsDB(Base):
         Index('ix_rep_daily_stats_answer_rate', 'answer_rate', 'stat_date'),
         Index('ix_rep_daily_stats_transfer_rate', 'transfer_rate', 'stat_date'),
     )
+
+
+# =============================================================================
+# Multi-Tenant Organization Models
+# =============================================================================
+# These models establish the tenant hierarchy for multi-tenant architecture.
+# Organization is the root entity — all tenant-scoped data links to it.
+# =============================================================================
+
+import uuid as _uuid
+
+
+def _generate_uuid():
+    """Generate a UUID string for primary keys"""
+    return str(_uuid.uuid4())
+
+
+class Organization(Base):
+    """
+    Core tenant entity for multi-tenant architecture.
+
+    Every client/company is an Organization. All tenant-scoped data
+    (campaigns, leads, calls, etc.) will link to an Organization via
+    organization_id foreign keys.
+    """
+    __tablename__ = "organizations"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(100), unique=True, nullable=False, index=True)  # URL-safe identifier
+
+    # Business details
+    legal_name = Column(String(255), nullable=True)
+    tax_id = Column(String(20), nullable=True)  # EIN for HIPAA BAA
+
+    # Industry classification (for cross-tenant learning tiers)
+    industry = Column(String(50), nullable=True, index=True)  # 'addiction_treatment', 'legal_services', 'healthcare', etc.
+
+    # Healthcare provider info (for B.E.N.)
+    npi = Column(String(10), nullable=True)
+    taxonomy_code = Column(String(20), nullable=True)
+    address = Column(JSONB, nullable=True)
+    phone = Column(String(20), nullable=True)
+
+    # Settings
+    settings = Column(JSONB, default=dict)
+
+    # Status
+    status = Column(String(20), default='active', nullable=False, index=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    members = relationship("OrganizationMember", back_populates="organization", cascade="all, delete-orphan")
+    google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+    meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_organization_status', 'status'),
+        Index('ix_organization_industry', 'industry'),
+    )
+
+    def __repr__(self):
+        return f"<Organization(id={self.id}, name='{self.name}', slug='{self.slug}')>"
+
+
+class OrganizationMember(Base):
+    """
+    Organization membership — links users to organizations with roles.
+
+    Replaces the legacy allowed_campaign_ids/allowed_customer_ids JSONB
+    arrays on the User model with proper relational membership.
+    """
+    __tablename__ = "organization_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # Role: owner, admin, member, viewer
+    role = Column(String(50), nullable=False, default='member')
+    permissions = Column(JSONB, default=dict)
+
+    # Status
+    status = Column(String(20), default='active', nullable=False)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="members")
+    user = relationship("User", backref="organization_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'user_id', name='uq_org_member_org_user'),
+        Index('ix_org_member_user', 'user_id'),
+        Index('ix_org_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
+
+
+class OrganizationGoogleAdsAccount(Base):
+    """
+    Google Ads account connections per organization.
+
+    Links Google Ads customer IDs to organizations (not individual users).
+    Supports the multi-tenant learning plan Phase 4.
+    """
+    __tablename__ = "organization_google_ads_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    customer_id = Column(BigInteger, nullable=False)  # Google Ads customer ID
+    customer_name = Column(String(255), nullable=True)
+    refresh_token = Column(Text, nullable=True)  # Encrypted
+    access_token = Column(Text, nullable=True)  # Encrypted
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    last_sync = Column(DateTime, nullable=True)
+    is_active = Column(Boolean, default=True)
+
+    # Relationship
+    organization = relationship("Organization", back_populates="google_ads_accounts")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'customer_id', name='uq_org_gads_org_customer'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationGoogleAdsAccount(org={self.organization_id}, customer_id={self.customer_id})>"
+
+
+class OrganizationMetaAdsAccount(Base):
+    """
+    Meta Ads account connections per organization.
+
+    Links Meta (Facebook) Ads account IDs to organizations.
+    """
+    __tablename__ = "organization_meta_ads_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(50), nullable=False)
+    account_name = Column(String(255), nullable=True)
+    access_token = Column(Text, nullable=True)  # Encrypted
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    last_sync = Column(DateTime, nullable=True)
+    is_active = Column(Boolean, default=True)
+
+    # Relationship
+    organization = relationship("Organization", back_populates="meta_ads_accounts")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'account_id', name='uq_org_meta_org_account'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
+
+
+class AuditLog(Base):
+    """
+    Audit log for HIPAA compliance.
+
+    Captures all data access with user, timestamp, IP, and changes.
+    Required for HIPAA access controls and audit reporting.
+    """
+    __tablename__ = "audit_log"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+
+    # Action details
+    action = Column(String(50), nullable=False)  # view, create, update, delete, export
+    resource_type = Column(String(100), nullable=False)
+    resource_id = Column(String(100), nullable=True)
+
+    # Context
+    ip_address = Column(String(45), nullable=True)  # Supports IPv6
+    changes = Column(JSONB, nullable=True)
+
+    # Timestamp
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_audit_log_org_created', 'organization_id', 'created_at'),
+        Index('ix_audit_log_user_created', 'user_id', 'created_at'),
+        Index('ix_audit_log_action', 'action', 'resource_type'),
+    )
+
+    def __repr__(self):
+        return f"<AuditLog(id={self.id}, action='{self.action}', resource='{self.resource_type}')>"

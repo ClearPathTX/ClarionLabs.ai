@@ -6,7 +6,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import desc, and_
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db, get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData
 )
@@ -135,7 +135,7 @@ class CampaignDetailResponse(BaseModel):
 def add_email_preference(
     email_data: EmailPreferenceCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Add a new email address for notifications"""
     # Check if email already exists for this user
@@ -177,7 +177,7 @@ def add_email_preference(
 @router.get("/emails", response_model=List[EmailPreferenceResponse])
 def get_email_preferences(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all email addresses for the current user"""
     email_prefs = db.query(UserEmailPreference).filter(
@@ -192,7 +192,7 @@ def update_email_preference(
     email_id: int,
     update_data: EmailPreferenceUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update email notification preferences"""
     email_pref = db.query(UserEmailPreference).filter(
@@ -222,7 +222,7 @@ def update_email_preference(
 def delete_email_preference(
     email_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete an email address"""
     email_pref = db.query(UserEmailPreference).filter(
@@ -248,7 +248,7 @@ def delete_email_preference(
 @router.get("/campaigns", response_model=List[CampaignOption])
 def get_available_campaigns(
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get list of available campaigns from Google Ads data.
@@ -280,8 +280,8 @@ def get_available_campaigns(
 @router.get("/campaigns/details", response_model=List[CampaignDetailResponse])
 def get_campaigns_with_details(
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get comprehensive campaign information including metrics and alerts.
@@ -364,8 +364,8 @@ def get_campaigns_with_details(
 def get_campaign_details(
     campaign_id: int,
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a specific campaign including metrics and alerts.
@@ -445,8 +445,8 @@ def get_campaign_details(
 def create_campaign_alert(
     alert_data: CampaignAlertCreate,
     current_user: User = Depends(get_current_user),
-    app_db: Session = Depends(get_app_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    app_db: Session = Depends(get_db),
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Create a new campaign alert linked to real campaign data.
@@ -504,7 +504,7 @@ def create_campaign_alert(
 def get_campaign_alerts(
     active_only: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all campaign alerts for the current user"""
     query = db.query(CampaignAlert).filter(
@@ -524,7 +524,7 @@ def update_campaign_alert(
     alert_id: int,
     update_data: CampaignAlertUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update a campaign alert"""
     alert = db.query(CampaignAlert).filter(
@@ -554,7 +554,7 @@ def update_campaign_alert(
 def delete_campaign_alert(
     alert_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a campaign alert"""
     alert = db.query(CampaignAlert).filter(
@@ -583,7 +583,7 @@ def get_notifications(
     unread_only: bool = False,
     notification_type: Optional[str] = None,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get notifications for the current user"""
     query = db.query(Notification).filter(
@@ -606,7 +606,7 @@ def get_notifications(
 @router.get("/stats", response_model=NotificationStats)
 def get_notification_stats(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get notification statistics"""
     notifications = db.query(Notification).filter(
@@ -630,7 +630,7 @@ def get_notification_stats(
 def mark_notification_read(
     notification_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Mark a notification as read"""
     notification = db.query(Notification).filter(
@@ -658,7 +658,7 @@ def mark_notification_read(
 @router.post("/mark-all-read")
 def mark_all_notifications_read(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Mark all notifications as read"""
     db.query(Notification).filter(
@@ -680,7 +680,7 @@ def mark_all_notifications_read(
 def delete_notification(
     notification_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a notification"""
     notification = db.query(Notification).filter(

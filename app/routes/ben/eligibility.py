@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
@@ -60,7 +60,7 @@ router = APIRouter(tags=["B.E.N. - Eligibility"])
 @router.post("/eligibility/check", response_model=EligibilityCheckResponse)
 async def check_eligibility(
     request: EligibilityCheckRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -462,7 +462,7 @@ async def check_eligibility(
 
 @router.get("/eligibility/checks", response_model=EligibilityCheckListResponse)
 async def list_eligibility_checks(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     patient_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="pending, success, error"),
     coverage_status: Optional[str] = Query(None, description="active, inactive"),
@@ -567,7 +567,7 @@ async def list_eligibility_checks(
 @router.get("/eligibility/checks/{check_id}", response_model=EligibilityCheckResponse)
 async def get_eligibility_check(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get a specific eligibility check with full details.
@@ -591,7 +591,7 @@ async def get_eligibility_check(
 @router.get("/eligibility/checks/{check_id}/history", response_model=List[CheckHistoryItem])
 async def get_check_history(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get history/audit log for an eligibility check.
@@ -614,7 +614,7 @@ async def get_check_history(
 @router.post("/eligibility/batch", response_model=BatchEligibilityResponse)
 async def submit_batch_eligibility(
     request: BatchEligibilityRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -690,7 +690,7 @@ async def submit_batch_eligibility(
 @router.get("/eligibility/batch/{batch_id}", response_model=BatchStatusResponse)
 async def get_batch_status(
     batch_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get the status and results of a batch eligibility check.
@@ -721,7 +721,7 @@ async def get_batch_status(
 @router.post("/insurance/discover", response_model=InsuranceDiscoveryResponse)
 async def discover_insurance(
     request: InsuranceDiscoveryRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """
@@ -863,7 +863,7 @@ async def get_service_type_codes():
 async def get_cached_eligibility(
     patient_id: str,
     max_age_hours: int = Query(24, ge=1, le=168, description="Maximum age of cached result in hours"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get the most recent eligibility check for a patient if within cache age.
@@ -910,7 +910,7 @@ async def get_cached_eligibility(
 @router.post("/eligibility/refresh/{patient_id}")
 async def refresh_eligibility(
     patient_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
     """

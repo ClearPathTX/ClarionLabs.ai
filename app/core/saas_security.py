@@ -21,7 +21,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.saas_models import SaaSUser, SaaSRefreshToken
 
 # JWT Bearer token authentication
@@ -209,7 +209,7 @@ def revoke_all_user_tokens(db: Session, user_id: str) -> int:
 
 async def get_current_saas_user(
     credentials: HTTPAuthorizationCredentials = Security(saas_security),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> SaaSUser:
     """
     Get the current authenticated SaaS user from JWT token.
@@ -261,7 +261,7 @@ async def get_current_saas_user(
 
 async def get_current_saas_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(saas_security_optional),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> Optional[SaaSUser]:
     """
     Get current SaaS user if token provided, otherwise return None.

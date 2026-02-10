@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse, Response
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import BenEligibilityCheck, BenCheckHistory
 
 router = APIRouter(tags=["B.E.N. - Exports"])
@@ -30,7 +30,7 @@ router = APIRouter(tags=["B.E.N. - Exports"])
 @router.get("/eligibility/checks/{check_id}/export/json")
 async def export_check_json(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Export eligibility check as JSON for external use.
@@ -168,7 +168,7 @@ async def export_check_json(
 @router.get("/eligibility/checks/{check_id}/export/csv")
 async def export_check_csv(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Export eligibility check as CSV.
@@ -305,7 +305,7 @@ async def export_check_csv(
 @router.get("/eligibility/checks/{check_id}/export/pdf")
 async def export_check_pdf(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Export eligibility check as a professional PDF VOB report.

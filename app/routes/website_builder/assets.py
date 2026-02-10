@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsiteAsset
 from app.integrations.image_api_client import image_api_client
 
@@ -65,7 +65,7 @@ async def add_image_asset_from_url(
     website_id: int,
     request: AddImageAssetRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Download an image from a URL and add it as a website asset.
@@ -146,7 +146,7 @@ async def upload_image_asset(
     website_id: int,
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Upload an image file from the user's computer.
@@ -257,7 +257,7 @@ async def upload_image_asset(
 async def serve_asset_file(
     website_id: int,
     asset_id: int,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Serve an uploaded asset file.
@@ -287,7 +287,7 @@ async def serve_asset_file(
 async def list_assets(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """List all assets for a website"""
     website = db.query(Website).filter(
@@ -323,7 +323,7 @@ async def delete_asset(
     website_id: int,
     asset_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Delete an asset from a website"""
     website = db.query(Website).filter(

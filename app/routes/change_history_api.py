@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 from loguru import logger
 
-from app.db.session import get_marketing_db, get_db
+from app.db.session import get_db
 from app.core.security import get_current_active_user
 from app.models.sqlalchemy_models import User
 from app.integrations.google_ads_client import get_google_ads_client
@@ -463,7 +463,7 @@ async def get_change_events(
     sort_by: str = Query("change_date_time", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc, desc)"),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get change events from google_ads_change_events with optional filtering and performance outcomes.
@@ -684,7 +684,7 @@ async def get_change_stats(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get statistics about change events from google_ads_change_events.
@@ -758,7 +758,7 @@ async def get_change_stats(
 @router.get("/accounts")
 async def get_accounts(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get list of customer accounts for filtering (derived from change events).
@@ -783,7 +783,7 @@ async def get_accounts(
 @router.get("/users")
 async def get_change_users(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get list of users who made changes.
@@ -807,7 +807,7 @@ async def get_change_users(
 @router.get("/change-types")
 async def get_change_types(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Get list of change resource types.
@@ -1052,7 +1052,7 @@ async def measure_change_impact(
     change_id: int,
     days: int = Query(7, description="Measurement period in days (7, 30, 90)"),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Measure the impact of a specific change over a custom time period.
@@ -1459,7 +1459,7 @@ async def confirm_recommendation_change_match(
     change_id: int,
     current_user: User = Depends(get_current_active_user),
     app_db: Session = Depends(get_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """
     Confirm that a specific Google Ads change corresponds to a recommendation.

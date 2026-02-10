@@ -35,13 +35,6 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
 
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=${APP_DB_PASSWORD}"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
-
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
@@ -190,13 +183,6 @@ services:
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
 
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=${APP_DB_PASSWORD}"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
-
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}
       - API_KEY=${API_KEY}
@@ -304,13 +290,6 @@ services:
       - "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
       - POSTGRES_DB=${POSTGRES_DB}
       - POSTGRES_PORT=${POSTGRES_PORT}
-
-      # Database - Application Data
-      - APP_DB_SERVER=${APP_DB_SERVER}
-      - APP_DB_USER=${APP_DB_USER}
-      - "APP_DB_PASSWORD=${APP_DB_PASSWORD}"
-      - APP_DB_NAME=${APP_DB_NAME}
-      - APP_DB_PORT=${APP_DB_PORT}
 
       # Security
       - SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key-in-production}

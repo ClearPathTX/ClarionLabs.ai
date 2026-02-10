@@ -15,7 +15,7 @@ from loguru import logger
 from pydantic import BaseModel as PydanticBaseModel
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     BenPayer,
     BenPatient,
@@ -61,7 +61,7 @@ class WidgetVerifyResponse(PydanticBaseModel):
 @router.post("/widget/verify", response_model=WidgetVerifyResponse)
 async def widget_verify_eligibility(
     request: WidgetVerifyRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Quick eligibility verification endpoint for embedded widget.
@@ -209,7 +209,7 @@ async def widget_verify_eligibility(
 
 @router.post("/analytics/backfill-plan-types")
 async def backfill_plan_types(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Backfill plan_type field from stored response_payload JSONB for existing VOBs.

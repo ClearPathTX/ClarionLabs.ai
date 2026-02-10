@@ -8,37 +8,13 @@ This module implements Stage 2 of the search term optimizer feedback loop:
 The learnings extracted here are used to improve future search term scoring.
 """
 
-import os
 from datetime import datetime, timedelta
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
 from loguru import logger
 import json
 
 from app.workers.celery_app import celery_app
-
-
-def get_marketing_db():
-    """Create a session for the marketing database (clarion_postgres)"""
-    postgres_url = (
-        f"postgresql://{os.getenv('POSTGRES_USER')}:{os.getenv('POSTGRES_PASSWORD')}"
-        f"@{os.getenv('POSTGRES_SERVER')}:{os.getenv('POSTGRES_PORT')}/{os.getenv('POSTGRES_DB')}"
-    )
-    engine = create_engine(postgres_url)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    return SessionLocal()
-
-
-def get_app_db():
-    """Create a session for the app database (clearpath_app_db)"""
-    # The app database uses the same host but different database name
-    app_db_url = (
-        f"postgresql://{os.getenv('POSTGRES_USER')}:{os.getenv('POSTGRES_PASSWORD')}"
-        f"@{os.getenv('POSTGRES_SERVER')}:{os.getenv('POSTGRES_PORT')}/clearpath_app_db"
-    )
-    engine = create_engine(app_db_url)
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    return SessionLocal()
+from app.db.session import SessionLocal
 
 
 @celery_app.task(bind=True, name='app.workers.search_term_learning_tasks.extract_search_term_learnings')
@@ -62,8 +38,8 @@ def extract_search_term_learnings(self):
     app_db = None
 
     try:
-        marketing_db = get_marketing_db()
-        app_db = get_app_db()
+        marketing_db = SessionLocal()
+        app_db = SessionLocal()
 
         logger.info("Starting Stage 2: Extract search term learnings")
 
@@ -249,7 +225,7 @@ def get_scoring_adjustments(self, search_term: str, confidence: float):
     marketing_db = None
 
     try:
-        marketing_db = get_marketing_db()
+        marketing_db = SessionLocal()
 
         # Look up learned patterns for this search term
         result = marketing_db.execute(text("""
@@ -319,7 +295,7 @@ def analyze_search_term_success_rate(self):
     marketing_db = None
 
     try:
-        marketing_db = get_marketing_db()
+        marketing_db = SessionLocal()
 
         # Get success rates from search_term_learnings
         result = marketing_db.execute(text("""

@@ -11,7 +11,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     Prospect,
@@ -39,7 +39,7 @@ router = APIRouter()
 )
 async def list_folders(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     List all folders for the current user with prospect counts.
@@ -90,7 +90,7 @@ async def list_folders(
 async def get_folder(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get a specific folder with its prospect IDs.
@@ -142,7 +142,7 @@ async def get_folder(
 async def create_folder(
     folder_data: FolderCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Create a new folder.
@@ -213,7 +213,7 @@ async def update_folder(
     folder_id: int,
     folder_data: FolderUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Update a folder's name and/or color.
@@ -298,7 +298,7 @@ async def update_folder(
 async def delete_folder(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Delete a folder.
@@ -341,7 +341,7 @@ async def delete_folder(
 async def assign_prospects_to_folder(
     request: AssignToFolderRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Assign prospects to a folder.
@@ -427,7 +427,7 @@ async def assign_prospects_to_folder(
 async def remove_prospects_from_folder(
     request: RemoveFromFolderRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Remove prospects from a folder.
@@ -479,7 +479,7 @@ async def remove_prospects_from_folder(
 async def get_folder_prospects(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get all prospects in a folder.

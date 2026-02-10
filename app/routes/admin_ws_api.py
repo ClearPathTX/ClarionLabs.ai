@@ -18,7 +18,7 @@ from jose import jwt, JWTError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import AppSessionLocal
+from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import User
 
 logger = logging.getLogger(__name__)
@@ -81,10 +81,10 @@ class AdminWebSocketManager:
         """Send current state when admin first connects."""
         from app.services.auto_dialer_service import RepDialerSessionManager
         from app.models.sqlalchemy_models import RepDialerSessionDB
-        from app.db.session import MarketingSessionLocal
+        from app.db.session import SessionLocal
 
         # Get all rep users
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             reps = app_db.query(User).filter(
                 User.role.in_(['rep', 'rep_admin']),
                 User.is_active == True
@@ -96,7 +96,7 @@ class AdminWebSocketManager:
         live_sessions = {s['rep_id']: s for s in manager.get_all_sessions_status()}
 
         # Get persisted sessions
-        with MarketingSessionLocal() as mkt_db:
+        with SessionLocal() as mkt_db:
             persisted = mkt_db.query(RepDialerSessionDB).all()
             persisted_map = {s.rep_id: s for s in persisted}
 
@@ -164,7 +164,7 @@ def verify_admin_token(token: str) -> Optional[User]:
         if user_id is None:
             return None
 
-        with AppSessionLocal() as db:
+        with SessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
             if not user or user.role not in ('admin', 'rep_admin'):
                 return None
@@ -196,7 +196,7 @@ def verify_rep_token(token: str) -> Optional[User]:
         if user_id is None:
             return None
 
-        with AppSessionLocal() as db:
+        with SessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
             if not user or user.role not in ('admin', 'rep', 'rep_admin'):
                 return None

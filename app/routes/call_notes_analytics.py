@@ -13,7 +13,7 @@ from typing import List, Dict, Optional
 from loguru import logger
 import time
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.llm.rag_service import RAGService
 
 router = APIRouter(prefix="/crm/call-notes", tags=["call-notes-analytics"])
@@ -229,7 +229,7 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
 async def get_call_notes_analytics(
     days: int = Query(180, ge=7, le=365, description="Number of days to analyze"),
     include_trends: bool = Query(False, description="Include period-over-period trend comparison"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get comprehensive call notes analytics including barriers and patterns.
@@ -433,7 +433,7 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
 @router.get("/barriers")
 async def get_barriers(
     days: int = Query(180, ge=7, le=365),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Get only barriers (simplified endpoint for dashboard)"""
     analytics = await _get_analytics_data(db, days, include_trends=False)
@@ -446,7 +446,7 @@ async def get_barriers(
 
 @router.get("/trends")
 async def get_trends(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Compare this week vs last week to detect trends.
@@ -485,7 +485,7 @@ async def get_trends(
 async def get_timeseries(
     days: int = Query(180, ge=30, le=365),
     interval: str = Query("week", regex="^(week|month)$"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get time-series breakdown of barriers over time.
@@ -512,7 +512,7 @@ async def get_timeseries(
 @router.get("/patterns")
 async def get_patterns(
     days: int = Query(180, ge=7, le=365),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Get all detected patterns with counts"""
     analytics = await _get_analytics_data(db, days, include_trends=False)
@@ -541,7 +541,7 @@ async def semantic_search_call_notes(
     top_k: int = Query(30, ge=1, le=100, description="Number of results to return"),
     similarity_threshold: float = Query(0.65, ge=0, le=1, description="Minimum similarity score"),
     admitted_filter: bool = Query(None, description="Filter by admission status (True/False/None)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Search for semantically similar call notes using RAG.
@@ -589,7 +589,7 @@ async def get_semantic_clusters(
     similarity_threshold: float = Query(0.75, ge=0.5, le=0.95, description="Similarity for clustering"),
     min_cluster_size: int = Query(10, ge=5, le=100, description="Minimum notes per cluster"),
     admitted_filter: bool = Query(None, description="Filter by admission status"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Find semantic clusters of call notes using RAG.

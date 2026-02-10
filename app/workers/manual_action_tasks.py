@@ -8,7 +8,7 @@ from celery import shared_task
 from datetime import datetime, timedelta
 from sqlalchemy import and_, func, Float
 from sqlalchemy.orm import Session
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.manual_action import ManualAction
 from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
 import logging
@@ -22,7 +22,7 @@ def measure_pending_manual_actions():
     Scheduled task to measure outcomes for manual actions that have passed their measurement period.
     Runs daily to check for actions ready for measurement.
     """
-    db = next(get_marketing_db())
+    db = next(get_db())
 
     try:
         # Find all manual actions that are ready for measurement
@@ -503,7 +503,7 @@ def measure_manual_action_by_id(action_id: int):
     Args:
         action_id: ID of the ManualAction to measure
     """
-    db = next(get_marketing_db())
+    db = next(get_db())
 
     try:
         action = db.query(ManualAction).filter(ManualAction.id == action_id).first()

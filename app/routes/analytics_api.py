@@ -9,7 +9,7 @@ from sqlalchemy import func, distinct, Integer
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     CRMEnhancement,
@@ -32,7 +32,7 @@ security = HTTPBearer(auto_error=False)
 # Helper function to get user from JWT or allow API key
 async def get_user_or_api_key(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    app_db: Session = Depends(get_app_db)
+    app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """
     Accept either JWT token (for user auth) or API key (legacy).
@@ -319,7 +319,7 @@ class CampaignDetailResponse(BaseModel):
 @router.get("/facilities")
 async def get_facilities(
     user: Optional[User] = Depends(get_user_or_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get list of unique facilities/customers from campaigns.
@@ -381,7 +381,7 @@ async def get_kpis(
     days: int = Query(default=30, description="Number of days for current period"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
     user: Optional[User] = Depends(get_user_or_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get KPI metrics with trends.
@@ -637,7 +637,7 @@ async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
     user: Optional[User] = Depends(get_user_or_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get campaign performance summaries.
@@ -746,7 +746,7 @@ async def get_timeseries(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
     user: Optional[User] = Depends(get_user_or_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get time series data for charts.
@@ -821,7 +821,7 @@ async def get_campaign_details(
     campaign_id: int = Path(..., description="Campaign ID"),
     days: int = Query(default=30, description="Number of days to look back"),
     user: Optional[User] = Depends(get_user_or_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get comprehensive campaign details including keywords, calls, leads, and AI recommendations.

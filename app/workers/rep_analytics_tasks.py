@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, and_
 
 from app.workers.celery_app import celery_app
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
     RepSessionEventDB,
@@ -41,7 +41,7 @@ def recalculate_daily_stats_for_date(self, stat_date_str: str = None):
 
         logger.info(f"[RECALC] Starting daily stats recalculation for {stat_date}")
 
-        with MarketingSessionLocal() as db:
+        with SessionLocal() as db:
             # Get all reps who had calls on this date
             reps_with_calls = db.query(
                 DialerCallAttemptDB.rep_id
@@ -189,7 +189,7 @@ def archive_old_call_attempts(self, days_to_keep: int = 90):
 
         logger.info(f"[ARCHIVE] Starting archival of call attempts older than {cutoff_date}")
 
-        with MarketingSessionLocal() as db:
+        with SessionLocal() as db:
             # Count records to be archived
             count = db.query(DialerCallAttemptDB).filter(
                 DialerCallAttemptDB.created_at < cutoff_date
@@ -231,7 +231,7 @@ def cleanup_old_session_events(self, days_to_keep: int = 30):
 
         logger.info(f"[CLEANUP] Starting cleanup of session events older than {cutoff_date}")
 
-        with MarketingSessionLocal() as db:
+        with SessionLocal() as db:
             # Count records to be cleaned
             count = db.query(RepSessionEventDB).filter(
                 RepSessionEventDB.created_at < cutoff_date

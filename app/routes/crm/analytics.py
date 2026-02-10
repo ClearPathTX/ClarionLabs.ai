@@ -26,7 +26,7 @@ from .schemas import (
     StateAnalytics,
     CityAnalytics,
 )
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, CampaignPerformance
 
 
@@ -39,7 +39,7 @@ router = APIRouter(tags=["CRM - Analytics"])
 async def get_crm_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -121,7 +121,7 @@ async def get_crm_analytics(
 async def get_conversion_funnel(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -169,7 +169,7 @@ async def get_campaign_performance(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -256,7 +256,7 @@ async def get_campaign_performance(
 
 @router.get("/filters/statuses", response_model=List[str])
 async def get_lead_statuses(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -276,7 +276,7 @@ async def get_lead_statuses(
 
 @router.get("/filters/sources", response_model=List[str])
 async def get_lead_sources(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -296,7 +296,7 @@ async def get_lead_sources(
 
 @router.get("/filters/call-outcomes", response_model=List[str])
 async def get_call_outcomes(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -318,7 +318,7 @@ async def get_call_outcomes(
 async def get_call_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -449,7 +449,7 @@ async def get_call_analytics(
 async def get_geographic_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """

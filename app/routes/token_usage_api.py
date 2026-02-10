@@ -15,7 +15,7 @@ from sqlalchemy import func, desc, text
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import LLMTokenUsage, User
 from app.core.security import get_current_active_user, get_current_admin_user
 from app.services.token_pricing_service import TokenPricingService
@@ -98,7 +98,7 @@ class RequestTypeUsage(BaseModel):
 @router.get("/summary", response_model=TokenUsageSummary)
 async def get_usage_summary(
     days: int = Query(default=30, ge=1, le=365, description="Number of days to include"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -159,7 +159,7 @@ async def get_usage_summary(
 @router.get("/by-endpoint", response_model=List[EndpointUsage])
 async def get_usage_by_endpoint(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -210,7 +210,7 @@ async def get_usage_by_endpoint(
 @router.get("/by-model", response_model=List[ModelUsage])
 async def get_usage_by_model(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -262,7 +262,7 @@ async def get_usage_by_model(
 @router.get("/daily-trend", response_model=List[DailyUsage])
 async def get_daily_usage_trend(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -321,7 +321,7 @@ async def get_daily_usage_trend(
 @router.get("/conversation/{conversation_id}", response_model=TokenUsageSummary)
 async def get_conversation_usage(
     conversation_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -392,7 +392,7 @@ async def get_conversation_usage(
 @router.get("/admin/summary", response_model=TokenUsageSummary)
 async def get_admin_usage_summary(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user)
 ):
     """
@@ -452,7 +452,7 @@ async def get_admin_usage_summary(
 async def get_admin_usage_by_user(
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=20, ge=1, le=100),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user)
 ):
     """
@@ -507,7 +507,7 @@ async def get_admin_usage_by_user(
 @router.get("/admin/request-types", response_model=List[RequestTypeUsage])
 async def get_admin_usage_by_request_type(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user)
 ):
     """

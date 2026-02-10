@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import BenPayer
 from app.models.ben_schemas import PayerResponse, PayerListResponse
 from app.services.smart_payer_service import get_smart_payer_service
@@ -141,7 +141,7 @@ async def get_all_smart_payers():
 
 @router.get("/payers", response_model=PayerListResponse)
 async def list_payers(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     eligibility_only: bool = Query(True, description="Only show payers that support eligibility checks"),
 ):
     """
@@ -164,7 +164,7 @@ async def list_payers(
 @router.get("/payers/{payer_id}", response_model=PayerResponse)
 async def get_payer(
     payer_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get a specific payer by ID.

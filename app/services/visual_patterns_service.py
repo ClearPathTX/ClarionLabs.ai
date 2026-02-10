@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal
 import json
 
 
@@ -52,7 +52,7 @@ class VisualPatternsService:
         Returns:
             Dictionary with pattern recommendations and statistics
         """
-        db = MarketingSessionLocal()
+        db = SessionLocal()
         try:
             # Build query based on filters
             where_clause = "WHERE g.overall_grade <= :min_grade"

@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 
-from app.db.session import get_app_db, get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -73,8 +73,8 @@ async def require_rep_admin(current_user: User = Depends(get_current_user)) -> U
 @router.get("/admin/reps/status", response_model=AdminDashboardResponse)
 async def get_all_reps_status(
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
-    mkt_db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Get status of all rep dialer sessions for admin dashboard.
@@ -343,7 +343,7 @@ async def get_rep_history(
     rep_id: int,
     days: int = Query(default=14, ge=1, le=90),
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Get historical analytics for a rep over a date range.
@@ -446,7 +446,7 @@ async def get_rep_history(
 async def assign_leads_to_rep(
     request: LeadAssignmentRequest,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Assign leads to a specific rep.
@@ -503,7 +503,7 @@ async def assign_leads_to_rep(
 async def unassign_leads(
     request: UnassignLeadsRequest,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Unassign leads (set assigned_rep_id to NULL).
@@ -546,7 +546,7 @@ async def unassign_leads(
 @router.get("/admin/leads/unassigned", response_model=List[FacilityLeadSummary])
 async def get_unassigned_leads_summary(
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Get summary of unassigned leads by facility.
@@ -577,7 +577,7 @@ async def get_unassigned_leads_summary(
 async def get_rep_lead_summary(
     rep_id: int,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
 ):
     """
     Get summary of leads assigned to a specific rep, grouped by facility.

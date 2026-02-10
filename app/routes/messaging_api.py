@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, and_, or_, func
 from sqlalchemy.orm import Session, joinedload
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, Notification, Conversation,
     DirectMessage, ConversationShare, ChatRoom, ChatRoomMember, ChatRoomMessage
@@ -194,7 +194,7 @@ def create_notification(
 @router.get("/dm/conversations", response_model=List[DMConversation])
 def get_dm_conversations(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get list of all DM conversations for the current user.
@@ -285,7 +285,7 @@ def get_dm_thread(
     limit: int = Query(50, ge=1, le=200),
     before_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get direct message thread with a specific user.
@@ -347,7 +347,7 @@ def send_direct_message(
     user_id: int,
     message_data: DirectMessageCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Send a direct message to another user"""
     # Can't message yourself
@@ -411,7 +411,7 @@ def send_direct_message(
 def mark_dm_read(
     message_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Mark a direct message as read"""
     message = db.query(DirectMessage).filter(
@@ -447,7 +447,7 @@ def mark_dm_read(
 def mark_all_dm_read(
     user_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Mark all messages from a specific user as read"""
     updated = db.query(DirectMessage).filter(
@@ -467,7 +467,7 @@ def mark_all_dm_read(
 def delete_dm(
     message_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Soft delete a direct message (for current user only)"""
     message = db.query(DirectMessage).filter(DirectMessage.id == message_id).first()
@@ -500,7 +500,7 @@ def delete_dm(
 @router.get("/shared", response_model=List[ConversationShareResponse])
 def get_shared_with_me(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get conversations shared with current user"""
     shares = db.query(ConversationShare).options(
@@ -530,7 +530,7 @@ def get_shared_with_me(
 @router.get("/shared/by-me", response_model=List[ConversationShareResponse])
 def get_shared_by_me(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get conversations I've shared with others"""
     shares = db.query(ConversationShare).options(
@@ -561,7 +561,7 @@ def get_shared_by_me(
 def share_conversation(
     share_data: ShareConversationRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Share an AI conversation with other users"""
     # Verify conversation exists and belongs to current user
@@ -665,7 +665,7 @@ def share_conversation(
 def revoke_share(
     share_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Revoke a conversation share (only owner can do this)"""
     share = db.query(ConversationShare).filter(
@@ -689,7 +689,7 @@ def revoke_share(
 def mark_shared_read(
     share_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Mark a shared conversation as read"""
     share = db.query(ConversationShare).options(
@@ -732,7 +732,7 @@ def mark_shared_read(
 @router.get("/rooms", response_model=List[ChatRoomResponse])
 def get_rooms(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all rooms the current user is a member of"""
     # Get room IDs user is a member of
@@ -794,7 +794,7 @@ def get_rooms(
 def create_room(
     room_data: ChatRoomCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Create a new chat room"""
     # Create the room
@@ -887,7 +887,7 @@ def create_room(
 def get_room(
     room_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get room details including members"""
     # Check user is a member
@@ -961,7 +961,7 @@ def update_room(
     room_id: int,
     update_data: ChatRoomUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update room (admin only)"""
     # Check user is admin
@@ -1011,7 +1011,7 @@ def update_room(
 def delete_room(
     room_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete room (admin only)"""
     membership = db.query(ChatRoomMember).filter(
@@ -1044,7 +1044,7 @@ def add_room_members(
     room_id: int,
     members_data: AddMembersRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Add members to room (admin only)"""
     # Check user is admin
@@ -1119,7 +1119,7 @@ def remove_room_member(
     room_id: int,
     user_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Remove member from room (admin only, or self)"""
     # Check permissions
@@ -1164,7 +1164,7 @@ def get_room_messages(
     limit: int = Query(50, ge=1, le=200),
     before_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get messages in a room"""
     # Check membership
@@ -1212,7 +1212,7 @@ def send_room_message(
     room_id: int,
     message_data: ChatRoomMessageCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Send a message to a room"""
     # Check membership
@@ -1267,7 +1267,7 @@ def send_room_message(
 def mark_room_read(
     room_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update last_read_at for current user in room"""
     membership = db.query(ChatRoomMember).filter(
@@ -1294,7 +1294,7 @@ def mark_room_read(
 @router.get("/unread", response_model=UnreadCounts)
 def get_unread_counts(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all unread counts in one call (for badge display)"""
     # Unread DMs
@@ -1351,7 +1351,7 @@ def search_users(
     q: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=50),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Search users by name or email for recipient selection (ClearPath team only)"""
     # Only show ClearPath team members (@clearpathtx.com)

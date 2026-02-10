@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService
 from app.models.saas_models import SaaSUser
 from app.core.saas_security import (
@@ -99,7 +99,7 @@ class ResetPasswordRequest(BaseModel):
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 async def register(
     user_data: UserRegister,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Register a new user account.
@@ -170,7 +170,7 @@ async def register(
 async def login(
     request: Request,
     credentials: UserLogin,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Authenticate user and return JWT token.
@@ -341,7 +341,7 @@ async def get_current_user_info(
 async def update_current_user(
     full_name: Optional[str] = None,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update current user's profile information.
@@ -369,7 +369,7 @@ async def update_current_user(
 async def change_password(
     password_data: PasswordChange,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Change current user's password.
@@ -413,7 +413,7 @@ async def change_password(
 async def logout(
     request: Request,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Logout endpoint - revokes the current JWT token.
@@ -452,7 +452,7 @@ async def logout(
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
 async def forgot_password(
     request: ForgotPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Request a password reset email.
@@ -494,7 +494,7 @@ async def forgot_password(
 @router.post("/validate-reset-token", response_model=ValidateResetTokenResponse)
 async def validate_reset_token(
     request: ValidateResetTokenRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Validate a password reset token before showing the reset form.
@@ -524,7 +524,7 @@ async def validate_reset_token(
 @router.post("/reset-password", response_model=ForgotPasswordResponse)
 async def reset_password(
     request: ResetPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Reset password using a valid reset token.
@@ -578,7 +578,7 @@ async def reset_password(
 @router.delete("/me")
 async def delete_account(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete current user's account and all associated data.
@@ -655,7 +655,7 @@ async def get_facility_settings(
 async def update_facility_settings(
     settings: FacilitySettings,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update current user's facility/provider settings for insurance eligibility checks.
@@ -774,7 +774,7 @@ async def get_facility_services(
     limit: int = Query(100, ge=1, le=500, description="Maximum services to return"),
     offset: int = Query(0, ge=0, description="Number of services to skip"),
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get all facility services with rates for the current user with pagination.
@@ -790,7 +790,7 @@ async def get_facility_services(
 async def create_facility_service(
     service: FacilityServiceCreate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new facility service with rate.
@@ -836,7 +836,7 @@ async def update_facility_service(
     service_id: str,
     update: FacilityServiceUpdate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a facility service.
@@ -876,7 +876,7 @@ async def update_facility_service(
 async def delete_facility_service(
     service_id: str,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a facility service.
@@ -898,7 +898,7 @@ async def delete_facility_service(
 @router.post("/facility-services/initialize-defaults")
 async def initialize_default_services(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Initialize default behavioral health services for a facility.
@@ -985,7 +985,7 @@ def require_admin(current_user: User = Depends(get_current_active_user)) -> User
 async def create_rep_account(
     rep_data: CreateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new rep account (admin only).
@@ -1043,7 +1043,7 @@ async def list_rep_accounts(
     limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
     offset: int = Query(0, ge=0, description="Number of reps to skip"),
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     List all rep accounts (admin only) with pagination.
@@ -1066,7 +1066,7 @@ async def list_rep_accounts(
 async def get_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get a specific rep account (admin only).
@@ -1090,7 +1090,7 @@ async def update_rep_account(
     rep_id: int,
     update: UpdateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a rep account (admin only).
@@ -1126,7 +1126,7 @@ async def update_rep_account(
 async def delete_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a rep account (admin only).

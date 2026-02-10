@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 from sqlalchemy import text
 from app.workers.celery_app import celery_app
-from app.db.session import get_db, get_marketing_db
+from app.db.session import get_db
 from app.models.recommendation_feedback import RecommendationFeedback
 
 
@@ -78,7 +78,7 @@ def measure_recommendation_outcomes():
     logger.info("Starting recommendation outcome measurement task")
 
     app_db = next(get_db())
-    marketing_db = next(get_marketing_db())
+    marketing_db = next(get_db())
 
     try:
         # Find recommendations implemented exactly 7 days ago

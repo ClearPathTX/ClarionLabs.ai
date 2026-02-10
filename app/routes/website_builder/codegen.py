@@ -16,7 +16,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_clearpath_employee, decode_access_token
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage
 
 router = APIRouter(tags=["Website Builder - Code Generation"])
@@ -31,7 +31,7 @@ async def generate_page_preview(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Generate a preview HTML for a page.
@@ -65,7 +65,7 @@ async def generate_page_preview(
 async def get_website_preview(
     website_id: int,
     token: Optional[str] = None,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Generate a full website preview with navigation between pages.
@@ -212,7 +212,7 @@ async def get_website_preview(
 async def generate_website_code(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Generate the full Next.js project code for a website.

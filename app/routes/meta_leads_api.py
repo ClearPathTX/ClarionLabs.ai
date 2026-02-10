@@ -32,7 +32,7 @@ from sqlalchemy import func, desc, and_, or_
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.db.session import get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
 
 
@@ -231,7 +231,7 @@ async def verify_webhook(request: Request):
 async def receive_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Facebook Webhook Receiver for Lead Notifications.
@@ -454,7 +454,7 @@ async def check_webhook_status(request: Request):
 @router.get("/forms", response_model=LeadFormsResponse)
 async def get_lead_forms(
     page_id: Optional[str] = Query(None, description="Facebook Page ID to get forms from"),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get available lead forms from Meta API.
@@ -507,7 +507,7 @@ async def get_lead_forms(
 async def sync_leads_from_form(
     request: SyncLeadsRequest,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Manually sync leads from a Meta lead form.
@@ -621,7 +621,7 @@ async def sync_leads_from_form(
 async def bulk_sync_all_leads(
     request: BulkSyncRequest,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Bulk sync leads from ALL accessible forms across all pages.
@@ -880,7 +880,7 @@ async def bulk_sync_all_leads(
 async def get_webhook_stats(
     days: int = Query(30, ge=1, le=365),
     facility_name: Optional[str] = Query(None),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get statistics for leads received via Meta webhook"""
     try:
@@ -1271,7 +1271,7 @@ def get_facility_transfer_number(facility_name: str) -> Optional[str]:
         return None
 
     try:
-        with MarketingSessionLocal() as mkt_db:
+        with SessionLocal() as mkt_db:
             facility = mkt_db.query(Facility).filter(
                 Facility.name == facility_name,
                 Facility.is_active == True
@@ -1299,14 +1299,14 @@ async def _sync_lead_to_salesforce_background(lead_id: int) -> None:
         sync_insurance_to_salesforce,
         SalesforceAPIError,
     )
-    from app.db.session import MarketingSessionLocal
+    from app.db.session import SessionLocal
 
     if not is_salesforce_configured():
         return
 
     marketing_db = None
     try:
-        marketing_db = MarketingSessionLocal()
+        marketing_db = SessionLocal()
         lead = marketing_db.query(PowerDialerLead).filter_by(id=lead_id).first()
         if not lead or not lead.meta_lead_id:
             return
@@ -1337,7 +1337,7 @@ def ensure_facility_exists(facility_name: str) -> None:
 
     try:
         import uuid
-        with MarketingSessionLocal() as mkt_db:
+        with SessionLocal() as mkt_db:
             existing = mkt_db.query(Facility).filter(
                 Facility.name == facility_name
             ).first()
@@ -1392,7 +1392,7 @@ class SalesforceBackfillResponse(BaseModel):
 @router.post("/backfill-salesforce", response_model=SalesforceBackfillResponse)
 async def backfill_salesforce_leads(
     request: SalesforceBackfillRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     One-time backfill: push Meta_Lead_ID__c and Insurance__c to Salesforce

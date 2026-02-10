@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User
 from app.services.ctm_call_fetcher import CTMCallFetcher
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -141,7 +141,7 @@ class CTMFirstCallMetrics(BaseModel):
 
 async def get_current_user_or_fail(
     credentials: HTTPAuthorizationCredentials = Depends(security),
-    app_db: Session = Depends(get_app_db),
+    app_db: Session = Depends(get_db),
 ) -> User:
     """Get current user from JWT token"""
     if not credentials:
@@ -155,7 +155,7 @@ async def get_lead_response_metrics(
     facility_name: Optional[str] = Query(None, description="Filter by facility name"),
     days: int = Query(30, ge=7, le=90, description="Number of days to analyze (default: 30 for data accuracy)"),
     user: User = Depends(get_current_user_or_fail),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get comprehensive lead response time and admission metrics.
@@ -405,7 +405,7 @@ async def get_facility_response_metrics(
     facility_name: str,
     days: int = Query(30, ge=7, le=90, description="Number of days to analyze"),
     user: User = Depends(get_current_user_or_fail),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get response time metrics for a specific facility.
@@ -417,7 +417,7 @@ async def get_facility_response_metrics(
 async def get_ctm_first_call_metrics(
     days: int = Query(7, ge=1, le=30, description="Number of days to fetch from CTM (default: 7)"),
     user: User = Depends(get_current_user_or_fail),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get ACCURATE first-call response times by matching CTM call records to leads.

@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.saas_models import SaaSUser, SaaSBillingEvent
 from app.core.saas_security import get_current_saas_user
 from app.services.stripe_service import (
@@ -93,7 +93,7 @@ class BillingEventResponse(BaseModel):
 @router.post("/create-customer", response_model=CreateCustomerResponse)
 async def create_stripe_customer(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a Stripe customer for the authenticated user.
@@ -129,7 +129,7 @@ async def create_stripe_customer(
 async def create_checkout_session(
     request: CheckoutSessionRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a Stripe Checkout session for subscription signup.
@@ -173,7 +173,7 @@ async def create_checkout_session(
 async def stripe_webhook(
     request: Request,
     stripe_signature: str = Header(None, alias="Stripe-Signature"),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Handle Stripe webhook events.
@@ -292,7 +292,7 @@ async def create_customer_portal_session(
 @router.get("/history", response_model=List[BillingEventResponse])
 async def get_billing_history(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     limit: int = 20
 ):
     """

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, CRMEnhancement
 
 from .schemas import (
@@ -61,7 +61,7 @@ router = APIRouter(tags=["Lead Prospector - Search"])
 async def run_prospector_search(
     request: SearchRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Run a lead prospector search to find businesses without websites.
@@ -265,7 +265,7 @@ async def list_searches(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """List all prospector searches for the current user."""
     searches = db.query(ProspectorSearch).filter(
@@ -288,7 +288,7 @@ async def get_search(
     search_id: int,
     filter_no_website: bool = Query(default=False, description="Only return prospects without websites"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get a specific search with all prospects."""
     search = db.query(ProspectorSearch).filter(
@@ -346,7 +346,7 @@ async def get_search(
 async def delete_search(
     search_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a search and all its prospects."""
     search = db.query(ProspectorSearch).filter(
@@ -372,7 +372,7 @@ async def update_prospect(
     prospect_id: int,
     request: UpdateProspectRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update a prospect's status or notes."""
     # Get prospect and verify ownership
@@ -436,7 +436,7 @@ async def update_prospect(
 @router.get("/stats", response_model=ProspectorStats)
 async def get_stats(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get overall prospector statistics for the current user."""
     # Total searches
@@ -485,7 +485,7 @@ async def export_search_csv(
     search_id: int,
     filter_no_website: bool = Query(default=True, description="Only export prospects without websites"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Export search results as CSV."""
     # Verify ownership
@@ -564,7 +564,7 @@ async def get_all_no_website_prospects(
     offset: int = Query(default=0, ge=0),
     lead_status: Optional[str] = Query(default=None, description="Filter by lead status"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all prospects without websites across all searches."""
     query = db.query(Prospect).join(ProspectorSearch).filter(
@@ -607,7 +607,7 @@ async def get_all_no_website_prospects(
 async def run_enhanced_prospector_search(
     request: EnhancedSearchRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Run an enhanced lead prospector search with grid coverage and keyword variations.
@@ -872,7 +872,7 @@ async def get_available_keyword_variations(
 async def save_prospects_to_crm(
     request: SaveToCRMRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Save selected prospects to CRM as leads.

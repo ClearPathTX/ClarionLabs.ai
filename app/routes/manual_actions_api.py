@@ -11,7 +11,7 @@ from typing import List, Optional
 from datetime import datetime, timedelta
 from pydantic import BaseModel
 
-from app.db.session import get_marketing_db as get_db
+from app.db.session import get_db
 from app.models.manual_action import ManualAction
 from app.models.sqlalchemy_models import User
 from app.core.security import get_current_user

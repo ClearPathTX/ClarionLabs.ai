@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import List, Dict, Any
 from loguru import logger
 
-from app.db.session import AppSessionLocal
+from app.db.session import SessionLocal
 
 
 # In-memory queue for token usage records
@@ -77,7 +77,7 @@ def _flush_token_usage_queue_unsafe() -> int:
 
     db = None
     try:
-        db = AppSessionLocal()
+        db = SessionLocal()
 
         # Convert to model instances
         records = []

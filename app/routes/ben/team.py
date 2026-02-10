@@ -13,7 +13,7 @@ from typing import List
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     BenEligibilityCheck,
     BenCheckHistory,
@@ -39,7 +39,7 @@ router = APIRouter(tags=["B.E.N. - Team"])
 
 @router.get("/team/members", response_model=List[TeamMemberInfo])
 async def get_team_members(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Get list of team members for assignment dropdowns."""
     users = db.query(User).filter(User.is_active == True).all()
@@ -56,7 +56,7 @@ async def get_team_members(
 @router.get("/eligibility/checks/{check_id}/team", response_model=CheckTeamInfo)
 async def get_check_team_info(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Get team-related info for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -87,7 +87,7 @@ async def get_check_team_info(
 async def update_check_team_info(
     check_id: str,
     update: CheckAssignmentUpdate,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Update team assignment and workflow status for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -131,7 +131,7 @@ async def update_check_team_info(
 @router.get("/eligibility/checks/{check_id}/notes", response_model=List[CheckNoteResponse])
 async def get_check_notes(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Get all notes for an eligibility check."""
     check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
@@ -173,7 +173,7 @@ async def get_check_notes(
 async def add_check_note(
     check_id: str,
     note: CheckNoteCreate,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user = Depends(get_current_user_optional),
 ):
     """Add a note to an eligibility check."""
@@ -230,7 +230,7 @@ async def update_check_note(
     check_id: str,
     note_id: str,
     update: CheckNoteUpdate,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Update a note on an eligibility check."""
     note = db.query(BenCheckNote).filter(
@@ -272,7 +272,7 @@ async def update_check_note(
 async def delete_check_note(
     check_id: str,
     note_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """Delete a note from an eligibility check."""
     note = db.query(BenCheckNote).filter(

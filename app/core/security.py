@@ -9,7 +9,7 @@ import bcrypt
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, RevokedToken
 
 
@@ -224,7 +224,7 @@ def decode_password_reset_token(token: str) -> Optional[dict]:
 # Authentication dependencies
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Security(security),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> User:
     """
     Get the current authenticated user from JWT token.
@@ -315,7 +315,7 @@ async def get_current_active_user(
 
 async def get_current_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> Optional[User]:
     """
     Get the current authenticated user if token provided, otherwise return None.
@@ -523,7 +523,7 @@ async def verify_salesforce_webhook(
 
 async def get_unified_current_user(
     credentials: HTTPAuthorizationCredentials = Security(security),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> UnifiedUser:
     """
     Get the current authenticated user from JWT token.

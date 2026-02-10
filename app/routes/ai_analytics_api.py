@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from loguru import logger
 import json
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
@@ -34,7 +34,7 @@ async def analyze_single_image(
     image_hash: str,
     force_refresh: bool = Query(False, description="Re-analyze even if already done"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
@@ -247,7 +247,7 @@ async def discover_visual_patterns(
     days: int = Query(90, ge=7, le=365),
     min_spend: float = Query(100, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """
@@ -379,7 +379,7 @@ async def analyze_account_images(
     background_tasks: BackgroundTasks,
     limit: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_GENERATION))
 ):
     """
@@ -445,7 +445,7 @@ async def get_visual_insights(
     request: Request,
     account_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
     """

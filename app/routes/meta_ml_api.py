@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_active_user
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User
 
 router = APIRouter(prefix="/meta-ml", tags=["Meta Ads ML"])
@@ -134,7 +134,7 @@ class TrainingResponse(BaseModel):
 @router.post("/predict/leads", response_model=LeadPredictionResponse)
 async def predict_leads(
     request: LeadPredictionRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -202,7 +202,7 @@ async def predict_leads(
 
 @router.get("/predict/leads/accounts")
 async def get_available_accounts(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -232,7 +232,7 @@ async def get_available_accounts(
 @router.post("/detect/fatigue", response_model=FatigueDetectionResponse)
 async def detect_fatigue(
     request: FatigueDetectionRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -296,7 +296,7 @@ async def detect_fatigue(
 @router.post("/optimize/demographics", response_model=DemographicOptimizationResponse)
 async def optimize_demographics(
     request: DemographicOptimizationRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -361,7 +361,7 @@ async def optimize_demographics(
 @router.post("/predict/creative", response_model=CreativeAnalysisResponse)
 async def predict_creative_performance(
     request: CreativeAnalysisRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -436,7 +436,7 @@ async def predict_creative_performance(
 @router.post("/detect/anomalies", response_model=AnomalyDetectionResponse)
 async def detect_anomalies(
     request: AnomalyDetectionRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -501,7 +501,7 @@ async def detect_anomalies(
 @router.get("/detect/anomalies/today/{account_id}")
 async def check_today_anomalies(
     account_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -543,7 +543,7 @@ async def trigger_training(
     model_type: str,
     background_tasks: BackgroundTasks,
     request: Optional[TrainingRequest] = None,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """

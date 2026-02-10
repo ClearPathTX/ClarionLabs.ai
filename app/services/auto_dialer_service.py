@@ -41,7 +41,7 @@ from app.models.auto_dialer_schemas import (
     LeadStatus,
 )
 from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal
 from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
     get_retry_cadence_for_age_group,
@@ -544,7 +544,7 @@ class AutoDialerService:
             with self._db_session_scope() as session:
                 # do database operations
         """
-        session = MarketingSessionLocal()
+        session = SessionLocal()
         try:
             yield session
             session.commit()
@@ -1811,9 +1811,9 @@ class AutoDialerService:
         # Priority 3: Look up from Facility table by facility name
         if hasattr(lead, 'account_name') and lead.account_name:
             try:
-                from app.db.session import MarketingSessionLocal
+                from app.db.session import SessionLocal
                 from app.models.sqlalchemy_models import Facility as FacilityModel
-                with MarketingSessionLocal() as mkt_db:
+                with SessionLocal() as mkt_db:
                     facility = mkt_db.query(FacilityModel).filter(
                         FacilityModel.name == lead.account_name,
                         FacilityModel.is_active == True
@@ -2015,7 +2015,7 @@ class AutoDialerService:
 
             # Track call attempt for analytics (Phase 1 Integration Point 1: Call Initiation)
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     RepAnalyticsService.create_call_attempt(
                         call_sid=call.sid,
                         lead_id=int(lead.id) if str(lead.id).isdigit() else None,
@@ -3025,7 +3025,7 @@ class AutoDialerService:
 
             # Track call transferred (Phase 1 Integration Point 2: Call Transferred)
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     RepAnalyticsService.update_call_status(
                         call_sid=call_sid,
                         status='transferred',
@@ -3067,7 +3067,7 @@ class AutoDialerService:
 
             # Track call completion (Phase 1 Integration Point 3: Call Completion)
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
                         outcome='completed',
@@ -3173,7 +3173,7 @@ class AutoDialerService:
 
             # Track no-answer/canceled/screening outcome (Phase 1 Integration Point 4: No-Answer)
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     outcome = 'screening_detected' if screening_detected else 'no_answer'
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
@@ -3217,7 +3217,7 @@ class AutoDialerService:
 
             # Track busy outcome (Phase 1 Integration Point 5: Other Outcomes)
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
                         outcome='busy',
@@ -3259,7 +3259,7 @@ class AutoDialerService:
 
             # Track voicemail outcome
             try:
-                with MarketingSessionLocal() as analytics_db:
+                with SessionLocal() as analytics_db:
                     RepAnalyticsService.complete_call_attempt(
                         call_sid=call_sid,
                         outcome='voicemail',

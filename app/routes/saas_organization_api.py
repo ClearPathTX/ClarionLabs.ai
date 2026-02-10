@@ -17,7 +17,7 @@ from pydantic import BaseModel, EmailStr, Field, validator
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.saas_models import (
     SaaSUser, SaaSOrganization, SaaSOrganizationMember,
     SaaSoAuthConnection, OrganizationRole
@@ -168,7 +168,7 @@ def require_org_role(
 async def create_organization(
     request: CreateOrganizationRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new organization.
@@ -238,7 +238,7 @@ async def create_organization(
 @router.get("", response_model=List[OrganizationResponse])
 async def list_organizations(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """List all organizations the current user belongs to."""
     memberships = db.query(SaaSOrganizationMember).filter(
@@ -275,7 +275,7 @@ async def list_organizations(
 async def get_organization(
     org_id: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get organization details."""
     membership = get_user_org_membership(current_user.id, org_id, db)
@@ -311,7 +311,7 @@ async def update_organization(
     org_id: str,
     request: UpdateOrganizationRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update organization details. Requires admin or owner role."""
     membership = require_org_role(org_id, current_user.id, ["owner", "admin"], db)
@@ -355,7 +355,7 @@ async def update_organization(
 async def list_members(
     org_id: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """List all members of an organization."""
     membership = get_user_org_membership(current_user.id, org_id, db)
@@ -390,7 +390,7 @@ async def invite_member(
     org_id: str,
     request: InviteMemberRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Invite a user to the organization. Requires admin or owner role."""
     membership = require_org_role(org_id, current_user.id, ["owner", "admin"], db)
@@ -447,7 +447,7 @@ async def update_member_role(
     member_id: str,
     request: UpdateMemberRoleRequest,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update a member's role. Requires owner role."""
     my_membership = require_org_role(org_id, current_user.id, ["owner"], db)
@@ -494,7 +494,7 @@ async def remove_member(
     org_id: str,
     member_id: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Remove a member from the organization. Requires admin or owner role."""
     my_membership = require_org_role(org_id, current_user.id, ["owner", "admin"], db)
@@ -536,7 +536,7 @@ async def remove_member(
 async def accept_invitation(
     org_id: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Accept a pending organization invitation."""
     membership = db.query(SaaSOrganizationMember).filter(
@@ -568,7 +568,7 @@ async def accept_invitation(
 async def list_org_connections(
     org_id: str,
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """List all OAuth connections for an organization."""
     membership = get_user_org_membership(current_user.id, org_id, db)

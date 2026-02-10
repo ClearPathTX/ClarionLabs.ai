@@ -1,0 +1,55 @@
+version: '3.8'
+
+# =============================================================================
+# LOCAL DEVELOPMENT SERVICES
+# =============================================================================
+# Only runs PostgreSQL and Redis for local development.
+# The backend, celery, and frontend are run locally (not in containers).
+#
+# Usage:
+#   docker-compose -f docker-compose.local.yml up -d
+#   docker-compose -f docker-compose.local.yml down
+#   docker-compose -f docker-compose.local.yml down -v  # also removes data
+# =============================================================================
+
+services:
+  # PostgreSQL - Single consolidated database
+  postgres:
+    image: postgres:15-alpine
+    container_name: clarion-postgres-local
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: localdev123
+      POSTGRES_DB: clarion_postgres_local
+    volumes:
+      - postgres_local_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+  # Redis - For Celery task queue and caching
+  redis:
+    image: redis:7-alpine
+    container_name: clarion-redis-local
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_local_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  postgres_local_data:
+    driver: local
+  redis_local_data:
+    driver: local

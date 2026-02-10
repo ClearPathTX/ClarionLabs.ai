@@ -17,7 +17,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
     SearchTermNegativeKeywordRecommendation
@@ -156,7 +156,7 @@ async def get_keyword_opportunities(
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("opportunity_score", description="Sort by: opportunity_score, confidence, estimated_monthly_impact, created_at"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get keyword opportunities (search terms that should become keywords).
@@ -221,7 +221,7 @@ async def get_keyword_opportunities(
 async def get_keyword_opportunity_detail(
     recommendation_id: int,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed information about a specific keyword opportunity recommendation.
@@ -248,7 +248,7 @@ async def update_keyword_opportunity_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update the status of a keyword opportunity recommendation.
@@ -306,7 +306,7 @@ async def get_negative_keywords(
     offset: int = Query(0, description="Number of results to skip", ge=0),
     sort_by: str = Query("risk_score", description="Sort by: risk_score, confidence, estimated_monthly_savings, created_at"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get negative keyword recommendations (search terms that should be blocked).
@@ -371,7 +371,7 @@ async def get_negative_keywords(
 async def get_negative_keyword_detail(
     recommendation_id: int,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed information about a specific negative keyword recommendation.
@@ -398,7 +398,7 @@ async def update_negative_keyword_status(
     recommendation_id: int,
     request: UpdateRecommendationStatusRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update the status of a negative keyword recommendation.
@@ -449,7 +449,7 @@ async def update_negative_keyword_status(
 async def get_recommendation_statistics(
     campaign_id: Optional[int] = Query(None, description="Filter by campaign ID"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get statistics about keyword and negative keyword recommendations.

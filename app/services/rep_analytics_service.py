@@ -15,7 +15,7 @@ from typing import Optional
 from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
     RepSessionEventDB,
@@ -63,7 +63,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -124,7 +124,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -192,7 +192,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -283,7 +283,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -343,7 +343,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -451,7 +451,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False
@@ -498,7 +498,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = SessionLocal()
                 close_session = True
             else:
                 close_session = False

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import and_, or_, func, case
 from pydantic import BaseModel, Field
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import Task, TaskTag, User
 from app.core.security import get_current_user
 from app.services.fireflies_exceptions import FirefliesError
@@ -135,7 +135,7 @@ def task_to_response(task: Task) -> TaskResponse:
 async def create_task(
     task_data: TaskCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Create a new task"""
     task = Task(
@@ -176,7 +176,7 @@ async def get_tasks(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get tasks with optional filters"""
     query = db.query(Task).filter(
@@ -238,7 +238,7 @@ async def get_tasks(
 @router.get("/stats", response_model=TaskStats)
 async def get_task_stats(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get task statistics for the current user"""
     base_query = db.query(Task).filter(
@@ -295,7 +295,7 @@ async def get_task_stats(
 @router.get("/by-bucket")
 async def get_tasks_by_bucket(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get tasks organized by bucket for the main view"""
     base_query = db.query(Task).filter(
@@ -358,7 +358,7 @@ async def get_calendar_tasks(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get tasks for calendar view - grouped by date for a given month"""
     from calendar import monthrange
@@ -421,7 +421,7 @@ async def get_calendar_tasks(
 async def get_day_tasks(
     date_str: str = Query(..., description="Date in YYYY-MM-DD format"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all tasks for a specific day"""
     try:
@@ -456,7 +456,7 @@ async def get_day_tasks(
 @router.get("/team-members")
 async def get_team_members(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all team members who can be assigned tasks"""
     # Get the domain from current user's email
@@ -482,7 +482,7 @@ async def get_team_members(
 @router.get("/overview")
 async def get_tasks_overview(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get comprehensive task overview including assigned tasks"""
     # My tasks (all tasks I created - whether for myself or assigned to others)
@@ -596,7 +596,7 @@ async def get_tasks_overview(
 async def get_assigned_to_me(
     include_done: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get tasks assigned to me by other users"""
     query = db.query(Task).filter(
@@ -626,7 +626,7 @@ async def get_assigned_to_me(
 async def get_my_created(
     include_done: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get tasks I created (including assigned to others)"""
     query = db.query(Task).filter(
@@ -659,7 +659,7 @@ async def get_my_created(
 async def get_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get a specific task (owner or assignee can view)"""
     task = db.query(Task).filter(
@@ -679,7 +679,7 @@ async def update_task(
     task_id: int,
     task_data: TaskUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Update a task (owner or assignee can update)"""
     task = db.query(Task).filter(
@@ -738,7 +738,7 @@ async def update_task(
 async def complete_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Quick action: Mark task as done (owner or assignee can complete)"""
     task = db.query(Task).filter(
@@ -763,7 +763,7 @@ async def complete_task(
 async def uncomplete_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Quick action: Undo completion (owner or assignee can uncomplete)"""
     task = db.query(Task).filter(
@@ -789,7 +789,7 @@ async def activate_task(
     task_id: int,
     bucket: str = Query("today", pattern="^(today|upcoming|someday)$"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Quick action: Move task from inbox to active (owner or assignee)"""
     task = db.query(Task).filter(
@@ -815,7 +815,7 @@ async def move_task(
     task_id: int,
     bucket: str = Query(..., pattern="^(today|upcoming|someday)$"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Quick action: Move task to a different bucket (owner or assignee)"""
     task = db.query(Task).filter(
@@ -840,7 +840,7 @@ async def delete_task(
     task_id: int,
     permanent: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a task (soft delete by default)"""
     task = db.query(Task).filter(
@@ -866,7 +866,7 @@ async def delete_task(
 async def bulk_action(
     request: BulkActionRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Perform bulk actions on multiple tasks"""
     tasks = db.query(Task).filter(
@@ -909,7 +909,7 @@ async def bulk_action(
 @router.get("/tags/all")
 async def get_all_tags(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get all tags used by the current user"""
     tags = db.query(TaskTag.tag_name, func.count(TaskTag.id).label('count'))\
@@ -931,7 +931,7 @@ async def get_fireflies_transcripts(
     limit: int = Query(10, ge=1, le=50),
     skip: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get recent meeting transcripts from Fireflies.ai"""
     from app.services.fireflies_service import fireflies_service
@@ -944,7 +944,7 @@ async def get_fireflies_transcripts(
 async def get_fireflies_transcript(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get a specific Fireflies.ai transcript by ID"""
     from app.services.fireflies_service import fireflies_service
@@ -960,7 +960,7 @@ async def get_fireflies_transcript(
 async def get_transcript_action_items(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Extract action items from a Fireflies.ai transcript"""
     from app.services.fireflies_service import fireflies_service
@@ -979,7 +979,7 @@ async def import_tasks_from_transcript(
     transcript_id: str,
     request: Optional[TaskAssignmentRequest] = None,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Import action items from a Fireflies.ai transcript as tasks
@@ -1021,7 +1021,7 @@ async def import_tasks_from_transcript(
 async def suggest_task_assignments(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get AI-suggested task assignments based on names mentioned in action items
@@ -1078,7 +1078,7 @@ async def suggest_task_assignments(
 async def get_recent_meetings(
     days: int = Query(7, ge=1, le=30),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get recent meetings from Fireflies.ai with action item counts"""
     from app.services.fireflies_service import fireflies_service
@@ -1090,7 +1090,7 @@ async def get_recent_meetings(
 @router.post("/fireflies/sync")
 async def sync_fireflies_transcripts(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Manually trigger Fireflies sync for current user

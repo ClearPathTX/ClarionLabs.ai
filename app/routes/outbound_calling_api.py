@@ -26,7 +26,7 @@ import uuid
 import json
 import base64
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import (
     User,
@@ -197,8 +197,8 @@ async def twilio_status_webhook(
         form_data = await request.form()
 
         # Find our call record by Twilio SID
-        from app.db.session import AppSessionLocal
-        db = AppSessionLocal()
+        from app.db.session import SessionLocal
+        db = SessionLocal()
 
         try:
             call = db.query(OutboundCall).filter(
@@ -271,8 +271,8 @@ async def twilio_recording_webhook(
     logger.info(f"Twilio recording webhook: {RecordingSid} for call {CallSid}")
 
     try:
-        from app.db.session import AppSessionLocal
-        db = AppSessionLocal()
+        from app.db.session import SessionLocal
+        db = SessionLocal()
 
         try:
             # Find call and update recording URL
@@ -717,7 +717,7 @@ def analyze_transcript(transcript: str) -> dict:
 async def list_facilities(
     limit: int = Query(100, ge=1, le=500, description="Maximum facilities to return"),
     offset: int = Query(0, ge=0, description="Number of facilities to skip"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all facilities with pagination."""
@@ -728,7 +728,7 @@ async def list_facilities(
 @router.post("/facilities", response_model=OutboundFacilityResponse)
 async def create_facility(
     facility: OutboundFacilityCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new facility."""
@@ -746,7 +746,7 @@ async def create_facility(
 async def update_facility(
     facility_id: str,
     updates: OutboundFacilityUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update a facility."""
@@ -770,7 +770,7 @@ async def update_facility(
 async def list_phone_numbers(
     limit: int = Query(100, ge=1, le=500, description="Maximum phone numbers to return"),
     offset: int = Query(0, ge=0, description="Number of phone numbers to skip"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all phone numbers with pagination."""
@@ -781,7 +781,7 @@ async def list_phone_numbers(
 @router.post("/phone-numbers", response_model=OutboundPhoneNumberResponse)
 async def create_phone_number(
     phone: OutboundPhoneNumberCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Add a phone number to the pool."""
@@ -797,7 +797,7 @@ async def create_phone_number(
 
 @router.post("/phone-numbers/sync-from-twilio")
 async def sync_phone_numbers_from_twilio(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Sync phone numbers from Twilio account."""
@@ -841,7 +841,7 @@ async def sync_phone_numbers_from_twilio(
 @router.post("/phone-numbers/purchase")
 async def purchase_phone_number(
     area_code: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Purchase a new phone number with specific area code."""
@@ -878,7 +878,7 @@ async def purchase_phone_number(
 async def list_assistants(
     limit: int = Query(100, ge=1, le=500, description="Maximum assistants to return"),
     offset: int = Query(0, ge=0, description="Number of assistants to skip"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all AI assistants with pagination."""
@@ -889,7 +889,7 @@ async def list_assistants(
 @router.post("/assistants", response_model=VapiAssistantResponse)
 async def create_assistant(
     assistant: VapiAssistantCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new AI assistant (stored locally for OpenAI Real-Time API)."""
@@ -911,7 +911,7 @@ async def create_assistant(
 async def update_assistant(
     assistant_id: str,
     updates: VapiAssistantUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update an AI assistant."""
@@ -931,7 +931,7 @@ async def update_assistant(
 @router.delete("/assistants/{assistant_id}")
 async def delete_assistant(
     assistant_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Delete an AI assistant."""
@@ -953,7 +953,7 @@ async def delete_assistant(
 async def list_configs(
     limit: int = Query(100, ge=1, le=500, description="Maximum configs to return"),
     offset: int = Query(0, ge=0, description="Number of configs to skip"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List all call configurations with pagination."""
@@ -964,7 +964,7 @@ async def list_configs(
 @router.post("/configs", response_model=OutboundCallConfigResponse)
 async def create_config(
     config: OutboundCallConfigCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a new call configuration."""
@@ -982,7 +982,7 @@ async def create_config(
 async def update_config(
     config_id: str,
     updates: OutboundCallConfigUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Update a call configuration."""
@@ -1010,7 +1010,7 @@ async def list_calls(
     end_date: Optional[date] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List outbound calls with pagination and filters."""
@@ -1044,7 +1044,7 @@ async def list_calls(
 @router.get("/calls/{call_id}", response_model=OutboundCallDetailResponse)
 async def get_call(
     call_id: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get detailed call information including transcript and attempts."""
@@ -1067,7 +1067,7 @@ async def get_call(
 async def trigger_call(
     request: TriggerCallRequest,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually trigger a call."""
@@ -1090,7 +1090,7 @@ async def trigger_call(
 async def trigger_polling(
     config_id: Optional[str] = None,
     background_tasks: BackgroundTasks = None,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually trigger Google Sheets polling."""
@@ -1108,7 +1108,7 @@ async def list_callbacks(
     facility_id: Optional[str] = None,
     limit: int = Query(100, ge=1, le=500, description="Maximum callbacks to return"),
     offset: int = Query(0, ge=0, description="Number of callbacks to skip"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """List callback queue with pagination."""
@@ -1130,7 +1130,7 @@ async def list_callbacks(
 @router.post("/callbacks", response_model=OutboundCallbackResponse)
 async def create_callback(
     callback: OutboundCallbackCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a callback request."""
@@ -1154,7 +1154,7 @@ async def get_daily_stats(
     end_date: date,
     facility_id: Optional[str] = None,
     limit: int = Query(365, ge=1, le=1000, description="Maximum stats to return"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get daily statistics for a date range with pagination."""
@@ -1176,7 +1176,7 @@ async def get_daily_stats(
 async def get_stats_summary(
     days: int = Query(7, ge=1, le=90),
     facility_id: Optional[str] = None,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get summary statistics for the last N days."""
@@ -1218,7 +1218,7 @@ async def get_stats_summary(
 async def refresh_stats(
     stat_date: Optional[date] = None,
     background_tasks: BackgroundTasks = None,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Manually refresh statistics."""
@@ -1233,7 +1233,7 @@ async def refresh_stats(
 
 @router.get("/dashboard")
 async def get_dashboard_data(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Get real-time dashboard data."""

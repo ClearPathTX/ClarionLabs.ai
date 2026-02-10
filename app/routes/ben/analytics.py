@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, cast, Date, extract, Integer, distinct
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
@@ -59,7 +59,7 @@ STATE_NAMES = {
 
 @router.get("/eligibility/filter-options")
 async def get_eligibility_filter_options(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get available filter options for the eligibility checks list.
@@ -111,7 +111,7 @@ async def get_eligibility_filter_options(
 async def get_dashboard_analytics(
     start_date: Optional[date] = Query(None, description="Start date for filtering (default: 7 days ago)"),
     end_date: Optional[date] = Query(None, description="End date for filtering (default: today)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get B.E.N. dashboard analytics data.

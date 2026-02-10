@@ -15,7 +15,7 @@ from sqlalchemy import func, desc, distinct
 from pydantic import BaseModel, Field
 from loguru import logger
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
 from app.models.sqlalchemy_models import User, Conversation, Message
 from app.core.security import get_current_user, get_current_admin_user
@@ -235,7 +235,7 @@ class AllUsersListResponse(BaseModel):
 
 @router.get("/online-users", response_model=OnlineUsersResponse)
 async def get_online_users(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -280,7 +280,7 @@ async def get_online_user_count(
 async def get_my_activity(
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=50, ge=1, le=500),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -299,7 +299,7 @@ async def get_user_activity(
     user_id: int,
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=50, ge=1, le=500),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -312,7 +312,7 @@ async def get_user_activity(
 @router.get("/user/{user_id}/details", response_model=UserDetailedProfileResponse)
 async def get_user_details(
     user_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -790,7 +790,7 @@ async def get_user_details(
 
 @router.get("/users", response_model=List[AllUsersListResponse])
 async def get_all_users_with_activity(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -866,7 +866,7 @@ async def get_all_users_with_activity(
 @router.get("/analytics", response_model=ActivityAnalyticsResponse)
 async def get_activity_analytics(
     days: int = Query(default=30, ge=1, le=90),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -908,7 +908,7 @@ async def get_security_events(
     days: int = Query(default=7, ge=1, le=365),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -936,7 +936,7 @@ async def get_security_events(
 @router.get("/security-events/summary", response_model=SecuritySummaryResponse)
 async def get_security_summary(
     days: int = Query(default=7, ge=1, le=365),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -951,7 +951,7 @@ async def get_security_summary(
 async def get_unresolved_events(
     severity: Optional[str] = None,
     limit: int = Query(default=50, ge=1, le=200),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -966,7 +966,7 @@ async def get_unresolved_events(
 async def resolve_security_event(
     event_id: int,
     request: ResolveEventRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -989,7 +989,7 @@ async def resolve_security_event(
 async def get_top_offending_ips(
     days: int = Query(default=7, ge=1, le=90),
     limit: int = Query(default=10, ge=1, le=50),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """
@@ -1001,7 +1001,7 @@ async def get_top_offending_ips(
 @router.post("/security-events/unblock-ip")
 async def unblock_ip(
     ip_address: str = Query(..., description="IP address to unblock"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
 ):
     """

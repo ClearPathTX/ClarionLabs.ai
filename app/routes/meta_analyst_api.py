@@ -17,7 +17,7 @@ from loguru import logger
 import json
 import re
 
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
 from app.core.security import get_unified_current_user, UnifiedUser
@@ -139,8 +139,8 @@ class MetaAccountResponse(BaseModel):
 @router.post("/insights", response_model=MetaInsightResponse)
 async def generate_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -238,8 +238,8 @@ class SmartMetaInsightRequest(BaseModel):
 @router.post("/insights/smart")
 async def generate_smart_meta_insights(
     request: SmartMetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -702,8 +702,8 @@ NEVER:
 @router.post("/insights/call-notes")
 async def analyze_call_notes(
     request: SmartMetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user)
 ):
     """
@@ -742,8 +742,8 @@ async def analyze_call_notes(
 @router.post("/insights/stream")
 async def stream_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -813,8 +813,8 @@ async def stream_meta_insights(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def list_meta_accounts(
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user)
 ):
     """
@@ -895,8 +895,8 @@ async def list_meta_accounts(
 async def get_account_summary(
     account_id: str,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user)
 ):
     """
@@ -1025,7 +1025,7 @@ class QuickScoreRequest(BaseModel):
 @router.post("/creatives/analyze")
 async def analyze_creative(
     request: CreativeAnalysisRequest,
-    app_db: Session = Depends(get_app_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
@@ -1087,7 +1087,7 @@ async def analyze_creative(
 @router.post("/creatives/compare")
 async def compare_creatives(
     request: CreativeCompareRequest,
-    app_db: Session = Depends(get_app_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
@@ -1126,7 +1126,7 @@ async def compare_creatives(
 @router.post("/creatives/quick-score")
 async def quick_score_creative(
     request: QuickScoreRequest,
-    app_db: Session = Depends(get_app_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
 ):
@@ -1168,8 +1168,8 @@ async def quick_score_creative(
 @router.get("/creatives/{ad_id}")
 async def get_creative_info(
     ad_id: str,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user)
 ):
     """
@@ -1335,8 +1335,8 @@ class CrossPlatformComparisonResponse(BaseModel):
 @router.post("/compare", response_model=CrossPlatformComparisonResponse)
 async def compare_platforms(
     request: CrossPlatformComparisonRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
@@ -1414,8 +1414,8 @@ async def compare_platforms(
 async def get_cross_platform_summary(
     facility_name: Optional[str] = None,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user)
 ):
     """

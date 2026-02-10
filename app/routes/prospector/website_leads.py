@@ -14,7 +14,7 @@ from sqlalchemy import func, or_, and_
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Prospect, WebsiteContact, WebsiteAssessment
 from .schemas import (
     WebsiteContactResponse,
@@ -36,7 +36,7 @@ router = APIRouter()
     summary="Get website leads statistics",
 )
 async def get_website_leads_stats(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -114,7 +114,7 @@ async def list_website_contacts(
     imported: Optional[bool] = Query(None, description="Filter by import status"),
     skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(50, ge=1, le=100, description="Maximum number of records to return"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -196,7 +196,7 @@ async def list_website_assessments(
     imported: Optional[bool] = Query(None, description="Filter by import status"),
     skip: int = Query(0, ge=0, description="Number of records to skip"),
     limit: int = Query(50, ge=1, le=100, description="Maximum number of records to return"),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -281,7 +281,7 @@ async def list_website_assessments(
 )
 async def get_website_contact(
     contact_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -328,7 +328,7 @@ async def get_website_contact(
 )
 async def get_website_assessment(
     assessment_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -383,7 +383,7 @@ async def get_website_assessment(
 )
 async def import_website_lead(
     request: ImportWebsiteLeadRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -521,7 +521,7 @@ async def import_website_lead(
 )
 async def create_custom_lead(
     request: CreateCustomLeadRequest,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """

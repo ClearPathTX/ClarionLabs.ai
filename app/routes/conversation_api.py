@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_, func
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import Conversation, Message, User
 from app.core.security import get_current_active_user
 from loguru import logger
@@ -82,7 +82,7 @@ def generate_title(content: str, max_length: int = 60) -> str:
 
 @router.get("/", response_model=List[ConversationResponse])
 async def get_conversations(
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     include_archived: bool = False,
     search: Optional[str] = None,
@@ -144,7 +144,7 @@ async def get_conversations(
 @router.get("/{conversation_id}", response_model=ConversationDetailResponse)
 async def get_conversation(
     conversation_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -190,7 +190,7 @@ async def get_conversation(
 @router.post("/", response_model=ConversationDetailResponse)
 async def create_conversation(
     conversation_data: ConversationCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -259,7 +259,7 @@ async def create_conversation(
 async def update_conversation(
     conversation_id: int,
     update_data: ConversationUpdate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -319,7 +319,7 @@ async def update_conversation(
 @router.delete("/{conversation_id}")
 async def delete_conversation(
     conversation_id: int,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -352,7 +352,7 @@ async def delete_conversation(
 async def add_message(
     conversation_id: int,
     message_data: MessageCreate,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -397,7 +397,7 @@ async def add_message(
 @router.get("/search/messages")
 async def search_messages(
     query: str,
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     limit: int = Query(20, le=100)
 ):

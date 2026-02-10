@@ -18,7 +18,7 @@ from sqlalchemy import func, case, or_
 
 import uuid
 
-from app.db.session import get_marketing_db, AppSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.core.security import verify_zapier_webhook, get_current_active_user
 from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
@@ -97,7 +97,7 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
         return
 
     try:
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             # Check if facility exists
             existing = app_db.query(Facility).filter(
                 Facility.name == facility_name
@@ -140,9 +140,9 @@ async def _send_welcome_message_background(
     Background task to send welcome message via SendBlue.
     Uses a new DB session since background tasks run after response is sent.
     """
-    from app.db.session import MarketingSessionLocal
+    from app.db.session import SessionLocal
 
-    db = MarketingSessionLocal()
+    db = SessionLocal()
     try:
         await send_lead_welcome_message(
             db=db,
@@ -166,7 +166,7 @@ async def _send_welcome_message_background(
 async def ingest_lead_webhook(
     payload: ZapierLeadPayload,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
     """
@@ -310,7 +310,7 @@ async def ingest_lead_webhook(
 @router.post("/webhook/bulk", response_model=BulkWebhookResponse)
 async def ingest_leads_bulk(
     payload: BulkZapierPayload,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
     """
@@ -426,7 +426,7 @@ async def list_leads(
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
@@ -507,7 +507,7 @@ async def list_leads(
 
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get statistics about power dialer leads."""
@@ -554,7 +554,7 @@ async def get_lead_stats(
 @router.get("/{lead_id}", response_model=PowerDialerLeadResponse)
 async def get_lead(
     lead_id: int,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get a single lead by ID."""
@@ -580,7 +580,7 @@ async def get_lead(
 async def update_lead_status(
     lead_id: int,
     status_update: LeadStatusUpdate,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Update lead dialer status."""
@@ -599,7 +599,7 @@ async def update_lead_status(
 async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -638,7 +638,7 @@ async def update_lead(
 async def toggle_keep_in_dialer(
     lead_id: int,
     toggle_data: KeepInDialerToggle,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -687,7 +687,7 @@ async def toggle_keep_in_dialer(
 async def toggle_keep_in_dialer_by_phone(
     phone_number: str,
     toggle_data: KeepInDialerToggle,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """
@@ -757,7 +757,7 @@ async def toggle_keep_in_dialer_by_phone(
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
 async def list_facilities(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Get list of all facilities/sheet names with lead counts."""
@@ -797,7 +797,7 @@ async def list_facilities(
 @router.delete("/{lead_id}")
 async def delete_lead(
     lead_id: int,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
     """Delete a lead by ID."""

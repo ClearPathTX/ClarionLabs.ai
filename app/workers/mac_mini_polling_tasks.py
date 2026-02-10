@@ -17,7 +17,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import AppSessionLocal, MarketingSessionLocal
+from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import (
     LeadMessage,
     PowerDialerLead,
@@ -98,8 +98,8 @@ def poll_incoming_messages():
     logger.info("Starting Mac mini message polling task")
 
     fleet = get_mac_mini_fleet_manager()
-    app_db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    app_db = SessionLocal()
+    marketing_db = SessionLocal()
 
     try:
         # Get lookback window (only check messages from last N seconds)
@@ -277,7 +277,7 @@ def health_check_fleet():
     logger.info("Starting Mac mini fleet health check")
 
     fleet = get_mac_mini_fleet_manager()
-    app_db = AppSessionLocal()
+    app_db = SessionLocal()
 
     try:
         results = []
@@ -363,7 +363,7 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
     """
     logger.info(f"Cleaning up health logs older than {days_to_keep} days")
 
-    app_db = AppSessionLocal()
+    app_db = SessionLocal()
 
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=days_to_keep)

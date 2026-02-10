@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc, and_, or_, Integer
 from sqlalchemy.sql.expression import cast
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db
 from app.models.sqlalchemy_models import LeadMessage, PowerDialerLead
 from app.models.messenger_schemas import (
     MessageCreate,
@@ -51,7 +51,7 @@ async def list_conversations(
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """List all conversations (leads with message history)"""
 
@@ -161,7 +161,7 @@ async def list_conversations(
 
 
 @router.get("/stats", response_model=MessengerStats)
-async def get_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_app_db)):
+async def get_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Get messenger statistics"""
 
     # Total messages sent (outbound)
@@ -213,8 +213,8 @@ async def get_messages(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """Get all messages for a specific lead conversation"""
 
@@ -246,8 +246,8 @@ async def send_message(
     lead_id: int,
     message: MessageCreate,
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """Send a message to a lead via Mac mini or SendBlue"""
 
@@ -367,8 +367,8 @@ async def mark_messages_read(
     lead_id: int,
     user_id: Optional[int] = Query(None, description="User marking as read"),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """Mark all inbound messages from a lead as read"""
 
@@ -401,8 +401,8 @@ async def mark_messages_read(
 async def sendblue_webhook(
     payload: SendBlueWebhookPayload,
     background_tasks: BackgroundTasks,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """
     [DEPRECATED] Receive inbound messages from SendBlue webhook.
@@ -501,8 +501,8 @@ async def list_leads_for_messaging(
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=1000),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """
     List all leads that can receive messages (including those without message history).
@@ -700,8 +700,8 @@ async def send_direct_message(
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
 ):
     """
     Send a direct message to a phone number (creates or finds lead).

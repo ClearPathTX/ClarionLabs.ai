@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field, validator
 from typing import List, Optional, Dict
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from loguru import logger

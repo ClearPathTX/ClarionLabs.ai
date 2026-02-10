@@ -7,7 +7,7 @@ from celery import Celery
 from loguru import logger
 
 from app.core.config import settings
-from app.db.session import get_app_db, get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CampaignAlert, Notification, GoogleAdsData, UserEmailPreference
 )
@@ -72,7 +72,7 @@ def example_ml_task(self) -> Dict[str, Any]:
         )
 
         # Get database session
-        db = next(get_marketing_db())
+        db = next(get_db())
         logger.info("✅ Database session obtained")
 
         try:
@@ -122,8 +122,8 @@ def check_campaign_alerts(self) -> Dict[str, Any]:
 
     logger.info(f"🔔 Starting campaign alert check | Task ID: {task_id}")
 
-    app_db = next(get_app_db())  # For alerts and notifications
-    marketing_db = next(get_marketing_db())  # For Google Ads data
+    app_db = next(get_db())  # For alerts and notifications
+    marketing_db = next(get_db())  # For Google Ads data
     alerts_triggered = 0
     notifications_created = 0
     emails_sent = 0
@@ -301,8 +301,8 @@ def send_weekly_digests() -> Dict[str, Any]:
     """
     logger.info("📧 Starting weekly digest send")
 
-    app_db = next(get_app_db())
-    marketing_db = next(get_marketing_db())
+    app_db = next(get_db())
+    marketing_db = next(get_db())
     emails_sent = 0
 
     try:

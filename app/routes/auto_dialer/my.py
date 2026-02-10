@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, or_, and_
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -164,7 +164,7 @@ async def get_my_assigned_leads(
 
     Shows combined view of all assigned facilities.
     """
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         query = db.query(PowerDialerLead).filter(
             PowerDialerLead.assigned_rep_id == current_user.id
         )
@@ -201,7 +201,7 @@ async def get_my_facilities(
     """
     Get list of facilities with leads assigned to current rep.
     """
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         results = db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('total'),
@@ -453,13 +453,13 @@ async def get_my_call_history(
     """
     from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
     from app.models.power_dialer_schemas import PowerDialerLeadResponse
-    from app.db.session import AppSessionLocal
+    from app.db.session import SessionLocal
 
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         # Primary filter: leads this rep actually dialed (last_connected_rep_id is
         # stamped at call time).  For historical leads dialed before this field was
         # populated, fall back to the rep's assigned facilities.
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
                 FacilityRepAssignmentDB.rep_id == current_user.id,
                 FacilityRepAssignmentDB.is_active == True
@@ -559,7 +559,7 @@ async def get_my_dialer_debug(
 async def set_age_group_selection(
     request: AgeGroupSelectionRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Set the rep's selected age group for dialing."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
@@ -583,7 +583,7 @@ async def set_age_group_selection(
 @router.get("/my/age-group")
 async def get_age_group_selection(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get the rep's current age group selection."""
     session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
@@ -594,7 +594,7 @@ async def get_age_group_selection(
 @router.get("/my/age-group-stats")
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
+    marketing_db: Session = Depends(get_db),
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
@@ -696,7 +696,7 @@ async def get_salesforce_lead_statuses(
 async def submit_lead_decision(
     request: LeadDecisionRequest,
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db)
 ):
     """Submit decision to claim or keep lead in dialer after connected call."""
     if request.decision not in ['claim', 'keep_in_dialer']:

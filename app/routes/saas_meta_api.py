@@ -15,7 +15,7 @@ from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
@@ -101,7 +101,7 @@ class MetaConnectionWithToken:
 
 async def require_meta_connection(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ) -> MetaConnectionWithToken:
     """
     Dependency that requires a valid Meta Ads connection with selected account.
@@ -166,7 +166,7 @@ def extract_leads_from_actions(actions: List[Dict]) -> int:
 @router.get("/status", response_model=SaaSMetaConnectionStatus)
 async def get_connection_status(
     current_user: SaaSUser = Depends(get_current_saas_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get Meta Ads connection status for current user"""
     connection = await get_user_meta_connection(current_user.id, db)
@@ -191,7 +191,7 @@ async def get_connection_status(
 @router.get("/accounts", response_model=List[SaaSMetaAccount])
 async def get_available_accounts(
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get available Meta ad accounts for the connected user"""
     connection = meta_conn.connection
@@ -240,7 +240,7 @@ async def get_available_accounts(
 async def get_kpis(
     days: int = Query(30, ge=1, le=90),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get KPI metrics for the selected Meta ad account"""
     connection = meta_conn.connection
@@ -314,7 +314,7 @@ async def get_campaigns(
     days: int = Query(30, ge=1, le=90),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get campaign performance data for the selected Meta ad account"""
     connection = meta_conn.connection
@@ -449,7 +449,7 @@ async def get_campaigns(
 async def get_daily_breakdown(
     days: int = Query(30, ge=1, le=90),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """Get daily performance breakdown for the selected Meta ad account"""
     connection = meta_conn.connection

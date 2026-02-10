@@ -13,7 +13,7 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage, WebsiteAsset, WebsiteDeployment
 
 from .schemas import (
@@ -108,7 +108,7 @@ async def list_section_categories(
 async def create_website(
     request: CreateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new website project.
@@ -177,7 +177,7 @@ async def list_websites(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """List all websites for the current user"""
     query = db.query(Website).filter(Website.user_id == current_user.id)
@@ -214,7 +214,7 @@ async def list_websites(
 async def get_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get a website with all its pages, assets, and deployments"""
     website = db.query(Website).filter(
@@ -284,7 +284,7 @@ async def update_website(
     website_id: int,
     request: UpdateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Update a website's settings"""
     website = db.query(Website).filter(
@@ -317,7 +317,7 @@ async def update_website(
 async def delete_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a website and all its pages, assets, and deployments"""
     website = db.query(Website).filter(
@@ -345,7 +345,7 @@ async def create_page(
     website_id: int,
     request: CreatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Add a new page to a website"""
     website = db.query(Website).filter(
@@ -415,7 +415,7 @@ async def update_page(
     page_id: int,
     request: UpdatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Update a page's content and settings"""
     website = db.query(Website).filter(
@@ -486,7 +486,7 @@ async def delete_page(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Delete a page from a website"""
     website = db.query(Website).filter(
@@ -517,7 +517,7 @@ async def reorder_pages(
     website_id: int,
     page_ids: List[int],
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Reorder pages by providing ordered list of page IDs"""
     website = db.query(Website).filter(
@@ -553,7 +553,7 @@ async def add_section(
     section: SectionConfig,
     position: Optional[int] = Query(None, description="Position to insert at (default: end)"),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Add a section to a page"""
     website = db.query(Website).filter(
@@ -596,7 +596,7 @@ async def remove_section(
     page_id: int,
     section_id: str,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Remove a section from a page"""
     website = db.query(Website).filter(
@@ -631,7 +631,7 @@ async def remove_section(
 @router.get("/stats/summary")
 async def get_website_stats(
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get summary statistics for the user's websites"""
     total_websites = db.query(Website).filter(Website.user_id == current_user.id).count()

@@ -47,7 +47,7 @@ from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.security import verify_salesforce_webhook
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import PowerDialerLead
 from app.services.salesforce_service import meta_lead_id_variants
 
@@ -205,7 +205,7 @@ def _update_in_memory_blocked_numbers(phones: List[str], reason: str):
 async def salesforce_dnc_webhook(
     request: Request,
     _auth: str = Depends(verify_salesforce_webhook),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Receive Salesforce Outbound Message for lead status changes.
@@ -357,7 +357,7 @@ async def salesforce_dnc_webhook(
 async def salesforce_keep_in_dialer_toggle(
     request: KeepInDialerRequest,
     _auth: str = Depends(verify_salesforce_webhook),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Toggle keep_in_dialer flag for a lead identified by meta_lead_id.
@@ -451,7 +451,7 @@ async def salesforce_keep_in_dialer_simple(
     meta_lead_id: Optional[str] = None,
     phone: Optional[str] = None,
     _auth: str = Depends(verify_salesforce_webhook),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
 ):
     """
     Simplified endpoint for toggling keep_in_dialer flag using query parameters.

@@ -13,7 +13,7 @@ from sqlalchemy import String, Text, inspect, text, Integer, Float, Boolean, Dat
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     CRMEnhancement,
     GoogleAdsData,
@@ -414,7 +414,7 @@ TABLE_METADATA = {
 @router.get("/tables", response_model=List[TableInfo])
 async def list_tables(
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get list of all available tables with row counts (cached for 5 minutes)
@@ -458,7 +458,7 @@ async def get_table_data(
     limit: int = Query(100, description="Maximum number of rows to return", le=1000),
     offset: int = Query(0, description="Number of rows to skip", ge=0),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get data from a specific table with optional filtering and sorting.
@@ -599,7 +599,7 @@ async def get_row_details(
     table_name: str,
     row_id: int,
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get detailed information for a specific row
@@ -654,7 +654,7 @@ async def get_row_details(
 async def get_table_schema(
     table_name: str,
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get schema information for a table including column names, types, and constraints.
@@ -707,7 +707,7 @@ async def export_table_data(
     sort_by: Optional[str] = Query(None, description="Column to sort by"),
     sort_order: Optional[str] = Query("desc", description="Sort order: asc or desc"),
     current_user: dict = Depends(get_current_user),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Export table data as CSV file with optional filtering and sorting.
@@ -840,7 +840,7 @@ async def export_table_data(
 
 
 @router.get("/health")
-async def health_check(db: Session = Depends(get_marketing_db)):
+async def health_check(db: Session = Depends(get_db)):
     """
     Check database connection health
     """

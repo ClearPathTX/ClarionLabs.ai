@@ -8,7 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import GoogleAdsData, KeywordPerformance, CallLevelData, CRMEnhancement
 
 router = APIRouter(prefix="/data", tags=["Data Access"])
@@ -30,7 +30,7 @@ class CampaignStats(BaseModel):
 async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get campaign performance data from AWS database
@@ -96,7 +96,7 @@ async def get_keywords(
     days: int = Query(default=30, description="Number of days to look back"),
     limit: int = Query(default=100, description="Maximum number of results"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get keyword performance data for ML analysis

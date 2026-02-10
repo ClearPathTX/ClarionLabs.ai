@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsiteDeployment
 
 from .schemas import DeployRequest, DeploymentResponse
@@ -32,7 +32,7 @@ async def deploy_website(
     website_id: int,
     request: DeployRequest = None,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Deploy a website to GitHub + Vercel.
@@ -196,7 +196,7 @@ async def deploy_website(
 async def list_deployments(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """List all deployments for a website."""
     website = db.query(Website).filter(
@@ -228,7 +228,7 @@ async def list_deployments(
 async def get_deployment_status(
     deployment_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """Get the current status of a deployment."""
     from app.integrations.vercel_client import vercel_client

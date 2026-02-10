@@ -20,7 +20,7 @@ from sqlalchemy import or_, and_, func, desc, asc
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     Prospect,
@@ -52,7 +52,7 @@ router = APIRouter(tags=["Lead Prospector - Leads"])
 async def toggle_saved_prospect(
     request: ToggleSavedRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Toggle the saved/bookmarked status for a prospect.
@@ -91,7 +91,7 @@ async def toggle_saved_prospect(
 @router.get("/saved-prospects", response_model=list[ProspectResponse])
 async def get_saved_prospects(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get all saved/bookmarked prospects for the current user.
@@ -116,7 +116,7 @@ async def get_saved_prospects(
 @router.delete("/saved-prospects/clear")
 async def clear_saved_prospects(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Clear all saved prospects for the current user.
@@ -146,7 +146,7 @@ async def clear_saved_prospects(
 async def get_my_leads(
     request: MyLeadsRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Get paginated My Leads with filtering, sorting, and search.
@@ -265,7 +265,7 @@ async def get_my_leads(
 async def bulk_update_lead_status(
     request: BulkStatusUpdateRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Bulk update the status of multiple leads.
@@ -315,7 +315,7 @@ async def bulk_update_lead_status(
 async def bulk_delete_leads(
     request: BulkDeleteRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Bulk delete or unsave multiple leads.
@@ -387,7 +387,7 @@ async def bulk_delete_leads(
 async def bulk_export_leads(
     request: BulkExportRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Export leads to CSV format.
@@ -480,7 +480,7 @@ async def bulk_export_leads(
 async def check_duplicates(
     request: DuplicateCheckRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
 ):
     """
     Check for duplicate leads based on email, phone, or LinkedIn URL.

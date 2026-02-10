@@ -165,14 +165,14 @@ async def send_lead_welcome_message(
     form_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     from app.models.sqlalchemy_models import MessageTemplate, PowerDialerLead, LeadMessage
-    from app.db.session import AppSessionLocal
+    from app.db.session import SessionLocal
     from app.models.sqlalchemy_models import Facility
 
     try:
         template = None
 
         # Use app database session for message templates
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             if form_id and facility_name:
                 template = app_db.query(MessageTemplate).filter(
                     MessageTemplate.form_id == form_id,
@@ -272,7 +272,7 @@ async def send_lead_welcome_message(
 
         # Also store in lead_messages table for conversation history in UI
         try:
-            with AppSessionLocal() as app_db:
+            with SessionLocal() as app_db:
                 lead_message = LeadMessage(
                     lead_id=lead_id,
                     direction="outbound",
