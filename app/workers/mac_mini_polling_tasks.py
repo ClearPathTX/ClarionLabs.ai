@@ -394,3 +394,122 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
 
     finally:
         app_db.close()
+
+
+@celery_app.task(
+    name="app.workers.mac_mini_polling_tasks.send_welcome_message",
+    time_limit=60,  # 60 second hard limit
+    soft_time_limit=45,  # 45 second soft limit
+)
+def send_welcome_message(
+    lead_id: int,
+    phone_number: str,
+    full_name: str = None,
+    facility_name: str = None,
+):
+    """
+    Celery task to send welcome message to new lead via Mac Mini fleet.
+
+    This task is queued when a new lead is created via Zapier webhook.
+    It runs asynchronously in a Celery worker and:
+    1. Checks if it's business hours (10 AM - 6 PM)
+    2. Builds personalized welcome message
+    3. Sends via Mac Mini fleet (geographic routing)
+    4. Records message in lead_messages table
+    5. Updates lead's welcome_message_sent_at field
+
+    Args:
+        lead_id: ID of the lead to message
+        phone_number: Lead phone number
+        full_name: Lead name for personalization
+        facility_name: Facility name for personalization
+    """
+    marketing_db = MarketingSessionLocal()
+    app_db = AppSessionLocal()
+
+    try:
+        logger.info(f"Processing welcome message for lead {lead_id}")
+
+        # Check business hours (10 AM - 6 PM local time)
+        now = datetime.now()
+        hour = now.hour
+        in_business_hours = 10 <= hour < 18
+
+        # Build personalized welcome message
+        if in_business_hours:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call shortly."
+        else:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call once our offices open."
+
+        logger.info(
+            f"Sending welcome message to lead {lead_id}: "
+            f"Business hours={in_business_hours}, Message='{message}'"
+        )
+
+        # Send message via Mac Mini fleet
+        fleet_manager = get_mac_mini_fleet_manager()
+        result = run_async(
+            fleet_manager.send_message(
+                to_phone=phone_number,
+                content=message,
+            )
+        )
+
+        if result:
+            # Record message in app database
+            db_message = LeadMessage(
+                lead_id=lead_id,
+                direction='outbound',
+                content=message,
+                message_provider='mac_mini',
+                mac_mini_device_id=result.get('device_id'),
+                mac_mini_phone_number=result.get('from_phone'),
+                status='sent',
+                sent_at=datetime.utcnow(),
+            )
+            app_db.add(db_message)
+            app_db.commit()
+
+            # Update lead's welcome message tracking
+            lead = marketing_db.query(PowerDialerLead).filter(
+                PowerDialerLead.id == lead_id
+            ).first()
+
+            if lead:
+                lead.welcome_message_sent_at = datetime.utcnow()
+                lead.welcome_message_id = result.get('message_id')
+                lead.welcome_message_status = 'sent'
+                marketing_db.commit()
+
+            logger.info(
+                f"✅ Welcome message sent to lead {lead_id} ({full_name}) "
+                f"via {result.get('device_id', 'unknown device')}"
+            )
+
+            return {
+                "status": "success",
+                "lead_id": lead_id,
+                "device_id": result.get('device_id'),
+                "sent_at": datetime.utcnow().isoformat(),
+            }
+        else:
+            logger.error(f"❌ Failed to send welcome message to lead {lead_id}")
+            return {
+                "status": "failed",
+                "lead_id": lead_id,
+                "error": "Fleet returned no result",
+                "failed_at": datetime.utcnow().isoformat(),
+            }
+
+    except Exception as e:
+        logger.error(f"❌ Error sending welcome message for lead {lead_id}: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "lead_id": lead_id,
+            "error": str(e),
+            "failed_at": datetime.utcnow().isoformat(),
+        }
+
+    finally:
+        marketing_db.close()
+        app_db.close()
