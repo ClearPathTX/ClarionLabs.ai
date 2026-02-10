@@ -95,9 +95,15 @@ class MacMiniFleetManager:
         for device_id in range(1, 5):
             config = devices_config.get(device_id)
             if not config:
-                raise ValueError(f"Missing configuration for device {device_id}")
+                logger.warning(f"Device {device_id} not configured, skipping")
+                continue
 
-            # Validate required fields
+            # Skip devices without a host (not configured)
+            if not config.get("host") or not config.get("phone"):
+                logger.info(f"Device {device_id} not configured (missing host or phone), skipping")
+                continue
+
+            # Validate required fields for configured devices
             required_fields = ["host", "phone", "state", "area_code", "lat", "lon"]
             for field in required_fields:
                 if not config.get(field):
@@ -125,6 +131,12 @@ class MacMiniFleetManager:
             logger.info(
                 f"Initialized Device {device_id}: {config['state']} "
                 f"({config['phone']}) at {config['host']}"
+            )
+
+        if not self._devices:
+            raise ValueError(
+                "No Mac mini devices configured! Set at least MAC_MINI_DEVICE_1_HOST "
+                "and other required Device 1 environment variables."
             )
 
         logger.info(f"Mac mini fleet initialized with {len(self._devices)} devices")

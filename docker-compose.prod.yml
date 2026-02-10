@@ -300,8 +300,8 @@ services:
       context: ./Front_End_UI/clearpath-ui
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: http://localhost:8000
-        VITE_API_KEY: clearpath-ml-dev-key-2024
+        VITE_API_URL: ${VITE_API_URL:-https://api.clarionlabs.ai}
+        VITE_API_KEY: ${VITE_API_KEY:-clearpath-ml-prod-key}
     container_name: clearpath-frontend
     expose:
       - "80"
