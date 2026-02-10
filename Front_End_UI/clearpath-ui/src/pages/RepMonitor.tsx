@@ -180,10 +180,20 @@ export const RepMonitor = () => {
   // Check if rep's session is stale (running but no calls for 30+ minutes)
   const isRepStale = (rep: RepSessionStatus): boolean => {
     if (!isRepActive(rep)) return false
-    if (!rep.last_call_at) return true // Running with no calls ever = stale
+
+    const now = new Date()
+
+    if (!rep.last_call_at) {
+      // No calls yet - only stale if session started 5+ minutes ago
+      if (rep.started_at) {
+        const started = new Date(rep.started_at)
+        const minutesSinceStart = (now.getTime() - started.getTime()) / (1000 * 60)
+        return minutesSinceStart >= 5
+      }
+      return false // No start time info, don't flag
+    }
 
     const lastCall = new Date(rep.last_call_at)
-    const now = new Date()
     const minutesSinceLastCall = (now.getTime() - lastCall.getTime()) / (1000 * 60)
 
     return minutesSinceLastCall >= 30 // Stale if no calls for 30+ minutes

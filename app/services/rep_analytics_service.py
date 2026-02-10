@@ -356,7 +356,7 @@ class RepAnalyticsService:
             no_answers = 1 if call_attempt.outcome == 'no_answer' else 0
             busy_signals = 1 if call_attempt.outcome == 'busy' else 0
             voicemails = 1 if call_attempt.outcome == 'voicemail' else 0
-            screening_detected = 1 if call_attempt.outcome == 'screening' else 0
+            screening_detected = 1 if call_attempt.outcome == 'screening_detected' else 0
             failed_calls = 1 if call_attempt.outcome == 'failed' else 0
 
             # Build the update values

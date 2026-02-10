@@ -13,10 +13,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_api_key
 from app.db.session import Base, app_engine, get_marketing_db
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_organization_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
-# from app.routes.website_builder import router as website_builder_router  # Temporarily disabled due to router configuration issue
-# from app.routes.ben import router as ben_router  # Temporarily disabled due to import errors
-# from app.routes.prospector import router as prospector_router  # Temporarily disabled due to import errors
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
+from app.routes.website_builder import router as website_builder_router
+from app.routes.ben import router as ben_router
+from app.routes.prospector import router as prospector_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
@@ -92,16 +92,16 @@ app.include_router(recommendation_feedback_api.router)  # Recommendation feedbac
 app.include_router(manual_actions_api.router)  # Manual action tracking and outcome measurement
 app.include_router(search_term_optimizer_api.router)  # Search term optimization API (Phase 5)
 app.include_router(messaging_api.router)  # Team messaging (DMs, shared conversations, chat rooms)
-# app.include_router(prospector_router)  # Lead Prospector - Find businesses without websites (modular) - Temporarily disabled
+app.include_router(prospector_router)  # Lead Prospector - Find businesses without websites (modular)
 app.include_router(change_history_api.router)  # Change history and outcome tracking
 app.include_router(tasks_api.router)  # Task management system
-# app.include_router(website_builder_router)  # Website Builder - Create and deploy Next.js websites (modular) - Temporarily disabled
+app.include_router(website_builder_router)  # Website Builder - Create and deploy Next.js websites (modular)
 app.include_router(media_api.router)  # Media Generator - AI-powered ad creatives with Sora
 app.include_router(job_status_api.router)  # Job Status Tracking - Real-time media generation progress
 app.include_router(meta_api.router)  # Meta (Facebook/Instagram) Ads Dashboard
 app.include_router(meta_analyst_api.router)  # Meta Ads AI Analyst
 app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue detection, demographics, anomalies
-# app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular) - Temporarily disabled
+app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
@@ -115,7 +115,6 @@ app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token 
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
 app.include_router(saas_billing_api.router)  # SaaS Billing - Stripe subscription management
 app.include_router(saas_meta_api.router)  # SaaS Meta Ads - Live Meta API data for SaaS users
-app.include_router(saas_organization_api.router)  # SaaS Organizations - Multi-tenant team management
 app.include_router(meta_leads_api.router)  # Meta Lead Ads - Direct webhook from Facebook (replaces Zapier)
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy

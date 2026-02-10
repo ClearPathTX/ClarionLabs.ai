@@ -115,9 +115,9 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
 
-    # Encryption key for sensitive data at rest (OAuth tokens, API keys)
-    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-    ENCRYPTION_KEY: Optional[str] = os.getenv("ENCRYPTION_KEY")
+    # Previous encryption key for key rotation (optional)
+    # Set this when rotating keys to allow decryption of old tokens
+    ENCRYPTION_KEY_PREVIOUS: Optional[str] = os.getenv("ENCRYPTION_KEY_PREVIOUS")
 
     # Celery settings
     REDIS_URL: Optional[str] = os.getenv("REDIS_URL", "redis://localhost:6379/0")

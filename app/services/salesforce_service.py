@@ -393,23 +393,29 @@ async def find_salesforce_lead_by_meta_id(
         return None
 
 
-# Known keys for insurance provider in form_responses JSONB
-INSURANCE_PROVIDER_KEYS = [
-    "who_is_your_insurance_provider?",
-    "who_is_your_insurance_provider",
-    "insurance_provider",
-    "who_provides_your_insurance?",
-    "who_provides_your_insurance",
-    "insurance",
-]
+# Keywords indicating the key holds a provider/carrier NAME (not yes/no)
+_PROVIDER_KEYWORDS = ["insurance_provider", "insurance_carrier"]
+# Patterns for yes/no insurance questions — skip these as provider names
+_YESNO_PATTERNS = ["do_you_actively", "do_you_have", "do_you_know"]
+
+
+def _clean_insurance_value(value) -> Optional[str]:
+    """Clean an insurance value from form_responses."""
+    if value and isinstance(value, str) and value.strip():
+        return value.strip().replace("_", " ")
+    return None
 
 
 def extract_insurance_provider(form_responses: Optional[Dict]) -> Optional[str]:
     """
     Extract insurance provider from form_responses JSONB.
 
-    The key varies across different Meta lead forms. Checks known key variants
-    and returns the first non-empty match.
+    Uses a multi-pass dynamic approach to handle varying field names
+    across different Meta lead forms:
+      1. Exact known keys (highest confidence)
+      2. Dynamic match on keys containing "insurance_provider" or "insurance_carrier"
+      3. Keys about "who provides your insurance" (often has the provider name)
+      4. Any key containing "insurance" that isn't a yes/no question
 
     Args:
         form_responses: JSONB dict from PowerDialerLead.form_responses
@@ -420,19 +426,42 @@ def extract_insurance_provider(form_responses: Optional[Dict]) -> Optional[str]:
     if not form_responses or not isinstance(form_responses, dict):
         return None
 
-    for key in INSURANCE_PROVIDER_KEYS:
-        value = form_responses.get(key)
-        if value and isinstance(value, str) and value.strip():
-            # Clean up underscored values from Meta forms (e.g. "blue_cross" -> "blue cross")
-            cleaned = value.strip().replace("_", " ")
-            return cleaned
+    # Pass 1: Exact known keys (highest confidence)
+    for key in [
+        "who_is_your_insurance_provider?",
+        "who_is_your_insurance_provider",
+        "who_is_your_insurance_carrier?",
+        "who_is_your_insurance_carrier",
+        "insurance_provider",
+    ]:
+        result = _clean_insurance_value(form_responses.get(key))
+        if result:
+            return result
 
-    # Case-insensitive fallback
-    lower_responses = {k.lower(): v for k, v in form_responses.items()}
-    for key in INSURANCE_PROVIDER_KEYS:
-        value = lower_responses.get(key.lower())
-        if value and isinstance(value, str) and value.strip():
-            return value.strip().replace("_", " ")
+    # Pass 2: Dynamic — any key containing "insurance_provider" or "insurance_carrier"
+    for key, value in form_responses.items():
+        lower_key = key.lower()
+        if any(kw in lower_key for kw in _PROVIDER_KEYWORDS):
+            result = _clean_insurance_value(value)
+            if result:
+                return result
+
+    # Pass 3: "who provides your insurance" (often has provider name like "medicare / medicaid")
+    for key, value in form_responses.items():
+        if "provides_your_insurance" in key.lower() or "provides your insurance" in key.lower():
+            result = _clean_insurance_value(value)
+            if result:
+                return result
+
+    # Pass 4: Any key containing "insurance" that isn't a yes/no question
+    for key, value in form_responses.items():
+        lower_key = key.lower()
+        if "insurance" in lower_key:
+            if any(skip in lower_key for skip in _YESNO_PATTERNS):
+                continue
+            result = _clean_insurance_value(value)
+            if result:
+                return result
 
     return None
 
@@ -444,12 +473,11 @@ async def sync_insurance_to_salesforce(
     marketing_db: Session
 ) -> Optional[str]:
     """
-    Sync a PowerDialerLead's insurance to Salesforce (ongoing sync for new leads).
+    Find the matching Salesforce lead, cache its ID, and push Insurance__c if available.
 
-    Meta_Lead_ID__c is populated by a separate instant workflow, so this function
-    uses it to find the correct SF lead and only updates Insurance__c.
-
-    Lookup: Meta_Lead_ID__c (set by another workflow) → phone fallback if not yet available.
+    1. Find SF lead by Meta_Lead_ID__c (then phone fallback)
+    2. Cache salesforce_lead_id back to our DB (always, even without insurance)
+    3. If insurance data exists, push Insurance__c + Meta_Lead_ID__c to SF
 
     Args:
         lead: PowerDialerLead record with meta_lead_id and form_responses
@@ -458,22 +486,14 @@ async def sync_insurance_to_salesforce(
         marketing_db: Marketing database session (for caching SF lead ID)
 
     Returns:
-        Salesforce Lead ID if matched and updated, None otherwise
+        Salesforce Lead ID if found, None otherwise
     """
     if not lead.meta_lead_id:
         return None
 
-    # Only proceed if there's insurance to sync
-    insurance = extract_insurance_provider(lead.form_responses)
-    if not insurance:
-        logger.debug(f"SF-SYNC: No insurance data for lead {lead.id}, skipping")
-        return None
-
     try:
-        sf_lead_id = None
-
         # Mark that we've attempted a sync (for retry logic)
-        # Only set on first attempt - don't update on retries
+        # Only set on first attempt — don't update on retries
         if not lead.salesforce_sync_attempted_at:
             lead.salesforce_sync_attempted_at = datetime.utcnow()
             try:
@@ -496,8 +516,31 @@ async def sync_insurance_to_salesforce(
             logger.info(f"SF-SYNC: No Salesforce Lead found for lead {lead.id} (meta_lead_id={lead.meta_lead_id})")
             return None
 
-        # Update Insurance__c on the SF lead (Meta_Lead_ID__c is set by SF workflow)
+        # 3. Cache salesforce_lead_id back to our DB (always, even without insurance)
+        try:
+            lead.salesforce_lead_id = sf_lead_id
+            lead.salesforce_instance_url = instance_url
+            lead.salesforce_link_source = "sync"
+            lead.salesforce_last_sync_at = datetime.utcnow()
+            marketing_db.commit()
+            logger.info(f"SF-SYNC: Cached SF lead ID {sf_lead_id} on PowerDialerLead {lead.id}")
+        except Exception as db_err:
+            logger.warning(f"SF-SYNC: Failed to cache SF lead ID on lead {lead.id}: {db_err}")
+            try:
+                marketing_db.rollback()
+            except Exception:
+                pass
+
+        # 4. Push insurance to SF if available
+        insurance = extract_insurance_provider(lead.form_responses)
+        if not insurance:
+            logger.debug(f"SF-SYNC: No insurance data for lead {lead.id}, SF link cached only")
+            return sf_lead_id
+
         update_fields = {"Insurance__c": insurance}
+        cleaned_meta_id = clean_meta_lead_id(lead.meta_lead_id)
+        if cleaned_meta_id:
+            update_fields["Meta_Lead_ID__c"] = cleaned_meta_id
 
         success = await update_salesforce_lead_fields(
             sf_lead_id, update_fields, access_token, instance_url
@@ -505,26 +548,10 @@ async def sync_insurance_to_salesforce(
 
         if success:
             logger.info(f"SF-SYNC: Updated Lead {sf_lead_id} Insurance__c={insurance}")
-
-            # Cache salesforce_lead_id back to our DB
-            try:
-                lead.salesforce_lead_id = sf_lead_id
-                lead.salesforce_instance_url = instance_url
-                lead.salesforce_link_source = "sync"
-                lead.salesforce_last_sync_at = datetime.utcnow()
-                marketing_db.commit()
-                logger.info(f"SF-SYNC: Cached SF lead ID {sf_lead_id} on PowerDialerLead {lead.id}")
-            except Exception as db_err:
-                logger.warning(f"SF-SYNC: Failed to cache SF lead ID on lead {lead.id}: {db_err}")
-                try:
-                    marketing_db.rollback()
-                except Exception:
-                    pass
-
-            return sf_lead_id
         else:
-            logger.warning(f"SF-SYNC: Failed to update Lead {sf_lead_id} for lead {lead.id}")
-            return None
+            logger.warning(f"SF-SYNC: Failed to update Insurance__c on Lead {sf_lead_id} for lead {lead.id}")
+
+        return sf_lead_id
 
     except Exception as e:
         logger.error(f"SF-SYNC: Error syncing lead {lead.id} to Salesforce: {e}")
@@ -686,6 +713,47 @@ async def update_lead_status(
 
     except Exception as e:
         logger.error(f"Error updating Salesforce Lead status: {e}")
+        return False
+
+
+async def update_lead_keep_in_dialer(
+    salesforce_lead_id: str,
+    keep_in_dialer: bool,
+    access_token: str,
+    instance_url: str
+) -> bool:
+    """
+    Update the Keep_In_Dialer_Clarion__c checkbox field on a Salesforce Lead.
+
+    Args:
+        salesforce_lead_id: The Salesforce Lead ID
+        keep_in_dialer: Boolean value for the checkbox
+        access_token: Valid Salesforce access token
+        instance_url: Salesforce instance URL
+
+    Returns:
+        True if successful, False otherwise
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.patch(
+                f"{instance_url}/services/data/v59.0/sobjects/Lead/{salesforce_lead_id}",
+                json={"Keep_In_Dialer_Clarion__c": keep_in_dialer},
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json"
+                }
+            )
+
+            if response.status_code not in [200, 204]:
+                logger.error(f"Salesforce Keep_In_Dialer_Clarion__c update failed: {response.status_code} {response.text}")
+                return False
+
+            logger.info(f"Updated Salesforce Lead {salesforce_lead_id} Keep_In_Dialer_Clarion__c to: {keep_in_dialer}")
+            return True
+
+    except Exception as e:
+        logger.error(f"Error updating Salesforce Keep_In_Dialer_Clarion__c: {e}")
         return False
 
 
@@ -869,10 +937,15 @@ async def log_call_to_salesforce_background(
             logger.info(f"Lead {lead_id} not found in Salesforce, skipping activity log")
             return
 
+        # Use DB attempts (authoritative) instead of passed-in value which may be stale
+        db_attempts = lead.attempts or 0
+        if db_attempts > 0 and db_attempts != attempt_number:
+            logger.info(f"SF-ACTIVITY: Using DB attempts ({db_attempts}) over in-memory ({attempt_number}) for lead {lead_id}")
+
         # Build task description
         description_parts = [
             f"Rep: {rep_name}",
-            f"Attempt: #{attempt_number}",
+            f"Attempt: #{db_attempts}",
             f"Outcome: {outcome}"
         ]
 

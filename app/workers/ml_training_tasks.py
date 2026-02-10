@@ -133,7 +133,7 @@ def learn_from_feedback():
     logger.info("Starting feedback learning process...")
 
     DATABASE_URL = (
-        f"postgresql://{settings.APP_DB_SERVER}:{settings.APP_DB_USER}:{settings.APP_DB_PASSWORD}"
+        f"postgresql://{settings.APP_DB_USER}:{settings.APP_DB_PASSWORD}"
         f"@{settings.APP_DB_SERVER}:{settings.APP_DB_PORT}/{settings.APP_DB_NAME}"
     )
 
@@ -195,20 +195,172 @@ def learn_from_feedback():
 
 
 @shared_task(name='evaluate_model_performance')
-def evaluate_model_performance():
+def evaluate_model_performance(evaluation_days: int = 7):
     """
     Evaluate current model performance against recent data.
     Helps detect model drift and degradation.
+
+    Args:
+        evaluation_days: Number of recent days to evaluate on (default: 7)
+
+    Returns:
+        Dictionary with performance metrics and drift detection results
     """
-    logger.info("Evaluating model performance...")
+    logger.info(f"Evaluating model performance on last {evaluation_days} days...")
 
-    # Implementation would:
-    # 1. Load current models
-    # 2. Test on recent data (last 7 days)
-    # 3. Compare metrics to baseline
-    # 4. Alert if performance degrades
+    # Create database connection
+    DATABASE_URL = (
+        f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
+        f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
+    )
 
-    return {"status": "not_implemented"}
+    engine = create_engine(DATABASE_URL)
+    SessionLocal = sessionmaker(bind=engine)
+    db = SessionLocal()
+
+    results = {
+        "status": "success",
+        "evaluation_period_days": evaluation_days,
+        "models": {},
+        "drift_detected": False,
+        "alerts": [],
+        "timestamp": datetime.now().isoformat()
+    }
+
+    try:
+        # Evaluate Call Prediction Model
+        logger.info("Evaluating Call Prediction Model...")
+        try:
+            call_engineer = CallPredictionFeatureEngineer(db)
+            call_end_date = datetime.now()
+            call_start_date = call_end_date - timedelta(days=evaluation_days)
+
+            call_df = call_engineer.create_training_dataset(
+                start_date=call_start_date,
+                end_date=call_end_date,
+                min_impressions=1
+            )
+
+            if not call_df.empty and len(call_df) >= 10:
+                call_model = CallPredictionModel(model_dir="./models/call_prediction")
+                call_model.load()
+
+                # Evaluate on recent data
+                call_metrics = call_model.evaluate(call_df)
+
+                results["models"]["call_prediction"] = {
+                    "status": "evaluated",
+                    "samples": len(call_df),
+                    "metrics": call_metrics,
+                    "evaluation_date": datetime.now().isoformat()
+                }
+
+                # Check for drift (compare to baseline thresholds)
+                if call_metrics.get("classification", {}).get("auc", 1.0) < 0.65:
+                    results["drift_detected"] = True
+                    results["alerts"].append({
+                        "model": "call_prediction",
+                        "type": "performance_degradation",
+                        "message": f"Call Prediction AUC dropped to {call_metrics['classification']['auc']:.3f} (threshold: 0.65)",
+                        "severity": "warning"
+                    })
+                    logger.warning(f"Call Prediction performance degradation detected: AUC={call_metrics['classification']['auc']:.3f}")
+
+            else:
+                results["models"]["call_prediction"] = {
+                    "status": "insufficient_data",
+                    "samples": len(call_df) if not call_df.empty else 0,
+                    "message": "Not enough recent data for evaluation"
+                }
+
+        except FileNotFoundError:
+            results["models"]["call_prediction"] = {
+                "status": "not_trained",
+                "message": "Model not found - needs training"
+            }
+        except Exception as e:
+            logger.error(f"Error evaluating Call Prediction: {e}")
+            results["models"]["call_prediction"] = {
+                "status": "error",
+                "error": str(e)
+            }
+
+        # Evaluate Lead Prediction Model
+        logger.info("Evaluating Lead Prediction Model...")
+        try:
+            lead_engineer = LeadPredictionFeatureEngineer(db)
+            lead_end_date = datetime.now()
+            lead_start_date = lead_end_date - timedelta(days=evaluation_days)
+
+            lead_df = lead_engineer.create_training_dataset(
+                start_date=lead_start_date,
+                end_date=lead_end_date,
+                min_clicks=1
+            )
+
+            if not lead_df.empty and len(lead_df) >= 10:
+                lead_model = LeadPredictionModel(model_dir="./models/lead_prediction")
+                lead_model.load()
+
+                # Evaluate on recent data
+                lead_metrics = lead_model.evaluate(lead_df)
+
+                results["models"]["lead_prediction"] = {
+                    "status": "evaluated",
+                    "samples": len(lead_df),
+                    "metrics": lead_metrics,
+                    "evaluation_date": datetime.now().isoformat()
+                }
+
+                # Check for drift (R² dropping significantly or MAE increasing)
+                r2 = lead_metrics.get("metrics", {}).get("r2", 1.0)
+                if r2 < 0.3:
+                    results["drift_detected"] = True
+                    results["alerts"].append({
+                        "model": "lead_prediction",
+                        "type": "performance_degradation",
+                        "message": f"Lead Prediction R² dropped to {r2:.3f} (threshold: 0.3)",
+                        "severity": "warning"
+                    })
+                    logger.warning(f"Lead Prediction performance degradation detected: R²={r2:.3f}")
+
+            else:
+                results["models"]["lead_prediction"] = {
+                    "status": "insufficient_data",
+                    "samples": len(lead_df) if not lead_df.empty else 0,
+                    "message": "Not enough recent data for evaluation"
+                }
+
+        except FileNotFoundError:
+            results["models"]["lead_prediction"] = {
+                "status": "not_trained",
+                "message": "Model not found - needs training"
+            }
+        except Exception as e:
+            logger.error(f"Error evaluating Lead Prediction: {e}")
+            results["models"]["lead_prediction"] = {
+                "status": "error",
+                "error": str(e)
+            }
+
+        # Summary
+        evaluated_count = sum(1 for m in results["models"].values() if m.get("status") == "evaluated")
+        logger.info(f"Model evaluation complete: {evaluated_count} models evaluated, drift_detected={results['drift_detected']}")
+
+        if results["drift_detected"]:
+            logger.warning(f"Model drift detected! Alerts: {len(results['alerts'])}")
+
+        return results
+
+    except Exception as e:
+        logger.error(f"Error during model evaluation: {e}")
+        return {
+            "status": "error",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
+    finally:
+        db.close()
 
 
 @shared_task(name='link_recs_to_changes')

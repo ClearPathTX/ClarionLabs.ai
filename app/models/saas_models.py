@@ -1,9 +1,7 @@
 """
 SaaS Platform Database Models
 
-Models for the multi-tenant SaaS marketing platform:
-- SaaSOrganization: Company/team entity for multi-tenancy
-- SaaSOrganizationMember: User membership in organizations with roles
+Models for the SaaS marketing platform:
 - SaaSUser: Customer accounts (separate from internal users)
 - SaaSoAuthConnection: OAuth tokens for external service integrations
 - SaaSRefreshToken: JWT refresh tokens for session management
@@ -13,11 +11,9 @@ import uuid
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional
-from enum import Enum
-
 from sqlalchemy import (
     Column, String, DateTime, Boolean, Text, ForeignKey,
-    Index, UniqueConstraint, Integer, Enum as SQLEnum
+    Index, UniqueConstraint, Integer
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSON
 from sqlalchemy.orm import relationship
@@ -31,137 +27,12 @@ def generate_uuid():
     return str(uuid.uuid4())
 
 
-class OrganizationRole(str, Enum):
-    """Roles within an organization"""
-    OWNER = "owner"      # Full control, can delete org, manage billing
-    ADMIN = "admin"      # Can manage members, connections, settings
-    MEMBER = "member"    # Can view and use connections
-    VIEWER = "viewer"    # Read-only access
-
-
-class SaaSOrganization(Base):
-    """
-    Organization/Company entity for multi-tenancy.
-
-    Organizations:
-    - Own OAuth connections (shared across members)
-    - Have billing/subscription (Stripe)
-    - Can have multiple members with different roles
-    """
-    __tablename__ = "saas_organizations"
-
-    id = Column(String(36), primary_key=True, default=generate_uuid)
-    name = Column(String(255), nullable=False)
-    slug = Column(String(100), unique=True, nullable=False, index=True)  # URL-friendly identifier
-
-    # Billing (subscription at org level)
-    stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
-    stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
-    subscription_tier = Column(String(50), default='free', nullable=False)  # free, professional, enterprise
-    subscription_status = Column(String(50), default='trialing', nullable=False)
-    subscription_current_period_end = Column(DateTime, nullable=True)
-    subscription_cancel_at_period_end = Column(Boolean, default=False)
-    trial_ends_at = Column(DateTime, nullable=True)
-
-    # Settings
-    settings = Column(JSON, nullable=True)  # timezone, branding, notification preferences
-
-    # Status
-    is_active = Column(Boolean, default=True, index=True)
-
-    # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    members = relationship(
-        "SaaSOrganizationMember",
-        back_populates="organization",
-        cascade="all, delete-orphan"
-    )
-    oauth_connections = relationship(
-        "SaaSoAuthConnection",
-        back_populates="organization",
-        foreign_keys="SaaSoAuthConnection.organization_id",
-        cascade="all, delete-orphan"
-    )
-    billing_events = relationship(
-        "SaaSBillingEvent",
-        back_populates="organization",
-        foreign_keys="SaaSBillingEvent.organization_id",
-        cascade="all, delete-orphan"
-    )
-
-    __table_args__ = (
-        Index('ix_saas_org_subscription', 'subscription_tier', 'subscription_status'),
-    )
-
-    def __repr__(self):
-        return f"<SaaSOrganization(id={self.id}, name={self.name}, slug={self.slug})>"
-
-
-class SaaSOrganizationMember(Base):
-    """
-    Membership linking users to organizations with roles.
-
-    Supports:
-    - Multiple users per organization
-    - Different roles (owner, admin, member, viewer)
-    - Invitation tracking
-    """
-    __tablename__ = "saas_organization_members"
-
-    id = Column(String(36), primary_key=True, default=generate_uuid)
-    organization_id = Column(
-        String(36),
-        ForeignKey('saas_organizations.id', ondelete='CASCADE'),
-        nullable=False,
-        index=True
-    )
-    user_id = Column(
-        String(36),
-        ForeignKey('saas_users.id', ondelete='CASCADE'),
-        nullable=False,
-        index=True
-    )
-
-    # Role within organization
-    role = Column(String(20), default='member', nullable=False)  # owner, admin, member, viewer
-
-    # Invitation tracking
-    invited_by_id = Column(String(36), ForeignKey('saas_users.id'), nullable=True)
-    invited_at = Column(DateTime, nullable=True)
-    accepted_at = Column(DateTime, nullable=True)
-    is_pending = Column(Boolean, default=False)  # True if invitation pending
-
-    # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    organization = relationship("SaaSOrganization", back_populates="members")
-    user = relationship("SaaSUser", back_populates="organization_memberships", foreign_keys=[user_id])
-    invited_by = relationship("SaaSUser", foreign_keys=[invited_by_id])
-
-    __table_args__ = (
-        UniqueConstraint('organization_id', 'user_id', name='uix_org_member_user'),
-        Index('ix_org_member_role', 'organization_id', 'role'),
-    )
-
-    def __repr__(self):
-        return f"<SaaSOrganizationMember(org={self.organization_id}, user={self.user_id}, role={self.role})>"
-
-
 class SaaSUser(Base):
     """
     SaaS platform user accounts.
 
     Separate from internal User model to maintain clear separation
     between internal ClearPath employees and external SaaS customers.
-
-    Users can belong to organizations via SaaSOrganizationMember.
-    Legacy fields (subscription, billing) are kept for backwards compatibility
-    but new users should use organization-level billing.
     """
     __tablename__ = "saas_users"
 
@@ -172,20 +43,12 @@ class SaaSUser(Base):
     last_name = Column(String(100), nullable=True)
     company_name = Column(String(255), nullable=False)
 
-    # Default organization (for quick access to primary org)
-    default_organization_id = Column(
-        String(36),
-        ForeignKey('saas_organizations.id', ondelete='SET NULL'),
-        nullable=True,
-        index=True
-    )
-
-    # Subscription information (legacy - prefer organization-level billing)
+    # Subscription information
     subscription_tier = Column(String(50), default='free', nullable=False)  # free, professional
     subscription_status = Column(String(50), default='trialing', nullable=False)  # trialing, active, canceled, past_due
     trial_ends_at = Column(DateTime, nullable=True)
 
-    # Stripe billing (legacy - prefer organization-level billing)
+    # Stripe billing
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
     subscription_current_period_end = Column(DateTime, nullable=True)
@@ -198,7 +61,6 @@ class SaaSUser(Base):
     # Email verification
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
-    email_verification_sent_at = Column(DateTime, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -206,16 +68,6 @@ class SaaSUser(Base):
     last_login = Column(DateTime, nullable=True)
 
     # Relationships
-    default_organization = relationship(
-        "SaaSOrganization",
-        foreign_keys=[default_organization_id]
-    )
-    organization_memberships = relationship(
-        "SaaSOrganizationMember",
-        back_populates="user",
-        foreign_keys="SaaSOrganizationMember.user_id",
-        cascade="all, delete-orphan"
-    )
     oauth_connections = relationship(
         "SaaSoAuthConnection",
         back_populates="user",
@@ -238,18 +90,6 @@ class SaaSUser(Base):
         Index('ix_saas_user_email_active', 'email', 'is_active'),
         Index('ix_saas_user_subscription', 'subscription_tier', 'subscription_status'),
     )
-
-    @property
-    def organizations(self):
-        """Get all organizations this user belongs to."""
-        return [m.organization for m in self.organization_memberships if m.organization]
-
-    def get_role_in_org(self, organization_id: str) -> str:
-        """Get user's role in a specific organization."""
-        for m in self.organization_memberships:
-            if m.organization_id == organization_id:
-                return m.role
-        return None
 
     def __repr__(self):
         return f"<SaaSUser(id={self.id}, email={self.email}, company={self.company_name})>"
@@ -307,10 +147,6 @@ class SaaSoAuthConnection(Base):
     """
     OAuth connections for external service integrations.
 
-    Connections can be owned by:
-    - An organization (shared across team members) - preferred
-    - A user (legacy, for backwards compatibility)
-
     Stores encrypted access/refresh tokens for:
     - Google Ads (MCC and individual accounts)
     - Google Analytics 4
@@ -322,25 +158,11 @@ class SaaSoAuthConnection(Base):
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
 
-    # Owner - either organization or user (one must be set)
-    organization_id = Column(
-        String(36),
-        ForeignKey('saas_organizations.id', ondelete='CASCADE'),
-        nullable=True,
-        index=True
-    )
     user_id = Column(
         String(36),
         ForeignKey('saas_users.id', ondelete='CASCADE'),
-        nullable=True,  # Changed to nullable for org-level connections
+        nullable=False,
         index=True
-    )
-
-    # Who created/connected this (for audit)
-    connected_by_user_id = Column(
-        String(36),
-        ForeignKey('saas_users.id'),
-        nullable=True
     )
 
     # Service identification
@@ -369,39 +191,20 @@ class SaaSoAuthConnection(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
-    organization = relationship(
-        "SaaSOrganization",
-        back_populates="oauth_connections",
-        foreign_keys=[organization_id]
-    )
     user = relationship(
         "SaaSUser",
         back_populates="oauth_connections",
         foreign_keys=[user_id]
     )
-    connected_by = relationship("SaaSUser", foreign_keys=[connected_by_user_id])
 
     __table_args__ = (
-        # Unique constraint: one connection per service per owner (org or user)
-        UniqueConstraint('organization_id', 'service', name='uix_saas_oauth_org_service'),
         UniqueConstraint('user_id', 'service', name='uix_saas_oauth_user_service'),
         Index('ix_saas_oauth_service', 'service'),
         Index('ix_saas_oauth_health', 'is_connected', 'is_healthy'),
     )
 
-    @property
-    def owner_id(self) -> str:
-        """Get the owner ID (organization or user)."""
-        return self.organization_id or self.user_id
-
-    @property
-    def owner_type(self) -> str:
-        """Get the owner type ('organization' or 'user')."""
-        return "organization" if self.organization_id else "user"
-
     def __repr__(self):
-        owner = f"org={self.organization_id}" if self.organization_id else f"user={self.user_id}"
-        return f"<SaaSoAuthConnection({owner}, service={self.service}, connected={self.is_connected})>"
+        return f"<SaaSoAuthConnection(user={self.user_id}, service={self.service}, connected={self.is_connected})>"
 
     # =========================================================================
     # Token Encryption/Decryption Helper Methods
@@ -509,43 +312,29 @@ class SaaSBillingEvent(Base):
     Audit log for Stripe billing events.
 
     Records all webhook events for debugging, compliance, and analytics.
-    Can be associated with an organization (preferred) or user (legacy).
     """
     __tablename__ = "saas_billing_events"
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
-
-    # Owner - either organization or user
-    organization_id = Column(
-        String(36),
-        ForeignKey('saas_organizations.id', ondelete='CASCADE'),
-        nullable=True,
-        index=True
-    )
     user_id = Column(
         String(36),
         ForeignKey('saas_users.id', ondelete='CASCADE'),
-        nullable=True,  # Changed to nullable for org-level billing
+        nullable=False,
         index=True
     )
 
     # Stripe event data
     stripe_event_id = Column(String(255), nullable=False, unique=True)
-    event_type = Column(String(100), nullable=False)  # checkout.session.completed, invoice.paid, etc.
+    event_type = Column(String(100), nullable=False)
     amount_cents = Column(Integer, nullable=True)
     currency = Column(String(3), nullable=True)
     status = Column(String(50), nullable=True)
-    event_metadata = Column(JSON, nullable=True)  # Store full Stripe event data
+    event_metadata = Column(JSON, nullable=True)
 
     # Timestamp
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     # Relationships
-    organization = relationship(
-        "SaaSOrganization",
-        back_populates="billing_events",
-        foreign_keys=[organization_id]
-    )
     user = relationship(
         "SaaSUser",
         back_populates="billing_events",
@@ -554,7 +343,6 @@ class SaaSBillingEvent(Base):
 
     __table_args__ = (
         Index('ix_saas_billing_events_event_type', 'event_type'),
-        Index('ix_saas_billing_events_org', 'organization_id', 'created_at'),
     )
 
     def __repr__(self):

@@ -166,7 +166,7 @@ def verify_admin_token(token: str) -> Optional[User]:
 
         with AppSessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
-            if not user or user.role != 'rep_admin':
+            if not user or user.role not in ('admin', 'rep_admin'):
                 return None
             return user
 
@@ -198,7 +198,7 @@ def verify_rep_token(token: str) -> Optional[User]:
 
         with AppSessionLocal() as db:
             user = db.query(User).filter(User.id == int(user_id)).first()
-            if not user or user.role not in ('rep', 'rep_admin'):
+            if not user or user.role not in ('admin', 'rep', 'rep_admin'):
                 return None
             return user
 
@@ -445,6 +445,8 @@ async def broadcast_call_transferred_to_rep(
     last_outcome: Optional[str] = None,
     agent_id: Optional[int] = None,
     agent_name: Optional[str] = None,
+    salesforce_lead_id: Optional[str] = None,
+    salesforce_instance_url: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event to a specific rep.
@@ -471,6 +473,8 @@ async def broadcast_call_transferred_to_rep(
         'last_outcome': last_outcome,
         'agent_id': agent_id,
         'agent_name': agent_name,
+        'salesforce_lead_id': salesforce_lead_id,
+        'salesforce_instance_url': salesforce_instance_url,
     }
 
     manager = RepWebSocketManager.get_instance()

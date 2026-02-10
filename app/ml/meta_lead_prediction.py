@@ -721,6 +721,10 @@ class MetaLeadPredictionModel:
 
         if os.path.exists(encoders_path):
             self.label_encoders = joblib.load(encoders_path)
+        else:
+            # Initialize empty encoders if file missing - categorical features will use defaults
+            self.label_encoders = {}
+            logger.warning(f"Label encoders not found at {encoders_path} - categorical encoding will use defaults")
 
         logger.success(f"Meta lead model loaded from {self.model_dir}")
 

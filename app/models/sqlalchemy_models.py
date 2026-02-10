@@ -1911,7 +1911,7 @@ class PowerDialerLead(Base):
     next_retry_at = Column(DateTime(timezone=True), nullable=True)  # When to retry (NULL = call now)
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
     blocked_at = Column(DateTime(timezone=True), nullable=True)  # When added to DNC list
-    blocked_reason = Column(String(50), nullable=True)  # contacted, manual, opt-out
+    blocked_reason = Column(String(200), nullable=True)  # contacted, manual, opt-out, salesforce_status:*
 
     # Form responses (custom form questions - varies by form/sheet)
     # Stores all non-standard columns as key-value pairs for call center display

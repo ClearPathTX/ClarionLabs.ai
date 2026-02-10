@@ -51,7 +51,7 @@ async def get_custom_columns(
     # Get all custom columns for the organization, ordered by display_order
     columns = (
         db.query(ProspectorCustomColumn)
-        .filter(ProspectorCustomColumn.organization_id == current_user.organization_id)
+        .filter(ProspectorCustomColumn.user_id == current_user.id)
         .order_by(ProspectorCustomColumn.display_order.asc())
         .all()
     )
@@ -114,7 +114,7 @@ async def create_custom_column(
     existing_column = (
         db.query(ProspectorCustomColumn)
         .filter(
-            ProspectorCustomColumn.organization_id == current_user.organization_id,
+            ProspectorCustomColumn.user_id == current_user.id,
             func.lower(ProspectorCustomColumn.name) == func.lower(column_data.name),
         )
         .first()
@@ -129,14 +129,14 @@ async def create_custom_column(
     # Get the next display_order value
     max_order = (
         db.query(func.max(ProspectorCustomColumn.display_order))
-        .filter(ProspectorCustomColumn.organization_id == current_user.organization_id)
+        .filter(ProspectorCustomColumn.user_id == current_user.id)
         .scalar()
     )
     next_order = (max_order or 0) + 1
 
     # Create the new custom column
     new_column = ProspectorCustomColumn(
-        organization_id=current_user.organization_id,
+        user_id=current_user.id,
         name=column_data.name,
         column_type=column_data.column_type,
         display_order=next_order,
@@ -183,7 +183,7 @@ async def delete_custom_column(
         db.query(ProspectorCustomColumn)
         .filter(
             ProspectorCustomColumn.id == column_id,
-            ProspectorCustomColumn.organization_id == current_user.organization_id,
+            ProspectorCustomColumn.user_id == current_user.id,
         )
         .first()
     )
@@ -240,7 +240,7 @@ async def update_custom_column_value(
         db.query(ProspectorCustomColumn)
         .filter(
             ProspectorCustomColumn.id == column_id,
-            ProspectorCustomColumn.organization_id == current_user.organization_id,
+            ProspectorCustomColumn.user_id == current_user.id,
         )
         .first()
     )
@@ -256,7 +256,7 @@ async def update_custom_column_value(
         db.query(Prospect)
         .filter(
             Prospect.id == value_data.prospect_id,
-            Prospect.organization_id == current_user.organization_id,
+            Prospect.user_id == current_user.id,
         )
         .first()
     )

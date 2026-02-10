@@ -63,10 +63,7 @@ async def toggle_saved_prospect(
     # Find the prospect - must be owned by or accessible to the user
     prospect = db.query(Prospect).filter(
         Prospect.id == request.prospect_id,
-        or_(
-            Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
-        )
+        Prospect.user_id == current_user.id
     ).first()
 
     if not prospect:
@@ -107,7 +104,7 @@ async def get_saved_prospects(
         or_(
             Prospect.saved_by_user_id == current_user.id,
             and_(
-                Prospect.organization_id == current_user.organization_id,
+                Prospect.user_id == current_user.id,
                 Prospect.user_id == current_user.id
             )
         )
@@ -167,7 +164,7 @@ async def get_my_leads(
     query = db.query(Prospect).filter(
         or_(
             Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
+            Prospect.user_id == current_user.id
         )
     )
 
@@ -287,7 +284,7 @@ async def bulk_update_lead_status(
         Prospect.id.in_(request.prospect_ids),
         or_(
             Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
+            Prospect.user_id == current_user.id
         )
     ).update({
         Prospect.status: request.status,
@@ -338,7 +335,7 @@ async def bulk_delete_leads(
         Prospect.id.in_(request.prospect_ids),
         or_(
             Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
+            Prospect.user_id == current_user.id
         )
     )
 
@@ -402,7 +399,7 @@ async def bulk_export_leads(
     query = db.query(Prospect).filter(
         or_(
             Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
+            Prospect.user_id == current_user.id
         )
     )
 
@@ -497,7 +494,7 @@ async def check_duplicates(
     base_query = db.query(Prospect).filter(
         or_(
             Prospect.user_id == current_user.id,
-            Prospect.organization_id == current_user.organization_id
+            Prospect.user_id == current_user.id
         )
     )
 

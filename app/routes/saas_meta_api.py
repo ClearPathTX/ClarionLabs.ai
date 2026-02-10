@@ -22,6 +22,10 @@ from app.services.oauth_token_service import get_valid_token, TokenRefreshError,
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
 
+# Meta Graph API version - unified across all Meta API calls
+META_GRAPH_API_VERSION = "v21.0"
+META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
 
 # =============================================================================
 # Pydantic Response Models
@@ -194,7 +198,7 @@ async def get_available_accounts(
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                "https://graph.facebook.com/v18.0/me/adaccounts",
+                f"{META_GRAPH_API_BASE}/me/adaccounts",
                 params={
                     "access_token": meta_conn.access_token,
                     "fields": "id,name,currency,business_name,account_status"
@@ -247,7 +251,7 @@ async def get_kpis(
         # Fetch account insights from Meta API
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
                     "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
@@ -321,7 +325,7 @@ async def get_campaigns(
         async with httpx.AsyncClient(timeout=30.0) as client:
             # First, get campaigns
             campaigns_response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/campaigns",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/campaigns",
                 params={
                     "access_token": meta_conn.access_token,
                     "fields": "id,name,status,objective",
@@ -360,7 +364,7 @@ async def get_campaigns(
 
             # Get insights for campaigns
             insights_response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
                     "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
@@ -455,7 +459,7 @@ async def get_daily_breakdown(
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
-                f"https://graph.facebook.com/v18.0/{connection.account_id}/insights",
+                f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
                     "access_token": meta_conn.access_token,
                     "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',

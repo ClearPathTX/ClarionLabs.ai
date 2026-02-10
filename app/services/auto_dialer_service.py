@@ -89,6 +89,8 @@ async def broadcast_call_transferred(
     last_outcome: Optional[str] = None,
     agent_id: Optional[int] = None,
     agent_name: Optional[str] = None,
+    salesforce_lead_id: Optional[str] = None,
+    salesforce_instance_url: Optional[str] = None,
 ):
     """
     Broadcast call_transferred event when a lead answers and is being transferred.
@@ -116,6 +118,8 @@ async def broadcast_call_transferred(
             last_outcome=last_outcome,
             agent_id=agent_id,
             agent_name=agent_name,
+            salesforce_lead_id=salesforce_lead_id,
+            salesforce_instance_url=salesforce_instance_url,
         )
         logger.info(f"Broadcasted call_transferred for {lead_phone} to rep {rep_id}")
     except Exception as e:
@@ -475,8 +479,15 @@ class AutoDialerService:
             "is_available": self._state.rep_available,
             "is_paused": self._state.is_paused,
             "active_calls": len(self._active_calls),
+            "completed_today": self._state.completed_today,
+            "transferred_today": self._state.transferred_today,
+            "no_answers_today": self._state.no_answers_today,
+            "queued_leads": len(self._lead_queue),
             "started_at": self._state.started_at.isoformat() if self._state.started_at else None,
             "paused_at": self._state.paused_at.isoformat() if self._state.paused_at else None,
+            "last_call_at": self._state.last_call_at.isoformat() if self._state.last_call_at else None,
+            "transfer_phone": getattr(self._config, 'transfer_number', None),
+            "selected_age_group": getattr(self, '_selected_age_group', 'all'),
         }
 
     # =========================================================================
@@ -1996,6 +2007,7 @@ class AutoDialerService:
             # This prevents race condition where webhook fires before call is in _active_calls
             # Use lock to prevent race condition with agent loop checking _active_calls
             call_record.call_sid = call.sid
+            call_record.started_at = datetime.utcnow()
             async with self._active_calls_lock:
                 self._active_calls[call.sid] = call_record
                 sys.stderr.write(f"[PLACE_CALL] ✅ Added {call.sid} to _active_calls (count: {len(self._active_calls)})\n")
@@ -2189,6 +2201,22 @@ class AutoDialerService:
                 sys.stderr.flush()
                 logger.info(f"[TIMEOUT] Lead {lead.id} scheduled for retry via _schedule_retry")
 
+                # Log to Salesforce (no-answer calls should also be tracked)
+                try:
+                    asyncio.create_task(
+                        salesforce_service.log_call_to_salesforce_background(
+                            lead_id=int(lead.id),
+                            rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                            attempt_number=lead.attempts or 0,
+                            outcome="No Answer",
+                            duration_seconds=0,
+                            facility_name=lead.account_name,
+                            campaign_name=getattr(lead, 'campaign_name', None)
+                        )
+                    )
+                except Exception as e:
+                    logger.error(f"[TIMEOUT] Failed to create SF logging task: {e}")
+
                 # Make rep available for next call
                 self._state.rep_available = True
                 self.clear_pending_decision()
@@ -2207,6 +2235,9 @@ class AutoDialerService:
                     sys.stderr.write(f"[TIMEOUT-HANDLER] Call ended with {twilio_call.status} - cleaning up lead\n")
                     sys.stderr.flush()
 
+                    # Prevent double processing when webhook arrives later
+                    self._timeout_handled_calls.add(call_sid)
+
                     # Clean up active call state
                     async with self._active_calls_lock:
                         if call_sid in self._active_calls:
@@ -2223,6 +2254,29 @@ class AutoDialerService:
                     self._schedule_retry(lead)
                     sys.stderr.write(f"[TIMEOUT-HANDLER] Scheduled retry for lead {lead.id} after {twilio_call.status}\n")
                     sys.stderr.flush()
+
+                    # Log to Salesforce
+                    try:
+                        if twilio_call.status == 'busy':
+                            sf_outcome = "Busy"
+                        elif twilio_call.status == 'failed':
+                            sf_outcome = "Failed"
+                        else:
+                            sf_outcome = "No Answer"
+
+                        asyncio.create_task(
+                            salesforce_service.log_call_to_salesforce_background(
+                                lead_id=int(lead.id),
+                                rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                                attempt_number=lead.attempts or 0,
+                                outcome=sf_outcome,
+                                duration_seconds=0,
+                                facility_name=lead.account_name,
+                                campaign_name=getattr(lead, 'campaign_name', None)
+                            )
+                        )
+                    except Exception as e:
+                        logger.error(f"[TIMEOUT] Failed to create SF logging task: {e}")
 
                     # Make rep available
                     self._state.rep_available = True
@@ -2335,6 +2389,34 @@ class AutoDialerService:
                         lead.last_outcome = CallOutcome.NO_ANSWER if twilio_call.status != 'busy' else CallOutcome.BUSY
                         self._schedule_retry(lead)
                         logger.info(f"Call {call_sid} {twilio_call.status} - scheduled retry")
+
+                    # Log to Salesforce
+                    try:
+                        poll_duration = int(twilio_call.duration) if twilio_call.duration else 0
+                        if twilio_call.status == 'completed' and poll_duration >= 50:
+                            sf_outcome = "Connected - Transferred to Rep"
+                        elif twilio_call.status == 'completed':
+                            sf_outcome = "Answered - Short Call"
+                        elif twilio_call.status == 'busy':
+                            sf_outcome = "Busy"
+                        elif twilio_call.status == 'failed':
+                            sf_outcome = "Failed"
+                        else:
+                            sf_outcome = "No Answer"
+
+                        asyncio.create_task(
+                            salesforce_service.log_call_to_salesforce_background(
+                                lead_id=int(lead.id),
+                                rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                                attempt_number=lead.attempts or 0,
+                                outcome=sf_outcome,
+                                duration_seconds=poll_duration,
+                                facility_name=lead.account_name,
+                                campaign_name=getattr(lead, 'campaign_name', None)
+                            )
+                        )
+                    except Exception as e:
+                        logger.error(f"[WAIT-COMPLETION] Failed to create SF logging task: {e}")
 
                     # Make rep available
                     self._state.rep_available = True
@@ -2663,6 +2745,8 @@ class AutoDialerService:
                 last_outcome=lead_last_outcome,
                 agent_id=call_record.agent_id,
                 agent_name=call_record.agent_name,
+                salesforce_lead_id=getattr(lead, 'salesforce_lead_id', None),
+                salesforce_instance_url=getattr(lead, 'salesforce_instance_url', None),
             ))
         except Exception as e:
             logger.warning(f"Failed to broadcast call_transferred: {e}")
@@ -2988,46 +3072,13 @@ class AutoDialerService:
                         call_sid=call_sid,
                         outcome='completed',
                         ended_at=call.ended_at,
+                        total_duration=duration,
                         transfer_success=call.was_transferred,
                         db=analytics_db
                     )
-                    # Update daily stats for this rep
-                    if lead:
-                        RepAnalyticsService.update_daily_stats_for_call(
-                            rep_id=self.rep_id,
-                            call_attempt=None,  # We'll fetch it by call_sid
-                            db=analytics_db
-                        )
             except Exception as e:
                 logger.error(f"Analytics completion tracking failed for call {call_sid}: {e}")
                 # Don't let analytics failures break dialer
-
-            # ==========================================================================
-            # Salesforce Activity Logging: Log completed call to Salesforce
-            # ==========================================================================
-            if lead:
-                # Determine call outcome for Salesforce
-                if call.was_transferred and duration and duration >= 50:
-                    sf_outcome = "Connected - Transferred to Rep"
-                elif call.was_transferred and duration and duration < 50:
-                    sf_outcome = "Answered - Short Call"
-                elif not call.was_transferred and duration and duration > 0:
-                    sf_outcome = "Answered - Not Transferred"
-                else:
-                    sf_outcome = "No Answer"
-
-                # Trigger background task to log to Salesforce (non-blocking)
-                asyncio.create_task(
-                    salesforce_service.log_call_to_salesforce_background(
-                        lead_id=int(lead.id),
-                        rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
-                        attempt_number=lead.attempts or 0,
-                        outcome=sf_outcome,
-                        duration_seconds=duration,
-                        facility_name=lead.account_name,
-                        campaign_name=getattr(lead, 'campaign_name', None)
-                    )
-                )
 
             # LAYER 2: Check if this was a successful human contact
             # Only mark as contacted if:
@@ -3128,6 +3179,7 @@ class AutoDialerService:
                         call_sid=call_sid,
                         outcome=outcome,
                         ended_at=datetime.utcnow(),
+                        total_duration=duration,
                         transfer_success=False,
                         db=analytics_db
                     )
@@ -3276,6 +3328,48 @@ class AutoDialerService:
             sys.stderr.flush()
 
             logger.info(f"Call {call_sid} failed - not retrying")
+
+        # ======================================================================
+        # Salesforce Activity Logging: Log EVERY call attempt to Salesforce
+        # ======================================================================
+        # Fires for all terminal statuses so every dial is tracked in SF.
+        # Non-terminal statuses (initiated, ringing, in-progress) are skipped.
+        terminal_statuses = {"completed", "no-answer", "canceled", "busy", "voicemail", "failed"}
+        if status in terminal_statuses and lead:
+            if status == "completed":
+                if call.was_transferred and duration and duration >= 50:
+                    sf_outcome = "Connected - Transferred to Rep"
+                elif call.was_transferred and duration and duration < 50:
+                    sf_outcome = "Answered - Short Call"
+                elif not call.was_transferred and duration and duration > 0:
+                    sf_outcome = "Answered - Not Transferred"
+                else:
+                    sf_outcome = "Completed"
+            elif status == "voicemail":
+                sf_outcome = "Voicemail"
+            elif status == "busy":
+                sf_outcome = "Busy"
+            elif status == "failed":
+                sf_outcome = "Failed"
+            elif call.status == CallOutcome.SCREENING:
+                sf_outcome = "iPhone Screening"
+            else:
+                sf_outcome = "No Answer"
+
+            try:
+                asyncio.create_task(
+                    salesforce_service.log_call_to_salesforce_background(
+                        lead_id=int(lead.id),
+                        rep_name=getattr(self, '_rep_name', f'Rep {self._rep_id}'),
+                        attempt_number=lead.attempts or 0,
+                        outcome=sf_outcome,
+                        duration_seconds=duration or call.duration_seconds,
+                        facility_name=lead.account_name,
+                        campaign_name=getattr(lead, 'campaign_name', None)
+                    )
+                )
+            except Exception as e:
+                logger.error(f"Failed to create SF logging task for call {call_sid}: {e}")
 
     def get_queue_wait_twiml(self) -> VoiceResponse:
         """TwiML for caller waiting in queue."""
