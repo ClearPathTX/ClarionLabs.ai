@@ -1,7 +1,7 @@
 """Consolidate app and marketing databases into single database
 
 Revision ID: 032_consolidate_databases
-Revises: 031_merge_heads_and_add_security
+Revises: 031_add_geographic_routing
 Create Date: 2026-02-09
 
 Merges clearpath_app_db tables into clarion_postgres (the surviving database).
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 revision = '032_consolidate_databases'
-down_revision = '031_merge_heads_and_add_security'
+down_revision = '031_add_geographic_routing'
 branch_labels = None
 depends_on = None
 

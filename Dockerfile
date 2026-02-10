@@ -49,7 +49,6 @@ COPY ./alembic ./alembic
 COPY ./alembic.ini ./alembic.ini
 COPY ./scripts ./scripts
 COPY ./migrations ./migrations
-COPY ./area_code_to_state_mapping.py ./area_code_to_state_mapping.py
 
 # Create directory for logs
 RUN mkdir -p /app/logs

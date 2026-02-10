@@ -107,7 +107,7 @@ app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning patt
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
 app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
-app.include_router(message_templates_api.router)  # Message Templates - SendBlue auto-messaging for leads
+app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
 app.include_router(activity_api.router)  # Activity Monitoring - Real-time presence, usage analytics, security events

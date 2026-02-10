@@ -1,7 +1,7 @@
 """
 Pydantic schemas for Messenger Dialer API
 
-Schemas for two-way messaging conversations with leads via SendBlue.
+Schemas for two-way messaging conversations with leads via Mac Mini iMessage fleet.
 """
 from datetime import datetime
 from typing import Optional, List
@@ -26,10 +26,10 @@ class MessageResponse(BaseModel):
     direction: str  # 'inbound' or 'outbound'
     content: str
     media_url: Optional[str] = None
-    # Message provider tracking (renamed from sendblue_message_id for generic support)
-    message_provider_id: Optional[str] = None  # message_handle from provider
-    message_provider: str = 'sendblue'  # 'sendblue' or 'mac_mini'
-    mac_mini_device_id: Optional[int] = None  # 1-4 for Mac mini, NULL for SendBlue
+    # Message provider tracking
+    message_provider_id: Optional[str] = None  # Message ID from Mac mini
+    message_provider: str = 'mac_mini'  # 'mac_mini'
+    mac_mini_device_id: Optional[int] = None  # 1-4 for Mac mini device
     mac_mini_phone_number: Optional[str] = None  # Phone number used by Mac mini
     status: str  # pending, sent, delivered, failed, received
     error_message: Optional[str] = None
@@ -100,20 +100,6 @@ class MessengerStats(BaseModel):
     unread_conversations: int = 0
     pending_messages: int = 0
     failed_messages: int = 0
-
-
-# SendBlue webhook payload
-class SendBlueWebhookPayload(BaseModel):
-    """Inbound message payload from SendBlue webhook"""
-    number: str  # From phone number
-    content: Optional[str] = None
-    media_url: Optional[str] = None
-    message_handle: Optional[str] = None
-    status: Optional[str] = None
-    date_sent: Optional[str] = None
-    date_updated: Optional[str] = None
-    error_code: Optional[int] = None
-    error_message: Optional[str] = None
 
 
 # Send message response

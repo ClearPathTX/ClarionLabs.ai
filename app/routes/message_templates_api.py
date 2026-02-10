@@ -1,8 +1,8 @@
 """
-Message Templates API for SendBlue Auto-Messaging
+Message Templates API
 
 CRUD operations for message templates used to send welcome messages
-to new Meta leads via SendBlue iMessage/SMS.
+to new Meta leads via Mac Mini iMessage fleet.
 """
 import logging
 from typing import Optional
@@ -19,11 +19,6 @@ from app.models.message_template_schemas import (
     SendTestMessageRequest,
     SendTestMessageResponse,
 )
-from app.services.sendblue_service import (
-    get_sendblue_service,
-    substitute_template_placeholders,
-)
-from app.services.sendblue_exceptions import SendBlueError
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 
@@ -147,7 +142,7 @@ async def send_test_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Send a test message using a template"""
+    """Preview a message template with placeholders substituted"""
     template = db.query(MessageTemplate).filter(MessageTemplate.id == request.template_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
@@ -157,41 +152,16 @@ async def send_test_message(
         "facility_name": "Test Facility",
     }
 
-    preview_content = substitute_template_placeholders(
-        template.content,
-        full_name=test_data.get("full_name"),
-        facility_name=test_data.get("facility_name"),
-        phone_number=request.phone_number,
+    # Simple placeholder substitution
+    preview_content = template.content
+    preview_content = preview_content.replace("{full_name}", test_data.get("full_name", ""))
+    preview_content = preview_content.replace("{facility_name}", test_data.get("facility_name", ""))
+    preview_content = preview_content.replace("{phone_number}", request.phone_number or "")
+
+    return SendTestMessageResponse(
+        success=True,
+        preview_content=preview_content,
     )
-
-    try:
-        service = get_sendblue_service()
-        result = await service.send_message(
-            to_phone=request.phone_number,
-            content=preview_content,
-            media_url=template.media_url,
-        )
-
-        return SendTestMessageResponse(
-            success=True,
-            message_handle=result.get("message_handle"),
-            preview_content=preview_content,
-        )
-
-    except SendBlueError as e:
-        logger.error(f"SendBlue test message failed: {e.technical_msg}")
-        return SendTestMessageResponse(
-            success=False,
-            preview_content=preview_content,
-            error=e.user_msg,
-        )
-    except Exception as e:
-        logger.error(f"Test message error: {e}")
-        return SendTestMessageResponse(
-            success=False,
-            preview_content=preview_content,
-            error=str(e),
-        )
 
 
 @router.get("/facilities/list", response_model=list)

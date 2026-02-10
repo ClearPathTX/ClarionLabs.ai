@@ -61,7 +61,7 @@ async def require_rep_admin(current_user: User = Depends(get_current_user)) -> U
     if current_user.role not in ('admin', 'rep_admin'):
         raise HTTPException(
             status_code=403,
-            detail="Rep admin access required"
+            detail="Rep admin or admin access required"
         )
     return current_user
 

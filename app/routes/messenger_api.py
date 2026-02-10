@@ -26,12 +26,9 @@ from app.models.messenger_schemas import (
     ConversationListResponse,
     MessengerStats,
     SendMessageResponse,
-    SendBlueWebhookPayload,
 )
 from app.core.config import settings
-from app.services.sendblue_service import get_sendblue_service
 from app.services.message_provider_exceptions import (
-    SendBlueError,
     MacMiniAllDevicesFailedError,
 )
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
@@ -213,18 +210,17 @@ async def get_messages(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
     """Get all messages for a specific lead conversation"""
 
-    # Verify lead exists (in marketing database)
-    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
-    # Get messages (from app database)
-    query = app_db.query(LeadMessage).filter(LeadMessage.lead_id == lead_id)
+    # Get messages
+    query = db.query(LeadMessage).filter(LeadMessage.lead_id == lead_id)
     total = query.count()
 
     messages = (
@@ -246,20 +242,19 @@ async def send_message(
     lead_id: int,
     message: MessageCreate,
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
-    """Send a message to a lead via Mac mini or SendBlue"""
+    """Send a message to a lead via Mac mini iMessage fleet"""
 
-    # Verify lead exists (in marketing database)
-    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
     if not lead.phone_number:
         raise HTTPException(status_code=400, detail="Lead has no phone number")
 
-    # Create message record (in app database)
+    # Create message record
     db_message = LeadMessage(
         lead_id=lead_id,
         direction='outbound',
@@ -269,89 +264,82 @@ async def send_message(
         to_phone=lead.phone_number,
         created_at=datetime.utcnow(),
     )
-    app_db.add(db_message)
-    app_db.commit()
-    app_db.refresh(db_message)
+    db.add(db_message)
+    db.commit()
+    db.refresh(db_message)
 
     try:
-        # Try Mac mini fleet first if enabled
-        if settings.MAC_MINI_ENABLED:
-            try:
-                logger.info(f"Attempting to send via Mac mini fleet to lead {lead_id}")
-                fleet = get_mac_mini_fleet_manager()
-                result = await fleet.send_message(
-                    to_phone=lead.phone_number,
-                    content=message.content,
-                    media_url=message.media_url,
-                )
+        # === MAC MINI FLEET (with geographic routing) ===
+        # Detect lead location for geographic routing
+        from app.services.location_service import LocationService
 
-                # Update message with Mac mini response
-                db_message.message_provider = 'mac_mini'
-                db_message.message_provider_id = result.get('message_id')
-                db_message.mac_mini_device_id = result.get('device_id')
-                db_message.mac_mini_phone_number = result.get('from_phone')
-                db_message.status = 'sent'
-                db_message.sent_at = datetime.utcnow()
-                app_db.commit()
-                app_db.refresh(db_message)
+        lead_location = LocationService.detect_lead_location(
+            lead_phone=lead.phone_number,
+            lead_address=getattr(lead, 'address', None),
+            form_responses=getattr(lead, 'form_responses', None),
+            lead_city=getattr(lead, 'city', None),
+        )
 
-                logger.info(
-                    f"Message sent to lead {lead_id} via Mac mini device {result.get('device_id')}"
-                )
+        logger.info(
+            f"Sending to lead {lead_id} via Mac mini fleet "
+            f"(detected location: {lead_location.state if lead_location else 'unknown'})"
+        )
 
-                return SendMessageResponse(
-                    success=True,
-                    message=MessageResponse.model_validate(db_message),
-                )
-
-            except MacMiniAllDevicesFailedError as e:
-                # All Mac minis failed, fall through to SendBlue
-                logger.warning(
-                    f"All Mac mini devices failed for lead {lead_id}, falling back to SendBlue: {e}"
-                )
-
-        # SendBlue fallback (or primary if Mac mini disabled)
-        logger.info(f"Sending via SendBlue to lead {lead_id}")
-        service = get_sendblue_service()
-        result = await service.send_message(
+        fleet = get_mac_mini_fleet_manager()
+        result = await fleet.send_message(
             to_phone=lead.phone_number,
             content=message.content,
             media_url=message.media_url,
+            lead_location=lead_location,
+            use_geographic_routing=True,
         )
 
-        # Update message with SendBlue response
-        db_message.message_provider = 'sendblue'
-        db_message.message_provider_id = result.get('message_handle')
-        db_message.status = result.get('status', 'sent')
+        # Update message with Mac mini response
+        db_message.message_provider = 'mac_mini'
+        db_message.message_provider_id = result.get('message_id')
+        db_message.mac_mini_device_id = result.get('device_id')
+        db_message.mac_mini_phone_number = result.get('from_phone')
+        db_message.status = 'sent'
         db_message.sent_at = datetime.utcnow()
-        app_db.commit()
-        app_db.refresh(db_message)
 
-        logger.info(f"Message sent to lead {lead_id} via SendBlue: {result.get('message_handle')}")
+        # Store routing information
+        db_message.routing_type = result.get('routing_type')
+        db_message.routing_state = result.get('device_state')
+        if lead_location:
+            db_message.routing_source = lead_location.source
+            db_message.routing_distance_miles = result.get('distance_miles')
+
+        db.commit()
+        db.refresh(db_message)
+
+        logger.info(
+            f"Message sent to lead {lead_id} via Device {result.get('device_id')} "
+            f"({result.get('routing_type')})"
+        )
 
         return SendMessageResponse(
             success=True,
             message=MessageResponse.model_validate(db_message),
         )
 
-    except SendBlueError as e:
+    except MacMiniAllDevicesFailedError as e:
         db_message.status = 'failed'
-        db_message.error_message = e.user_msg
-        app_db.commit()
-        app_db.refresh(db_message)
+        db_message.error_message = str(e)
+        db.commit()
+        db.refresh(db_message)
 
         logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
 
         return SendMessageResponse(
             success=False,
             message=MessageResponse.model_validate(db_message),
-            error=e.user_msg,
+            error="All Mac mini devices failed. Please try again."
         )
     except Exception as e:
         db_message.status = 'failed'
         db_message.error_message = str(e)
-        app_db.commit()
-        app_db.refresh(db_message)
+        db.commit()
+        db.refresh(db_message)
 
         logger.error(f"Unexpected error sending message to lead {lead_id}: {e}", exc_info=True)
 
@@ -367,20 +355,19 @@ async def mark_messages_read(
     lead_id: int,
     user_id: Optional[int] = Query(None, description="User marking as read"),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
     """Mark all inbound messages from a lead as read"""
 
-    # Verify lead exists (in marketing database)
-    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
-    # Update all unread inbound messages (in app database)
+    # Update all unread inbound messages
     now = datetime.utcnow()
     updated = (
-        app_db.query(LeadMessage)
+        db.query(LeadMessage)
         .filter(
             LeadMessage.lead_id == lead_id,
             LeadMessage.direction == 'inbound',
@@ -392,105 +379,10 @@ async def mark_messages_read(
             LeadMessage.read_by_user_id: user_id,
         })
     )
-    app_db.commit()
+    db.commit()
 
     return {"marked_read": updated}
 
-
-@router.post("/webhook", include_in_schema=False)
-async def sendblue_webhook(
-    payload: SendBlueWebhookPayload,
-    background_tasks: BackgroundTasks,
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
-):
-    """
-    [DEPRECATED] Receive inbound messages from SendBlue webhook.
-
-    This endpoint is deprecated and maintained for backward compatibility only.
-    New message handling uses Mac mini fleet polling via Celery tasks.
-
-    SendBlue sends webhooks when:
-    - A message is received (inbound)
-    - A message status changes (delivery receipts)
-    """
-    logger.warning("SendBlue webhook endpoint called - this endpoint is deprecated, use Mac mini polling instead")
-    logger.info(f"SendBlue webhook received: {payload.number}, status: {payload.status}")
-
-    # Normalize the phone number for lookup
-    phone = payload.number
-    if phone:
-        # Remove non-digit characters except +
-        import re
-        phone_clean = re.sub(r'[^\d+]', '', phone)
-        if not phone_clean.startswith('+'):
-            if len(phone_clean) == 10:
-                phone_clean = '+1' + phone_clean
-            elif len(phone_clean) == 11 and phone_clean.startswith('1'):
-                phone_clean = '+' + phone_clean
-    else:
-        logger.warning("Webhook received without phone number")
-        return {"status": "ignored", "reason": "no phone number"}
-
-    # Find the lead by phone number (in marketing database)
-    lead = (
-        marketing_db.query(PowerDialerLead)
-        .filter(
-            or_(
-                PowerDialerLead.phone_number == phone_clean,
-                PowerDialerLead.phone_number == payload.number,
-                PowerDialerLead.phone_raw == payload.number,
-            )
-        )
-        .order_by(PowerDialerLead.created_at.desc())
-        .first()
-    )
-
-    if not lead:
-        logger.warning(f"No lead found for phone {payload.number}")
-        return {"status": "ignored", "reason": "lead not found"}
-
-    # Check if this is a status update for an existing message (in app database)
-    if payload.message_handle:
-        existing_msg = (
-            app_db.query(LeadMessage)
-            .filter(
-                LeadMessage.message_provider_id == payload.message_handle,
-                LeadMessage.message_provider == 'sendblue'
-            )
-            .first()
-        )
-
-        if existing_msg and payload.status:
-            # Update the status
-            existing_msg.status = payload.status.lower()
-            if payload.error_message:
-                existing_msg.error_message = payload.error_message
-            app_db.commit()
-            logger.info(f"Updated message {payload.message_handle} status to {payload.status}")
-            return {"status": "updated"}
-
-    # This is a new inbound message (save to app database)
-    if payload.content or payload.media_url:
-        new_message = LeadMessage(
-            lead_id=lead.id,
-            direction='inbound',
-            content=payload.content or '',
-            media_url=payload.media_url,
-            message_provider='sendblue',
-            message_provider_id=payload.message_handle,
-            status='received',
-            from_phone=payload.number,
-            created_at=datetime.utcnow(),
-            is_read=False,
-        )
-        app_db.add(new_message)
-        app_db.commit()
-
-        logger.info(f"Saved inbound message from {payload.number} to lead {lead.id}")
-        return {"status": "saved", "lead_id": lead.id}
-
-    return {"status": "ignored", "reason": "no content"}
 
 
 @router.get("/leads", response_model=ConversationListResponse)
@@ -501,12 +393,10 @@ async def list_leads_for_messaging(
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=1000),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
     """
     List all leads that can receive messages (including those without message history).
-    Leads come from marketing DB, messages from app DB.
     Uses raw SQL to avoid ORM model/schema mismatches.
 
     Filter types:
@@ -536,9 +426,9 @@ async def list_leads_for_messaging(
     lead_ids_to_exclude = None
 
     if filter_type in ("replied", "no_reply", "new"):
-        # Get all message stats from app_db
+        # Get all message stats
         all_msg_stats = (
-            app_db.query(
+            db.query(
                 LeadMessage.lead_id,
                 func.count(LeadMessage.id).label('total'),
                 func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
@@ -588,7 +478,7 @@ async def list_leads_for_messaging(
 
     # Get total count (with filter applied)
     count_sql = f"SELECT COUNT(*) FROM power_dialer_leads WHERE {where_sql}"
-    total = marketing_db.execute(text(count_sql), params).scalar() or 0
+    total = db.execute(text(count_sql), params).scalar() or 0
 
     # Get leads with pagination
     params["skip"] = skip
@@ -602,7 +492,7 @@ async def list_leads_for_messaging(
         ORDER BY created_at DESC
         OFFSET :skip LIMIT :limit
     """
-    leads_result = marketing_db.execute(text(leads_sql), params).fetchall()
+    leads_result = db.execute(text(leads_sql), params).fetchall()
 
     # Get all lead IDs for batch message query
     lead_ids = [row[0] for row in leads_result]
@@ -611,7 +501,7 @@ async def list_leads_for_messaging(
     msg_stats_map = {}
     if lead_ids:
         msg_stats_query = (
-            app_db.query(
+            db.query(
                 LeadMessage.lead_id,
                 func.count(LeadMessage.id).label('total'),
                 func.sum(cast(and_(LeadMessage.direction == 'inbound', LeadMessage.is_read == False), Integer)).label('unread'),
@@ -639,7 +529,7 @@ async def list_leads_for_messaging(
         # Get latest message for each lead using a subquery
         from sqlalchemy import tuple_
         latest_msg_subq = (
-            app_db.query(
+            db.query(
                 LeadMessage.lead_id,
                 func.max(LeadMessage.id).label('max_id')
             )
@@ -648,7 +538,7 @@ async def list_leads_for_messaging(
             .subquery()
         )
         latest_messages = (
-            app_db.query(LeadMessage)
+            db.query(LeadMessage)
             .join(latest_msg_subq, LeadMessage.id == latest_msg_subq.c.max_id)
             .all()
         )
@@ -700,8 +590,7 @@ async def send_direct_message(
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    db: Session = Depends(get_db),
 ):
     """
     Send a direct message to a phone number (creates or finds lead).
@@ -721,7 +610,7 @@ async def send_direct_message(
 
         # Find or create lead in marketing database
         lead = (
-            marketing_db.query(PowerDialerLead)
+            db.query(PowerDialerLead)
             .filter(PowerDialerLead.phone_number == phone_clean)
             .first()
         )
@@ -738,9 +627,9 @@ async def send_direct_message(
                 max_attempts=5,
                 created_at=datetime.utcnow(),
             )
-            marketing_db.add(lead)
-            marketing_db.commit()
-            marketing_db.refresh(lead)
+            db.add(lead)
+            db.commit()
+            db.refresh(lead)
             logger.info(f"Created test lead for phone {phone_clean} at facility {facility_name}")
 
         # Create message record in app database
@@ -753,38 +642,41 @@ async def send_direct_message(
             to_phone=phone_clean,
             created_at=datetime.utcnow(),
         )
-        app_db.add(db_message)
-        app_db.commit()
-        app_db.refresh(db_message)
+        db.add(db_message)
+        db.commit()
+        db.refresh(db_message)
 
         try:
-            service = get_sendblue_service()
-            result = await service.send_message(
-                to_phone=phone_clean,
+            # Use Mac Mini fleet for sending
+            fleet_manager = get_mac_mini_fleet_manager()
+            result = await fleet_manager.send_message(
+                phone_number=phone_clean,
                 content=content,
-                media_url=media_url,
             )
 
-            db_message.sendblue_message_id = result.get('message_handle')
-            db_message.status = result.get('status', 'sent')
+            db_message.message_provider = 'mac_mini'
+            db_message.mac_mini_device_id = result.get('device_id')
+            db_message.mac_mini_phone_number = result.get('from_phone')
+            db_message.status = 'sent'
             db_message.sent_at = datetime.utcnow()
-            app_db.commit()
+            db.commit()
 
             return {
                 "success": True,
-                "message_handle": result.get('message_handle'),
+                "message_provider": "mac_mini",
+                "device_id": result.get('device_id'),
                 "lead_id": lead.id,
                 "phone": phone_clean,
             }
 
-        except SendBlueError as e:
+        except MacMiniAllDevicesFailedError as e:
             db_message.status = 'failed'
-            db_message.error_message = e.user_msg
-            app_db.commit()
+            db_message.error_message = str(e)
+            db.commit()
 
             return {
                 "success": False,
-                "error": e.user_msg,
+                "error": "Failed to send message via Mac mini fleet. Please try again.",
                 "lead_id": lead.id,
             }
 
