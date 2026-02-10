@@ -11,6 +11,7 @@ from sqlalchemy import desc, or_, func
 from app.db.session import get_db
 from app.models.sqlalchemy_models import Conversation, Message, User
 from app.core.security import get_current_active_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -84,6 +85,7 @@ def generate_title(content: str, max_length: int = 60) -> str:
 async def get_conversations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     include_archived: bool = False,
     search: Optional[str] = None,
     limit: int = Query(50, le=100),
@@ -100,6 +102,7 @@ async def get_conversations(
 
         # Filter by current user's ID (enforce user isolation)
         query = query.filter(Conversation.user_id == current_user.id)
+        query = apply_org_filter(query, Conversation, ctx.org_id)
 
         # Filter archived conversations
         if not include_archived:
@@ -145,16 +148,19 @@ async def get_conversations(
 async def get_conversation(
     conversation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a specific conversation with all its messages (only if owned by current user)
     """
     try:
-        conversation = db.query(Conversation).filter(
+        get_conv_q = db.query(Conversation).filter(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id  # Enforce user isolation
-        ).first()
+        )
+        get_conv_q = apply_org_filter(get_conv_q, Conversation, ctx.org_id)
+        conversation = get_conv_q.first()
 
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -191,7 +197,8 @@ async def get_conversation(
 async def create_conversation(
     conversation_data: ConversationCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Create a new conversation with optional initial messages for the current user
@@ -212,6 +219,7 @@ async def create_conversation(
         conversation = Conversation(
             title=title,
             user_id=current_user.id,  # Use authenticated user's ID
+            organization_id=ctx.org_id,
             tags=[]
         )
         db.add(conversation)
@@ -260,16 +268,19 @@ async def update_conversation(
     conversation_id: int,
     update_data: ConversationUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Update conversation metadata (title, pinned status, archived status, tags) for current user
     """
     try:
-        conversation = db.query(Conversation).filter(
+        update_conv_q = db.query(Conversation).filter(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id  # Enforce user isolation
-        ).first()
+        )
+        update_conv_q = apply_org_filter(update_conv_q, Conversation, ctx.org_id)
+        conversation = update_conv_q.first()
 
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -320,16 +331,19 @@ async def update_conversation(
 async def delete_conversation(
     conversation_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Delete a conversation and all its messages (only if owned by current user)
     """
     try:
-        conversation = db.query(Conversation).filter(
+        del_conv_q = db.query(Conversation).filter(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id  # Enforce user isolation
-        ).first()
+        )
+        del_conv_q = apply_org_filter(del_conv_q, Conversation, ctx.org_id)
+        conversation = del_conv_q.first()
 
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -353,17 +367,20 @@ async def add_message(
     conversation_id: int,
     message_data: MessageCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Add a new message to an existing conversation (only if owned by current user)
     """
     try:
         # Check if conversation exists and belongs to current user
-        conversation = db.query(Conversation).filter(
+        msg_conv_q = db.query(Conversation).filter(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id  # Enforce user isolation
-        ).first()
+        )
+        msg_conv_q = apply_org_filter(msg_conv_q, Conversation, ctx.org_id)
+        conversation = msg_conv_q.first()
 
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation not found")
@@ -399,6 +416,7 @@ async def search_messages(
     query: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(20, le=100)
 ):
     """

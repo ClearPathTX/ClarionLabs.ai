@@ -21,6 +21,7 @@ from app.models.message_template_schemas import (
 )
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +34,11 @@ async def list_templates(
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """List all message templates with optional filtering"""
-    query = db.query(MessageTemplate)
+    query = db.query(MessageTemplate).filter(MessageTemplate.organization_id == ctx.org_id)
 
     if facility_name:
         query = query.filter(MessageTemplate.facility_name == facility_name)
@@ -59,7 +60,7 @@ async def list_templates(
 @router.post("", response_model=MessageTemplateResponse, status_code=201)
 async def create_template(
     template: MessageTemplateCreate,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Create a new message template"""
@@ -72,6 +73,7 @@ async def create_template(
         media_url=template.media_url,
         is_active=template.is_active,
         priority=template.priority,
+        organization_id=ctx.org_id,
     )
 
     db.add(db_template)
@@ -85,11 +87,11 @@ async def create_template(
 @router.get("/{template_id}", response_model=MessageTemplateResponse)
 async def get_template(
     template_id: int,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Get a specific message template"""
-    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
+    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id, MessageTemplate.organization_id == ctx.org_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
     return MessageTemplateResponse.model_validate(template)
@@ -99,11 +101,11 @@ async def get_template(
 async def update_template(
     template_id: int,
     updates: MessageTemplateUpdate,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Update a message template"""
-    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
+    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id, MessageTemplate.organization_id == ctx.org_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
@@ -121,11 +123,11 @@ async def update_template(
 @router.delete("/{template_id}", status_code=204)
 async def delete_template(
     template_id: int,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Delete a message template"""
-    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id).first()
+    template = db.query(MessageTemplate).filter(MessageTemplate.id == template_id, MessageTemplate.organization_id == ctx.org_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
@@ -139,11 +141,11 @@ async def delete_template(
 @router.post("/test", response_model=SendTestMessageResponse)
 async def send_test_message(
     request: SendTestMessageRequest,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Preview a message template with placeholders substituted"""
-    template = db.query(MessageTemplate).filter(MessageTemplate.id == request.template_id).first()
+    template = db.query(MessageTemplate).filter(MessageTemplate.id == request.template_id, MessageTemplate.organization_id == ctx.org_id).first()
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
@@ -166,11 +168,12 @@ async def send_test_message(
 
 @router.get("/facilities/list", response_model=list)
 async def list_facilities_with_templates(
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Get list of unique facility names that have templates"""
     facilities = db.query(MessageTemplate.facility_name).filter(
+        MessageTemplate.organization_id == ctx.org_id,
         MessageTemplate.facility_name.isnot(None)
     ).distinct().all()
 

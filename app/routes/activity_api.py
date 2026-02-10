@@ -21,6 +21,7 @@ from app.models.sqlalchemy_models import User, Conversation, Message
 from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 router = APIRouter(prefix="/activity", tags=["activity"])
@@ -237,6 +238,7 @@ class AllUsersListResponse(BaseModel):
 async def get_online_users(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get currently online users (Admin only).
@@ -245,12 +247,14 @@ async def get_online_users(
     """
     online_data = ActivityService.get_online_users()
 
-    # Enrich with user details
+    # Enrich with user details - only show users from same org
     users = []
     for data in online_data:
         user_id = data.get("user_id")
         if user_id:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).filter(User.id == user_id, User.organization_id == ctx.org_id).first()
+            if not user:
+                continue
             users.append(OnlineUserResponse(
                 user_id=user_id,
                 email=user.email if user else None,
@@ -314,6 +318,7 @@ async def get_user_details(
     user_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get comprehensive details about a specific user (Admin only).
@@ -327,8 +332,8 @@ async def get_user_details(
     - IP history
     - Resource access
     """
-    # Get user profile
-    user = db.query(User).filter(User.id == user_id).first()
+    # Get user profile - must be in same org
+    user = db.query(User).filter(User.id == user_id, User.organization_id == ctx.org_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -692,8 +697,8 @@ async def get_user_details(
             activity_rank = idx
             break
 
-    # Total users count
-    total_users_count = db.query(func.count(User.id)).scalar() or 0
+    # Total users count (same org)
+    total_users_count = db.query(func.count(User.id)).filter(User.organization_id == ctx.org_id).scalar() or 0
 
     # Days since last active
     days_since_last_active = None
@@ -792,6 +797,7 @@ async def get_user_details(
 async def get_all_users_with_activity(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all users with their activity status (Admin only).
@@ -804,8 +810,8 @@ async def get_all_users_with_activity(
     try:
         seven_days_ago = datetime.utcnow() - timedelta(days=7)
 
-        # Get all users
-        users = db.query(User).order_by(desc(User.last_login)).all()
+        # Get all users in same organization
+        users = db.query(User).filter(User.organization_id == ctx.org_id).order_by(desc(User.last_login)).all()
 
         # Get online users
         online_user_ids = set()
@@ -910,6 +916,7 @@ async def get_security_events(
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get security events with optional filters (Admin only).
@@ -929,6 +936,7 @@ async def get_security_events(
         days=days,
         limit=limit,
         offset=offset,
+        organization_id=ctx.org_id,
     )
     return events
 
@@ -938,13 +946,14 @@ async def get_security_summary(
     days: int = Query(default=7, ge=1, le=365),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get security events summary for dashboard (Admin only).
 
     Returns counts by severity and type.
     """
-    return SecurityService.get_security_summary(db, days=days)
+    return SecurityService.get_security_summary(db, days=days, organization_id=ctx.org_id)
 
 
 @router.get("/security-events/unresolved", response_model=List[SecurityEventResponse])
@@ -953,13 +962,14 @@ async def get_unresolved_events(
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get unresolved security events (Admin only).
 
     Useful for security dashboard to show pending issues.
     """
-    return SecurityService.get_unresolved_events(db, severity=severity, limit=limit)
+    return SecurityService.get_unresolved_events(db, severity=severity, limit=limit, organization_id=ctx.org_id)
 
 
 @router.post("/security-events/{event_id}/resolve", response_model=SecurityEventResponse)
@@ -968,6 +978,7 @@ async def resolve_security_event(
     request: ResolveEventRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Mark a security event as resolved (Admin only).
@@ -977,6 +988,7 @@ async def resolve_security_event(
         event_id=event_id,
         resolved_by=current_user.id,
         resolution_notes=request.resolution_notes,
+        organization_id=ctx.org_id,
     )
 
     if not event:
@@ -991,11 +1003,12 @@ async def get_top_offending_ips(
     limit: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get IPs with most security events (Admin only).
     """
-    return SecurityService.get_top_offending_ips(db, days=days, limit=limit)
+    return SecurityService.get_top_offending_ips(db, days=days, limit=limit, organization_id=ctx.org_id)
 
 
 @router.post("/security-events/unblock-ip")
@@ -1003,6 +1016,7 @@ async def unblock_ip(
     ip_address: str = Query(..., description="IP address to unblock"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Unblock a blocked IP address (Admin only).
@@ -1018,6 +1032,7 @@ async def unblock_ip(
             ip_address=ip_address,
             description=f"IP unblocked by admin {current_user.email}",
             user_id=current_user.id,
+            organization_id=ctx.org_id,
         )
         return {"message": f"IP {ip_address} has been unblocked"}
     else:

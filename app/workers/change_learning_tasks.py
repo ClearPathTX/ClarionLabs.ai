@@ -16,7 +16,7 @@ from loguru import logger
 from sqlalchemy import text
 import json
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 
 
 def get_db_session(db_type: str = "marketing"):

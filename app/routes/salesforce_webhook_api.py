@@ -50,6 +50,7 @@ from app.core.security import verify_salesforce_webhook
 from app.db.session import get_db
 from app.models.sqlalchemy_models import PowerDialerLead
 from app.services.salesforce_service import meta_lead_id_variants
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 

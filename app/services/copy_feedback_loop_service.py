@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 import json
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -56,7 +56,7 @@ class CopyFeedbackLoopService:
         Returns:
             Summary of collected performance data
         """
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             # Find deployed copy that needs performance collection
             query = """
@@ -248,7 +248,7 @@ class CopyFeedbackLoopService:
         Returns:
             Summary of weight updates
         """
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             # Get performance data for analyzed copy
             where_clause = "WHERE feedback_status = 'collected' AND performance_score IS NOT NULL"
@@ -491,7 +491,7 @@ class CopyFeedbackLoopService:
         logger.info("Running weekly copy pattern training")
 
         # Get all accounts with deployed copy
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             accounts_query = """
                 SELECT DISTINCT account_id
@@ -525,7 +525,7 @@ class CopyFeedbackLoopService:
         Get the current status of the copy feedback loop.
         Useful for monitoring and debugging.
         """
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             status_query = """
                 SELECT

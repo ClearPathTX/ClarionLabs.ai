@@ -39,6 +39,7 @@ from app.models.auto_dialer_schemas import (
 )
 from app.core.security import get_current_user
 from app.services.auto_dialer_service import get_rep_dialer_session_sync
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -163,12 +164,13 @@ async def get_all_facilities(
     limit: int = Query(100, ge=1, le=500, description="Maximum facilities to return"),
     offset: int = Query(0, ge=0, description="Number of facilities to skip"),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all facilities with their lead counts and assigned reps with pagination.
     Facility names come from power_dialer_leads.facility_name.
     """
-    # Use the current user's session (facility data is shared across sessions)
+    # TODO: Pass org_id to service for org-scoped facility listing
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
@@ -181,12 +183,13 @@ async def get_all_facilities(
 async def assign_rep_to_facility(
     request: AssignRepToFacilityRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Assign a rep to a facility.
     The rep will be able to handle leads from this facility.
     """
-    # Use the current user's session (facility assignments are shared)
+    # TODO: Pass org_id to service for org-scoped facility assignment
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
@@ -205,9 +208,10 @@ async def assign_rep_to_facility(
 async def remove_rep_from_facility_legacy(
     request: RemoveRepFromFacilityRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Remove a rep from a facility."""
-    # Use the current user's session (facility assignments are shared)
+    # TODO: Pass org_id to service for org-scoped facility removal
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
@@ -224,6 +228,7 @@ async def remove_rep_from_facility_legacy(
 @router.get("/facilities/stats")
 async def get_facility_stats(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get statistics about facilities and their leads."""
     service = get_rep_dialer_session_sync(
@@ -237,6 +242,7 @@ async def get_facility_stats(
 async def get_facilities_for_rep(
     rep_id: int,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all facilities assigned to a specific rep."""
     service = get_rep_dialer_session_sync(
@@ -257,6 +263,7 @@ async def list_all_facilities(
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
     include_inactive: bool = False,
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     List all facilities with their stats and assigned reps with pagination.
@@ -269,6 +276,7 @@ async def list_all_facilities(
         include_inactive: If True, include inactive facilities
     """
     query = db.query(FacilityDB)
+    query = apply_org_filter(query, FacilityDB, ctx.org_id)
     if not include_inactive:
         query = query.filter(FacilityDB.is_active == True)
 
@@ -282,14 +290,18 @@ async def create_facility(
     request: FacilityCreateRequest,
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new facility.
 
     Requires rep_admin role.
     """
-    # Check if facility with same name already exists
-    existing = db.query(FacilityDB).filter(FacilityDB.name == request.name).first()
+    # Check if facility with same name already exists (within org)
+    existing = db.query(FacilityDB).filter(
+        FacilityDB.name == request.name,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
     if existing:
         raise HTTPException(
             status_code=400,
@@ -304,6 +316,7 @@ async def create_facility(
         npi=request.npi,
         is_active=request.is_active,
         created_by=current_user.id,
+        organization_id=ctx.org_id,
     )
 
     db.add(facility)
@@ -321,21 +334,26 @@ async def update_facility(
     request: FacilityUpdateRequest,
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Update a facility.
 
     Requires rep_admin role.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.id == facility_id,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
 
-    # Check for name conflict if renaming
+    # Check for name conflict if renaming (within org)
     if request.name and request.name != facility.name:
         existing = db.query(FacilityDB).filter(
             FacilityDB.name == request.name,
-            FacilityDB.id != facility_id
+            FacilityDB.id != facility_id,
+            FacilityDB.organization_id == ctx.org_id,
         ).first()
         if existing:
             raise HTTPException(
@@ -368,6 +386,7 @@ async def assign_reps_to_facility(
     request: FacilityAssignRepsRequest,
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Assign reps to a facility.
@@ -380,7 +399,10 @@ async def assign_reps_to_facility(
     Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
     used by power_dialer_leads_api.py for lead filtering.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.id == facility_id,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
 
@@ -482,13 +504,17 @@ async def get_facility_reps(
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
     include_inactive: bool = False,
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all reps assigned to a facility.
 
     Requires rep_admin role.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.id == facility_id,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
 
@@ -516,6 +542,7 @@ async def remove_rep_from_facility(
     rep_id: int,
     current_user: User = Depends(require_rep_admin),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Remove a rep from a facility.
@@ -527,7 +554,10 @@ async def remove_rep_from_facility(
     Also syncs to the legacy FacilityRepAssignmentDB table (in marketing_db) which is
     used by power_dialer_leads_api.py for lead filtering.
     """
-    facility = db.query(FacilityDB).filter(FacilityDB.id == facility_id).first()
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.id == facility_id,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
 

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, func, Float
 from sqlalchemy.orm import Session
 from app.db.session import get_db
+from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.models.manual_action import ManualAction
 from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance
 import logging

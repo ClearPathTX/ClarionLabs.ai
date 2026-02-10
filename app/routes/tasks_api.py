@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import Task, TaskTag, User
 from app.core.security import get_current_user
 from app.services.fireflies_exceptions import FirefliesError
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -135,11 +136,13 @@ def task_to_response(task: Task) -> TaskResponse:
 async def create_task(
     task_data: TaskCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Create a new task"""
     task = Task(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         task_text=task_data.task_text,
         description=task_data.description,
         status=task_data.status,
@@ -176,13 +179,15 @@ async def get_tasks(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get tasks with optional filters"""
     query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
     )
+    query = apply_org_filter(query, Task, ctx.org_id)
 
     # Filter by status
     if status:
@@ -238,13 +243,15 @@ async def get_tasks(
 @router.get("/stats", response_model=TaskStats)
 async def get_task_stats(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get task statistics for the current user"""
     base_query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
     )
+    base_query = apply_org_filter(base_query, Task, ctx.org_id)
 
     total = base_query.count()
     inbox_count = base_query.filter(Task.status == 'inbox').count()
@@ -295,13 +302,15 @@ async def get_task_stats(
 @router.get("/by-bucket")
 async def get_tasks_by_bucket(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get tasks organized by bucket for the main view"""
     base_query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
     )
+    base_query = apply_org_filter(base_query, Task, ctx.org_id)
 
     # Get inbox tasks
     inbox = base_query.filter(Task.status == 'inbox').order_by(
@@ -358,7 +367,8 @@ async def get_calendar_tasks(
     year: int = Query(...),
     month: int = Query(..., ge=1, le=12),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get tasks for calendar view - grouped by date for a given month"""
     from calendar import monthrange
@@ -368,12 +378,14 @@ async def get_calendar_tasks(
     last_day = date(year, month, monthrange(year, month)[1])
 
     # Get all tasks with due dates in this month (created by me or assigned to me)
-    tasks = db.query(Task).filter(
+    cal_q = db.query(Task).filter(
         Task.is_deleted == False,
         Task.due_date >= first_day,
         Task.due_date <= last_day,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).order_by(
+    )
+    cal_q = apply_org_filter(cal_q, Task, ctx.org_id)
+    tasks = cal_q.order_by(
         Task.due_date,
         case(
             (Task.priority == 'high', 1),
@@ -421,7 +433,8 @@ async def get_calendar_tasks(
 async def get_day_tasks(
     date_str: str = Query(..., description="Date in YYYY-MM-DD format"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all tasks for a specific day"""
     try:
@@ -429,11 +442,13 @@ async def get_day_tasks(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
 
-    tasks = db.query(Task).filter(
+    day_q = db.query(Task).filter(
         Task.is_deleted == False,
         Task.due_date == target_date,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).order_by(
+    )
+    day_q = apply_org_filter(day_q, Task, ctx.org_id)
+    tasks = day_q.order_by(
         case(
             (Task.status == 'done', 1),
             else_=0
@@ -456,7 +471,8 @@ async def get_day_tasks(
 @router.get("/team-members")
 async def get_team_members(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all team members who can be assigned tasks"""
     # Get the domain from current user's email
@@ -482,7 +498,8 @@ async def get_team_members(
 @router.get("/overview")
 async def get_tasks_overview(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get comprehensive task overview including assigned tasks"""
     # My tasks (all tasks I created - whether for myself or assigned to others)
@@ -490,6 +507,7 @@ async def get_tasks_overview(
         Task.user_id == current_user.id,
         Task.is_deleted == False
     )
+    my_tasks_query = apply_org_filter(my_tasks_query, Task, ctx.org_id)
 
     # Tasks assigned to me by others
     assigned_to_me_query = db.query(Task).filter(
@@ -497,6 +515,7 @@ async def get_tasks_overview(
         Task.user_id != current_user.id,
         Task.is_deleted == False
     )
+    assigned_to_me_query = apply_org_filter(assigned_to_me_query, Task, ctx.org_id)
 
     # Get my tasks by bucket
     my_inbox = my_tasks_query.filter(Task.status == 'inbox').order_by(
@@ -596,7 +615,8 @@ async def get_tasks_overview(
 async def get_assigned_to_me(
     include_done: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get tasks assigned to me by other users"""
     query = db.query(Task).filter(
@@ -604,6 +624,7 @@ async def get_assigned_to_me(
         Task.user_id != current_user.id,
         Task.is_deleted == False
     )
+    query = apply_org_filter(query, Task, ctx.org_id)
 
     if not include_done:
         query = query.filter(Task.status != 'done')
@@ -626,13 +647,15 @@ async def get_assigned_to_me(
 async def get_my_created(
     include_done: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get tasks I created (including assigned to others)"""
     query = db.query(Task).filter(
         Task.user_id == current_user.id,
         Task.is_deleted == False
     )
+    query = apply_org_filter(query, Task, ctx.org_id)
 
     if not include_done:
         query = query.filter(Task.status != 'done')
@@ -659,14 +682,17 @@ async def get_my_created(
 async def get_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a specific task (owner or assignee can view)"""
-    task = db.query(Task).filter(
+    get_task_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    get_task_q = apply_org_filter(get_task_q, Task, ctx.org_id)
+    task = get_task_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -679,14 +705,17 @@ async def update_task(
     task_id: int,
     task_data: TaskUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update a task (owner or assignee can update)"""
-    task = db.query(Task).filter(
+    update_task_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    update_task_q = apply_org_filter(update_task_q, Task, ctx.org_id)
+    task = update_task_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -738,14 +767,17 @@ async def update_task(
 async def complete_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Quick action: Mark task as done (owner or assignee can complete)"""
-    task = db.query(Task).filter(
+    complete_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    complete_q = apply_org_filter(complete_q, Task, ctx.org_id)
+    task = complete_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -763,14 +795,17 @@ async def complete_task(
 async def uncomplete_task(
     task_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Quick action: Undo completion (owner or assignee can uncomplete)"""
-    task = db.query(Task).filter(
+    uncomplete_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    uncomplete_q = apply_org_filter(uncomplete_q, Task, ctx.org_id)
+    task = uncomplete_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -789,14 +824,17 @@ async def activate_task(
     task_id: int,
     bucket: str = Query("today", pattern="^(today|upcoming|someday)$"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Quick action: Move task from inbox to active (owner or assignee)"""
-    task = db.query(Task).filter(
+    activate_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    activate_q = apply_org_filter(activate_q, Task, ctx.org_id)
+    task = activate_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -815,14 +853,17 @@ async def move_task(
     task_id: int,
     bucket: str = Query(..., pattern="^(today|upcoming|someday)$"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Quick action: Move task to a different bucket (owner or assignee)"""
-    task = db.query(Task).filter(
+    move_q = db.query(Task).filter(
         Task.id == task_id,
         Task.is_deleted == False,
         or_(Task.user_id == current_user.id, Task.assignee_id == current_user.id)
-    ).first()
+    )
+    move_q = apply_org_filter(move_q, Task, ctx.org_id)
+    task = move_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -840,13 +881,16 @@ async def delete_task(
     task_id: int,
     permanent: bool = False,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a task (soft delete by default)"""
-    task = db.query(Task).filter(
+    del_task_q = db.query(Task).filter(
         Task.id == task_id,
         Task.user_id == current_user.id
-    ).first()
+    )
+    del_task_q = apply_org_filter(del_task_q, Task, ctx.org_id)
+    task = del_task_q.first()
 
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -866,14 +910,17 @@ async def delete_task(
 async def bulk_action(
     request: BulkActionRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Perform bulk actions on multiple tasks"""
-    tasks = db.query(Task).filter(
+    bulk_q = db.query(Task).filter(
         Task.id.in_(request.task_ids),
         Task.user_id == current_user.id,
         Task.is_deleted == False
-    ).all()
+    )
+    bulk_q = apply_org_filter(bulk_q, Task, ctx.org_id)
+    tasks = bulk_q.all()
 
     if not tasks:
         raise HTTPException(status_code=404, detail="No tasks found")
@@ -909,7 +956,8 @@ async def bulk_action(
 @router.get("/tags/all")
 async def get_all_tags(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all tags used by the current user"""
     tags = db.query(TaskTag.tag_name, func.count(TaskTag.id).label('count'))\
@@ -931,7 +979,8 @@ async def get_fireflies_transcripts(
     limit: int = Query(10, ge=1, le=50),
     skip: int = Query(0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get recent meeting transcripts from Fireflies.ai"""
     from app.services.fireflies_service import fireflies_service
@@ -944,7 +993,8 @@ async def get_fireflies_transcripts(
 async def get_fireflies_transcript(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a specific Fireflies.ai transcript by ID"""
     from app.services.fireflies_service import fireflies_service
@@ -960,7 +1010,8 @@ async def get_fireflies_transcript(
 async def get_transcript_action_items(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Extract action items from a Fireflies.ai transcript"""
     from app.services.fireflies_service import fireflies_service
@@ -979,7 +1030,8 @@ async def import_tasks_from_transcript(
     transcript_id: str,
     request: Optional[TaskAssignmentRequest] = None,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Import action items from a Fireflies.ai transcript as tasks
@@ -1021,7 +1073,8 @@ async def import_tasks_from_transcript(
 async def suggest_task_assignments(
     transcript_id: str,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get AI-suggested task assignments based on names mentioned in action items
@@ -1078,7 +1131,8 @@ async def suggest_task_assignments(
 async def get_recent_meetings(
     days: int = Query(7, ge=1, le=30),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get recent meetings from Fireflies.ai with action item counts"""
     from app.services.fireflies_service import fireflies_service
@@ -1090,7 +1144,8 @@ async def get_recent_meetings(
 @router.post("/fireflies/sync")
 async def sync_fireflies_transcripts(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Manually trigger Fireflies sync for current user

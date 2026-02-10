@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.services.job_status_service import JobStatusService, JobStatus
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/jobs", tags=["Job Status"])
 

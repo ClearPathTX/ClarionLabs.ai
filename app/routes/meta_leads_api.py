@@ -34,6 +34,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -880,7 +881,8 @@ async def bulk_sync_all_leads(
 async def get_webhook_stats(
     days: int = Query(30, ge=1, le=365),
     facility_name: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get statistics for leads received via Meta webhook"""
     try:
@@ -888,6 +890,7 @@ async def get_webhook_stats(
 
         # Base query for webhook leads (identified by sheet_name starting with meta_)
         base_query = db.query(PowerDialerLead).filter(
+            PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
@@ -902,6 +905,7 @@ async def get_webhook_stats(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id)
         ).filter(
+            PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         ).group_by(PowerDialerLead.facility_name).all()
@@ -911,6 +915,7 @@ async def get_webhook_stats(
             PowerDialerLead.dialer_status,
             func.count(PowerDialerLead.id)
         ).filter(
+            PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
@@ -923,6 +928,7 @@ async def get_webhook_stats(
             func.date(PowerDialerLead.created_at).label('date'),
             func.count(PowerDialerLead.id).label('count')
         ).filter(
+            PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at >= start_date,
             PowerDialerLead.sheet_name.like("meta_%")
         )
@@ -1393,6 +1399,7 @@ class SalesforceBackfillResponse(BaseModel):
 async def backfill_salesforce_leads(
     request: SalesforceBackfillRequest,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     One-time backfill: push Meta_Lead_ID__c and Insurance__c to Salesforce
@@ -1424,6 +1431,7 @@ async def backfill_salesforce_leads(
 
     # Query leads with meta_lead_id
     query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.organization_id == ctx.org_id,
         PowerDialerLead.meta_lead_id.isnot(None),
         PowerDialerLead.is_duplicate == False,
     )

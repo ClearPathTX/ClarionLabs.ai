@@ -20,7 +20,7 @@ from app.models.sqlalchemy_models import (
     BenCheckNote,
     User,
 )
-from app.core.security import get_current_user_optional
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.models.ben_schemas import (
     CheckNoteCreate,
     CheckNoteUpdate,
@@ -40,6 +40,7 @@ router = APIRouter(tags=["B.E.N. - Team"])
 @router.get("/team/members", response_model=List[TeamMemberInfo])
 async def get_team_members(
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get list of team members for assignment dropdowns."""
     users = db.query(User).filter(User.is_active == True).all()
@@ -57,9 +58,10 @@ async def get_team_members(
 async def get_check_team_info(
     check_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get team-related info for an eligibility check."""
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
 
@@ -88,9 +90,10 @@ async def update_check_team_info(
     check_id: str,
     update: CheckAssignmentUpdate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update team assignment and workflow status for an eligibility check."""
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
 
@@ -121,20 +124,22 @@ async def update_check_team_info(
         check_id=check_id,
         action="team_updated",
         details=update.model_dump(exclude_none=True),
+        organization_id=ctx.org_id,
     )
     db.add(history)
     db.commit()
 
-    return await get_check_team_info(check_id, db)
+    return await get_check_team_info(check_id, db, ctx)
 
 
 @router.get("/eligibility/checks/{check_id}/notes", response_model=List[CheckNoteResponse])
 async def get_check_notes(
     check_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all notes for an eligibility check."""
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
 
@@ -174,14 +179,14 @@ async def add_check_note(
     check_id: str,
     note: CheckNoteCreate,
     db: Session = Depends(get_db),
-    current_user = Depends(get_current_user_optional),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Add a note to an eligibility check."""
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
 
-    user_id = str(current_user.id) if current_user else None
+    user_id = str(ctx.user.id)
 
     new_note = BenCheckNote(
         id=str(uuid.uuid4()),
@@ -191,6 +196,7 @@ async def add_check_note(
         note_type=note.note_type,
         is_pinned=note.is_pinned,
         parent_note_id=note.parent_note_id,
+        organization_id=ctx.org_id,
     )
     db.add(new_note)
 
@@ -203,13 +209,12 @@ async def add_check_note(
         check_id=check_id,
         action="note_added",
         performed_by=user_id,
+        organization_id=ctx.org_id,
     )
     db.add(history)
     db.commit()
 
-    user_name = None
-    if current_user:
-        user_name = current_user.full_name or current_user.email
+    user_name = ctx.user.full_name or ctx.user.email
 
     return CheckNoteResponse(
         id=new_note.id,
@@ -231,8 +236,13 @@ async def update_check_note(
     note_id: str,
     update: CheckNoteUpdate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update a note on an eligibility check."""
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
+    if not check:
+        raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
+
     note = db.query(BenCheckNote).filter(
         BenCheckNote.id == note_id,
         BenCheckNote.check_id == check_id
@@ -273,8 +283,13 @@ async def delete_check_note(
     check_id: str,
     note_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Delete a note from an eligibility check."""
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
+    if not check:
+        raise HTTPException(status_code=404, detail=f"Check {check_id} not found")
+
     note = db.query(BenCheckNote).filter(
         BenCheckNote.id == note_id,
         BenCheckNote.check_id == check_id

@@ -12,6 +12,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.models.sqlalchemy_models import BenPatient, BenInsurancePolicy
 from app.models.ben_schemas import (
     PatientCreate,
@@ -34,12 +35,14 @@ router = APIRouter(tags=["B.E.N. - Patients"])
 async def create_patient(
     patient: PatientCreate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new patient record.
     """
     db_patient = BenPatient(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         lead_id=patient.lead_id,
         first_name=patient.first_name,
         last_name=patient.last_name,
@@ -67,6 +70,7 @@ async def create_patient(
 @router.get("/patients", response_model=List[PatientResponse])
 async def list_patients(
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
     search: Optional[str] = Query(None, description="Search by name"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -74,7 +78,7 @@ async def list_patients(
     """
     List patients with optional search.
     """
-    query = db.query(BenPatient)
+    query = org_query(db, BenPatient, ctx.org_id)
 
     if search:
         search_term = f"%{search}%"
@@ -92,11 +96,15 @@ async def list_patients(
 async def get_patient(
     patient_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get a patient with their insurance policies.
     """
-    patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
+    patient = db.query(BenPatient).filter(
+        BenPatient.id == patient_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
@@ -112,11 +120,15 @@ async def update_patient(
     patient_id: str,
     patient_update: PatientUpdate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Update a patient record.
     """
-    patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
+    patient = db.query(BenPatient).filter(
+        BenPatient.id == patient_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
@@ -135,11 +147,15 @@ async def update_patient(
 async def delete_patient(
     patient_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Delete a patient and all associated records.
     """
-    patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
+    patient = db.query(BenPatient).filter(
+        BenPatient.id == patient_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
@@ -157,12 +173,16 @@ async def delete_patient(
 async def create_policy(
     policy: InsurancePolicyCreate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Add an insurance policy to a patient.
     """
-    # Verify patient exists
-    patient = db.query(BenPatient).filter(BenPatient.id == policy.patient_id).first()
+    # Verify patient exists and belongs to this org
+    patient = db.query(BenPatient).filter(
+        BenPatient.id == policy.patient_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {policy.patient_id} not found")
 
@@ -197,11 +217,18 @@ async def create_policy(
 async def get_policy(
     policy_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get a specific insurance policy.
     """
-    policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == policy_id).first()
+    # Join through patient to verify org ownership
+    policy = db.query(BenInsurancePolicy).join(
+        BenPatient, BenInsurancePolicy.patient_id == BenPatient.id
+    ).filter(
+        BenInsurancePolicy.id == policy_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not policy:
         raise HTTPException(status_code=404, detail=f"Policy {policy_id} not found")
 
@@ -213,11 +240,18 @@ async def update_policy(
     policy_id: str,
     policy_update: InsurancePolicyUpdate,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Update an insurance policy.
     """
-    policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == policy_id).first()
+    # Join through patient to verify org ownership
+    policy = db.query(BenInsurancePolicy).join(
+        BenPatient, BenInsurancePolicy.patient_id == BenPatient.id
+    ).filter(
+        BenInsurancePolicy.id == policy_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not policy:
         raise HTTPException(status_code=404, detail=f"Policy {policy_id} not found")
 
@@ -236,11 +270,18 @@ async def update_policy(
 async def delete_policy(
     policy_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Delete an insurance policy.
     """
-    policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == policy_id).first()
+    # Join through patient to verify org ownership
+    policy = db.query(BenInsurancePolicy).join(
+        BenPatient, BenInsurancePolicy.patient_id == BenPatient.id
+    ).filter(
+        BenInsurancePolicy.id == policy_id,
+        BenPatient.organization_id == ctx.org_id,
+    ).first()
     if not policy:
         raise HTTPException(status_code=404, detail=f"Policy {policy_id} not found")
 

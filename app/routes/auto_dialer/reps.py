@@ -21,6 +21,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import User, PowerDialerLead
 from app.core.security import get_current_user
 from app.core.config import settings
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Auto-Dialer - Reps"])
@@ -55,7 +56,8 @@ class SheetsImportRequest(BaseModel):
 async def list_reps(
     limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
     offset: int = Query(0, ge=0, description="Number of reps to skip"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all users with rep or rep_admin role with pagination.
@@ -65,7 +67,8 @@ async def list_reps(
     """
     reps = db.query(User).filter(
         User.role.in_(['rep', 'rep_admin']),
-        User.is_active == True
+        User.is_active == True,
+        User.organization_id == ctx.org_id,
     ).offset(offset).limit(limit).all()
 
     return [

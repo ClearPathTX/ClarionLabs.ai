@@ -33,6 +33,7 @@ from app.llm.schemas import (
 )
 from app.llm.llm_service import ClaudeService
 from app.llm.rag_service import RAGService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 import httpx
 
 
@@ -142,7 +143,8 @@ async def generate_meta_insights(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights for Meta Ads data.
@@ -241,7 +243,8 @@ async def generate_smart_meta_insights(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights with smart query parsing and clarification.
@@ -704,7 +707,8 @@ async def analyze_call_notes(
     request: SmartMetaInsightRequest,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Analyze call notes and barriers to treatment admission.
@@ -745,7 +749,8 @@ async def stream_meta_insights(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Stream AI-powered insights for Meta Ads data using Server-Sent Events (SSE).
@@ -815,7 +820,8 @@ async def stream_meta_insights(
 async def list_meta_accounts(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     List available Meta ad accounts.
@@ -836,6 +842,7 @@ async def list_meta_accounts(
 
             # Fetch account details from database for connected accounts
             accounts = marketing_db.query(MetaAdsAccount).filter(
+                MetaAdsAccount.organization_id == ctx.org_id,
                 MetaAdsAccount.account_id.in_(connected_accounts)
             ).all()
 
@@ -854,7 +861,9 @@ async def list_meta_accounts(
         # Internal users - return all accounts
         db_accounts = []
         try:
-            accounts = marketing_db.query(MetaAdsAccount).all()
+            accounts = marketing_db.query(MetaAdsAccount).filter(
+                MetaAdsAccount.organization_id == ctx.org_id
+            ).all()
             db_accounts = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
@@ -897,7 +906,8 @@ async def get_account_summary(
     days: int = 30,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick summary of a specific Meta ad account.
@@ -1027,7 +1037,8 @@ async def analyze_creative(
     request: CreativeAnalysisRequest,
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Analyze a single ad creative using Claude Vision.
@@ -1089,7 +1100,8 @@ async def compare_creatives(
     request: CreativeCompareRequest,
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare 2-4 ad creatives and rank them.
@@ -1128,7 +1140,8 @@ async def quick_score_creative(
     request: QuickScoreRequest,
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get quick numerical scores for a creative.
@@ -1170,7 +1183,8 @@ async def get_creative_info(
     ad_id: str,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get creative information for a specific ad with presigned media URLs.
@@ -1188,7 +1202,10 @@ async def get_creative_info(
         from app.models.sqlalchemy_models import MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily
 
         # Get ad with creative
-        ad = marketing_db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+        ad = marketing_db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.ad_id == ad_id
+        ).first()
         if not ad:
             raise HTTPException(status_code=404, detail=f"Ad {ad_id} not found")
 
@@ -1338,7 +1355,8 @@ async def compare_platforms(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare Google Ads and Meta Ads performance with AI-powered analysis.
@@ -1416,7 +1434,8 @@ async def get_cross_platform_summary(
     days: int = 30,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    current_user: UnifiedUser = Depends(get_unified_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick cross-platform metrics summary without AI analysis.

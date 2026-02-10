@@ -9,6 +9,7 @@ from loguru import logger
 from sqlalchemy import text
 from app.workers.celery_app import celery_app
 from app.db.session import get_db
+from app.db.session import get_unscoped_session, get_org_scoped_session
 from app.models.recommendation_feedback import RecommendationFeedback
 
 

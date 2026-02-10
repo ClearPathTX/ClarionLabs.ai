@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -6,7 +6,11 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User
+from app.models.sqlalchemy_models import User, OrganizationMember
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+
+if TYPE_CHECKING:
+    pass
 
 security = HTTPBearer(auto_error=False)
 
@@ -38,3 +42,18 @@ async def get_user_or_api_key(
             detail="Invalid authentication credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+
+def get_org_id_for_user(user: Optional[User], db: Session) -> Optional[str]:
+    """
+    Resolve organization_id for a CRM user.
+    Returns None for API-key auth (no org filtering).
+    """
+    if user is None:
+        return None
+    member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user.id
+    ).first()
+    if member:
+        return member.organization_id
+    return None

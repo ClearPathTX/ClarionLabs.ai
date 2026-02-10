@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.services.visual_patterns_service import visual_patterns_service
 import json
 from datetime import datetime, timedelta
@@ -76,7 +76,7 @@ class PromptRecommendationService:
         Returns:
             Dictionary with recommended prompts and analytics insights
         """
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             # 1. Get visual patterns from ad grading
             patterns = visual_patterns_service.get_winning_patterns(account_id, min_grade="B")

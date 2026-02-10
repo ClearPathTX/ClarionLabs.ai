@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models.saas_models import SaaSUser, SaaSoAuthConnection
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
 

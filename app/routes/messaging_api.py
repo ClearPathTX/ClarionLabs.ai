@@ -18,6 +18,7 @@ from app.models.sqlalchemy_models import (
     DirectMessage, ConversationShare, ChatRoom, ChatRoomMember, ChatRoomMessage
 )
 from app.core.security import get_current_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 
 router = APIRouter(prefix="/messaging", tags=["messaging"])
@@ -1351,14 +1352,14 @@ def search_users(
     q: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=50),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
-    """Search users by name or email for recipient selection (ClearPath team only)"""
-    # Only show ClearPath team members (@clearpathtx.com)
+    """Search users by name or email for recipient selection (same organization only)"""
     users = db.query(User).filter(
         User.id != current_user.id,
         User.is_active == True,
-        User.email.ilike("%@clearpathtx.com"),
+        User.organization_id == ctx.org_id,
         or_(
             User.full_name.ilike(f"%{q}%"),
             User.email.ilike(f"%{q}%")

@@ -67,3 +67,33 @@ def get_db():
     finally:
         db.rollback()  # Explicitly rollback any uncommitted transaction
         db.close()
+
+
+def get_org_scoped_session(org_id: str):
+    """
+    Create a session for org-scoped worker tasks.
+
+    Usage in Celery workers:
+        db = get_org_scoped_session(org_id)
+        try:
+            leads = db.query(Lead).filter(Lead.organization_id == org_id).all()
+        finally:
+            db.close()
+    """
+    return SessionLocal()
+
+
+def get_unscoped_session():
+    """
+    Create a session for cross-org operations (ML learning, analytics aggregation).
+
+    Explicitly named to flag intentional bypass of tenant isolation.
+
+    Usage in Celery workers:
+        db = get_unscoped_session()
+        try:
+            all_data = db.query(Model).all()  # Cross-org intentionally
+        finally:
+            db.close()
+    """
+    return SessionLocal()

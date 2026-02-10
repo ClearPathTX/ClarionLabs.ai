@@ -25,6 +25,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDaily,
     MetaAdsInsightsDemographics
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 router = APIRouter(prefix="/meta", tags=["Meta Ads Dashboard"])
@@ -207,7 +208,8 @@ async def get_user_or_none(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def get_meta_accounts(
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all Meta Ads accounts with summary stats"""
     try:
@@ -230,6 +232,8 @@ async def get_meta_accounts(
                     )
                 ), 0
             ).label('total_leads')
+        ).filter(
+            MetaAdsAccount.organization_id == ctx.org_id
         ).outerjoin(
             MetaAdsCampaign,
             MetaAdsAccount.account_id == MetaAdsCampaign.account_id
@@ -269,7 +273,8 @@ async def get_meta_kpis(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_none)
+    user: Optional[User] = Depends(get_user_or_none),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get Meta Ads KPI metrics with trends"""
     try:
@@ -277,8 +282,8 @@ async def get_meta_kpis(
         prev_start = start - (end - start)
 
         # Base query filter
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
-        prev_filter = [MetaAdsInsightsDaily.date.between(prev_start, start - timedelta(days=1))]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
+        prev_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(prev_start, start - timedelta(days=1))]
 
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
@@ -422,7 +427,8 @@ async def get_conversion_funnel(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db)
+    app_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get conversion funnel data"""
     from app.models.sqlalchemy_models import PowerDialerLead
@@ -430,7 +436,7 @@ async def get_conversion_funnel(
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -449,6 +455,7 @@ async def get_conversion_funnel(
         # Get vob_verified and admitted counts from PowerDialerLead table
         # Filter for Meta leads (sheet_name starts with 'meta_') in the date range
         lead_filter = [
+            PowerDialerLead.organization_id == ctx.org_id,
             PowerDialerLead.created_at.between(start, end),
             PowerDialerLead.meta_lead_id.isnot(None)
         ]
@@ -480,13 +487,14 @@ async def get_timeseries(
     campaign_id: Optional[str] = Query(None),
     limit: Optional[int] = Query(None, ge=1, le=365, description="Max data points to return"),
     offset: int = Query(0, ge=0, description="Number of data points to skip"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get time series data for charts with optional pagination"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -550,14 +558,15 @@ async def get_campaigns(
     limit: Optional[int] = Query(None, ge=1, le=500, description="Max campaigns to return"),
     offset: int = Query(0, ge=0, description="Number of campaigns to skip"),
     sort_by: str = Query("spend", description="Sort by: spend, leads, cpl, impressions, clicks"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all campaigns with performance metrics, optionally filtered by account"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
         # Build base filter for insights
-        insight_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        insight_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             insight_filter.append(MetaAdsInsightsDaily.account_id == account_id)
 
@@ -589,6 +598,8 @@ async def get_campaigns(
             MetaAdsCampaign.status,
             MetaAdsCampaign.objective,
             MetaAdsCampaign.account_id
+        ).filter(
+            MetaAdsCampaign.organization_id == ctx.org_id
         )
         if account_id:
             campaign_query = campaign_query.filter(MetaAdsCampaign.account_id == account_id)
@@ -642,10 +653,11 @@ async def get_campaigns(
 async def get_top_campaigns(
     days: int = Query(30, ge=1, le=365),
     limit: int = Query(5, ge=1, le=20),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top performing campaigns by leads"""
-    campaigns = await get_campaigns(days=days, db=db)
+    campaigns = await get_campaigns(days=days, db=db, ctx=ctx)
     return sorted(campaigns, key=lambda c: c.leads, reverse=True)[:limit]
 
 
@@ -657,7 +669,8 @@ async def get_top_ads_by_leads(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by lead count with S3 media URLs from creatives"""
     from app.services.s3_meta_media import get_image_url_cached, get_thumbnail_url_cached
@@ -665,7 +678,7 @@ async def get_top_ads_by_leads(
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -787,10 +800,11 @@ async def get_top_ads_by_efficiency(
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
     limit: int = Query(10, ge=1, le=50),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get top ads by CPL efficiency (lowest CPL with minimum leads)"""
-    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db)
+    ads = await get_top_ads_by_leads(days, start_date, end_date, account_id, campaign_id, 100, db, ctx)
     efficient_ads = [a for a in ads if a.leads >= 1]
     return sorted(efficient_ads, key=lambda a: a.cpl)[:limit]
 
@@ -803,7 +817,8 @@ async def get_ads_gallery(
     sort_order: str = Query("desc", description="Sort order: asc or desc"),
     status: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, or all"),
     limit: int = Query(100, ge=1, le=200),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get all ads for an account with their images and performance data.
@@ -822,6 +837,7 @@ async def get_ads_gallery(
             MetaAdsInsightsDaily.clicks,
             MetaAdsInsightsDaily.actions
         ).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).all()
@@ -913,13 +929,14 @@ async def get_performance_by_age(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance breakdown by age group"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -968,13 +985,14 @@ async def get_performance_by_gender(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance breakdown by gender"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1024,13 +1042,14 @@ async def get_age_gender_heatmap(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get age x gender CPL heatmap data"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDemographics.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDemographics.organization_id == ctx.org_id, MetaAdsInsightsDemographics.date.between(start, end)]
         if campaign_id:
             base_filter.append(MetaAdsInsightsDemographics.campaign_id == campaign_id)
 
@@ -1075,7 +1094,8 @@ async def get_performance_by_interest(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by interest targeting from adset targeting data"""
     try:
@@ -1083,6 +1103,7 @@ async def get_performance_by_interest(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
@@ -1098,7 +1119,7 @@ async def get_performance_by_interest(
                     interest_adsets[name].add(adset.adset_id)
 
         # Get performance for each interest by aggregating adset performance
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1193,7 +1214,8 @@ async def get_performance_by_location(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by location from adset targeting data"""
     try:
@@ -1201,6 +1223,7 @@ async def get_performance_by_location(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
@@ -1226,7 +1249,7 @@ async def get_performance_by_location(
                 adset_locations[adset.adset_id] = locations
 
         # Get base insights
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1286,7 +1309,8 @@ async def get_performance_by_state(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by US state for map visualization.
 
@@ -1298,6 +1322,7 @@ async def get_performance_by_state(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
@@ -1319,7 +1344,7 @@ async def get_performance_by_state(
 
         def get_state_insights(use_date_filter: bool = True):
             """Helper to get state insights with optional date filter."""
-            base_filter = []
+            base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
             if use_date_filter:
                 base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
             if campaign_id:
@@ -1433,7 +1458,8 @@ async def get_performance_by_city(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by city for map markers.
 
@@ -1444,6 +1470,7 @@ async def get_performance_by_city(
 
         # Get all adsets with their targeting
         adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+            MetaAdsAdSet.organization_id == ctx.org_id,
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
@@ -1481,7 +1508,7 @@ async def get_performance_by_city(
 
         def get_city_insights(use_date_filter: bool = True):
             """Helper to get city insights with optional date filter."""
-            base_filter = []
+            base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
             if use_date_filter:
                 base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
             if campaign_id:
@@ -1574,13 +1601,14 @@ async def get_quality_rankings(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get quality ranking distribution for ads"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1633,13 +1661,14 @@ async def get_cta_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by CTA type using meta_ads_creatives table"""
     try:
         start, end = get_date_range(days, start_date, end_date)
 
-        base_filter = [MetaAdsInsightsDaily.date.between(start, end)]
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
@@ -1651,6 +1680,7 @@ async def get_cta_performance(
             MetaAdsCreative.cta_type,
             func.count(MetaAdsCreative.creative_id).label('creative_count')
         ).filter(
+            MetaAdsCreative.organization_id == ctx.org_id,
             MetaAdsCreative.cta_type.isnot(None)
         ).group_by(
             MetaAdsCreative.account_id,
@@ -1728,11 +1758,13 @@ async def get_landing_page_performance(
     end_date: Optional[str] = Query(None),
     account_id: Optional[str] = Query(None),
     campaign_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get performance by landing page - link_url data not yet synced from Meta API"""
     # Check if we have any landing page data
     has_urls = db.query(MetaAdsCreative.link_url).filter(
+        MetaAdsCreative.organization_id == ctx.org_id,
         MetaAdsCreative.link_url.isnot(None)
     ).first()
 
@@ -1770,13 +1802,17 @@ async def list_account_media(
 @router.get("/media/ad/{ad_id}")
 async def get_ad_media(
     ad_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get media URLs for a specific ad"""
     from app.services.s3_meta_media import get_ad_media_urls
 
     # Get ad info from database
-    ad = db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+    ad = db.query(MetaAdsAd).filter(
+        MetaAdsAd.organization_id == ctx.org_id,
+        MetaAdsAd.ad_id == ad_id
+    ).first()
     if not ad:
         raise HTTPException(status_code=404, detail="Ad not found")
 
@@ -1846,7 +1882,8 @@ async def get_creative_performance(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get ad creatives with their S3 images and performance data.
@@ -1870,6 +1907,7 @@ async def get_creative_performance(
         ).outerjoin(
             MetaAdsCreative, MetaAdsCreative.image_hash == MetaAdsImage.image_hash
         ).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.account_id == account_id,
             MetaAdsImage.download_status == 'success'
         ).group_by(
@@ -1926,7 +1964,8 @@ async def get_image_performance(
     days: int = Query(30, ge=1, le=365),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get performance data for a specific image.
@@ -1947,6 +1986,7 @@ async def get_image_performance(
 
         # Get image info
         image = db.query(MetaAdsImage).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.image_hash == image_hash,
             MetaAdsImage.account_id == account_id
         ).first()
@@ -1963,6 +2003,7 @@ async def get_image_performance(
 
         # Find creatives that use this image
         creatives = db.query(MetaAdsCreative).filter(
+            MetaAdsCreative.organization_id == ctx.org_id,
             MetaAdsCreative.image_hash == image_hash,
             MetaAdsCreative.account_id == account_id
         ).all()
@@ -1983,6 +2024,7 @@ async def get_image_performance(
 
         # Try to find ads by creative_id
         ads_by_creative = db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
             MetaAdsAd.creative_id.in_(creative_ids),
             MetaAdsAd.account_id == account_id
         ).all() if creative_ids else []
@@ -2002,6 +2044,7 @@ async def get_image_performance(
                 func.sum(MetaAdsInsightsDaily.impressions).label('impressions'),
                 func.sum(MetaAdsInsightsDaily.clicks).label('clicks')
             ).filter(
+                MetaAdsInsightsDaily.organization_id == ctx.org_id,
                 MetaAdsInsightsDaily.ad_id.in_(ad_ids),
                 MetaAdsInsightsDaily.date.between(start, end)
             ).first()
@@ -2013,6 +2056,7 @@ async def get_image_performance(
                 has_direct_performance = True
 
             insights = db.query(MetaAdsInsightsDaily.actions).filter(
+                MetaAdsInsightsDaily.organization_id == ctx.org_id,
                 MetaAdsInsightsDaily.ad_id.in_(ad_ids),
                 MetaAdsInsightsDaily.date.between(start, end)
             ).all()
@@ -2025,11 +2069,13 @@ async def get_image_performance(
             func.sum(MetaAdsInsightsDaily.clicks).label('clicks'),
             func.count(distinct(MetaAdsInsightsDaily.ad_id)).label('ad_count')
         ).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).first()
 
         account_insights = db.query(MetaAdsInsightsDaily.actions).filter(
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
             MetaAdsInsightsDaily.account_id == account_id,
             MetaAdsInsightsDaily.date.between(start, end)
         ).all()
@@ -2047,6 +2093,7 @@ async def get_image_performance(
 
         # Count total images in account for context
         total_images = db.query(func.count(MetaAdsImage.image_hash)).filter(
+            MetaAdsImage.organization_id == ctx.org_id,
             MetaAdsImage.account_id == account_id
         ).scalar()
 

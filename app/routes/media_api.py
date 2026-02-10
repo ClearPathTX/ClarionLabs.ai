@@ -39,6 +39,7 @@ from app.services.google_veo_service import google_veo_service
 from app.db.session import SessionLocal, get_db
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/media", tags=["Media Generator"])
@@ -1637,7 +1638,7 @@ async def get_generation_status(generation_id: str, current_user: User = Depends
 
 
 @router.get("/history")
-async def get_media_history(limit: int = 20, offset: int = 0, current_user: User = Depends(get_current_user)):
+async def get_media_history(limit: int = 20, offset: int = 0, current_user: User = Depends(get_current_user), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Get user's media generation history.
     """
@@ -1645,7 +1646,9 @@ async def get_media_history(limit: int = 20, offset: int = 0, current_user: User
     try:
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
-        media_list = db.query(GeneratedMediaModel).order_by(
+        media_list = db.query(GeneratedMediaModel).filter(
+            GeneratedMediaModel.organization_id == ctx.org_id
+        ).order_by(
             GeneratedMediaModel.created_at.desc()
         ).offset(offset).limit(limit).all()
 
@@ -1673,7 +1676,7 @@ async def get_media_history(limit: int = 20, offset: int = 0, current_user: User
 
 
 @router.get("/file/{media_id}")
-async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def serve_media(media_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Serve locally stored media file.
 
@@ -1687,7 +1690,8 @@ async def serve_media(media_id: str, current_user: User = Depends(get_current_us
     from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
     media = db.query(GeneratedMediaModel).filter(
-        GeneratedMediaModel.id == media_id
+        GeneratedMediaModel.id == media_id,
+        GeneratedMediaModel.organization_id == ctx.org_id
     ).first()
 
     if not media:
@@ -1719,7 +1723,7 @@ async def serve_media(media_id: str, current_user: User = Depends(get_current_us
 
 
 @router.delete("/{media_id}")
-async def delete_media(media_id: str, current_user: User = Depends(get_current_user)):
+async def delete_media(media_id: str, current_user: User = Depends(get_current_user), ctx: TenantContext = Depends(get_tenant_context)):
     """
     Delete generated media file and database record.
 
@@ -1734,7 +1738,8 @@ async def delete_media(media_id: str, current_user: User = Depends(get_current_u
         from app.models.sqlalchemy_models import GeneratedMedia as GeneratedMediaModel
 
         media = db.query(GeneratedMediaModel).filter(
-            GeneratedMediaModel.id == media_id
+            GeneratedMediaModel.id == media_id,
+            GeneratedMediaModel.organization_id == ctx.org_id,
         ).first()
 
         if not media:

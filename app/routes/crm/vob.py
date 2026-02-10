@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key
+from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import BenEligibilityData, RunVobCheckRequest, RunVobCheckResponse
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
@@ -23,6 +23,7 @@ from app.models.sqlalchemy_models import (
     BenInsurancePolicy,
     BenEligibilityCheck,
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 logger = logging.getLogger(__name__)
@@ -54,8 +55,13 @@ async def get_lead_ben_eligibility(
         HTTPException 500: If there's an error fetching eligibility data
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Get the lead
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
@@ -180,8 +186,13 @@ async def run_vob_check_from_lead(
     from app.services.stedi_service import stedi_service
 
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Get the lead
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -208,6 +219,7 @@ async def run_vob_check_from_lead(
                 gender=request.gender,
                 phone=lead.contact_phone,
                 email=lead.contact_email,
+                **({"organization_id": org_id} if org_id else {}),
             )
             db.add(patient)
 
@@ -242,6 +254,7 @@ async def run_vob_check_from_lead(
                 subscriber_dob=date_type.fromisoformat(request.subscriber_dob) if request.subscriber_dob else None,
                 subscriber_relationship=request.subscriber_relationship or "self",
                 is_primary=True,
+                **({"organization_id": org_id} if org_id else {}),
             )
             db.add(policy)
         else:
@@ -268,6 +281,7 @@ async def run_vob_check_from_lead(
             provider_npi_used=provider_npi,
             provider_name_used=provider_name,
             provider_taxonomy_used=provider_taxonomy,
+            **({"organization_id": org_id} if org_id else {}),
         )
         db.add(db_check)
         db.commit()

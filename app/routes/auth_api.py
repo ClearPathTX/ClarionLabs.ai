@@ -29,6 +29,7 @@ from app.core.security import (
 )
 from app.services.email_service import email_service
 from app.services.security_service import SecurityService, clear_failed_logins
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 

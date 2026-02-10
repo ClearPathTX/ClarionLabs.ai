@@ -21,7 +21,7 @@ import uuid
 import asyncio
 
 from app.workers.celery_app import celery_app
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     OutboundFacility,
     OutboundPhoneNumber,
@@ -45,7 +45,7 @@ from app.core.config import settings
 
 def get_db():
     """Get database session for Celery tasks."""
-    db = SessionLocal()
+    db = get_unscoped_session()
     try:
         return db
     except Exception:

@@ -38,6 +38,7 @@ from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_f
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.models.sqlalchemy_models import LeadMessage
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
@@ -470,13 +471,14 @@ async def list_leads(
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
     from datetime import datetime, timedelta
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
 
-    query = db.query(PowerDialerLead)
+    query = db.query(PowerDialerLead).filter(PowerDialerLead.organization_id == ctx.org_id)
 
     if not include_duplicates:
         query = query.filter(PowerDialerLead.is_duplicate == False)
@@ -551,11 +553,12 @@ async def list_leads(
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get statistics about power dialer leads."""
     # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
     if not is_admin_user(current_user):
@@ -598,10 +601,11 @@ async def get_lead_stats(
 async def get_lead(
     lead_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a single lead by ID."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -624,10 +628,11 @@ async def update_lead_status(
     lead_id: int,
     status_update: LeadStatusUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update lead dialer status."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -643,7 +648,8 @@ async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Update a lead with CRM enhancement fields.
@@ -651,7 +657,7 @@ async def update_lead(
     Only fields provided in the request body will be updated.
     All fields are optional.
     """
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -682,7 +688,8 @@ async def toggle_keep_in_dialer(
     lead_id: int,
     toggle_data: KeepInDialerToggle,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Toggle whether a lead should be kept in the dialer queue.
@@ -695,7 +702,7 @@ async def toggle_keep_in_dialer(
     leads to call. Setting it to False removes the lead from the queue without
     changing their actual status.
     """
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -731,7 +738,8 @@ async def toggle_keep_in_dialer_by_phone(
     phone_number: str,
     toggle_data: KeepInDialerToggle,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Toggle keep_in_dialer by phone number (for Salesforce Flow integration).
@@ -756,7 +764,8 @@ async def toggle_keep_in_dialer_by_phone(
 
     # Find all matching leads
     matching_leads = db.query(PowerDialerLead).filter(
-        PowerDialerLead.phone_number.in_(phones_to_check)
+        PowerDialerLead.phone_number.in_(phones_to_check),
+        PowerDialerLead.organization_id == ctx.org_id
     ).all()
 
     if not matching_leads:
@@ -801,11 +810,12 @@ async def toggle_keep_in_dialer_by_phone(
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
 async def list_facilities(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get list of all facilities/sheet names with lead counts."""
     # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
     if not is_admin_user(current_user):
@@ -841,10 +851,11 @@ async def list_facilities(
 async def delete_lead(
     lead_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a lead by ID."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 

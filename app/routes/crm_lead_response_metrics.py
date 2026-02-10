@@ -16,6 +16,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User
 from app.services.ctm_call_fetcher import CTMCallFetcher
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 router = APIRouter(prefix="/crm/response-metrics", tags=["CRM - Response Metrics"])
@@ -156,6 +157,7 @@ async def get_lead_response_metrics(
     days: int = Query(30, ge=7, le=90, description="Number of days to analyze (default: 30 for data accuracy)"),
     user: User = Depends(get_current_user_or_fail),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get comprehensive lead response time and admission metrics.
@@ -180,6 +182,9 @@ async def get_lead_response_metrics(
         # Use recent data for accuracy (last N days)
         date_filter = f"AND created_time >= NOW() - INTERVAL '{days} days'"
 
+        # Tenant org filter
+        org_filter = f"AND organization_id = '{ctx.org_id}'" if ctx.org_id else ""
+
         # 1. Overall Response Time Statistics
         overall_query = f"""
             SELECT
@@ -193,7 +198,7 @@ async def get_lead_response_metrics(
                 ROUND(MIN(EXTRACT(EPOCH FROM (last_call_at - created_time)) / 60)::numeric, 1) as min_minutes_to_call,
                 ROUND(MAX(EXTRACT(EPOCH FROM (last_call_at - created_time)) / 60)::numeric, 1) as max_minutes_to_call
             FROM power_dialer_leads
-            WHERE created_time IS NOT NULL {date_filter} {facility_filter}
+            WHERE created_time IS NOT NULL {date_filter} {facility_filter} {org_filter}
         """
         overall_result = db.execute(text(overall_query)).fetchone()
         overall_stats = ResponseTimeStats(
@@ -217,7 +222,7 @@ async def get_lead_response_metrics(
                 ROUND(100.0 * COUNT(CASE WHEN admitted = TRUE THEN 1 END) /
                     NULLIF(COUNT(*), 0), 2) as admission_rate
             FROM power_dialer_leads
-            WHERE created_time IS NOT NULL {date_filter} {facility_filter}
+            WHERE created_time IS NOT NULL {date_filter} {facility_filter} {org_filter}
         """
         admission_result = db.execute(text(admission_query)).fetchone()
         admission_stats = AdmissionStats(
@@ -243,7 +248,7 @@ async def get_lead_response_metrics(
                 ROUND(AVG(EXTRACT(EPOCH FROM (last_call_at - created_time)) / 3600)::numeric, 2) as avg_hours,
                 ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (last_call_at - created_time)) / 3600)::numeric, 2) as median_hours
             FROM power_dialer_leads
-            WHERE created_time IS NOT NULL {date_filter} {facility_filter}
+            WHERE created_time IS NOT NULL {date_filter} {facility_filter} {org_filter}
             GROUP BY admitted
             ORDER BY admitted DESC NULLS LAST
         """
@@ -273,7 +278,7 @@ async def get_lead_response_metrics(
                 ROUND(100.0 * COUNT(CASE WHEN admitted = TRUE THEN 1 END) /
                     NULLIF(COUNT(*), 0), 2) as admission_rate
             FROM power_dialer_leads
-            WHERE created_time IS NOT NULL AND facility_name IS NOT NULL {date_filter} {facility_filter}
+            WHERE created_time IS NOT NULL AND facility_name IS NOT NULL {date_filter} {facility_filter} {org_filter}
             GROUP BY facility_name
             ORDER BY lead_count DESC
             LIMIT 10
@@ -304,7 +309,7 @@ async def get_lead_response_metrics(
                         ELSE '>3 days'
                     END as response_bucket
                 FROM power_dialer_leads
-                WHERE last_call_at IS NOT NULL AND created_time IS NOT NULL {date_filter} {facility_filter}
+                WHERE last_call_at IS NOT NULL AND created_time IS NOT NULL {date_filter} {facility_filter} {org_filter}
             )
             SELECT
                 response_bucket,
@@ -345,7 +350,7 @@ async def get_lead_response_metrics(
                 status,
                 dialer_status
             FROM power_dialer_leads
-            WHERE created_time IS NOT NULL {date_filter} {facility_filter}
+            WHERE created_time IS NOT NULL {date_filter} {facility_filter} {org_filter}
             ORDER BY created_time DESC
             LIMIT 20
         """
@@ -406,11 +411,12 @@ async def get_facility_response_metrics(
     days: int = Query(30, ge=7, le=90, description="Number of days to analyze"),
     user: User = Depends(get_current_user_or_fail),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get response time metrics for a specific facility.
     """
-    return await get_lead_response_metrics(facility_name=facility_name, days=days, user=user, db=db)
+    return await get_lead_response_metrics(facility_name=facility_name, days=days, user=user, db=db, ctx=ctx)
 
 
 @router.get("/ctm-first-calls", response_model=CTMFirstCallMetrics)
@@ -418,6 +424,7 @@ async def get_ctm_first_call_metrics(
     days: int = Query(7, ge=1, le=30, description="Number of days to fetch from CTM (default: 7)"),
     user: User = Depends(get_current_user_or_fail),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get ACCURATE first-call response times by matching CTM call records to leads.
@@ -462,6 +469,9 @@ async def get_ctm_first_call_metrics(
                 generated_at=datetime.utcnow(),
             )
 
+        # Tenant org filter
+        org_filter = f"AND organization_id = '{ctx.org_id}'" if ctx.org_id else ""
+
         # Fetch recent leads from database
         leads_query = f"""
             SELECT
@@ -473,6 +483,7 @@ async def get_ctm_first_call_metrics(
             FROM power_dialer_leads
             WHERE created_time IS NOT NULL
                 AND created_time >= NOW() - INTERVAL '{days} days'
+                {org_filter}
             ORDER BY created_time DESC
         """
         leads_result = db.execute(text(leads_query)).fetchall()
@@ -553,6 +564,7 @@ async def get_ctm_first_call_metrics(
             WHERE created_time IS NOT NULL
                 AND last_call_at IS NOT NULL
                 AND created_time >= NOW() - INTERVAL '{days} days'
+                {org_filter}
         """
         db_comparison = db.execute(text(db_comparison_query)).fetchone()
 

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, and_
 
 from app.workers.celery_app import celery_app
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
     RepSessionEventDB,

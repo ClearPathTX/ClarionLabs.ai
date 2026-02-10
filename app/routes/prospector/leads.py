@@ -29,6 +29,7 @@ from app.models.sqlalchemy_models import (
     ProspectorCustomColumn,
     ProspectorCustomColumnValue,
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from .schemas import (
     ToggleSavedRequest,
     ToggleSavedResponse,
@@ -53,6 +54,7 @@ async def toggle_saved_prospect(
     request: ToggleSavedRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Toggle the saved/bookmarked status for a prospect.
@@ -61,10 +63,12 @@ async def toggle_saved_prospect(
     The saved status is tracked per user.
     """
     # Find the prospect - must be owned by or accessible to the user
-    prospect = db.query(Prospect).filter(
+    toggle_q = db.query(Prospect).filter(
         Prospect.id == request.prospect_id,
         Prospect.user_id == current_user.id
-    ).first()
+    )
+    toggle_q = apply_org_filter(toggle_q, Prospect, ctx.org_id)
+    prospect = toggle_q.first()
 
     if not prospect:
         raise HTTPException(
@@ -92,6 +96,7 @@ async def toggle_saved_prospect(
 async def get_saved_prospects(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all saved/bookmarked prospects for the current user.
@@ -99,7 +104,7 @@ async def get_saved_prospects(
     Returns prospects that have been saved by the user, ordered by
     the date they were saved (most recent first).
     """
-    prospects = db.query(Prospect).filter(
+    saved_q = db.query(Prospect).filter(
         Prospect.is_saved == True,
         or_(
             Prospect.saved_by_user_id == current_user.id,
@@ -108,7 +113,9 @@ async def get_saved_prospects(
                 Prospect.user_id == current_user.id
             )
         )
-    ).order_by(desc(Prospect.saved_at)).all()
+    )
+    saved_q = apply_org_filter(saved_q, Prospect, ctx.org_id)
+    prospects = saved_q.order_by(desc(Prospect.saved_at)).all()
 
     return [ProspectResponse.model_validate(p) for p in prospects]
 
@@ -117,6 +124,7 @@ async def get_saved_prospects(
 async def clear_saved_prospects(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Clear all saved prospects for the current user.
@@ -147,6 +155,7 @@ async def get_my_leads(
     request: MyLeadsRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get paginated My Leads with filtering, sorting, and search.
@@ -167,6 +176,7 @@ async def get_my_leads(
             Prospect.user_id == current_user.id
         )
     )
+    query = apply_org_filter(query, Prospect, ctx.org_id)
 
     # Apply filters
     if request.status:
@@ -266,6 +276,7 @@ async def bulk_update_lead_status(
     request: BulkStatusUpdateRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Bulk update the status of multiple leads.
@@ -316,6 +327,7 @@ async def bulk_delete_leads(
     request: BulkDeleteRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Bulk delete or unsave multiple leads.
@@ -388,6 +400,7 @@ async def bulk_export_leads(
     request: BulkExportRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Export leads to CSV format.
@@ -402,6 +415,7 @@ async def bulk_export_leads(
             Prospect.user_id == current_user.id
         )
     )
+    query = apply_org_filter(query, Prospect, ctx.org_id)
 
     # Filter by specific IDs if provided
     if request.prospect_ids and len(request.prospect_ids) > 0:
@@ -481,6 +495,7 @@ async def check_duplicates(
     request: DuplicateCheckRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Check for duplicate leads based on email, phone, or LinkedIn URL.
@@ -497,6 +512,7 @@ async def check_duplicates(
             Prospect.user_id == current_user.id
         )
     )
+    base_query = apply_org_filter(base_query, Prospect, ctx.org_id)
 
     # Check by email (highest confidence)
     if request.email:

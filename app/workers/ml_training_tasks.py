@@ -7,7 +7,7 @@ from celery import shared_task
 from datetime import datetime, timedelta
 from loguru import logger
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.ml.call_prediction import (
     CallPredictionFeatureEngineer,
     CallPredictionModel
@@ -33,7 +33,7 @@ def retrain_ml_models():
     """
     logger.info("Starting scheduled ML model retraining...")
 
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     try:
         results = {}
@@ -122,7 +122,7 @@ def learn_from_feedback():
     """
     logger.info("Starting feedback learning process...")
 
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     try:
         # Get recent feedback that has been measured
@@ -191,7 +191,7 @@ def evaluate_model_performance(evaluation_days: int = 7):
     """
     logger.info(f"Evaluating model performance on last {evaluation_days} days...")
 
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     results = {
         "status": "success",

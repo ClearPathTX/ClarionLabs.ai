@@ -39,6 +39,7 @@ from app.models.auto_dialer_schemas import (
 from app.services.auto_dialer_service import get_rep_dialer_session_sync
 from app.services import salesforce_service
 from app.core.security import get_current_user, get_current_active_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
 from .helpers import get_dialer_service, _clear_active_calls_for_lead
@@ -155,6 +156,7 @@ async def get_my_dialer_status(
 @router.get("/my/leads")
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
     limit: int = 100,
@@ -166,7 +168,8 @@ async def get_my_assigned_leads(
     """
     with SessionLocal() as db:
         query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id
+            PowerDialerLead.assigned_rep_id == current_user.id,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
 
         if status:
@@ -197,6 +200,7 @@ async def get_my_assigned_leads(
 @router.get("/my/facilities")
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
@@ -209,7 +213,8 @@ async def get_my_facilities(
                 func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
             ).label('pending'),
         ).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id
+            PowerDialerLead.assigned_rep_id == current_user.id,
+            PowerDialerLead.organization_id == ctx.org_id,
         ).group_by(
             PowerDialerLead.facility_name
         ).all()
@@ -443,6 +448,7 @@ async def get_my_dialer_stats(
 @router.get("/my/history")
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
@@ -462,7 +468,8 @@ async def get_my_call_history(
         with SessionLocal() as app_db:
             assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
                 FacilityRepAssignmentDB.rep_id == current_user.id,
-                FacilityRepAssignmentDB.is_active == True
+                FacilityRepAssignmentDB.is_active == True,
+                FacilityRepAssignmentDB.organization_id == ctx.org_id,
             ).all()
             assigned_facilities = [a.facility_name for a in assignments]
 
@@ -479,6 +486,7 @@ async def get_my_call_history(
         query = db.query(PowerDialerLead).filter(
             PowerDialerLead.attempts > 0,
             PowerDialerLead.is_duplicate == False,
+            PowerDialerLead.organization_id == ctx.org_id,
             rep_filter,
         )
 
@@ -559,7 +567,8 @@ async def get_my_dialer_debug(
 async def set_age_group_selection(
     request: AgeGroupSelectionRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Set the rep's selected age group for dialing."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
@@ -572,7 +581,10 @@ async def set_age_group_selection(
         service.set_age_group_selection(request.age_group)
 
     # Also persist to database
-    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    session = db.query(RepDialerSessionDB).filter(
+        RepDialerSessionDB.rep_id == current_user.id,
+        RepDialerSessionDB.organization_id == ctx.org_id,
+    ).first()
     if session:
         session.selected_age_group = request.age_group
         db.commit()
@@ -583,10 +595,14 @@ async def set_age_group_selection(
 @router.get("/my/age-group")
 async def get_age_group_selection(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get the rep's current age group selection."""
-    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    session = db.query(RepDialerSessionDB).filter(
+        RepDialerSessionDB.rep_id == current_user.id,
+        RepDialerSessionDB.organization_id == ctx.org_id,
+    ).first()
     age_group = session.selected_age_group if session else "all"
     return {"age_group": age_group}
 
@@ -595,6 +611,7 @@ async def get_age_group_selection(
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
@@ -604,7 +621,8 @@ async def get_age_group_stats(
     # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
     assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
-        FacilityRepAssignmentDB.is_active == True
+        FacilityRepAssignmentDB.is_active == True,
+        FacilityRepAssignmentDB.organization_id == ctx.org_id,
     ).all()
     facility_names = [a.facility_name for a in assignments]
 
@@ -633,6 +651,7 @@ async def get_age_group_stats(
             and_(
                 PowerDialerLead.facility_name.in_(facility_names),
                 PowerDialerLead.keep_in_dialer == True,
+                PowerDialerLead.organization_id == ctx.org_id,
                 effective_created >= min_created,
                 effective_created < max_created
             )
@@ -645,7 +664,8 @@ async def get_age_group_stats(
     all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
         and_(
             PowerDialerLead.facility_name.in_(facility_names),
-            PowerDialerLead.keep_in_dialer == True
+            PowerDialerLead.keep_in_dialer == True,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
     ).scalar() or 0
     stats["all"] = all_count
@@ -696,13 +716,17 @@ async def get_salesforce_lead_statuses(
 async def submit_lead_decision(
     request: LeadDecisionRequest,
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Submit decision to claim or keep lead in dialer after connected call."""
     if request.decision not in ['claim', 'keep_in_dialer']:
         raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
 
-    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == int(request.lead_id)).first()
+    lead = marketing_db.query(PowerDialerLead).filter(
+        PowerDialerLead.id == int(request.lead_id),
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 

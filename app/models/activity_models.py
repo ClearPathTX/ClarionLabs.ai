@@ -52,6 +52,7 @@ class UserActivity(Base):
     __tablename__ = "user_activities"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
 
     # Request details
@@ -115,6 +116,7 @@ class SecurityEvent(Base):
     __tablename__ = "security_events"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
     # Event classification
@@ -179,6 +181,7 @@ class SecurityEvent(Base):
         email: Optional[str] = None,
         attempt_count: int = 1,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> "SecurityEvent":
         """Factory method for failed login events with escalating severity"""
         if attempt_count >= 5:
@@ -189,6 +192,7 @@ class SecurityEvent(Base):
             severity = EventSeverity.LOW.value
 
         return cls(
+            organization_id=organization_id,
             user_id=user_id,
             event_type=SecurityEventType.FAILED_LOGIN.value,
             severity=severity,
@@ -211,9 +215,11 @@ class SecurityEvent(Base):
         limit: int,
         user_agent: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> "SecurityEvent":
         """Factory method for rate limit exceeded events"""
         return cls(
+            organization_id=organization_id,
             user_id=user_id,
             event_type=SecurityEventType.RATE_LIMIT_EXCEEDED.value,
             severity=EventSeverity.MEDIUM.value,

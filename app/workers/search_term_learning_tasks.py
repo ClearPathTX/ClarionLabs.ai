@@ -14,7 +14,7 @@ from loguru import logger
 import json
 
 from app.workers.celery_app import celery_app
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 
 
 @celery_app.task(bind=True, name='app.workers.search_term_learning_tasks.extract_search_term_learnings')
@@ -38,8 +38,8 @@ def extract_search_term_learnings(self):
     app_db = None
 
     try:
-        marketing_db = SessionLocal()
-        app_db = SessionLocal()
+        marketing_db = get_unscoped_session()
+        app_db = get_unscoped_session()
 
         logger.info("Starting Stage 2: Extract search term learnings")
 
@@ -225,7 +225,7 @@ def get_scoring_adjustments(self, search_term: str, confidence: float):
     marketing_db = None
 
     try:
-        marketing_db = SessionLocal()
+        marketing_db = get_unscoped_session()
 
         # Look up learned patterns for this search term
         result = marketing_db.execute(text("""
@@ -295,7 +295,7 @@ def analyze_search_term_success_rate(self):
     marketing_db = None
 
     try:
-        marketing_db = SessionLocal()
+        marketing_db = get_unscoped_session()
 
         # Get success rates from search_term_learnings
         result = marketing_db.execute(text("""

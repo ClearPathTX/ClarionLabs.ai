@@ -11,10 +11,11 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key
+from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import CallListItem, CallDetail
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CallLevelData
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,12 @@ async def get_calls(
         List of calls matching the filter criteria, ordered by call datetime descending
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         query = db.query(CallLevelData)
+
+        if org_id:
+            query = query.filter(CallLevelData.organization_id == org_id)
 
         if call_outcome:
             query = query.filter(CallLevelData.call_outcome == call_outcome)
@@ -93,7 +99,12 @@ async def get_call_by_id(
         HTTPException 500: If there's an error fetching the call
     """
     try:
-        call = db.query(CallLevelData).filter(CallLevelData.call_id == call_id).first()
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CallLevelData).filter(CallLevelData.call_id == call_id)
+        if org_id:
+            query = query.filter(CallLevelData.organization_id == org_id)
+        call = query.first()
 
         if not call:
             raise HTTPException(status_code=404, detail="Call not found")

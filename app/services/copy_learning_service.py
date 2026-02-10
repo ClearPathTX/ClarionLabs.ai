@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 import json
 import re
 import anthropic
@@ -52,7 +52,7 @@ class CopyLearningService:
 
         Returns patterns that correlate with lower CPL and higher CTR.
         """
-        db = SessionLocal()
+        db = get_unscoped_session()
         try:
             where_clause = "WHERE i.date >= CURRENT_DATE - :days"
             params = {"days": days}

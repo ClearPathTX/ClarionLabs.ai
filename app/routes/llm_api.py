@@ -27,6 +27,7 @@ from app.llm.schemas import (
 )
 from app.llm.insights_generator import InsightsGenerator
 from app.llm.llm_service import ClaudeService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/llm", tags=["LLM Insights"])
 
@@ -61,6 +62,7 @@ async def generate_insight(
     request: InsightRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -128,6 +130,7 @@ async def generate_smart_google_insights(
     request: GoogleSmartInsightRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -199,6 +202,7 @@ async def stream_insight(
     request: InsightRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -265,6 +269,7 @@ async def analyze_campaign(
     request: CampaignAnalysisRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -303,6 +308,7 @@ async def analyze_keywords(
     request: KeywordAnalysisRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -343,6 +349,7 @@ async def compare_performance(
     request: ComparisonRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -431,6 +438,7 @@ async def chat_with_assistant(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -454,10 +462,12 @@ async def chat_with_assistant(
         # Load or create conversation (from app_db - clearpath_app_db)
         if conversation_id:
             # Load existing conversation
-            conversation = app_db.query(Conversation).filter(
+            conv_q = app_db.query(Conversation).filter(
                 Conversation.id == conversation_id,
                 Conversation.user_id == current_user.id
-            ).first()
+            )
+            conv_q = apply_org_filter(conv_q, Conversation, ctx.org_id)
+            conversation = conv_q.first()
 
             if not conversation:
                 raise HTTPException(
@@ -480,6 +490,7 @@ async def chat_with_assistant(
             conversation = Conversation(
                 title=title,
                 user_id=current_user.id,
+                organization_id=ctx.org_id,
                 tags=[]
             )
             app_db.add(conversation)
@@ -489,6 +500,7 @@ async def chat_with_assistant(
         # Save user message
         user_message = Message(
             conversation_id=conversation.id,
+            organization_id=ctx.org_id,
             role="user",
             content=message,
             error=False
@@ -506,6 +518,7 @@ async def chat_with_assistant(
         # Save assistant response
         assistant_message = Message(
             conversation_id=conversation.id,
+            organization_id=ctx.org_id,
             role="assistant",
             content=result["response"],
             data_summary=result.get("data_summary"),
@@ -551,6 +564,7 @@ async def stream_chat_with_assistant(
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
 ):
     """
@@ -567,10 +581,12 @@ async def stream_chat_with_assistant(
 
             # Load or create conversation (from app_db - clearpath_app_db)
             if conversation_id:
-                conversation = app_db.query(Conversation).filter(
+                conv_q = app_db.query(Conversation).filter(
                     Conversation.id == conversation_id,
                     Conversation.user_id == current_user.id
-                ).first()
+                )
+                conv_q = apply_org_filter(conv_q, Conversation, ctx.org_id)
+                conversation = conv_q.first()
 
                 if not conversation:
                     yield "Error: Conversation not found or access denied"
@@ -589,6 +605,7 @@ async def stream_chat_with_assistant(
                 conversation = Conversation(
                     title=title,
                     user_id=current_user.id,
+                    organization_id=ctx.org_id,
                     tags=[]
                 )
                 app_db.add(conversation)
@@ -598,6 +615,7 @@ async def stream_chat_with_assistant(
             # Save user message
             user_message = Message(
                 conversation_id=conversation.id,
+                organization_id=ctx.org_id,
                 role="user",
                 content=message,
                 error=False

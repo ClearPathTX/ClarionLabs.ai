@@ -31,6 +31,7 @@ from app.ml.call_prediction import (
 )
 from app.utils.ad_group_categorizer import AdGroupCostCategorizer, categorize_recommendation_cost
 from app.utils.recommendation_conflict_checker import RecommendationConflictChecker
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/call-analysis", tags=["Call Analysis"])
 
@@ -209,7 +210,8 @@ def get_ml_model() -> CallPredictionModel:
 async def analyze_campaign_performance(
     request: CallAnalysisRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Analyze campaign performance for call generation
@@ -243,7 +245,8 @@ async def analyze_campaign_performance(
 async def compare_periods(
     request: ComparisonRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Compare two time periods (e.g., this week vs last week)
@@ -275,7 +278,8 @@ async def compare_periods(
 async def get_recommendations(
     request: RecommendationRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get ML-powered recommendations to increase calls
@@ -309,7 +313,8 @@ async def get_recommendations(
 async def chat_analysis(
     request: ChatRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     # RecommendationFeedback is now in clarion_postgres (marketing_db)
     """

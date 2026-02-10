@@ -20,11 +20,12 @@
 7. [Phase 2: AWS Infrastructure Setup](#phase-2-aws-infrastructure-setup)
 8. [Phase 3: Containerize & Deploy to ECS](#phase-3-containerize--deploy-to-ecs)
 9. [Phase 4: Cutover & Cleanup](#phase-4-cutover--cleanup)
-10. [Cost Estimate](#cost-estimate)
-11. [Rollback Plan](#rollback-plan)
-12. [Verification Plan](#verification-plan)
-13. [Checklist](#checklist)
-14. [Post-Migration Follow-ups](#post-migration-follow-ups)
+10. [RDS Database Scaling Plan](#rds-database-scaling-plan)
+11. [Cost Estimate](#cost-estimate)
+12. [Rollback Plan](#rollback-plan)
+13. [Verification Plan](#verification-plan)
+14. [Checklist](#checklist)
+15. [Post-Migration Follow-ups](#post-migration-follow-ups)
 
 ---
 
@@ -41,7 +42,7 @@
 **Out of scope (not affected):**
 - **CPTS Backend ECS container** -- separate repo, separate Redis broker, separate codebase. No changes needed.
 - **Meta Ads Celery Worker EC2** -- separate Redis broker, separate codebase. No changes needed.
-- **AWS RDS PostgreSQL** -- already external, stays as-is.
+- **AWS RDS PostgreSQL** -- already external, but **requires scaling** (see [RDS Database Scaling Plan](#rds-database-scaling-plan)). Instance is currently experiencing OOM kills and swap thrashing.
 
 All three systems use **separate Redis brokers** and **separate codebases**, so migrating the main EC2 has zero impact on the others.
 
@@ -269,6 +270,22 @@ The backend and celery services have ~60 environment variables (see `docker-comp
 The original plan suggested 0.5 vCPU / 1GB. The actual `docker-compose.prod.yml` reserves `cpus=1, memory=2G` with limits of `cpus=2, memory=4G`.
 
 **Resolution:** Use realistic sizing based on current resource reservations (see updated Cost Estimate).
+
+---
+
+### Issue 9: RDS Instance Under-Provisioned (ACTIVE — requires immediate action)
+
+**Instance:** `clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com`
+
+AWS is actively reporting OOM kills and excessive swapping on the RDS instance. This single instance hosts **both** databases (`clarion_postgres` and `clearpath_app_db`) and is the shared backbone for the backend, all Celery workers, and the CPTS backend ECS container.
+
+**Why this is critical for the migration roadmap:**
+
+1. **Multi-tenant architecture (in progress)** adds `organization_id` columns + indexes to every tenant-scoped table, new RLS policies evaluated per-row, new tables (organizations, audit_log), and write-heavy audit logging — all increasing memory pressure on an already failing instance.
+2. **Tenant onboarding automation (next)** multiplies data volume per tenant: 3 years of Google Ads + 37 months of Meta Ads historical data per new tenant, plus daily incremental syncs. At 5-10 tenants, data volume scales 5-10x.
+3. **ECS migration itself** enables Celery worker auto-scaling, which means more concurrent database connections hammering the same RDS instance.
+
+**Resolution: Upgrade RDS before or during the ECS migration.** See the dedicated [RDS Database Scaling Plan](#rds-database-scaling-plan) section below for the immediate fix and long-term scaling roadmap.
 
 ---
 
@@ -1008,6 +1025,99 @@ aws ec2 terminate-instances --instance-ids i-xxxxxxxxx
 
 ---
 
+## RDS Database Scaling Plan
+
+> **Status:** AWS is actively reporting OOM kills and excessive swapping. This must be addressed **before or during** the ECS migration — not after.
+
+The RDS instance is the one piece of infrastructure shared across **all three planned initiatives** (multi-tenant architecture, tenant onboarding, and ECS migration). Scaling compute (ECS) without scaling the database creates a bottleneck that worsens as tenants are added.
+
+### Current State
+
+- **Instance:** `clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com` (us-east-2)
+- **Databases:** `clarion_postgres` (marketing) + `clearpath_app_db` (app) — same RDS instance
+- **Symptoms:** OOM kills, excessive swap (os.memory.swap.in/out > 10 KB sustained for 1+ hours)
+- **Impact:** Slow queries, connection drops, degraded application performance
+
+### Step 1: Immediate Upgrade (Do Now)
+
+Check the current instance class in the RDS Console (Instance → Configuration → DB Instance Class), then upgrade:
+
+| Current Instance | RAM | Upgrade To | New RAM | Monthly Cost Delta |
+|-----------------|-----|-----------|---------|-------------------|
+| `db.t3.micro` | 1 GB | `db.t3.medium` | 4 GB | +~$37/mo |
+| `db.t3.small` | 2 GB | `db.t3.medium` | 4 GB | +~$25/mo |
+| `db.t3.medium` | 4 GB | `db.t3.large` | 8 GB | +~$50/mo |
+
+**How to apply:**
+1. RDS Console → Select instance → **Modify**
+2. Change DB instance class
+3. Choose **Apply immediately** (causes ~5-10 min downtime for single-AZ) or schedule for maintenance window
+4. Consider doing this during off-peak hours
+
+**Minimum recommendation:** `db.t3.medium` (4 GB) to stabilize current single-tenant workload + multi-tenant migration work.
+
+### Step 2: Enable Performance Insights (Do Now, Free)
+
+Enable **Performance Insights** on the RDS instance to identify the queries consuming the most memory and CPU. This is free for 7 days of retention.
+
+```bash
+aws rds modify-db-instance \
+  --db-instance-identifier clarion-postgres \
+  --enable-performance-insights \
+  --performance-insights-retention-period 7 \
+  --apply-immediately
+```
+
+Use this data to identify and optimize heavy queries before adding more tenants.
+
+### Step 3: Scaling Roadmap by Milestone
+
+| Milestone | Tenants | Recommended Instance | RAM | Est. Monthly Cost | Why |
+|-----------|---------|---------------------|-----|-------------------|-----|
+| **Now** (OOM fix) | 1 | `db.t3.medium` | 4 GB | ~$50 | Stop OOM kills, support multi-tenant migration work |
+| **Multi-tenant live** | 1-2 | `db.t3.large` | 8 GB | ~$100 | RLS policies + new indexes + audit logging adds memory overhead |
+| **Tenant onboarding active** | 3-5 | `db.r6g.large` | 16 GB | ~$165 | Historical data imports (3yr Google + 37mo Meta per tenant), daily syncs, 5x data volume |
+| **Full scale** | 5-10 | `db.r6g.xlarge` | 32 GB | ~$330 | 10x data volume, concurrent tenant syncs, full RLS, auto-scaling celery workers |
+
+**Why `db.r6g` at 3+ tenants:** The `t3` family is burstable — it has CPU credits that deplete under sustained load (e.g., bulk historical data imports). The `r6g` (Graviton2) family is memory-optimized with consistent baseline performance, no credit exhaustion, and better price/performance for database workloads.
+
+### Step 4: Connection Pool Sizing
+
+As Celery workers scale on ECS, each worker opens database connections. Without limits, auto-scaling to 5 workers could exhaust RDS `max_connections`:
+
+| Instance Class | Default max_connections | Safe Limit |
+|---------------|------------------------|------------|
+| `db.t3.micro` | ~87 | Not enough |
+| `db.t3.small` | ~171 | Tight at 2+ workers |
+| `db.t3.medium` | ~342 | OK for 1-3 tenants |
+| `db.t3.large` | ~683 | OK for 3-5 tenants |
+| `db.r6g.large` | ~1365 | Comfortable for 5-10 tenants |
+
+**Recommendation:** Add a connection pooler (PgBouncer as a sidecar or RDS Proxy) if connection count becomes an issue before upgrading the instance further.
+
+### Step 5: Multi-AZ (When Ready for Production SLA)
+
+Currently single-AZ (one availability zone). Upgrading to Multi-AZ provides:
+- Automatic failover (< 60 seconds) if the primary fails
+- Near-zero downtime for future instance class upgrades (failover-based)
+- Required for production SLA guarantees
+
+**Cost:** Doubles the instance cost (standby replica in another AZ). Recommend enabling this after the ECS migration is stable and before onboarding paying tenants.
+
+### Query Optimization Checklist
+
+Before scaling the instance, investigate these likely memory hogs:
+
+- [ ] **Enable Performance Insights** and identify top 5 queries by wait time
+- [ ] Check for missing indexes on frequently filtered columns (`customer_id`, `campaign_id`, `account_id`, `created_at`)
+- [ ] Review analytics endpoints (`analytics_api.py`, `meta_analyst_api.py`) for unbounded aggregation queries
+- [ ] Check `auto_dialer_service.py` for N+1 query patterns in lead loading
+- [ ] Review Celery tasks (`rep_analytics_tasks.py`, `search_term_tasks.py`) for large result sets held in memory
+- [ ] Add `LIMIT` clauses to any query that could return unbounded results
+- [ ] Consider `EXPLAIN ANALYZE` on slow queries visible in Performance Insights
+
+---
+
 ## Cost Estimate
 
 | Service | Specs | Monthly Cost (Est.) |
@@ -1022,13 +1132,16 @@ aws ec2 terminate-instances --instance-ids i-xxxxxxxxx
 | CloudWatch Logs | ~10GB/month | ~$5 |
 | ECR | Image storage | ~$1 |
 | ACM | SSL certificate | Free |
-| **Total** | | **~$144/month** |
+| **RDS Upgrade** | **db.t3.medium → db.t3.large** | **+~$50** |
+| **Total** | | **~$194/month** |
 
-Compare to current EC2 (t3.medium + EBS): ~$40-60/month
+Compare to current EC2 (t3.medium + EBS) + current RDS: ~$90-110/month
 
-**Net increase:** ~$85-100/month for managed infra, zero-downtime deploys, CloudWatch observability, and no disk space management.
+**Net increase:** ~$85-100/month for managed ECS infra + ~$50/month for RDS scaling. Total investment provides: zero-downtime deploys, CloudWatch observability, no disk space management, and a database that won't OOM under multi-tenant load.
 
 > **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Further savings possible by moving frontend to S3+CloudFront (~$1/month vs $10).
+
+> **RDS cost scales with tenants:** At 3-5 tenants, expect to move to `db.r6g.large` (~$165/mo). At 5-10 tenants, `db.r6g.xlarge` (~$330/mo). See [RDS Database Scaling Plan](#rds-database-scaling-plan) for the full roadmap.
 
 ---
 
@@ -1071,6 +1184,13 @@ After ECS deployment, **before DNS cutover**:
 - [ ] Set up Docker log rotation (`daemon.json`)
 - [ ] Add weekly prune cron job
 - [ ] Verify disk space freed
+
+### RDS Scaling (Do Before or During Phase 2)
+- [ ] Check current RDS instance class in AWS Console
+- [ ] Enable Performance Insights (free, 7-day retention)
+- [ ] Upgrade RDS instance to at least `db.t3.medium` (4 GB RAM)
+- [ ] Verify application reconnects after upgrade (test all endpoints)
+- [ ] Review top queries in Performance Insights, add missing indexes if needed
 
 ### Phase 2: Infrastructure
 - [ ] Create ECR repositories (4: backend, nginx, celery-worker, frontend)
@@ -1119,6 +1239,8 @@ These are separate projects to pursue after the migration is stable:
 | Priority | Project | Benefit |
 |----------|---------|---------|
 | High | Migrate auto-dialer state to Redis | Enables horizontal backend scaling (desiredCount > 1) |
+| High | Staging environment | Duplicate ECS services with `staging.clarionlabs.ai` domain, separate DB/secrets, smaller task sizes. ACM wildcard cert already covers it. Same cluster, ~$60-70/mo added cost. |
+| Medium | Tenant onboarding automation | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. Adds OAuth flows, historical data sync, daily Celery Beat tasks. ECS architecture supports this -- auto-scaling celery workers handle bulk sync, ElastiCache supports rate limiting, Secrets Manager holds new OAuth credentials. **Prerequisite:** finalize multi-tenant `organizations` table before implementing. |
 | Medium | Move frontend to S3 + CloudFront | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
 | Medium | Set up CI/CD pipeline | Push to ECR triggers automatic ECS rolling deploy |
 | Low | Replace AWS access keys with IAM task role | More secure, no key rotation needed |
@@ -1135,6 +1257,9 @@ These are separate projects to pursue after the migration is stable:
 - **In-Memory State:** Backend must run as single task until `RepDialerSessionManager` state is migrated to Redis. This is the primary blocker for horizontal scaling.
 - **EFS Performance:** General Purpose mode with bursting throughput is sufficient for ML model loading. Models are read-heavy, write-infrequent.
 - **FARGATE_SPOT:** Use for celery workers (tolerant of interruption). Do NOT use for backend or celery beat.
+- **Staging Environment:** The ECS architecture makes staging trivial -- duplicate services with `-staging` suffix, separate Secrets Manager key (`clearpath/staging/env`), separate RDS database, same ALB with a second listener rule for `staging.clarionlabs.ai`. The ACM wildcard cert (`*.clarionlabs.ai`) already covers it.
+- **Tenant Onboarding Compatibility:** The onboarding automation plan (`TENANT_ONBOARDING_AUTOMATION.md`) is fully compatible with this ECS architecture. Celery worker auto-scaling handles bulk historical syncs, ElastiCache Redis supports API rate limiting, and new OAuth secrets go into the existing Secrets Manager JSON. Key prerequisite: the `organizations` table must exist before implementing onboarding. **RDS must be scaled** to handle multi-tenant data volume — see [RDS Database Scaling Plan](#rds-database-scaling-plan) for instance sizing by tenant count.
+- **RDS is the shared bottleneck:** The database is the one resource shared by all compute services (backend, celery workers, CPTS backend). Scaling ECS without scaling RDS moves the bottleneck, it doesn't remove it. Always upgrade RDS ahead of adding tenants or scaling workers.
 
 ---
 

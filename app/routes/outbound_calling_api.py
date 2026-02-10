@@ -72,6 +72,7 @@ from app.workers.outbound_calling_tasks import (
     update_daily_stats,
 )
 from app.core.config import settings
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/outbound-calling", tags=["Outbound Calling"])
 
@@ -719,9 +720,10 @@ async def list_facilities(
     offset: int = Query(0, ge=0, description="Number of facilities to skip"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all facilities with pagination."""
-    facilities = db.query(OutboundFacility).order_by(OutboundFacility.name).offset(offset).limit(limit).all()
+    facilities = db.query(OutboundFacility).filter(OutboundFacility.organization_id == ctx.org_id).order_by(OutboundFacility.name).offset(offset).limit(limit).all()
     return facilities
 
 
@@ -730,10 +732,12 @@ async def create_facility(
     facility: OutboundFacilityCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Create a new facility."""
     db_facility = OutboundFacility(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         **facility.model_dump(),
     )
     db.add(db_facility)
@@ -748,9 +752,10 @@ async def update_facility(
     updates: OutboundFacilityUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update a facility."""
-    facility = db.query(OutboundFacility).filter(OutboundFacility.id == facility_id).first()
+    facility = db.query(OutboundFacility).filter(OutboundFacility.id == facility_id, OutboundFacility.organization_id == ctx.org_id).first()
     if not facility:
         raise HTTPException(status_code=404, detail="Facility not found")
 
@@ -772,9 +777,10 @@ async def list_phone_numbers(
     offset: int = Query(0, ge=0, description="Number of phone numbers to skip"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all phone numbers with pagination."""
-    numbers = db.query(OutboundPhoneNumber).order_by(OutboundPhoneNumber.area_code).offset(offset).limit(limit).all()
+    numbers = db.query(OutboundPhoneNumber).filter(OutboundPhoneNumber.organization_id == ctx.org_id).order_by(OutboundPhoneNumber.area_code).offset(offset).limit(limit).all()
     return numbers
 
 
@@ -783,10 +789,12 @@ async def create_phone_number(
     phone: OutboundPhoneNumberCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Add a phone number to the pool."""
     db_phone = OutboundPhoneNumber(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         **phone.model_dump(),
     )
     db.add(db_phone)
@@ -799,6 +807,7 @@ async def create_phone_number(
 async def sync_phone_numbers_from_twilio(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Sync phone numbers from Twilio account."""
     twilio_service = get_twilio_openai_service()
@@ -823,6 +832,7 @@ async def sync_phone_numbers_from_twilio(
 
                 db_phone = OutboundPhoneNumber(
                     id=str(uuid.uuid4()),
+                    organization_id=ctx.org_id,
                     vapi_phone_number_id=twilio_num.get("sid"),  # Using same field for Twilio SID
                     phone_number=phone_number,
                     area_code=area_code,
@@ -843,6 +853,7 @@ async def purchase_phone_number(
     area_code: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Purchase a new phone number with specific area code."""
     twilio_service = get_twilio_openai_service()
@@ -856,6 +867,7 @@ async def purchase_phone_number(
         # Add to database
         db_phone = OutboundPhoneNumber(
             id=str(uuid.uuid4()),
+            organization_id=ctx.org_id,
             vapi_phone_number_id=result["sid"],
             phone_number=result["phone_number"],
             area_code=area_code,
@@ -880,9 +892,10 @@ async def list_assistants(
     offset: int = Query(0, ge=0, description="Number of assistants to skip"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all AI assistants with pagination."""
-    assistants = db.query(VapiAssistant).order_by(VapiAssistant.name).offset(offset).limit(limit).all()
+    assistants = db.query(VapiAssistant).filter(VapiAssistant.organization_id == ctx.org_id).order_by(VapiAssistant.name).offset(offset).limit(limit).all()
     return assistants
 
 
@@ -891,12 +904,14 @@ async def create_assistant(
     assistant: VapiAssistantCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Create a new AI assistant (stored locally for OpenAI Real-Time API)."""
     # Create local record only - no external API call needed
     # OpenAI Real-Time API uses config passed at call time
     db_assistant = VapiAssistant(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         vapi_assistant_id=None,  # Not using external assistant ID
         **assistant.model_dump(),
     )
@@ -913,9 +928,10 @@ async def update_assistant(
     updates: VapiAssistantUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update an AI assistant."""
-    assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id).first()
+    assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id, VapiAssistant.organization_id == ctx.org_id).first()
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found")
 
@@ -933,9 +949,10 @@ async def delete_assistant(
     assistant_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Delete an AI assistant."""
-    assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id).first()
+    assistant = db.query(VapiAssistant).filter(VapiAssistant.id == assistant_id, VapiAssistant.organization_id == ctx.org_id).first()
     if not assistant:
         raise HTTPException(status_code=404, detail="Assistant not found")
 
@@ -955,9 +972,10 @@ async def list_configs(
     offset: int = Query(0, ge=0, description="Number of configs to skip"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all call configurations with pagination."""
-    configs = db.query(OutboundCallConfig).order_by(OutboundCallConfig.name).offset(offset).limit(limit).all()
+    configs = db.query(OutboundCallConfig).filter(OutboundCallConfig.organization_id == ctx.org_id).order_by(OutboundCallConfig.name).offset(offset).limit(limit).all()
     return configs
 
 
@@ -966,10 +984,12 @@ async def create_config(
     config: OutboundCallConfigCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Create a new call configuration."""
     db_config = OutboundCallConfig(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         **config.model_dump(),
     )
     db.add(db_config)
@@ -984,9 +1004,10 @@ async def update_config(
     updates: OutboundCallConfigUpdate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update a call configuration."""
-    config = db.query(OutboundCallConfig).filter(OutboundCallConfig.id == config_id).first()
+    config = db.query(OutboundCallConfig).filter(OutboundCallConfig.id == config_id, OutboundCallConfig.organization_id == ctx.org_id).first()
     if not config:
         raise HTTPException(status_code=404, detail="Config not found")
 
@@ -1012,9 +1033,10 @@ async def list_calls(
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List outbound calls with pagination and filters."""
-    query = db.query(OutboundCall)
+    query = db.query(OutboundCall).filter(OutboundCall.organization_id == ctx.org_id)
 
     if status:
         query = query.filter(OutboundCall.status == status)
@@ -1046,9 +1068,10 @@ async def get_call(
     call_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get detailed call information including transcript and attempts."""
-    call = db.query(OutboundCall).filter(OutboundCall.id == call_id).first()
+    call = db.query(OutboundCall).filter(OutboundCall.id == call_id, OutboundCall.organization_id == ctx.org_id).first()
     if not call:
         raise HTTPException(status_code=404, detail="Call not found")
 
@@ -1069,9 +1092,10 @@ async def trigger_call(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Manually trigger a call."""
-    call = db.query(OutboundCall).filter(OutboundCall.id == request.call_id).first()
+    call = db.query(OutboundCall).filter(OutboundCall.id == request.call_id, OutboundCall.organization_id == ctx.org_id).first()
     if not call:
         raise HTTPException(status_code=404, detail="Call not found")
 
@@ -1092,6 +1116,7 @@ async def trigger_polling(
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Manually trigger Google Sheets polling."""
     background_tasks.add_task(poll_google_sheets.delay, config_id=config_id)
@@ -1110,9 +1135,10 @@ async def list_callbacks(
     offset: int = Query(0, ge=0, description="Number of callbacks to skip"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List callback queue with pagination."""
-    query = db.query(OutboundCallback)
+    query = db.query(OutboundCallback).filter(OutboundCallback.organization_id == ctx.org_id)
 
     if status:
         query = query.filter(OutboundCallback.status == status)
@@ -1132,10 +1158,12 @@ async def create_callback(
     callback: OutboundCallbackCreate,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Create a callback request."""
     db_callback = OutboundCallback(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         **callback.model_dump(),
     )
     db.add(db_callback)
@@ -1156,9 +1184,11 @@ async def get_daily_stats(
     limit: int = Query(365, ge=1, le=1000, description="Maximum stats to return"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get daily statistics for a date range with pagination."""
     query = db.query(OutboundDailyStat).filter(
+        OutboundDailyStat.organization_id == ctx.org_id,
         OutboundDailyStat.stat_date >= start_date,
         OutboundDailyStat.stat_date <= end_date,
     )
@@ -1176,13 +1206,14 @@ async def get_daily_stats(
 async def get_stats_summary(
     days: int = Query(7, ge=1, le=90),
     facility_id: Optional[str] = None,
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
     """Get summary statistics for the last N days."""
     start_date = date.today() - timedelta(days=days)
 
     query = db.query(OutboundDailyStat).filter(
+        OutboundDailyStat.organization_id == ctx.org_id,
         OutboundDailyStat.stat_date >= start_date,
     )
 
@@ -1218,8 +1249,8 @@ async def get_stats_summary(
 async def refresh_stats(
     stat_date: Optional[date] = None,
     background_tasks: BackgroundTasks = None,
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
     """Manually refresh statistics."""
     date_str = stat_date.isoformat() if stat_date else None
@@ -1233,8 +1264,8 @@ async def refresh_stats(
 
 @router.get("/dashboard")
 async def get_dashboard_data(
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
 ):
     """Get real-time dashboard data."""
     today = date.today()
@@ -1242,34 +1273,40 @@ async def get_dashboard_data(
 
     # Today's stats
     today_stats = db.query(OutboundDailyStat).filter(
+        OutboundDailyStat.organization_id == ctx.org_id,
         OutboundDailyStat.stat_date == today,
         OutboundDailyStat.facility_id == None,
     ).first()
 
     # Active calls (currently calling)
     active_calls = db.query(OutboundCall).filter(
+        OutboundCall.organization_id == ctx.org_id,
         OutboundCall.status == 'calling'
     ).count()
 
     # Pending calls
     pending_calls = db.query(OutboundCall).filter(
+        OutboundCall.organization_id == ctx.org_id,
         OutboundCall.status == 'pending',
         OutboundCall.next_call_at <= now,
     ).count()
 
     # Calls in queue (scheduled for later)
     queued_calls = db.query(OutboundCall).filter(
+        OutboundCall.organization_id == ctx.org_id,
         OutboundCall.status.in_(['pending', 'no_answer', 'voicemail']),
         OutboundCall.next_call_at > now,
     ).count()
 
     # Pending callbacks
     pending_callbacks = db.query(OutboundCallback).filter(
+        OutboundCallback.organization_id == ctx.org_id,
         OutboundCallback.status == 'pending',
     ).count()
 
     # Phone number status
     available_numbers = db.query(OutboundPhoneNumber).filter(
+        OutboundPhoneNumber.organization_id == ctx.org_id,
         OutboundPhoneNumber.is_active == True,
         OutboundPhoneNumber.flagged_as_spam == False,
         OutboundPhoneNumber.calls_today < OutboundPhoneNumber.max_calls_per_day,

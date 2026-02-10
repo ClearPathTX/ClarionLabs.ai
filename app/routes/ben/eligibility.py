@@ -29,7 +29,6 @@ from app.models.sqlalchemy_models import (
     User,
     CRMEnhancement,
 )
-from app.core.security import get_current_user_optional
 from app.models.ben_schemas import (
     EligibilityCheckRequest,
     EligibilityCheckResponse,
@@ -49,6 +48,7 @@ from app.models.ben_schemas import (
 )
 from app.services.stedi_service import stedi_service
 from app.routes.ben.helpers import build_check_response
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(tags=["B.E.N. - Eligibility"])
 
@@ -61,7 +61,7 @@ router = APIRouter(tags=["B.E.N. - Eligibility"])
 async def check_eligibility(
     request: EligibilityCheckRequest,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Perform an insurance eligibility check via Stedi.
@@ -77,12 +77,12 @@ async def check_eligibility(
     those will be used in the eligibility request for accurate network status.
     """
     # Get patient
-    patient = db.query(BenPatient).filter(BenPatient.id == request.patient_id).first()
+    patient = db.query(BenPatient).filter(BenPatient.id == request.patient_id, BenPatient.organization_id == ctx.org_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {request.patient_id} not found")
 
     # Get policy
-    policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == request.policy_id).first()
+    policy = db.query(BenInsurancePolicy).filter(BenInsurancePolicy.id == request.policy_id, BenInsurancePolicy.organization_id == ctx.org_id).first()
     if not policy:
         raise HTTPException(status_code=404, detail=f"Policy {request.policy_id} not found")
 
@@ -95,11 +95,11 @@ async def check_eligibility(
     provider_npi = None
     provider_taxonomy = None
     facility_service_codes = None
-    if current_user:
-        provider_name = current_user.facility_name
-        provider_npi = current_user.facility_npi
-        provider_taxonomy = current_user.facility_taxonomy
-        facility_service_codes = current_user.facility_service_codes
+    if ctx.user:
+        provider_name = ctx.user.facility_name
+        provider_npi = ctx.user.facility_npi
+        provider_taxonomy = ctx.user.facility_taxonomy
+        facility_service_codes = ctx.user.facility_service_codes
 
     # Determine which service type codes to use:
     # 1. Use request.service_type_codes if explicitly provided
@@ -123,6 +123,7 @@ async def check_eligibility(
         provider_npi_used=provider_npi,
         provider_name_used=provider_name,
         provider_taxonomy_used=provider_taxonomy,
+        organization_id=ctx.org_id,
     )
     db.add(db_check)
     db.commit()
@@ -345,6 +346,7 @@ async def check_eligibility(
             db_benefit = BenBenefit(
                 id=benefit_data["id"],
                 check_id=check_id,
+                organization_id=ctx.org_id,
                 code=benefit_data.get("code"),
                 name=benefit_data.get("name"),
                 service_type_codes=benefit_data.get("service_type_codes"),
@@ -394,6 +396,7 @@ async def check_eligibility(
             check_id=check_id,
             action="created",
             details={"service_type_codes": request.service_type_codes},
+            organization_id=ctx.org_id,
         )
         db.add(db_history)
 
@@ -463,6 +466,7 @@ async def check_eligibility(
 @router.get("/eligibility/checks", response_model=EligibilityCheckListResponse)
 async def list_eligibility_checks(
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
     patient_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="pending, success, error"),
     coverage_status: Optional[str] = Query(None, description="active, inactive"),
@@ -479,6 +483,7 @@ async def list_eligibility_checks(
     List eligibility checks with advanced filtering.
     """
     query = db.query(BenEligibilityCheck)
+    query = apply_org_filter(query, BenEligibilityCheck, ctx.org_id)
 
     if patient_id:
         query = query.filter(BenEligibilityCheck.patient_id == patient_id)
@@ -568,11 +573,12 @@ async def list_eligibility_checks(
 async def get_eligibility_check(
     check_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get a specific eligibility check with full details.
     """
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
 
@@ -581,6 +587,7 @@ async def get_eligibility_check(
         id=str(uuid.uuid4()),
         check_id=check_id,
         action="viewed",
+        organization_id=ctx.org_id,
     )
     db.add(db_history)
     db.commit()
@@ -592,11 +599,12 @@ async def get_eligibility_check(
 async def get_check_history(
     check_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get history/audit log for an eligibility check.
     """
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
 
@@ -615,7 +623,7 @@ async def get_check_history(
 async def submit_batch_eligibility(
     request: BatchEligibilityRequest,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Submit a batch of eligibility checks for async processing.
@@ -629,9 +637,9 @@ async def submit_batch_eligibility(
     - Pre-admission batch verification
     """
     # Get user's facility info
-    provider_name = current_user.facility_name if current_user else None
-    provider_npi = current_user.facility_npi if current_user else None
-    provider_taxonomy = current_user.facility_taxonomy if current_user else None
+    provider_name = ctx.user.facility_name if ctx.user else None
+    provider_npi = ctx.user.facility_npi if ctx.user else None
+    provider_taxonomy = ctx.user.facility_taxonomy if ctx.user else None
 
     # Build batch checks
     batch_checks = []
@@ -691,6 +699,7 @@ async def submit_batch_eligibility(
 async def get_batch_status(
     batch_id: str,
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get the status and results of a batch eligibility check.
@@ -722,7 +731,7 @@ async def get_batch_status(
 async def discover_insurance(
     request: InsuranceDiscoveryRequest,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Discover a patient's insurance coverage without their member ID.
@@ -735,7 +744,7 @@ async def discover_insurance(
     # Get patient info
     patient_name = None
     if request.patient_id:
-        patient = db.query(BenPatient).filter(BenPatient.id == request.patient_id).first()
+        patient = db.query(BenPatient).filter(BenPatient.id == request.patient_id, BenPatient.organization_id == ctx.org_id).first()
         if not patient:
             raise HTTPException(status_code=404, detail=f"Patient {request.patient_id} not found")
 
@@ -766,8 +775,8 @@ async def discover_insurance(
         } if request.address_line1 else None
 
     # Get facility info
-    provider_name = current_user.facility_name if current_user else None
-    provider_npi = current_user.facility_npi if current_user else None
+    provider_name = ctx.user.facility_name if ctx.user else None
+    provider_npi = ctx.user.facility_npi if ctx.user else None
 
     try:
         result = await stedi_service.discover_insurance(
@@ -864,6 +873,7 @@ async def get_cached_eligibility(
     patient_id: str,
     max_age_hours: int = Query(24, ge=1, le=168, description="Maximum age of cached result in hours"),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get the most recent eligibility check for a patient if within cache age.
@@ -871,7 +881,7 @@ async def get_cached_eligibility(
     Returns the latest eligibility check if it's newer than max_age_hours,
     otherwise returns null with a flag indicating a refresh is needed.
     """
-    patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
+    patient = db.query(BenPatient).filter(BenPatient.id == patient_id, BenPatient.organization_id == ctx.org_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
@@ -880,6 +890,7 @@ async def get_cached_eligibility(
 
     latest_check = db.query(BenEligibilityCheck).filter(
         BenEligibilityCheck.patient_id == patient_id,
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.status == "success",
         BenEligibilityCheck.created_at >= cutoff,
     ).order_by(BenEligibilityCheck.created_at.desc()).first()
@@ -895,6 +906,7 @@ async def get_cached_eligibility(
         # Get last check regardless of age
         last_check = db.query(BenEligibilityCheck).filter(
             BenEligibilityCheck.patient_id == patient_id,
+            BenEligibilityCheck.organization_id == ctx.org_id,
             BenEligibilityCheck.status == "success",
         ).order_by(BenEligibilityCheck.created_at.desc()).first()
 
@@ -911,7 +923,7 @@ async def get_cached_eligibility(
 async def refresh_eligibility(
     patient_id: str,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user_optional),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Refresh eligibility for a patient using their primary policy.
@@ -921,13 +933,14 @@ async def refresh_eligibility(
     2. Performs a new eligibility check
     3. Returns the updated result
     """
-    patient = db.query(BenPatient).filter(BenPatient.id == patient_id).first()
+    patient = db.query(BenPatient).filter(BenPatient.id == patient_id, BenPatient.organization_id == ctx.org_id).first()
     if not patient:
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
     # Get primary policy
     policy = db.query(BenInsurancePolicy).filter(
         BenInsurancePolicy.patient_id == patient_id,
+        BenInsurancePolicy.organization_id == ctx.org_id,
         BenInsurancePolicy.is_primary == True,
     ).first()
 
@@ -935,6 +948,7 @@ async def refresh_eligibility(
         # Fall back to any policy
         policy = db.query(BenInsurancePolicy).filter(
             BenInsurancePolicy.patient_id == patient_id,
+            BenInsurancePolicy.organization_id == ctx.org_id,
         ).first()
 
     if not policy:
@@ -947,4 +961,4 @@ async def refresh_eligibility(
     )
 
     # Perform check (reuse existing endpoint logic)
-    return await check_eligibility(request, db, current_user)
+    return await check_eligibility(request, db, ctx)

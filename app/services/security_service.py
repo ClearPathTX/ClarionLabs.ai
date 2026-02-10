@@ -179,6 +179,7 @@ class SecurityService:
         description: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> Optional[SecurityEvent]:
         """
         Log a security event to the database.
@@ -199,6 +200,7 @@ class SecurityService:
         """
         try:
             event = SecurityEvent(
+                organization_id=organization_id,
                 user_id=user_id,
                 event_type=event_type,
                 severity=severity,
@@ -226,6 +228,7 @@ class SecurityService:
         email: Optional[str] = None,
         user_agent: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> Optional[SecurityEvent]:
         """
         Log a failed login attempt as a security event.
@@ -244,6 +247,7 @@ class SecurityService:
             email=email,
             attempt_count=new_count,
             user_id=user_id,
+            organization_id=organization_id,
         )
 
         try:
@@ -269,6 +273,7 @@ class SecurityService:
         limit: int,
         user_agent: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> Optional[SecurityEvent]:
         """Log a rate limit exceeded event"""
         event = SecurityEvent.create_rate_limit(
@@ -278,6 +283,7 @@ class SecurityService:
             limit=limit,
             user_agent=user_agent,
             user_id=user_id,
+            organization_id=organization_id,
         )
 
         try:
@@ -304,6 +310,7 @@ class SecurityService:
         days: int = 7,
         limit: int = 100,
         offset: int = 0,
+        organization_id: Optional[str] = None,
     ) -> List[SecurityEvent]:
         """
         Get security events with optional filters.
@@ -317,6 +324,7 @@ class SecurityService:
             days: Number of days to look back
             limit: Maximum results to return
             offset: Pagination offset
+            organization_id: Filter by organization
 
         Returns:
             List of matching SecurityEvent objects
@@ -325,6 +333,8 @@ class SecurityService:
 
         query = db.query(SecurityEvent).filter(SecurityEvent.created_at >= since)
 
+        if organization_id:
+            query = query.filter(SecurityEvent.organization_id == organization_id)
         if event_type:
             query = query.filter(SecurityEvent.event_type == event_type)
         if severity:
@@ -346,10 +356,13 @@ class SecurityService:
         db: Session,
         severity: Optional[str] = None,
         limit: int = 50,
+        organization_id: Optional[str] = None,
     ) -> List[SecurityEvent]:
         """Get unresolved security events, optionally filtered by severity"""
         query = db.query(SecurityEvent).filter(SecurityEvent.is_resolved == False)
 
+        if organization_id:
+            query = query.filter(SecurityEvent.organization_id == organization_id)
         if severity:
             query = query.filter(SecurityEvent.severity == severity)
 
@@ -359,6 +372,7 @@ class SecurityService:
     def get_security_summary(
         db: Session,
         days: int = 7,
+        organization_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Get security events summary for dashboard.
@@ -368,13 +382,17 @@ class SecurityService:
         """
         since = datetime.utcnow() - timedelta(days=days)
 
+        base_filters = [SecurityEvent.created_at >= since]
+        if organization_id:
+            base_filters.append(SecurityEvent.organization_id == organization_id)
+
         # Events by severity
         severity_counts = (
             db.query(
                 SecurityEvent.severity,
                 func.count(SecurityEvent.id).label("count"),
             )
-            .filter(SecurityEvent.created_at >= since)
+            .filter(*base_filters)
             .group_by(SecurityEvent.severity)
             .all()
         )
@@ -385,7 +403,7 @@ class SecurityService:
                 SecurityEvent.event_type,
                 func.count(SecurityEvent.id).label("count"),
             )
-            .filter(SecurityEvent.created_at >= since)
+            .filter(*base_filters)
             .group_by(SecurityEvent.event_type)
             .all()
         )
@@ -397,7 +415,7 @@ class SecurityService:
                 func.count(SecurityEvent.id).label("count"),
             )
             .filter(
-                SecurityEvent.created_at >= since,
+                *base_filters,
                 SecurityEvent.is_resolved == False,
             )
             .group_by(SecurityEvent.severity)
@@ -407,7 +425,7 @@ class SecurityService:
         # Total events
         total_events = (
             db.query(func.count(SecurityEvent.id))
-            .filter(SecurityEvent.created_at >= since)
+            .filter(*base_filters)
             .scalar()
         )
 
@@ -415,7 +433,7 @@ class SecurityService:
         total_unresolved = (
             db.query(func.count(SecurityEvent.id))
             .filter(
-                SecurityEvent.created_at >= since,
+                *base_filters,
                 SecurityEvent.is_resolved == False,
             )
             .scalar()
@@ -436,6 +454,7 @@ class SecurityService:
         event_id: int,
         resolved_by: int,
         resolution_notes: Optional[str] = None,
+        organization_id: Optional[str] = None,
     ) -> Optional[SecurityEvent]:
         """
         Mark a security event as resolved.
@@ -445,12 +464,16 @@ class SecurityService:
             event_id: ID of event to resolve
             resolved_by: User ID resolving the event
             resolution_notes: Optional notes about resolution
+            organization_id: If provided, verify event belongs to this org
 
         Returns:
             Updated SecurityEvent or None if not found
         """
         try:
-            event = db.query(SecurityEvent).filter(SecurityEvent.id == event_id).first()
+            query = db.query(SecurityEvent).filter(SecurityEvent.id == event_id)
+            if organization_id:
+                query = query.filter(SecurityEvent.organization_id == organization_id)
+            event = query.first()
             if not event:
                 return None
 
@@ -474,16 +497,21 @@ class SecurityService:
         db: Session,
         days: int = 7,
         limit: int = 10,
+        organization_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Get IPs with most security events"""
         since = datetime.utcnow() - timedelta(days=days)
+
+        filters = [SecurityEvent.created_at >= since]
+        if organization_id:
+            filters.append(SecurityEvent.organization_id == organization_id)
 
         results = (
             db.query(
                 SecurityEvent.ip_address,
                 func.count(SecurityEvent.id).label("event_count"),
             )
-            .filter(SecurityEvent.created_at >= since)
+            .filter(*filters)
             .group_by(SecurityEvent.ip_address)
             .order_by(desc(func.count(SecurityEvent.id)))
             .limit(limit)

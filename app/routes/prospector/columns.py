@@ -17,6 +17,7 @@ from app.models.sqlalchemy_models import (
     ProspectorCustomColumn,
     ProspectorCustomColumnValue,
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import (
     CustomColumnCreate,
@@ -37,6 +38,7 @@ router = APIRouter()
 async def get_custom_columns(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all custom columns with their values for the current user's organization.
@@ -49,12 +51,11 @@ async def get_custom_columns(
         CustomColumnsWithValuesResponse: List of custom columns with their values.
     """
     # Get all custom columns for the organization, ordered by display_order
-    columns = (
-        db.query(ProspectorCustomColumn)
-        .filter(ProspectorCustomColumn.user_id == current_user.id)
-        .order_by(ProspectorCustomColumn.display_order.asc())
-        .all()
+    col_q = db.query(ProspectorCustomColumn).filter(
+        ProspectorCustomColumn.user_id == current_user.id
     )
+    col_q = apply_org_filter(col_q, ProspectorCustomColumn, ctx.org_id)
+    columns = col_q.order_by(ProspectorCustomColumn.display_order.asc()).all()
 
     # Build response with values for each column
     columns_with_values = []
@@ -93,6 +94,7 @@ async def create_custom_column(
     column_data: CustomColumnCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new custom column for the current user's organization.
@@ -137,6 +139,7 @@ async def create_custom_column(
     # Create the new custom column
     new_column = ProspectorCustomColumn(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         name=column_data.name,
         column_type=column_data.column_type,
         display_order=next_order,
@@ -164,6 +167,7 @@ async def delete_custom_column(
     column_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Delete a custom column and all its associated values.
@@ -216,6 +220,7 @@ async def update_custom_column_value(
     value_data: CustomColumnValueUpdate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Update or create a custom column value for a specific prospect.

@@ -218,11 +218,11 @@ def link_recommendations_to_changes():
     - google_ads_change_events.user_confirmed (boolean, initially False)
     """
     try:
-        from app.db.session import SessionLocal
+        from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 
         # Single consolidated database - both sessions point to same DB
-        marketing_db = SessionLocal()
-        app_db = SessionLocal()
+        marketing_db = get_unscoped_session()
+        app_db = get_unscoped_session()
 
         # Get unmatched implemented recommendations from last 7 days
         cutoff_date = datetime.utcnow() - timedelta(days=7)

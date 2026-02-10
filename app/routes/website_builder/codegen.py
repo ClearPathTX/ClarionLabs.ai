@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_clearpath_employee, decode_access_token
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(tags=["Website Builder - Code Generation"])
 
@@ -31,7 +32,8 @@ async def generate_page_preview(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate a preview HTML for a page.
@@ -212,7 +214,8 @@ async def get_website_preview(
 async def generate_website_code(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate the full Next.js project code for a website.

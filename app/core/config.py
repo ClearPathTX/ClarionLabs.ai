@@ -59,8 +59,10 @@ class Settings(BaseSettings):
 
     @property
     def _sslmode(self) -> str:
-        """SSL mode: require for production, disable for local development."""
-        return "disable" if self.ENVIRONMENT == "development" else "require"
+        """SSL mode: disable for localhost, require for remote (RDS) connections."""
+        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+            return "disable"
+        return "require"
 
     @property
     def DATABASE_URI(self) -> str:

@@ -34,6 +34,7 @@ from app.services.message_provider_exceptions import (
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -47,10 +48,12 @@ async def list_conversations(
     has_unread: Optional[bool] = Query(None, description="Filter by unread messages"),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """List all conversations (leads with message history)"""
+
+    org_id = ctx.org_id
 
     # Subquery to get the latest message for each lead
     latest_message_subq = (
@@ -58,6 +61,7 @@ async def list_conversations(
             LeadMessage.lead_id,
             func.max(LeadMessage.created_at).label('latest_at')
         )
+        .filter(LeadMessage.organization_id == org_id)
         .group_by(LeadMessage.lead_id)
         .subquery()
     )
@@ -69,6 +73,7 @@ async def list_conversations(
             func.count(LeadMessage.id).label('unread_count')
         )
         .filter(
+            LeadMessage.organization_id == org_id,
             LeadMessage.direction == 'inbound',
             LeadMessage.is_read == False
         )
@@ -82,6 +87,7 @@ async def list_conversations(
             LeadMessage.lead_id,
             func.count(LeadMessage.id).label('total_count')
         )
+        .filter(LeadMessage.organization_id == org_id)
         .group_by(LeadMessage.lead_id)
         .subquery()
     )
@@ -94,6 +100,7 @@ async def list_conversations(
             func.coalesce(unread_count_subq.c.unread_count, 0).label('unread_count'),
             func.coalesce(total_count_subq.c.total_count, 0).label('total_count')
         )
+        .filter(PowerDialerLead.organization_id == org_id)
         .join(latest_message_subq, PowerDialerLead.id == latest_message_subq.c.lead_id)
         .outerjoin(unread_count_subq, PowerDialerLead.id == unread_count_subq.c.lead_id)
         .outerjoin(total_count_subq, PowerDialerLead.id == total_count_subq.c.lead_id)
@@ -158,26 +165,32 @@ async def list_conversations(
 
 
 @router.get("/stats", response_model=MessengerStats)
-async def get_stats(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+async def get_stats(ctx: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
     """Get messenger statistics"""
+    org_id = ctx.org_id
 
     # Total messages sent (outbound)
     total_sent = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.organization_id == org_id,
         LeadMessage.direction == 'outbound'
     ).scalar() or 0
 
     # Total messages received (inbound)
     total_received = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.organization_id == org_id,
         LeadMessage.direction == 'inbound'
     ).scalar() or 0
 
     # Total conversations (leads with at least one message)
-    total_conversations = db.query(func.count(func.distinct(LeadMessage.lead_id))).scalar() or 0
+    total_conversations = db.query(func.count(func.distinct(LeadMessage.lead_id))).filter(
+        LeadMessage.organization_id == org_id
+    ).scalar() or 0
 
     # Unread conversations
     unread_conversations = (
         db.query(func.count(func.distinct(LeadMessage.lead_id)))
         .filter(
+            LeadMessage.organization_id == org_id,
             LeadMessage.direction == 'inbound',
             LeadMessage.is_read == False
         )
@@ -186,11 +199,13 @@ async def get_stats(current_user: User = Depends(get_current_user), db: Session 
 
     # Pending messages
     pending = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.organization_id == org_id,
         LeadMessage.status == 'pending'
     ).scalar() or 0
 
     # Failed messages
     failed = db.query(func.count(LeadMessage.id)).filter(
+        LeadMessage.organization_id == org_id,
         LeadMessage.status == 'failed'
     ).scalar() or 0
 
@@ -209,13 +224,16 @@ async def get_messages(
     lead_id: int,
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Get all messages for a specific lead conversation"""
 
-    # Verify lead exists
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists and belongs to org
+    lead = db.query(PowerDialerLead).filter(
+        PowerDialerLead.id == lead_id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -241,13 +259,16 @@ async def get_messages(
 async def send_message(
     lead_id: int,
     message: MessageCreate,
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Send a message to a lead via Mac mini iMessage fleet"""
 
-    # Verify lead exists
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists and belongs to org
+    lead = db.query(PowerDialerLead).filter(
+        PowerDialerLead.id == lead_id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -257,6 +278,7 @@ async def send_message(
     # Create message record
     db_message = LeadMessage(
         lead_id=lead_id,
+        organization_id=ctx.org_id,
         direction='outbound',
         content=message.content,
         media_url=message.media_url,
@@ -354,13 +376,16 @@ async def send_message(
 async def mark_messages_read(
     lead_id: int,
     user_id: Optional[int] = Query(None, description="User marking as read"),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """Mark all inbound messages from a lead as read"""
 
-    # Verify lead exists
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    # Verify lead exists and belongs to org
+    lead = db.query(PowerDialerLead).filter(
+        PowerDialerLead.id == lead_id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -392,7 +417,7 @@ async def list_leads_for_messaging(
     filter_type: Optional[str] = Query(None, description="Filter: replied, new, no_reply"),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=1000),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """
@@ -406,9 +431,11 @@ async def list_leads_for_messaging(
     """
     from sqlalchemy import text
 
+    org_id = ctx.org_id
+
     # Build base WHERE clause
-    where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false"]
-    params = {}
+    where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false", "organization_id = :org_id"]
+    params = {"org_id": org_id}
 
     if facility_name:
         where_clauses.append("facility_name = :facility_name")
@@ -433,6 +460,7 @@ async def list_leads_for_messaging(
                 func.count(LeadMessage.id).label('total'),
                 func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
             )
+            .filter(LeadMessage.organization_id == org_id)
             .group_by(LeadMessage.lead_id)
             .all()
         )
@@ -589,7 +617,7 @@ async def send_direct_message(
     media_url: Optional[str] = Query(None, description="Optional media URL"),
     facility_name: Optional[str] = Query("Test", description="Facility name for the lead"),
     full_name: Optional[str] = Query("Test Contact", description="Full name for the lead"),
-    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
     """
@@ -611,7 +639,10 @@ async def send_direct_message(
         # Find or create lead in marketing database
         lead = (
             db.query(PowerDialerLead)
-            .filter(PowerDialerLead.phone_number == phone_clean)
+            .filter(
+                PowerDialerLead.phone_number == phone_clean,
+                PowerDialerLead.organization_id == ctx.org_id,
+            )
             .first()
         )
 
@@ -625,6 +656,7 @@ async def send_direct_message(
                 sheet_name=f"Test - {facility_name}",  # Required field
                 dialer_status="pending",
                 max_attempts=5,
+                organization_id=ctx.org_id,
                 created_at=datetime.utcnow(),
             )
             db.add(lead)
@@ -635,6 +667,7 @@ async def send_direct_message(
         # Create message record in app database
         db_message = LeadMessage(
             lead_id=lead.id,
+            organization_id=ctx.org_id,
             direction='outbound',
             content=content,
             media_url=media_url,

@@ -41,7 +41,7 @@ from app.models.auto_dialer_schemas import (
     LeadStatus,
 )
 from app.models.sqlalchemy_models import PowerDialerLead, FacilityRepAssignmentDB, RepDialerSessionDB, RepActiveCallDB
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.services.rep_analytics_service import RepAnalyticsService
 from app.config.agent_cadences import (
     get_retry_cadence_for_age_group,
@@ -544,7 +544,7 @@ class AutoDialerService:
             with self._db_session_scope() as session:
                 # do database operations
         """
-        session = SessionLocal()
+        session = get_unscoped_session()
         try:
             yield session
             session.commit()
@@ -1811,7 +1811,7 @@ class AutoDialerService:
         # Priority 3: Look up from Facility table by facility name
         if hasattr(lead, 'account_name') and lead.account_name:
             try:
-                from app.db.session import SessionLocal
+                from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
                 from app.models.sqlalchemy_models import Facility as FacilityModel
                 with SessionLocal() as mkt_db:
                     facility = mkt_db.query(FacilityModel).filter(

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Prospect, WebsiteContact, WebsiteAssessment
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from .schemas import (
     WebsiteContactResponse,
     WebsiteAssessmentResponse,
@@ -38,6 +39,7 @@ router = APIRouter()
 async def get_website_leads_stats(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get statistics for website leads including contacts and assessments.
@@ -53,22 +55,34 @@ async def get_website_leads_stats(
     week_start = today_start - timedelta(days=today_start.weekday())
 
     # Contact statistics
-    total_contacts = db.query(func.count(WebsiteContact.id)).scalar() or 0
-    contacts_today = db.query(func.count(WebsiteContact.id)).filter(
+    contacts_q = db.query(func.count(WebsiteContact.id))
+    contacts_q = apply_org_filter(contacts_q, WebsiteContact, ctx.org_id)
+    total_contacts = contacts_q.scalar() or 0
+    contacts_today_q = db.query(func.count(WebsiteContact.id)).filter(
         WebsiteContact.created_at >= today_start
-    ).scalar() or 0
-    contacts_this_week = db.query(func.count(WebsiteContact.id)).filter(
+    )
+    contacts_today_q = apply_org_filter(contacts_today_q, WebsiteContact, ctx.org_id)
+    contacts_today = contacts_today_q.scalar() or 0
+    contacts_week_q = db.query(func.count(WebsiteContact.id)).filter(
         WebsiteContact.created_at >= week_start
-    ).scalar() or 0
+    )
+    contacts_week_q = apply_org_filter(contacts_week_q, WebsiteContact, ctx.org_id)
+    contacts_this_week = contacts_week_q.scalar() or 0
 
     # Assessment statistics
-    total_assessments = db.query(func.count(WebsiteAssessment.id)).scalar() or 0
-    assessments_today = db.query(func.count(WebsiteAssessment.id)).filter(
+    assessments_q = db.query(func.count(WebsiteAssessment.id))
+    assessments_q = apply_org_filter(assessments_q, WebsiteAssessment, ctx.org_id)
+    total_assessments = assessments_q.scalar() or 0
+    assessments_today_q = db.query(func.count(WebsiteAssessment.id)).filter(
         WebsiteAssessment.created_at >= today_start
-    ).scalar() or 0
-    assessments_this_week = db.query(func.count(WebsiteAssessment.id)).filter(
+    )
+    assessments_today_q = apply_org_filter(assessments_today_q, WebsiteAssessment, ctx.org_id)
+    assessments_today = assessments_today_q.scalar() or 0
+    assessments_week_q = db.query(func.count(WebsiteAssessment.id)).filter(
         WebsiteAssessment.created_at >= week_start
-    ).scalar() or 0
+    )
+    assessments_week_q = apply_org_filter(assessments_week_q, WebsiteAssessment, ctx.org_id)
+    assessments_this_week = assessments_week_q.scalar() or 0
 
     # Imported contacts (those that have been converted to prospects)
     imported_contact_ids = db.query(Prospect.website_contact_id).filter(
@@ -116,6 +130,7 @@ async def list_website_contacts(
     limit: int = Query(50, ge=1, le=100, description="Maximum number of records to return"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     List all website contact form submissions with optional filtering.
@@ -126,6 +141,7 @@ async def list_website_contacts(
     - Pagination with skip and limit parameters
     """
     query = db.query(WebsiteContact)
+    query = apply_org_filter(query, WebsiteContact, ctx.org_id)
 
     # Apply search filter
     if search:
@@ -198,6 +214,7 @@ async def list_website_assessments(
     limit: int = Query(50, ge=1, le=100, description="Maximum number of records to return"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     List all website assessment form submissions with optional filtering.
@@ -208,6 +225,7 @@ async def list_website_assessments(
     - Pagination with skip and limit parameters
     """
     query = db.query(WebsiteAssessment)
+    query = apply_org_filter(query, WebsiteAssessment, ctx.org_id)
 
     # Apply search filter
     if search:
@@ -283,6 +301,7 @@ async def get_website_contact(
     contact_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get detailed information about a specific website contact submission.
@@ -296,7 +315,9 @@ async def get_website_contact(
     Raises:
         HTTPException 404: If contact is not found
     """
-    contact = db.query(WebsiteContact).filter(WebsiteContact.id == contact_id).first()
+    contact_q = db.query(WebsiteContact).filter(WebsiteContact.id == contact_id)
+    contact_q = apply_org_filter(contact_q, WebsiteContact, ctx.org_id)
+    contact = contact_q.first()
 
     if not contact:
         raise HTTPException(status_code=404, detail="Website contact not found")
@@ -330,6 +351,7 @@ async def get_website_assessment(
     assessment_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get detailed information about a specific website assessment submission.
@@ -343,9 +365,11 @@ async def get_website_assessment(
     Raises:
         HTTPException 404: If assessment is not found
     """
-    assessment = db.query(WebsiteAssessment).filter(
+    assessment_q = db.query(WebsiteAssessment).filter(
         WebsiteAssessment.id == assessment_id
-    ).first()
+    )
+    assessment_q = apply_org_filter(assessment_q, WebsiteAssessment, ctx.org_id)
+    assessment = assessment_q.first()
 
     if not assessment:
         raise HTTPException(status_code=404, detail="Website assessment not found")
@@ -385,6 +409,7 @@ async def import_website_lead(
     request: ImportWebsiteLeadRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Import a website contact or assessment submission as a prospect in My Leads.
@@ -434,6 +459,7 @@ async def import_website_lead(
             status="new",
             notes=contact.message,
             user_id=current_user.id,
+            organization_id=ctx.org_id,
             website_contact_id=contact.id,
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
@@ -490,6 +516,7 @@ async def import_website_lead(
             status="new",
             notes=notes,
             user_id=current_user.id,
+            organization_id=ctx.org_id,
             website_assessment_id=assessment.id,
             created_at=datetime.utcnow(),
             updated_at=datetime.utcnow(),
@@ -523,6 +550,7 @@ async def create_custom_lead(
     request: CreateCustomLeadRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new lead manually with custom information.
@@ -563,6 +591,7 @@ async def create_custom_lead(
         status="new",
         notes=request.notes,
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
