@@ -434,6 +434,24 @@ def send_welcome_message(
     try:
         logger.info(f"Processing welcome message for lead {lead_id}")
 
+        # Detect lead location from phone number for geographic routing
+        from app.services.location_service import LocationService
+
+        state = LocationService.extract_state_from_phone(phone_number)
+        lead_location = None
+        if state:
+            # Get state center coordinates for distance calculation
+            coords = LocationService.STATE_COORDINATES.get(state)
+            if coords:
+                lead_location = LocationService.LeadLocation(
+                    state=state,
+                    latitude=coords[0],
+                    longitude=coords[1],
+                    confidence=0.8,
+                    source="phone_number",
+                )
+                logger.info(f"Detected lead location: {state} from phone {phone_number}")
+
         # Check business hours (10 AM - 6 PM Pacific time)
         now_utc = datetime.now(ZoneInfo("UTC"))
         now_pacific = now_utc.astimezone(PACIFIC_TZ)
@@ -452,12 +470,14 @@ def send_welcome_message(
             f"Business hours={in_business_hours}, Message='{message}'"
         )
 
-        # Send message via Mac Mini fleet
+        # Send message via Mac Mini fleet with geographic routing
         fleet_manager = get_mac_mini_fleet_manager()
         result = run_async(
             fleet_manager.send_message(
                 to_phone=phone_number,
                 content=message,
+                lead_location=lead_location,
+                use_geographic_routing=True,
             )
         )
 
