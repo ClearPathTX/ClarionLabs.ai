@@ -12,6 +12,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -28,6 +29,9 @@ from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+# Pacific timezone for business hours calculation
+PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
 
 
 def run_async(coro):
@@ -430,9 +434,10 @@ def send_welcome_message(
     try:
         logger.info(f"Processing welcome message for lead {lead_id}")
 
-        # Check business hours (10 AM - 6 PM local time)
-        now = datetime.now()
-        hour = now.hour
+        # Check business hours (10 AM - 6 PM Pacific time)
+        now_utc = datetime.now(ZoneInfo("UTC"))
+        now_pacific = now_utc.astimezone(PACIFIC_TZ)
+        hour = now_pacific.hour
         in_business_hours = 10 <= hour < 18
 
         # Build personalized welcome message
@@ -443,6 +448,7 @@ def send_welcome_message(
 
         logger.info(
             f"Sending welcome message to lead {lead_id}: "
+            f"Time={now_pacific.strftime('%I:%M %p %Z')}, "
             f"Business hours={in_business_hours}, Message='{message}'"
         )
 
