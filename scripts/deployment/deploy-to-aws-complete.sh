@@ -51,19 +51,19 @@ while [[ $# -gt 0 ]]; do
       echo ""
       echo "Examples:"
       echo "  # Fast deploy (uses Docker cache)"
-      echo "  $0 18.224.18.240"
+      echo "  $0 18.188.30.46"
       echo ""
       echo "  # Full rebuild (after adding npm/pip packages)"
-      echo "  $0 18.224.18.240 --full-rebuild"
+      echo "  $0 18.188.30.46 --full-rebuild"
       echo ""
       echo "  # Backend only (code changes)"
-      echo "  $0 18.224.18.240 --skip-frontend"
+      echo "  $0 18.188.30.46 --skip-frontend"
       echo ""
       echo "  # Code-only deploy (FASTEST - just sync and restart)"
-      echo "  $0 18.224.18.240 --code-only"
+      echo "  $0 18.188.30.46 --code-only"
       echo ""
       echo "  # Frontend only (UI changes)"
-      echo "  $0 18.224.18.240 --skip-backend"
+      echo "  $0 18.188.30.46 --skip-backend"
       exit 0
       ;;
     -*)
@@ -84,7 +84,7 @@ set -- "${POSITIONAL_ARGS[@]}"
 # Configuration - use arguments or defaults
 AWS_HOST="${1:-}"
 AWS_USER="${2:-ubuntu}"
-SSH_KEY="${3:-$HOME/Documents/ssh/clearpath-prod-key.pem}"
+SSH_KEY="${3:-$HOME/Documents/clearpath-prod-key.pem}"
 REMOTE_DIR="${4:-/home/ubuntu/clearpath}"
 
 # Validate required parameters

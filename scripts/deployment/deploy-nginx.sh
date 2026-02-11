@@ -4,7 +4,7 @@ set -e
 # Configuration - use arguments or defaults
 AWS_HOST="${1:-}"
 AWS_USER="${2:-ubuntu}"
-SSH_KEY="${3:-$HOME/.ssh/clearpath-prod-key.pem}"
+SSH_KEY="${3:-$HOME/Documents/clearpath-prod-key.pem}"
 REMOTE_DIR="${4:-/opt/clearpath-ml-analytics}"
 
 # Validate required parameters
@@ -14,7 +14,7 @@ if [ -z "$AWS_HOST" ]; then
     echo "Usage: $0 <aws-host> [aws-user] [ssh-key] [remote-dir]"
     echo ""
     echo "Examples:"
-    echo "  $0 18.224.18.240"
+    echo "  $0 18.188.30.46"
     echo "  $0 clarionlabs.ai ubuntu ~/.ssh/clearpath-prod-key.pem /opt/clearpath-ml-analytics"
     echo ""
     exit 1
