@@ -142,8 +142,59 @@ services:
       # App Settings
       - ENVIRONMENT=production
       - APP_VERSION=${APP_VERSION:-0.1.0}
+      # =========================================================================
+      # MAC MINI IMESSAGE FLEET CONFIGURATION
+      # =========================================================================
+      - MAC_MINI_ENABLED=${MAC_MINI_ENABLED:-true}
+      - MAC_MINI_USE_GEOGRAPHIC_ROUTING=${MAC_MINI_USE_GEOGRAPHIC_ROUTING:-true}
+      - MAC_MINI_DEVICE_1_HOST=${MAC_MINI_DEVICE_1_HOST}
+      - MAC_MINI_DEVICE_1_PHONE=${MAC_MINI_DEVICE_1_PHONE}
+      - MAC_MINI_DEVICE_1_STATE=${MAC_MINI_DEVICE_1_STATE}
+      - MAC_MINI_DEVICE_1_AREA_CODE=${MAC_MINI_DEVICE_1_AREA_CODE}
+      - MAC_MINI_DEVICE_1_LAT=${MAC_MINI_DEVICE_1_LAT}
+      - MAC_MINI_DEVICE_1_LON=${MAC_MINI_DEVICE_1_LON}
+      - MAC_MINI_DEVICE_1_SSH_USER=${MAC_MINI_DEVICE_1_SSH_USER}
+      - MAC_MINI_DEVICE_1_SSH_PORT=${MAC_MINI_DEVICE_1_SSH_PORT:-22}
+      - MAC_MINI_DEVICE_1_SCRIPT_PATH=${MAC_MINI_DEVICE_1_SCRIPT_PATH}
+      - MAC_MINI_DEVICE_1_DB_PATH=${MAC_MINI_DEVICE_1_DB_PATH}
+      - MAC_MINI_DEVICE_2_HOST=${MAC_MINI_DEVICE_2_HOST}
+      - MAC_MINI_DEVICE_2_PHONE=${MAC_MINI_DEVICE_2_PHONE}
+      - MAC_MINI_DEVICE_2_STATE=${MAC_MINI_DEVICE_2_STATE}
+      - MAC_MINI_DEVICE_2_AREA_CODE=${MAC_MINI_DEVICE_2_AREA_CODE}
+      - MAC_MINI_DEVICE_2_LAT=${MAC_MINI_DEVICE_2_LAT}
+      - MAC_MINI_DEVICE_2_LON=${MAC_MINI_DEVICE_2_LON}
+      - MAC_MINI_DEVICE_2_SSH_USER=${MAC_MINI_DEVICE_2_SSH_USER}
+      - MAC_MINI_DEVICE_2_SSH_PORT=${MAC_MINI_DEVICE_2_SSH_PORT:-22}
+      - MAC_MINI_DEVICE_2_SCRIPT_PATH=${MAC_MINI_DEVICE_2_SCRIPT_PATH}
+      - MAC_MINI_DEVICE_2_DB_PATH=${MAC_MINI_DEVICE_2_DB_PATH}
+      - MAC_MINI_DEVICE_3_HOST=${MAC_MINI_DEVICE_3_HOST}
+      - MAC_MINI_DEVICE_3_PHONE=${MAC_MINI_DEVICE_3_PHONE}
+      - MAC_MINI_DEVICE_3_STATE=${MAC_MINI_DEVICE_3_STATE}
+      - MAC_MINI_DEVICE_3_AREA_CODE=${MAC_MINI_DEVICE_3_AREA_CODE}
+      - MAC_MINI_DEVICE_3_LAT=${MAC_MINI_DEVICE_3_LAT}
+      - MAC_MINI_DEVICE_3_LON=${MAC_MINI_DEVICE_3_LON}
+      - MAC_MINI_DEVICE_3_SSH_USER=${MAC_MINI_DEVICE_3_SSH_USER}
+      - MAC_MINI_DEVICE_3_SSH_PORT=${MAC_MINI_DEVICE_3_SSH_PORT:-22}
+      - MAC_MINI_DEVICE_3_SCRIPT_PATH=${MAC_MINI_DEVICE_3_SCRIPT_PATH}
+      - MAC_MINI_DEVICE_3_DB_PATH=${MAC_MINI_DEVICE_3_DB_PATH}
+      - MAC_MINI_DEVICE_4_HOST=${MAC_MINI_DEVICE_4_HOST}
+      - MAC_MINI_DEVICE_4_PHONE=${MAC_MINI_DEVICE_4_PHONE}
+      - MAC_MINI_DEVICE_4_STATE=${MAC_MINI_DEVICE_4_STATE}
+      - MAC_MINI_DEVICE_4_AREA_CODE=${MAC_MINI_DEVICE_4_AREA_CODE}
+      - MAC_MINI_DEVICE_4_LAT=${MAC_MINI_DEVICE_4_LAT}
+      - MAC_MINI_DEVICE_4_LON=${MAC_MINI_DEVICE_4_LON}
+      - MAC_MINI_DEVICE_4_SSH_USER=${MAC_MINI_DEVICE_4_SSH_USER}
+      - MAC_MINI_DEVICE_4_SSH_PORT=${MAC_MINI_DEVICE_4_SSH_PORT:-22}
+      - MAC_MINI_DEVICE_4_SCRIPT_PATH=${MAC_MINI_DEVICE_4_SCRIPT_PATH}
+      - MAC_MINI_DEVICE_4_DB_PATH=${MAC_MINI_DEVICE_4_DB_PATH}
+      - MAC_MINI_SSH_KEY_PATH=/home/appuser/.ssh/mac_mini_fleet
+      - MAC_MINI_SSH_TIMEOUT=${MAC_MINI_SSH_TIMEOUT:-10}
+      - MAC_MINI_POLL_LOOKBACK=${MAC_MINI_POLL_LOOKBACK:-120}
     volumes:
       - ./logs:/app/logs
+      - ${MAC_MINI_SSH_KEY_HOST_PATH:-./ssh/mac_mini_fleet}:/home/appuser/.ssh/mac_mini_fleet:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     deploy:
       resources:
         limits:
@@ -239,6 +290,7 @@ services:
       - MAC_MINI_DEVICE_1_LAT=${MAC_MINI_DEVICE_1_LAT}
       - MAC_MINI_DEVICE_1_LON=${MAC_MINI_DEVICE_1_LON}
       - MAC_MINI_DEVICE_1_SSH_USER=${MAC_MINI_DEVICE_1_SSH_USER}
+      - MAC_MINI_DEVICE_1_SSH_PORT=${MAC_MINI_DEVICE_1_SSH_PORT:-22}
       - MAC_MINI_DEVICE_1_SCRIPT_PATH=${MAC_MINI_DEVICE_1_SCRIPT_PATH}
       - MAC_MINI_DEVICE_1_DB_PATH=${MAC_MINI_DEVICE_1_DB_PATH}
       # Device 2: California (Los Angeles)
@@ -249,6 +301,7 @@ services:
       - MAC_MINI_DEVICE_2_LAT=${MAC_MINI_DEVICE_2_LAT}
       - MAC_MINI_DEVICE_2_LON=${MAC_MINI_DEVICE_2_LON}
       - MAC_MINI_DEVICE_2_SSH_USER=${MAC_MINI_DEVICE_2_SSH_USER}
+      - MAC_MINI_DEVICE_2_SSH_PORT=${MAC_MINI_DEVICE_2_SSH_PORT:-22}
       - MAC_MINI_DEVICE_2_SCRIPT_PATH=${MAC_MINI_DEVICE_2_SCRIPT_PATH}
       - MAC_MINI_DEVICE_2_DB_PATH=${MAC_MINI_DEVICE_2_DB_PATH}
       # Device 3: Florida (West Palm Beach)
@@ -259,6 +312,7 @@ services:
       - MAC_MINI_DEVICE_3_LAT=${MAC_MINI_DEVICE_3_LAT}
       - MAC_MINI_DEVICE_3_LON=${MAC_MINI_DEVICE_3_LON}
       - MAC_MINI_DEVICE_3_SSH_USER=${MAC_MINI_DEVICE_3_SSH_USER}
+      - MAC_MINI_DEVICE_3_SSH_PORT=${MAC_MINI_DEVICE_3_SSH_PORT:-22}
       - MAC_MINI_DEVICE_3_SCRIPT_PATH=${MAC_MINI_DEVICE_3_SCRIPT_PATH}
       - MAC_MINI_DEVICE_3_DB_PATH=${MAC_MINI_DEVICE_3_DB_PATH}
       # Device 4: New York (Manhattan)
@@ -269,6 +323,7 @@ services:
       - MAC_MINI_DEVICE_4_LAT=${MAC_MINI_DEVICE_4_LAT}
       - MAC_MINI_DEVICE_4_LON=${MAC_MINI_DEVICE_4_LON}
       - MAC_MINI_DEVICE_4_SSH_USER=${MAC_MINI_DEVICE_4_SSH_USER}
+      - MAC_MINI_DEVICE_4_SSH_PORT=${MAC_MINI_DEVICE_4_SSH_PORT:-22}
       - MAC_MINI_DEVICE_4_SCRIPT_PATH=${MAC_MINI_DEVICE_4_SCRIPT_PATH}
       - MAC_MINI_DEVICE_4_DB_PATH=${MAC_MINI_DEVICE_4_DB_PATH}
       # SSH Configuration
@@ -278,6 +333,11 @@ services:
       - MAC_MINI_POLL_INTERVAL=${MAC_MINI_POLL_INTERVAL:-30}
       - MAC_MINI_POLL_LOOKBACK=${MAC_MINI_POLL_LOOKBACK:-120}
       - MAC_MINI_MAX_RETRY_ATTEMPTS=${MAC_MINI_MAX_RETRY_ATTEMPTS:-3}
+    volumes:
+      - ${MAC_MINI_SSH_KEY_HOST_PATH:-./ssh/mac_mini_fleet}:/home/celeryuser/.ssh/mac_mini_fleet:ro
+      - ./logs:/app/logs
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     deploy:
       resources:
         limits:
@@ -290,6 +350,48 @@ services:
     depends_on:
       - redis
       - backend
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  # Celery Beat Scheduler (single instance - schedules periodic tasks)
+  celery-beat:
+    build:
+      context: .
+      dockerfile: Dockerfile.celery
+    container_name: clearpath-celery-beat
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=info"]
+    environment:
+      # Database - Marketing Data
+      - POSTGRES_SERVER=${POSTGRES_SERVER}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_PORT=${POSTGRES_PORT}
+      # Database - Application Data
+      - APP_DB_SERVER=${APP_DB_SERVER}
+      - APP_DB_USER=${APP_DB_USER}
+      - APP_DB_PASSWORD=${APP_DB_PASSWORD}
+      - APP_DB_NAME=${APP_DB_NAME}
+      - APP_DB_PORT=${APP_DB_PORT}
+      # Security
+      - SECRET_KEY=${SECRET_KEY}
+      - API_KEY=${API_KEY}
+      # Redis
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/0
+      # Mac Mini Fleet
+      - MAC_MINI_ENABLED=${MAC_MINI_ENABLED:-true}
+      # App Settings
+      - ENVIRONMENT=production
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+    depends_on:
+      - redis
     restart: unless-stopped
     networks:
       - clearpath-network

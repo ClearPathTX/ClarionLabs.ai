@@ -151,10 +151,10 @@ def poll_incoming_messages():
                     phone_clean = normalize_phone_number(phone_number)
 
                     # Convert Apple timestamp to Python datetime
-                    # Apple uses seconds since 2001-01-01
+                    # macOS 10.13+ stores message.date in nanoseconds since 2001-01-01
                     apple_epoch = datetime(2001, 1, 1)
                     message_date = apple_epoch + timedelta(
-                        seconds=message_date_ts
+                        seconds=message_date_ts / 1_000_000_000
                     )
 
                     # Find lead by phone number (try both formats)
@@ -435,7 +435,7 @@ def send_welcome_message(
         logger.info(f"Processing welcome message for lead {lead_id}")
 
         # Detect lead location from phone number for geographic routing
-        from app.services.location_service import LocationService
+        from app.services.location_service import LocationService, LeadLocation
 
         state = LocationService.extract_state_from_phone(phone_number)
         lead_location = None
@@ -443,7 +443,7 @@ def send_welcome_message(
             # Get state center coordinates for distance calculation
             coords = LocationService.STATE_COORDINATES.get(state)
             if coords:
-                lead_location = LocationService.LeadLocation(
+                lead_location = LeadLocation(
                     state=state,
                     latitude=coords[0],
                     longitude=coords[1],
@@ -470,6 +470,15 @@ def send_welcome_message(
             f"Business hours={in_business_hours}, Message='{message}'"
         )
 
+        # Check for conversation pinning (in case welcome message is resent)
+        prior_msg = app_db.query(LeadMessage).filter(
+            LeadMessage.lead_id == lead_id,
+            LeadMessage.direction == 'outbound',
+            LeadMessage.status == 'sent',
+            LeadMessage.mac_mini_device_id.isnot(None),
+        ).order_by(LeadMessage.created_at.desc()).first()
+        pinned_device_id = prior_msg.mac_mini_device_id if prior_msg else None
+
         # Send message via Mac Mini fleet with geographic routing
         fleet_manager = get_mac_mini_fleet_manager()
         result = run_async(
@@ -478,6 +487,7 @@ def send_welcome_message(
                 content=message,
                 lead_location=lead_location,
                 use_geographic_routing=True,
+                pinned_device_id=pinned_device_id,
             )
         )
 
