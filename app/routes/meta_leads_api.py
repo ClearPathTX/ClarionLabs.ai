@@ -612,8 +612,8 @@ async def sync_leads_from_form(
 
             if existing and not existing.welcome_message_sent_at:
                 # Queue welcome message for new lead
-                from app.workers.mac_mini_polling_tasks import send_welcome_message_task
-                send_welcome_message_task.delay(
+                from app.workers.mac_mini_polling_tasks import send_welcome_message
+                send_welcome_message.delay(
                     lead_id=existing.id,
                     phone_number=existing.phone_number,
                     full_name=existing.full_name,
@@ -806,7 +806,7 @@ async def bulk_sync_all_leads(
                 db.commit()
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
-                from app.workers.mac_mini_polling_tasks import send_welcome_message_task
+                from app.workers.mac_mini_polling_tasks import send_welcome_message
                 for new_lead in newly_created_lead_ids:
                     try:
                         db.refresh(new_lead)
@@ -815,7 +815,7 @@ async def bulk_sync_all_leads(
                             lead_id=new_lead.id,
                         )
                         # Queue welcome message for new lead
-                        send_welcome_message_task.delay(
+                        send_welcome_message.delay(
                             lead_id=new_lead.id,
                             phone_number=new_lead.phone_number,
                             full_name=new_lead.full_name,

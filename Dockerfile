@@ -53,8 +53,9 @@ COPY ./migrations ./migrations
 # Create directory for logs
 RUN mkdir -p /app/logs
 
-# Create non-root user for security
-RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# Create non-root user for security with .ssh directory for Mac Mini fleet key
+RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app \
+    && mkdir -p /home/appuser/.ssh && chown appuser:appuser /home/appuser/.ssh
 USER appuser
 
 # Expose port
