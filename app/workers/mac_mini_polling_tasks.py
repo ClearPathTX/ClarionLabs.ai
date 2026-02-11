@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.db.session import AppSessionLocal, MarketingSessionLocal
 from app.models.sqlalchemy_models import (
     LeadMessage,
+    Notification,
     PowerDialerLead,
     MacMiniDevice,
     MacMiniHealthLog,
@@ -32,8 +33,8 @@ from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
-# Pacific timezone for business hours calculation
-PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
+# Eastern timezone for business hours calculation
+EASTERN_TZ = ZoneInfo("America/New_York")
 
 
 def run_async(coro):
@@ -336,6 +337,23 @@ def _send_inbound_message_notifications(app_db, new_messages):
 
         for user in recipients:
             try:
+                # In-app notification
+                notification = Notification(
+                    user_id=user.id,
+                    title=f"New reply from {lead_name}",
+                    message=f"{lead_name} ({lead_phone}): {content[:100]}",
+                    notification_type="lead_reply",
+                    severity="info",
+                    extra_data={
+                        "lead_id": lead_id,
+                        "lead_phone": lead_phone,
+                        "device_phone": device_phone,
+                        "conversation_url": f"/messenger/{lead_id}",
+                    },
+                )
+                app_db.add(notification)
+
+                # Email notification
                 email_service.send_email(
                     to_email=user.email,
                     subject=subject,
@@ -344,6 +362,13 @@ def _send_inbound_message_notifications(app_db, new_messages):
                 )
             except Exception as e:
                 logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+
+        # Commit all in-app notifications
+        try:
+            app_db.commit()
+        except Exception as e:
+            logger.error(f"Failed to commit notifications: {e}")
+            app_db.rollback()
 
 
 @celery_app.task(
@@ -544,10 +569,10 @@ def send_welcome_message(
                 )
                 logger.info(f"Detected lead location: {state} from phone {phone_number}")
 
-        # Check business hours (10 AM - 6 PM Pacific time)
+        # Check business hours (10 AM - 6 PM Eastern time)
         now_utc = datetime.now(ZoneInfo("UTC"))
-        now_pacific = now_utc.astimezone(PACIFIC_TZ)
-        hour = now_pacific.hour
+        now_eastern = now_utc.astimezone(EASTERN_TZ)
+        hour = now_eastern.hour
         in_business_hours = 10 <= hour < 18
 
         # Build personalized welcome message
@@ -558,7 +583,7 @@ def send_welcome_message(
 
         logger.info(
             f"Sending welcome message to lead {lead_id}: "
-            f"Time={now_pacific.strftime('%I:%M %p %Z')}, "
+            f"Time={now_eastern.strftime('%I:%M %p %Z')}, "
             f"Business hours={in_business_hours}, Message='{message}'"
         )
 

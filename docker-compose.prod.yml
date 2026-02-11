@@ -275,6 +275,15 @@ services:
       - SALESFORCE_USERNAME=${SALESFORCE_USERNAME}
       - SALESFORCE_PRIVATE_KEY_CONTENT=${SALESFORCE_PRIVATE_KEY_CONTENT}
       - SALESFORCE_INSTANCE_URL=${SALESFORCE_INSTANCE_URL}
+      # Email/SMTP Settings
+      - SMTP_HOST=${SMTP_HOST:-smtp.gmail.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER}
+      - SMTP_PASSWORD=${SMTP_PASSWORD}
+      - FROM_EMAIL=${FROM_EMAIL:-noreply@clarionlabs.ai}
+      - FROM_NAME=${FROM_NAME:-ClarionLabs.AI}
+      - FRONTEND_URL=${FRONTEND_URL:-https://www.clarionlabs.ai}
+      - INBOUND_MESSAGE_NOTIFY_DOMAIN=${INBOUND_MESSAGE_NOTIFY_DOMAIN:-clearpathtx.com}
       # App Settings
       - ENVIRONMENT=production
       # =========================================================================
