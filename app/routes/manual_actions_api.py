@@ -4,7 +4,7 @@ Manual Actions API
 Endpoints for tracking user-initiated actions and measuring their outcomes.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import List, Optional
@@ -16,6 +16,7 @@ from app.models.manual_action import ManualAction
 from app.models.sqlalchemy_models import User
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 import logging
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,7 @@ class ManualActionResponse(BaseModel):
 @router.post("/", response_model=ManualActionResponse)
 def create_manual_action(
     action: ManualActionCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -88,6 +90,8 @@ def create_manual_action(
         db_action.calls_before = 0  # Will be populated by measurement job
 
         db.add(db_action)
+        log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "ManualAction",
+                  resource_id=str(db_action.id), ip_address=get_client_ip(request))
         db.commit()
         db.refresh(db_action)
 
@@ -151,6 +155,7 @@ def get_manual_action(
 def update_manual_action(
     action_id: int,
     update: ManualActionUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -160,14 +165,20 @@ def update_manual_action(
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
+    changes = {}
     if update.outcome_notes is not None:
+        changes["outcome_notes"] = {"old": action.outcome_notes, "new": update.outcome_notes}
         action.outcome_notes = update.outcome_notes
 
     if update.feedback_status is not None:
+        changes["feedback_status"] = {"old": action.feedback_status, "new": update.feedback_status}
         action.feedback_status = update.feedback_status
 
     action.updated_at = datetime.utcnow()
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "ManualAction",
+              resource_id=str(action_id), ip_address=get_client_ip(request),
+              changes=changes)
     db.commit()
     db.refresh(action)
 
@@ -176,6 +187,7 @@ def update_manual_action(
 @router.post("/{action_id}/measure")
 def measure_manual_action_outcome(
     action_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -209,6 +221,9 @@ def measure_manual_action_outcome(
         # Measure using real data
         measure_single_action(db, action)
 
+        log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "ManualAction",
+                  resource_id=str(action_id), ip_address=get_client_ip(request),
+                  changes={"action": "measure", "success": action.success, "impact_score": action.impact_score})
         db.commit()
         db.refresh(action)
 
@@ -263,6 +278,7 @@ def schedule_remeasure(
 @router.delete("/{action_id}")
 def delete_manual_action(
     action_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -272,6 +288,8 @@ def delete_manual_action(
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "ManualAction",
+              resource_id=str(action_id), ip_address=get_client_ip(request))
     db.delete(action)
     db.commit()
 

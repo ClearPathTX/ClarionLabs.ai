@@ -12,7 +12,7 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 
@@ -41,6 +41,7 @@ from app.models.auto_dialer_schemas import (
 from app.core.security import get_current_user
 from app.services.auto_dialer_service import RepDialerSessionManager
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_UPDATE
 
 logger = logging.getLogger(__name__)
 
@@ -465,6 +466,7 @@ async def get_rep_history(
 @router.post("/admin/leads/assign", response_model=LeadAssignmentResponse)
 async def assign_leads_to_rep(
     request: LeadAssignmentRequest,
+    http_request: Request,
     current_user: User = Depends(require_rep_admin),
     mkt_db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -512,6 +514,10 @@ async def assign_leads_to_rep(
             lead.assigned_rep_id = request.rep_id
             assigned_count += 1
 
+    log_audit(mkt_db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              ip_address=get_client_ip(http_request),
+              changes={"action": "assign", "rep_id": request.rep_id,
+                       "assigned_count": assigned_count, "skipped_count": skipped_count})
     mkt_db.commit()
 
     logger.info(f"Admin {current_user.email} assigned {assigned_count} leads to rep {request.rep_id}")
@@ -525,6 +531,7 @@ async def assign_leads_to_rep(
 @router.post("/admin/leads/unassign", response_model=UnassignLeadsResponse)
 async def unassign_leads(
     request: UnassignLeadsRequest,
+    http_request: Request,
     current_user: User = Depends(require_rep_admin),
     mkt_db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -562,6 +569,10 @@ async def unassign_leads(
     for lead in leads:
         lead.assigned_rep_id = None
 
+    log_audit(mkt_db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              ip_address=get_client_ip(http_request),
+              changes={"action": "unassign", "unassigned_count": unassigned_count,
+                       "facility_name": request.facility_name, "rep_id": request.rep_id})
     mkt_db.commit()
 
     logger.info(f"Admin {current_user.email} unassigned {unassigned_count} leads")

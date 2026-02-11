@@ -15,11 +15,12 @@ import uuid
 from datetime import datetime, date, timedelta
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_VIEW
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
@@ -60,6 +61,7 @@ router = APIRouter(tags=["B.E.N. - Eligibility"])
 @router.post("/eligibility/check", response_model=EligibilityCheckResponse)
 async def check_eligibility(
     request: EligibilityCheckRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -400,6 +402,10 @@ async def check_eligibility(
         )
         db.add(db_history)
 
+        log_audit(db, ctx.org_id, ctx.user.id if ctx.user else None, ACTION_CREATE,
+                  "BenEligibilityCheck", resource_id=check_id,
+                  ip_address=get_client_ip(http_request))
+
         db.commit()
         db.refresh(db_check)
 
@@ -572,6 +578,7 @@ async def list_eligibility_checks(
 @router.get("/eligibility/checks/{check_id}", response_model=EligibilityCheckResponse)
 async def get_eligibility_check(
     check_id: str,
+    http_request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -590,6 +597,9 @@ async def get_eligibility_check(
         organization_id=ctx.org_id,
     )
     db.add(db_history)
+    log_audit(db, ctx.org_id, ctx.user.id if ctx.user else None, ACTION_VIEW,
+              "BenEligibilityCheck", resource_id=check_id,
+              ip_address=get_client_ip(http_request))
     db.commit()
 
     return build_check_response(check, db)

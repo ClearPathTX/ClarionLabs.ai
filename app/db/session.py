@@ -1,7 +1,10 @@
-from sqlalchemy import create_engine, event
+import contextvars
+
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
+from loguru import logger
 from app.core.config import settings
 
 # ============================================================================
@@ -49,12 +52,61 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 # ============================================================================
+# RLS Context Variable
+# Set by TenantContext (tenant.py) before get_db() yields the session.
+# When set, get_db() activates RLS via SET ROLE + app.current_org_id.
+# When None, session runs as postgres superuser (bypasses RLS).
+# ============================================================================
+_current_org_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    '_current_org_id', default=None
+)
+
+# Track whether RLS role exists (checked once at startup)
+_rls_available: bool | None = None
+
+
+def _check_rls_available(db) -> bool:
+    """Check if the app_user role exists (migration 042 has run)."""
+    global _rls_available
+    if _rls_available is not None:
+        return _rls_available
+    try:
+        result = db.execute(text("SELECT 1 FROM pg_roles WHERE rolname = 'app_user'"))
+        _rls_available = result.scalar() is not None
+        if not _rls_available:
+            logger.warning("RLS role 'app_user' not found — running without RLS enforcement")
+    except Exception:
+        _rls_available = False
+    return _rls_available
+
+
+# ============================================================================
 # Database Dependency for FastAPI
 # ============================================================================
+
+def activate_rls(db, org_id: str) -> bool:
+    """
+    Activate RLS on a db session for the given org_id.
+
+    Called by TenantContext after resolving the org. This must happen on
+    the SAME db session that the route handler uses (FastAPI caches get_db()
+    per request), because get_db() yields before TenantContext runs.
+
+    Returns True if RLS was activated, False otherwise.
+    """
+    if _check_rls_available(db):
+        db.execute(text("SET ROLE app_user"))
+        db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+        return True
+    return False
+
 
 def get_db():
     """
     Get database session (clarion_postgres — consolidated single database).
+
+    RLS is activated later by TenantContext via activate_rls() on this same session.
+    RESET ROLE is always called in finally to ensure clean connection return to pool.
 
     Example:
         @router.get("/data")
@@ -65,6 +117,10 @@ def get_db():
     try:
         yield db
     finally:
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            pass
         db.rollback()  # Explicitly rollback any uncommitted transaction
         db.close()
 
@@ -73,6 +129,8 @@ def get_org_scoped_session(org_id: str):
     """
     Create a session for org-scoped worker tasks.
 
+    Activates RLS for the given org_id.
+
     Usage in Celery workers:
         db = get_org_scoped_session(org_id)
         try:
@@ -80,7 +138,14 @@ def get_org_scoped_session(org_id: str):
         finally:
             db.close()
     """
-    return SessionLocal()
+    db = SessionLocal()
+    try:
+        if _check_rls_available(db):
+            db.execute(text("SET ROLE app_user"))
+            db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+    except Exception as e:
+        logger.warning(f"Failed to set RLS for org {org_id}: {e}")
+    return db
 
 
 def get_unscoped_session():
@@ -88,6 +153,7 @@ def get_unscoped_session():
     Create a session for cross-org operations (ML learning, analytics aggregation).
 
     Explicitly named to flag intentional bypass of tenant isolation.
+    No SET ROLE → runs as postgres → bypasses RLS.
 
     Usage in Celery workers:
         db = get_unscoped_session()

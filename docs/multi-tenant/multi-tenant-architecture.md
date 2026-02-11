@@ -1,7 +1,7 @@
 # Multi-Tenant Architecture — Database Changes & SQLAlchemy Models
 
 **Last updated:** 2026-02-11
-**Migration range:** 032 → 038
+**Migration range:** 032 → 042
 **Database:** `clarion_postgres` (single consolidated database)
 
 ---
@@ -45,6 +45,10 @@ The ClearPath backend has been migrated from a per-user permission model to a fu
                   └── 036_backfill_org  — Backfilled all existing data to ClearPath org
                       └── 037_enforce_not_null — Set NOT NULL on organization_id
                           └── 038_add_org_server_defaults — Added PostgreSQL DEFAULT values
+                              └── 039_cleanup_orphaned_tables — Dropped 10 empty deprecated tables
+                                  └── 040_extend_schema_for_saas_merge — SaaS→Org consolidation tables
+                                      └── 041_migrate_saas_data — Migrated saas_* data to org structure
+                                          └── 042_enable_rls — PostgreSQL Row Level Security
 ```
 
 ### What each migration does:
@@ -58,6 +62,10 @@ The ClearPath backend has been migrated from a per-user permission model to a fu
 | **036** | Backfilled all existing rows with ClearPath org UUID; seeded the ClearPath Organization row |
 | **037** | Enforced `NOT NULL` constraint on `organization_id` across 79 tables |
 | **038** | Added PostgreSQL `server_default` (DEFAULT clause) on all 81 org_id columns; also fixed 2 tables missed by 037 (`recommendation_feedback`, `audit_log`) and 3 table name corrections |
+| **039** | Dropped 10 empty deprecated tables (`change_events`, `dialer_accounts`, `meta_leads`, etc.) |
+| **040** | SaaS→Organization consolidation: added billing/subscription columns to `organizations`, created `organization_oauth_connections` + `organization_billing_events` |
+| **041** | Migrated data from `saas_users` → `users` + `organizations` + `organization_members`, `saas_oauth_connections` → `organization_oauth_connections`, `saas_billing_events` → `organization_billing_events` |
+| **042** | Enabled PostgreSQL Row Level Security: created `app_user` role, RLS policies on all 83 tenant-scoped tables |
 
 ---
 
@@ -423,18 +431,55 @@ def resolve_organization_id(db: Session, facility_name: str | None) -> str:
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def get_db():
-    """FastAPI dependency — yields a session, auto-rollbacks uncommitted txns on close."""
+    """FastAPI dependency — yields a session. RLS activated by TenantContext via activate_rls().
+    RESET ROLE always called in finally to clean up before returning connection to pool."""
+
+def activate_rls(db, org_id: str) -> bool:
+    """Called by TenantContext to SET ROLE app_user + SET app.current_org_id on the request's db session.
+    Returns False gracefully if migration 042 hasn't run yet (app_user role doesn't exist)."""
 
 def get_org_scoped_session(org_id: str):
-    """For Celery workers that operate on a single org's data."""
+    """For Celery workers that operate on a single org's data. Activates RLS."""
 
 def get_unscoped_session():
-    """For cross-org operations (ML learning, analytics). Explicitly named to flag intentional bypass."""
+    """For cross-org operations (ML learning, analytics). No SET ROLE → bypasses RLS."""
 ```
 
 **Pool settings:** 10 persistent + 20 overflow = 30 max connections, 30min recycle, pre-ping enabled.
 
 **Timeouts:** statement_timeout=2min, idle_in_transaction_session_timeout=5min.
+
+### Row Level Security (RLS)
+
+Migration 042 enables PostgreSQL RLS as a database-enforced second layer of tenant isolation.
+
+**How it works:**
+1. `TenantContext` resolves org_id from JWT → calls `activate_rls(db, org_id)`
+2. `activate_rls()` executes `SET ROLE app_user` + `SET app.current_org_id = '<uuid>'`
+3. RLS policy on every tenant-scoped table: `organization_id = current_setting('app.current_org_id')`
+4. `get_db()` finally block always runs `RESET ROLE` to return to postgres superuser
+
+**Bypass paths (intentional):**
+- Alembic migrations run as postgres superuser → bypass RLS
+- `get_unscoped_session()` — no SET ROLE → bypass RLS
+- Unauthenticated webhooks — no TenantContext → no SET ROLE → bypass RLS (they use `org_resolver` + explicit org_id filtering)
+
+## Audit Logging
+
+**File:** `app/services/audit_service.py`
+
+HIPAA-compliant audit trail. Writes to `audit_log` table atomically with data mutations.
+
+```python
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE
+
+# Inside route handler, after data mutation, before db.commit():
+log_audit(db=db, org_id=ctx.org_id, user_id=ctx.user.id,
+          action=ACTION_CREATE, resource_type="BenPatient",
+          resource_id=new_patient.id, ip_address=get_client_ip(request))
+```
+
+**Wired into:** BEN patients CRUD, BEN eligibility checks, power dialer leads (webhook/update/delete), conversations (create/delete), meta leads webhook (system action).
 
 ---
 

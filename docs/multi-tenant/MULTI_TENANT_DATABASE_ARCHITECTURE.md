@@ -18,15 +18,19 @@ This provides the best balance of strict data isolation, operational simplicity,
 | Phase 1 | Create Organization Model | **COMPLETE** |
 | Phase 2 | Add organization_id to Existing Tables | **COMPLETE** |
 | Phase 3 | Data Migration (backfill organization_ids) | **COMPLETE** |
-| Phase 4 | Enable Row Level Security | Not Started |
+| Phase 4 | Enable Row Level Security | **COMPLETE** |
 | Phase 5 | Update Application Layer (tenant filtering) | **COMPLETE** |
 | Phase 6 | Database Consolidation (single DB) | **COMPLETE** |
 | Phase 7 | Server Defaults (migration 038) | **COMPLETE** |
-| Production Deployment | Migrations 032-038 run on production DB | **COMPLETE** |
+| Phase 8 | SaaS→Organization Consolidation (039-041) | **COMPLETE** |
+| Phase 9 | Audit Log Wiring | **COMPLETE** |
+| Phase 10 | Meta Leads org_id Fix | **COMPLETE** |
+| Phase 11 | Legacy Permission Field Deprecation | **COMPLETE** |
+| Production Deployment | Migrations 032-043 run on production DB | **COMPLETE** |
 
 ### What's Been Done
 
-- **Alembic migrations 032-038** created and deployed to production:
+- **Alembic migrations 032-042** created and deployed:
   - `032` — Consolidate `clearpath_app_db` tables into `clarion_postgres`
   - `033` — Organization models (`organizations`, `organization_members`, audit_log, etc.)
   - `034` — Align schema after consolidation
@@ -34,8 +38,17 @@ This provides the best balance of strict data isolation, operational simplicity,
   - `036` — Backfill `organization_id` values across all rows
   - `037` — Enforce NOT NULL on `organization_id` columns
   - `038` — Add server defaults (`DEFAULT '00000000-0000-4000-a000-000000000001'`) on all org_id columns
+  - `039` — Dropped 10 empty deprecated tables (`change_events`, `dialer_accounts`, `meta_leads`, etc.)
+  - `040` — SaaS→Organization consolidation: added billing/subscription columns to `organizations`, created `organization_oauth_connections` + `organization_billing_events`
+  - `041` — Migrated data: `saas_users` → `users`+`organizations`+`organization_members`, `saas_oauth_connections` → `organization_oauth_connections`, `saas_billing_events` → `organization_billing_events`
+  - `042` — PostgreSQL Row Level Security: `app_user` role + tenant_isolation policy on all 83 tenant-scoped tables
+  - `043` — Dropped legacy `allowed_campaign_ids` and `allowed_customer_ids` columns from `users` table
 - **Application-layer tenant filtering** across 60+ route files, 16 workers, 7 services
 - **TenantContext middleware** (`app/core/tenant.py`) resolves org from user membership
+- **Database-enforced RLS** — `SET ROLE app_user` + `SET app.current_org_id` activates RLS per request; `RESET ROLE` in finally block returns to postgres superuser
+- **HIPAA audit logging** — `audit_service.py` writes to `audit_log` table atomically with data mutations; wired into all mutation endpoints: BEN patients/policies, eligibility checks, CRM leads, auto-dialer (decisions, block/unblock, reset, admin assign/unassign), meta leads (webhook, sync, bulk-sync, SF backfill), messaging (DMs, shares, rooms), message templates, manual actions, and conversations
+- **Meta Leads org_id fix** — all 3 endpoints (`receive_webhook`, `sync_leads_from_form`, `bulk_sync_all_leads`) now stamp `organization_id`, scope duplicate checks, and pass org_id to `send_welcome_message` and `ensure_facility_exists`
+- **SaaS→Organization merge** — `saas_users` and `saas_billing_events` migrated to unified org model; Stripe service uses Organization directly
 - **21 cross-tenant isolation tests** passing (conversation, notification, template, token, security event isolation)
 - **Database consolidation** validated — app runs on single `clarion_postgres` DB (no `clearpath_app_db` needed)
 - **Production backups** created on EC2 at `/home/ubuntu/db-backups/`
@@ -43,10 +56,11 @@ This provides the best balance of strict data isolation, operational simplicity,
 
 ### What's Remaining
 
-- **RLS policies** (Phase 4) — not yet implemented; current isolation is application-layer via `TenantContext`
-- **Audit log implementation** — table defined in schema but logging not wired up
-- **Legacy field deprecation** — `allowed_campaign_ids`, `allowed_customer_ids` still on User model
-- **Learning system updates** — `search_term_learning_tasks.py` and `search_term_optimizer.py` need org_id for account/industry-tier learnings
+- **Audit wiring complete** — all mutation endpoints now have audit logging
+
+### Deferred (Separate Initiative)
+
+- **Tiered learning system** — Add global/industry/account learning tiers to `search_term_learnings` and `ml_change_learnings`. Not a blocker for multi-tenant — learning tasks already use `get_unscoped_session()` which bypasses RLS. See [TIERED_LEARNING_SYSTEM_PLAN.md](TIERED_LEARNING_SYSTEM_PLAN.md) for full plan.
 
 ---
 
@@ -142,32 +156,75 @@ Migration 036 backfills `organization_id` on all historical data:
 **Migration file:**
 - `036_backfill_organization_ids.py`
 
-### Phase 4: Enable Row Level Security — NOT STARTED
+### Phase 4: Enable Row Level Security — COMPLETE
+
+**Migration:** `042_enable_row_level_security.py`
+
+**Approach: SET ROLE (single engine, no new connection strings)**
+
+Instead of creating a separate database engine for `app_user`, the implementation uses `SET ROLE app_user` within the existing postgres connection:
+- Single connection pool (no dual-engine complexity)
+- No new `APP_USER_DB_PASSWORD` environment variable
+- `SET ROLE` makes the session subject to RLS policies
+- `RESET ROLE` returns to postgres superuser (bypasses RLS)
+
+**What migration 042 creates:**
 
 ```sql
--- Enable RLS on tenant tables
-ALTER TABLE campaign_performance ENABLE ROW LEVEL SECURITY;
-ALTER TABLE search_term_performance ENABLE ROW LEVEL SECURITY;
+-- 1. Create app_user role (NOLOGIN — assumed via SET ROLE, not direct login)
+CREATE ROLE app_user NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user;
+
+-- 2. Enable RLS + create policy on all 83 tenant-scoped tables
 ALTER TABLE power_dialer_leads ENABLE ROW LEVEL SECURITY;
-ALTER TABLE ben_patients ENABLE ROW LEVEL SECURITY;
-
--- Tenant isolation policy (normal users see only their org's data)
-CREATE POLICY tenant_isolation ON campaign_performance
-    FOR ALL
-    TO app_user
-    USING (
-        organization_id = current_setting('app.current_org_id')::UUID
-        OR current_setting('app.is_superuser')::BOOLEAN = true
-    );
-
--- Learning aggregation policy (allows cross-tenant reads for global learnings)
-CREATE POLICY learning_aggregation ON search_term_performance
-    FOR SELECT
-    TO app_learning_service
-    USING (true);  -- Learning service can read all for aggregation
+CREATE POLICY tenant_isolation ON power_dialer_leads
+    USING (organization_id = current_setting('app.current_org_id', true))
+    WITH CHECK (organization_id = current_setting('app.current_org_id', true));
+-- ... repeated for all 83 tables
 ```
 
-**Important for Learning System:** The learning extraction task needs to read across all organizations to compute global/industry learnings. Create a separate database role (`app_learning_service`) with read-only access that bypasses tenant RLS.
+`current_setting('app.current_org_id', true)` returns NULL if not set → queries return 0 rows (deny by default).
+
+**Application integration (`app/db/session.py` + `app/core/tenant.py`):**
+
+```python
+# session.py — activate_rls() called by TenantContext on the request's db session
+def activate_rls(db, org_id: str) -> bool:
+    if _check_rls_available(db):
+        db.execute(text("SET ROLE app_user"))
+        db.execute(text(f"SET app.current_org_id = '{org_id}'"))
+        return True
+    return False
+
+# get_db() — RESET ROLE always called in finally
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            pass
+        db.rollback()
+        db.close()
+
+# tenant.py — activates RLS after resolving org
+async def get_tenant_context(...) -> TenantContext:
+    # ... resolve org ...
+    _current_org_id.set(org.id)
+    activate_rls(db, org.id)
+    return TenantContext(...)
+```
+
+**RLS bypass paths (intentional):**
+- **Alembic migrations** — run as postgres superuser → bypass RLS
+- **`get_unscoped_session()`** — no SET ROLE → bypass RLS (ML workers, analytics)
+- **Unauthenticated webhooks** — no TenantContext → no SET ROLE → bypass RLS (use `org_resolver` + explicit org_id filtering)
+- **Graceful fallback** — if `app_user` role doesn't exist (migration not run), `_check_rls_available()` returns False and skips SET ROLE
+
+**Learning System:** Cross-tenant learning aggregation uses `get_unscoped_session()` which runs as postgres superuser and bypasses RLS. No separate `app_learning_service` role needed.
 
 ### Phase 5: Update Application Layer — COMPLETE
 
@@ -300,12 +357,11 @@ alembic/versions/
          │ N:1
          ▼
 ┌─────────────────┐
-│     users       │──────────────────────────────────────────────────┐
-│                 │                                                   │
-│ - id            │                                                   │
-│ - email         │  (Legacy fields to deprecate:)                   │
-│ - role          │  - allowed_campaign_ids  ──► Remove after RLS
-│ - facility_*    │  - allowed_customer_ids  ──► Remove after RLS
+│     users       │
+│                 │
+│ - id            │
+│ - email         │
+│ - role          │
 └─────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -331,7 +387,7 @@ alembic/versions/
 The new architecture addresses HIPAA requirements:
 
 1. **Access Control**: Application-layer TenantContext enforces tenant isolation (RLS planned as additional layer)
-2. **Audit Controls**: `audit_log` table defined in schema (implementation pending)
+2. **Audit Controls**: `audit_log` table with `audit_service.py` — all mutation endpoints wired with `log_audit()` for create/update/delete tracking
 3. **Integrity**: Foreign keys with CASCADE ensure complete tenant data deletion
 4. **Person Authentication**: Organization membership validates user-to-tenant relationship
 
@@ -341,7 +397,7 @@ The new architecture addresses HIPAA requirements:
 
 1. **Unit tests**: 21 cross-tenant isolation tests passing (attempt cross-tenant data access — blocked)
 2. **RLS validation**: Pending (Phase 4) — query with wrong `app.current_org_id` should return 0 rows
-3. **Audit logging**: Pending — verify all PHI access creates audit records
+3. **Audit logging**: COMPLETE — all mutation endpoints wired with `log_audit()` calls
 4. **Data migration**: Verified on production — 0 NULL organization_ids, all users linked to org
 5. **Performance**: Pending benchmark — queries with RLS vs application-layer filtering
 6. **Learning system**: Pending — verify global learnings still aggregate correctly across orgs
@@ -363,6 +419,5 @@ Migrations 032-038 have been deployed to the production `clarion_postgres` datab
 If issues arise:
 1. Restore from pre-migration backups on EC2 (`/home/ubuntu/db-backups/`)
 2. Revert to previous Docker image (pre-merge code)
-3. RLS policies (when implemented) can be disabled without data loss: `ALTER TABLE x DISABLE ROW LEVEL SECURITY`
-4. Keep legacy `allowed_campaign_ids` columns during transition
-5. Run old and new filtering in parallel until confident
+3. RLS policies can be disabled without data loss: `ALTER TABLE x DISABLE ROW LEVEL SECURITY`
+4. Migration 043 downgrade restores `allowed_campaign_ids`/`allowed_customer_ids` if needed

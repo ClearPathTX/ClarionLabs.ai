@@ -12,7 +12,7 @@ import logging
 from typing import List, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case, or_
 
@@ -41,6 +41,7 @@ from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.workers.mac_mini_polling_tasks import send_welcome_message as send_welcome_message_task
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
@@ -149,6 +150,7 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
 @router.post("/webhook", response_model=WebhookResponse)
 async def ingest_lead_webhook(
     payload: ZapierLeadPayload,
+    request: Request,
     db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
@@ -254,6 +256,8 @@ async def ingest_lead_webhook(
         )
 
         db.add(new_lead)
+        log_audit(db, org_id, None, ACTION_CREATE, "PowerDialerLead",
+                  ip_address=get_client_ip(request))
         db.commit()
         db.refresh(new_lead)
 
@@ -598,6 +602,7 @@ async def update_lead_status(
 async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -623,11 +628,15 @@ async def update_lead(
 
     # Update only provided fields
     update_dict = update_data.model_dump(exclude_unset=True)
+    original = {k: getattr(lead, k, None) for k in update_dict}
     for field, value in update_dict.items():
         if hasattr(lead, field):
             setattr(lead, field, value)
 
     lead.updated_at = datetime.utcnow()
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              resource_id=str(lead_id), ip_address=get_client_ip(request),
+              changes=compute_changes(original, update_dict))
     db.commit()
     db.refresh(lead)
 
@@ -801,6 +810,7 @@ async def list_facilities(
 @router.delete("/{lead_id}")
 async def delete_lead(
     lead_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -811,6 +821,8 @@ async def delete_lead(
         raise HTTPException(status_code=404, detail="Lead not found")
 
     db.delete(lead)
+    log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "PowerDialerLead",
+              resource_id=str(lead_id), ip_address=get_client_ip(request))
     db.commit()
 
     return {"success": True, "message": f"Lead {lead_id} deleted"}
