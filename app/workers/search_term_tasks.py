@@ -13,7 +13,7 @@ from loguru import logger
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
-from app.db.session import AppSessionLocal, MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.ml.search_term_optimizer import SearchTermKeywordOptimizer
 from app.models.sqlalchemy_models import (
     SearchTermKeywordRecommendation,
@@ -39,8 +39,8 @@ def optimize_search_terms_historical(self):
 
     Estimated Runtime: 5-15 minutes depending on data volume
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("🔥 STARTING ONE-TIME HISTORICAL ANALYSIS - Processing ALL historical data")
@@ -155,8 +155,8 @@ def optimize_search_terms_weekly(self):
     4. Store recommendations in database
     5. Return summary of recommendations generated
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("🚀 Starting weekly search term optimization task")
@@ -243,8 +243,8 @@ def measure_search_term_recommendations(self):
     5. Update recommendation with measured results
     6. Calculate confidence adjustments for future recommendations
     """
-    db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         logger.info("📊 Starting recommendation measurement task")
@@ -330,7 +330,7 @@ def analyze_search_term_trends(self):
     4. Identify patterns in successful vs. unsuccessful recommendations
     5. Update analyzer state for learning
     """
-    db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         logger.info("📈 Starting search term trend analysis")

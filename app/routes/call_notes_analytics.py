@@ -13,8 +13,11 @@ from typing import List, Dict, Optional
 from loguru import logger
 import time
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
+from app.models.sqlalchemy_models import User
+from app.core.security import get_current_user
 from app.llm.rag_service import RAGService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/crm/call-notes", tags=["call-notes-analytics"])
 
@@ -159,7 +162,7 @@ def _extract_barriers(pattern_counts: Dict, pattern_admitted: Dict, min_threshol
     return barriers
 
 
-async def _get_analytics_data(db: Session, days: int, include_trends: bool = False) -> Dict:
+async def _get_analytics_data(db: Session, days: int, include_trends: bool = False, org_id=None) -> Dict:
     """
     Internal helper function to get analytics data.
     Can be called from multiple endpoints without dependency injection issues.
@@ -180,7 +183,8 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND lead_created_at >= NOW() - INTERVAL '{days} days'
-        """))
+                AND organization_id = :org_id
+        """), {"org_id": str(org_id) if org_id else None})
 
         notes = result.fetchall()
 
@@ -213,7 +217,7 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
 
         # Add trend comparison if requested
         if include_trends:
-            trends = await _compare_periods(db, days, barriers)
+            trends = await _compare_periods(db, days, barriers, org_id=org_id)
             response["trends"] = trends
 
         # Cache the response
@@ -229,7 +233,9 @@ async def _get_analytics_data(db: Session, days: int, include_trends: bool = Fal
 async def get_call_notes_analytics(
     days: int = Query(180, ge=7, le=365, description="Number of days to analyze"),
     include_trends: bool = Query(False, description="Include period-over-period trend comparison"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get comprehensive call notes analytics including barriers and patterns.
@@ -246,10 +252,10 @@ async def get_call_notes_analytics(
     - patterns: Dictionary of all detected patterns and their counts
     - trends (optional): Period-over-period comparison if include_trends=true
     """
-    return await _get_analytics_data(db, days, include_trends)
+    return await _get_analytics_data(db, days, include_trends, org_id=ctx.org_id)
 
 
-async def _compare_periods(db: Session, days: int, current_barriers: List[Dict]) -> Dict:
+async def _compare_periods(db: Session, days: int, current_barriers: List[Dict], org_id=None) -> Dict:
     """
     Compare current period vs previous period to detect trends.
 
@@ -263,7 +269,8 @@ async def _compare_periods(db: Session, days: int, current_barriers: List[Dict])
             AND call_note != ''
             AND lead_created_at >= NOW() - INTERVAL '{days * 2} days'
             AND lead_created_at < NOW() - INTERVAL '{days} days'
-    """))
+            AND organization_id = :org_id
+    """), {"org_id": str(org_id) if org_id else None})
 
     prev_notes = result.fetchall()
 
@@ -332,7 +339,7 @@ async def _compare_periods(db: Session, days: int, current_barriers: List[Dict])
     return trends
 
 
-async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -> Dict:
+async def _get_timeseries_data(db: Session, days: int, interval: str = "week", org_id=None) -> Dict:
     """
     Get time-series breakdown of barriers over time (helper function).
 
@@ -360,8 +367,9 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
             WHERE call_note IS NOT NULL
                 AND call_note != ''
                 AND lead_created_at >= NOW() - INTERVAL '{days} days'
+                AND organization_id = :org_id
             ORDER BY period_start
-        """))
+        """), {"org_id": str(org_id) if org_id else None})
 
         rows = result.fetchall()
 
@@ -433,10 +441,12 @@ async def _get_timeseries_data(db: Session, days: int, interval: str = "week") -
 @router.get("/barriers")
 async def get_barriers(
     days: int = Query(180, ge=7, le=365),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get only barriers (simplified endpoint for dashboard)"""
-    analytics = await _get_analytics_data(db, days, include_trends=False)
+    analytics = await _get_analytics_data(db, days, include_trends=False, org_id=ctx.org_id)
     return {
         "barriers": analytics["barriers"],
         "total_notes": analytics["total_notes"],
@@ -446,7 +456,9 @@ async def get_barriers(
 
 @router.get("/trends")
 async def get_trends(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Compare this week vs last week to detect trends.
@@ -454,7 +466,7 @@ async def get_trends(
     """
     try:
         # Get this week
-        this_week = await _get_analytics_data(db, 7, include_trends=False)
+        this_week = await _get_analytics_data(db, 7, include_trends=False, org_id=ctx.org_id)
 
         # Get last week (7-14 days ago)
         result = db.execute(text("""
@@ -464,7 +476,8 @@ async def get_trends(
                 AND call_note != ''
                 AND lead_created_at >= NOW() - INTERVAL '14 days'
                 AND lead_created_at < NOW() - INTERVAL '7 days'
-        """))
+                AND organization_id = :org_id
+        """), {"org_id": str(ctx.org_id)})
 
         # Would analyze last week data similarly...
         # For now, returning simplified response
@@ -485,7 +498,9 @@ async def get_trends(
 async def get_timeseries(
     days: int = Query(180, ge=30, le=365),
     interval: str = Query("week", regex="^(week|month)$"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get time-series breakdown of barriers over time.
@@ -503,7 +518,7 @@ async def get_timeseries(
     """
     try:
         logger.info(f"Fetching time-series data: {days} days, {interval} interval")
-        return await _get_timeseries_data(db, days, interval)
+        return await _get_timeseries_data(db, days, interval, org_id=ctx.org_id)
     except Exception as e:
         logger.error(f"Error fetching time-series: {str(e)}")
         raise HTTPException(status_code=500, detail="Error fetching time-series data")
@@ -512,10 +527,12 @@ async def get_timeseries(
 @router.get("/patterns")
 async def get_patterns(
     days: int = Query(180, ge=7, le=365),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all detected patterns with counts"""
-    analytics = await _get_analytics_data(db, days, include_trends=False)
+    analytics = await _get_analytics_data(db, days, include_trends=False, org_id=ctx.org_id)
 
     # Sort by frequency
     sorted_patterns = sorted(
@@ -541,7 +558,9 @@ async def semantic_search_call_notes(
     top_k: int = Query(30, ge=1, le=100, description="Number of results to return"),
     similarity_threshold: float = Query(0.65, ge=0, le=1, description="Minimum similarity score"),
     admitted_filter: bool = Query(None, description="Filter by admission status (True/False/None)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Search for semantically similar call notes using RAG.
@@ -589,7 +608,9 @@ async def get_semantic_clusters(
     similarity_threshold: float = Query(0.75, ge=0.5, le=0.95, description="Similarity for clustering"),
     min_cluster_size: int = Query(10, ge=5, le=100, description="Minimum notes per cluster"),
     admitted_filter: bool = Query(None, description="Filter by admission status"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Find semantic clusters of call notes using RAG.

@@ -6,10 +6,8 @@ Celery tasks for automated model retraining and learning from feedback.
 from celery import shared_task
 from datetime import datetime, timedelta
 from loguru import logger
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from app.core.config import settings
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.ml.call_prediction import (
     CallPredictionFeatureEngineer,
     CallPredictionModel
@@ -35,15 +33,7 @@ def retrain_ml_models():
     """
     logger.info("Starting scheduled ML model retraining...")
 
-    # Create database connection
-    DATABASE_URL = (
-        f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-        f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-    )
-
-    engine = create_engine(DATABASE_URL)
-    SessionLocal = sessionmaker(bind=engine)
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     try:
         results = {}
@@ -132,14 +122,7 @@ def learn_from_feedback():
     """
     logger.info("Starting feedback learning process...")
 
-    DATABASE_URL = (
-        f"postgresql://{settings.APP_DB_USER}:{settings.APP_DB_PASSWORD}"
-        f"@{settings.APP_DB_SERVER}:{settings.APP_DB_PORT}/{settings.APP_DB_NAME}"
-    )
-
-    engine = create_engine(DATABASE_URL)
-    SessionLocal = sessionmaker(bind=engine)
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     try:
         # Get recent feedback that has been measured
@@ -208,15 +191,7 @@ def evaluate_model_performance(evaluation_days: int = 7):
     """
     logger.info(f"Evaluating model performance on last {evaluation_days} days...")
 
-    # Create database connection
-    DATABASE_URL = (
-        f"postgresql://{settings.POSTGRES_USER}:{settings.POSTGRES_PASSWORD}"
-        f"@{settings.POSTGRES_SERVER}:{settings.POSTGRES_PORT}/{settings.POSTGRES_DB}"
-    )
-
-    engine = create_engine(DATABASE_URL)
-    SessionLocal = sessionmaker(bind=engine)
-    db = SessionLocal()
+    db = get_unscoped_session()
 
     results = {
         "status": "success",

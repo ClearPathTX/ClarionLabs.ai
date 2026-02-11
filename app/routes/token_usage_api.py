@@ -15,10 +15,11 @@ from sqlalchemy import func, desc, text
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import LLMTokenUsage, User
 from app.core.security import get_current_active_user, get_current_admin_user
 from app.services.token_pricing_service import TokenPricingService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +99,9 @@ class RequestTypeUsage(BaseModel):
 @router.get("/summary", response_model=TokenUsageSummary)
 async def get_usage_summary(
     days: int = Query(default=30, ge=1, le=365, description="Number of days to include"),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage summary for the current user.
@@ -119,6 +121,7 @@ async def get_usage_summary(
             func.count(LLMTokenUsage.id).label('total_calls')
         ).filter(
             LLMTokenUsage.user_id == current_user.id,
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False
@@ -159,8 +162,9 @@ async def get_usage_summary(
 @router.get("/by-endpoint", response_model=List[EndpointUsage])
 async def get_usage_by_endpoint(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage breakdown by endpoint/feature.
@@ -178,6 +182,7 @@ async def get_usage_by_endpoint(
             func.sum(LLMTokenUsage.total_cost_cents).label('total_cost')
         ).filter(
             LLMTokenUsage.user_id == current_user.id,
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False
@@ -210,8 +215,9 @@ async def get_usage_by_endpoint(
 @router.get("/by-model", response_model=List[ModelUsage])
 async def get_usage_by_model(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage breakdown by Claude model.
@@ -230,6 +236,7 @@ async def get_usage_by_model(
             func.sum(LLMTokenUsage.total_cost_cents).label('total_cost')
         ).filter(
             LLMTokenUsage.user_id == current_user.id,
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False
@@ -262,8 +269,9 @@ async def get_usage_by_model(
 @router.get("/daily-trend", response_model=List[DailyUsage])
 async def get_daily_usage_trend(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get daily token usage trend for charting.
@@ -285,6 +293,7 @@ async def get_daily_usage_trend(
                 SUM(output_tokens) as output_tokens
             FROM llm_token_usage
             WHERE user_id = :user_id
+                AND organization_id = :org_id
                 AND created_at >= :start_date
                 AND created_at <= :end_date
                 AND error = false
@@ -294,6 +303,7 @@ async def get_daily_usage_trend(
 
         results = db.execute(query, {
             "user_id": current_user.id,
+            "org_id": str(ctx.org_id),
             "start_date": start_date,
             "end_date": end_date
         }).fetchall()
@@ -321,8 +331,9 @@ async def get_daily_usage_trend(
 @router.get("/conversation/{conversation_id}", response_model=TokenUsageSummary)
 async def get_conversation_usage(
     conversation_id: int,
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage for a specific conversation.
@@ -342,6 +353,7 @@ async def get_conversation_usage(
         ).filter(
             LLMTokenUsage.conversation_id == conversation_id,
             LLMTokenUsage.user_id == current_user.id,  # Security: ensure user owns conversation
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.error == False
         ).first()
 
@@ -392,13 +404,14 @@ async def get_conversation_usage(
 @router.get("/admin/summary", response_model=TokenUsageSummary)
 async def get_admin_usage_summary(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_admin_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
-    Get platform-wide token usage summary (Admin only).
+    Get organization-wide token usage summary (Admin only).
 
-    Shows total usage across all users.
+    Shows total usage across all users in the organization.
     """
     try:
         end_date = datetime.utcnow()
@@ -411,6 +424,7 @@ async def get_admin_usage_summary(
             func.sum(LLMTokenUsage.total_cost_cents).label('total_cost'),
             func.count(LLMTokenUsage.id).label('total_calls')
         ).filter(
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False
@@ -452,8 +466,9 @@ async def get_admin_usage_summary(
 async def get_admin_usage_by_user(
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=20, ge=1, le=100),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_admin_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage breakdown by user (Admin only).
@@ -473,6 +488,7 @@ async def get_admin_usage_by_user(
         ).join(
             User, User.id == LLMTokenUsage.user_id, isouter=True
         ).filter(
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False,
@@ -507,8 +523,9 @@ async def get_admin_usage_by_user(
 @router.get("/admin/request-types", response_model=List[RequestTypeUsage])
 async def get_admin_usage_by_request_type(
     days: int = Query(default=30, ge=1, le=365),
-    db: Session = Depends(get_app_db),
-    current_user: User = Depends(get_current_admin_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get token usage breakdown by request type (Admin only).
@@ -525,6 +542,7 @@ async def get_admin_usage_by_request_type(
             func.sum(LLMTokenUsage.total_tokens).label('total_tokens'),
             func.sum(LLMTokenUsage.total_cost_cents).label('total_cost')
         ).filter(
+            LLMTokenUsage.organization_id == ctx.org_id,
             LLMTokenUsage.created_at >= start_date,
             LLMTokenUsage.created_at <= end_date,
             LLMTokenUsage.error == False,

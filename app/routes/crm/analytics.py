@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import and_, case, distinct, func
 from sqlalchemy.orm import Session
 
-from .helpers import get_user_or_api_key
+from .helpers import get_user_or_api_key, get_org_id_for_user
 from .schemas import (
     CRMAnalytics,
     ConversionFunnel,
@@ -26,8 +26,9 @@ from .schemas import (
     StateAnalytics,
     CityAnalytics,
 )
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, CampaignPerformance
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 logger = logging.getLogger(__name__)
@@ -39,15 +40,20 @@ router = APIRouter(tags=["CRM - Analytics"])
 async def get_crm_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get CRM overview analytics
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Build base query
         query = db.query(CRMEnhancement)
+
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
 
         if date_from:
             query = query.filter(CRMEnhancement.lead_created_at >= date_from)
@@ -69,7 +75,7 @@ async def get_crm_analytics(
         conversion_rate = admission_rate  # Same as admission rate for now
 
         # Leads by status
-        status_counts = db.query(
+        status_query = db.query(
             CRMEnhancement.status,
             func.count(CRMEnhancement.id)
         ).filter(
@@ -77,12 +83,15 @@ async def get_crm_analytics(
                 CRMEnhancement.lead_created_at >= date_from if date_from else True,
                 CRMEnhancement.lead_created_at <= date_to if date_to else True
             )
-        ).group_by(CRMEnhancement.status).all()
+        )
+        if org_id:
+            status_query = status_query.filter(CRMEnhancement.organization_id == org_id)
+        status_counts = status_query.group_by(CRMEnhancement.status).all()
 
         leads_by_status = {status: count for status, count in status_counts if status}
 
         # Leads by source
-        source_counts = db.query(
+        source_query = db.query(
             CRMEnhancement.lead_source,
             func.count(CRMEnhancement.id)
         ).filter(
@@ -90,15 +99,21 @@ async def get_crm_analytics(
                 CRMEnhancement.lead_created_at >= date_from if date_from else True,
                 CRMEnhancement.lead_created_at <= date_to if date_to else True
             )
-        ).group_by(CRMEnhancement.lead_source).all()
+        )
+        if org_id:
+            source_query = source_query.filter(CRMEnhancement.organization_id == org_id)
+        source_counts = source_query.group_by(CRMEnhancement.lead_source).all()
 
         leads_by_source = {source: count for source, count in source_counts if source}
 
         # Recent activity (last 7 days)
         seven_days_ago = datetime.now() - timedelta(days=7)
-        recent_activity_count = db.query(CRMEnhancement).filter(
+        recent_query = db.query(CRMEnhancement).filter(
             CRMEnhancement.lead_created_at >= seven_days_ago
-        ).count()
+        )
+        if org_id:
+            recent_query = recent_query.filter(CRMEnhancement.organization_id == org_id)
+        recent_activity_count = recent_query.count()
 
         return CRMAnalytics(
             total_leads=total_leads,
@@ -121,14 +136,19 @@ async def get_crm_analytics(
 async def get_conversion_funnel(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get conversion funnel data
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         query = db.query(CRMEnhancement)
+
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
 
         if date_from:
             query = query.filter(CRMEnhancement.lead_created_at >= date_from)
@@ -169,13 +189,15 @@ async def get_campaign_performance(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get all campaign performance metrics from campaign_performance table
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Calculate date range
         if days:
             date_to = datetime.now()
@@ -205,6 +227,9 @@ async def get_campaign_performance(
         if campaign_ids:
             campaign_id_list = [int(cid.strip()) for cid in campaign_ids.split(',')]
             query = query.filter(CampaignPerformance.campaign_id.in_(campaign_id_list))
+
+        if org_id:
+            query = query.filter(CampaignPerformance.organization_id == org_id)
 
         # Group by campaign
         results = query.filter(
@@ -256,16 +281,21 @@ async def get_campaign_performance(
 
 @router.get("/filters/statuses", response_model=List[str])
 async def get_lead_statuses(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead statuses for filtering
     """
     try:
-        statuses = db.query(distinct(CRMEnhancement.status)).filter(
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(distinct(CRMEnhancement.status)).filter(
             CRMEnhancement.status.isnot(None)
-        ).all()
+        )
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        statuses = query.all()
 
         return [status[0] for status in statuses if status[0]]
 
@@ -276,16 +306,21 @@ async def get_lead_statuses(
 
 @router.get("/filters/sources", response_model=List[str])
 async def get_lead_sources(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique lead sources for filtering
     """
     try:
-        sources = db.query(distinct(CRMEnhancement.lead_source)).filter(
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(distinct(CRMEnhancement.lead_source)).filter(
             CRMEnhancement.lead_source.isnot(None)
-        ).all()
+        )
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        sources = query.all()
 
         return [source[0] for source in sources if source[0]]
 
@@ -296,16 +331,21 @@ async def get_lead_sources(
 
 @router.get("/filters/call-outcomes", response_model=List[str])
 async def get_call_outcomes(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Get list of unique call outcomes for filtering
     """
     try:
-        outcomes = db.query(distinct(CallLevelData.call_outcome)).filter(
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(distinct(CallLevelData.call_outcome)).filter(
             CallLevelData.call_outcome.isnot(None)
-        ).all()
+        )
+        if org_id:
+            query = query.filter(CallLevelData.organization_id == org_id)
+        outcomes = query.all()
 
         return [outcome[0] for outcome in outcomes if outcome[0]]
 
@@ -318,7 +358,7 @@ async def get_call_outcomes(
 async def get_call_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -328,8 +368,12 @@ async def get_call_analytics(
     - Correlation between call duration and admission rate
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Base query with date filters
         base_query = db.query(CallLevelData)
+        if org_id:
+            base_query = base_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
             base_query = base_query.filter(CallLevelData.call_datetime >= date_from)
         if date_to:
@@ -416,6 +460,8 @@ async def get_call_analytics(
             CallLevelData.call_duration_seconds > 0
         )
 
+        if org_id:
+            correlation_query = correlation_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
             correlation_query = correlation_query.filter(CallLevelData.call_datetime >= date_from)
         if date_to:
@@ -449,7 +495,7 @@ async def get_call_analytics(
 async def get_geographic_analytics(
     date_from: Optional[datetime] = Query(None, description="Filter from date"),
     date_to: Optional[datetime] = Query(None, description="Filter to date"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -472,8 +518,12 @@ async def get_geographic_analytics(
             'DC': 'District of Columbia', 'PR': 'Puerto Rico'
         }
 
+        org_id = get_org_id_for_user(user, db)
+
         # Base query with date filters
         base_query = db.query(CallLevelData)
+        if org_id:
+            base_query = base_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
             base_query = base_query.filter(CallLevelData.call_datetime >= date_from)
         if date_to:
@@ -519,6 +569,8 @@ async def get_geographic_analytics(
             .filter(CallLevelData.state.isnot(None))
         )
 
+        if org_id:
+            state_lead_data_query = state_lead_data_query.filter(CallLevelData.organization_id == org_id)
         if date_from:
             state_lead_data_query = state_lead_data_query.filter(CallLevelData.call_datetime >= date_from)
         if date_to:
@@ -590,8 +642,13 @@ async def get_geographic_analytics(
         ]
 
         # Get total counts
-        total_states = db.query(func.count(distinct(CallLevelData.state))).filter(CallLevelData.state.isnot(None)).scalar() or 0
-        total_cities = db.query(func.count(distinct(CallLevelData.city))).filter(CallLevelData.city.isnot(None)).scalar() or 0
+        total_states_query = db.query(func.count(distinct(CallLevelData.state))).filter(CallLevelData.state.isnot(None))
+        total_cities_query = db.query(func.count(distinct(CallLevelData.city))).filter(CallLevelData.city.isnot(None))
+        if org_id:
+            total_states_query = total_states_query.filter(CallLevelData.organization_id == org_id)
+            total_cities_query = total_cities_query.filter(CallLevelData.organization_id == org_id)
+        total_states = total_states_query.scalar() or 0
+        total_cities = total_cities_query.scalar() or 0
 
         return GeographicAnalytics(
             states=states,

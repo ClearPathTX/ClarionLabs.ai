@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService
 from app.models.saas_models import SaaSUser
 from app.core.saas_security import (
@@ -29,6 +29,7 @@ from app.core.security import (
 )
 from app.services.email_service import email_service
 from app.services.security_service import SecurityService, clear_failed_logins
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -99,7 +100,7 @@ class ResetPasswordRequest(BaseModel):
 @router.post("/register", response_model=Token, status_code=status.HTTP_201_CREATED)
 async def register(
     user_data: UserRegister,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Register a new user account.
@@ -170,7 +171,7 @@ async def register(
 async def login(
     request: Request,
     credentials: UserLogin,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Authenticate user and return JWT token.
@@ -189,12 +190,12 @@ async def login(
     try:
         logger.info(f"Login attempt for email: {credentials.email}")
 
-        # First, try to find user in internal users table
+        # Look up user in unified users table (handles both internal and SaaS users)
         user = db.query(User).filter(User.email == credentials.email).first()
 
         if user:
-            # INTERNAL USER LOGIN
-            logger.info(f"Internal user found: {user.email} (ID: {user.id})")
+            user_type = getattr(user, 'user_type', 'internal')
+            logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
 
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
@@ -222,41 +223,65 @@ async def login(
             user.last_login = datetime.utcnow()
             db.commit()
 
-            logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+            if user_type == 'saas':
+                # SaaS user — 30-minute token with type: saas_access
+                logger.info(f"SaaS user logged in: {user.email} (ID: {user.id})")
+                access_token = create_saas_access_token(
+                    user_id=user.id,
+                    email=user.email
+                )
+                full_name = ' '.join(filter(None, [
+                    getattr(user, 'first_name', None),
+                    getattr(user, 'last_name', None)
+                ])) or user.full_name or ''
 
-            # Create internal access token
-            access_token_expires = timedelta(days=7)
-            access_token = create_access_token(
-                data={"sub": user.id, "email": user.email},
-                expires_delta=access_token_expires
-            )
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": full_name,
+                        "is_active": user.is_active,
+                        "role": "saas_user",
+                        "company_name": getattr(user, 'company_name', None),
+                    },
+                    user_type="saas"
+                )
+            else:
+                # Internal user — 7-day token
+                logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+                access_token_expires = timedelta(days=7)
+                access_token = create_access_token(
+                    data={"sub": user.id, "email": user.email},
+                    expires_delta=access_token_expires
+                )
 
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=int(access_token_expires.total_seconds()),
-                user={
-                    "id": user.id,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "is_active": user.is_active,
-                    "role": getattr(user, 'role', 'admin'),
-                    "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
-                    "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
-                },
-                user_type="internal"
-            )
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=int(access_token_expires.total_seconds()),
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": user.full_name,
+                        "is_active": user.is_active,
+                        "role": getattr(user, 'role', 'admin'),
+                        "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
+                        "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
+                    },
+                    user_type="internal"
+                )
 
-        # Not found in internal users, check SaaS users
+        # Fallback: check legacy saas_users table (transition safety net)
         saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
 
         if saas_user:
-            # SAAS USER LOGIN
-            logger.info(f"SaaS user found: {saas_user.email} (ID: {saas_user.id})")
+            logger.info(f"Legacy SaaS user found: {saas_user.email} (ID: {saas_user.id})")
 
-            # Verify password
             if not verify_saas_password(credentials.password, saas_user.hashed_password):
-                logger.warning(f"Password verification failed for SaaS user: {credentials.email}")
+                logger.warning(f"Password verification failed for legacy SaaS user: {credentials.email}")
                 SecurityService.log_failed_login_event(
                     db, ip_address, credentials.email, user_agent
                 )
@@ -266,23 +291,21 @@ async def login(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
 
-            # Check if user is active
             if not saas_user.is_active:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Inactive user account"
                 )
 
-            # Clear failed login attempts
             clear_failed_logins(ip_address)
-
-            # Update last login
             saas_user.last_login = datetime.utcnow()
             db.commit()
 
-            logger.info(f"SaaS user logged in: {saas_user.email} (ID: {saas_user.id})")
+            logger.warning(
+                f"SaaS user {saas_user.email} logged in via legacy table. "
+                f"Run migration 041 to migrate to unified users table."
+            )
 
-            # Create SaaS access token (with type: saas_access)
             access_token = create_saas_access_token(
                 user_id=str(saas_user.id),
                 email=saas_user.email
@@ -299,8 +322,6 @@ async def login(
                     "is_active": saas_user.is_active,
                     "role": "saas_user",
                     "company_name": saas_user.company_name,
-                    "subscription_tier": saas_user.subscription_tier,
-                    "subscription_status": saas_user.subscription_status
                 },
                 user_type="saas"
             )
@@ -341,7 +362,7 @@ async def get_current_user_info(
 async def update_current_user(
     full_name: Optional[str] = None,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update current user's profile information.
@@ -369,7 +390,7 @@ async def update_current_user(
 async def change_password(
     password_data: PasswordChange,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Change current user's password.
@@ -413,7 +434,7 @@ async def change_password(
 async def logout(
     request: Request,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Logout endpoint - revokes the current JWT token.
@@ -452,7 +473,7 @@ async def logout(
 @router.post("/forgot-password", response_model=ForgotPasswordResponse)
 async def forgot_password(
     request: ForgotPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Request a password reset email.
@@ -494,7 +515,7 @@ async def forgot_password(
 @router.post("/validate-reset-token", response_model=ValidateResetTokenResponse)
 async def validate_reset_token(
     request: ValidateResetTokenRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Validate a password reset token before showing the reset form.
@@ -524,7 +545,7 @@ async def validate_reset_token(
 @router.post("/reset-password", response_model=ForgotPasswordResponse)
 async def reset_password(
     request: ResetPasswordRequest,
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Reset password using a valid reset token.
@@ -578,7 +599,7 @@ async def reset_password(
 @router.delete("/me")
 async def delete_account(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete current user's account and all associated data.
@@ -655,7 +676,7 @@ async def get_facility_settings(
 async def update_facility_settings(
     settings: FacilitySettings,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update current user's facility/provider settings for insurance eligibility checks.
@@ -774,7 +795,7 @@ async def get_facility_services(
     limit: int = Query(100, ge=1, le=500, description="Maximum services to return"),
     offset: int = Query(0, ge=0, description="Number of services to skip"),
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get all facility services with rates for the current user with pagination.
@@ -790,7 +811,7 @@ async def get_facility_services(
 async def create_facility_service(
     service: FacilityServiceCreate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new facility service with rate.
@@ -836,7 +857,7 @@ async def update_facility_service(
     service_id: str,
     update: FacilityServiceUpdate,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a facility service.
@@ -876,7 +897,7 @@ async def update_facility_service(
 async def delete_facility_service(
     service_id: str,
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a facility service.
@@ -898,7 +919,7 @@ async def delete_facility_service(
 @router.post("/facility-services/initialize-defaults")
 async def initialize_default_services(
     current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Initialize default behavioral health services for a facility.
@@ -985,7 +1006,7 @@ def require_admin(current_user: User = Depends(get_current_active_user)) -> User
 async def create_rep_account(
     rep_data: CreateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Create a new rep account (admin only).
@@ -1043,7 +1064,7 @@ async def list_rep_accounts(
     limit: int = Query(100, ge=1, le=500, description="Maximum reps to return"),
     offset: int = Query(0, ge=0, description="Number of reps to skip"),
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     List all rep accounts (admin only) with pagination.
@@ -1066,7 +1087,7 @@ async def list_rep_accounts(
 async def get_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get a specific rep account (admin only).
@@ -1090,7 +1111,7 @@ async def update_rep_account(
     rep_id: int,
     update: UpdateRepAccount,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Update a rep account (admin only).
@@ -1126,7 +1147,7 @@ async def update_rep_account(
 async def delete_rep_account(
     rep_id: int,
     current_user: User = Depends(require_admin),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db)
 ):
     """
     Delete a rep account (admin only).

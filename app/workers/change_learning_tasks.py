@@ -13,28 +13,15 @@ Stage 2: Extract learnings from POSITIVE changes
 from celery import shared_task
 from datetime import datetime, timedelta
 from loguru import logger
-import os
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
 import json
+
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 
 
 def get_db_session(db_type: str = "marketing"):
-    """Create a database session"""
-    if db_type == "marketing":
-        db_url = (
-            f"postgresql://{os.getenv('POSTGRES_USER')}:{os.getenv('POSTGRES_PASSWORD')}"
-            f"@{os.getenv('POSTGRES_SERVER')}:{os.getenv('POSTGRES_PORT')}/{os.getenv('POSTGRES_DB')}"
-        )
-    else:
-        db_url = (
-            f"postgresql://{os.getenv('APP_DB_USER')}:{os.getenv('APP_DB_PASSWORD')}"
-            f"@{os.getenv('APP_DB_SERVER')}:{os.getenv('APP_DB_PORT')}/{os.getenv('APP_DB_NAME')}"
-        )
-
-    engine = create_engine(db_url)
-    Session = sessionmaker(bind=engine)
-    return Session()
+    """Create a database session - consolidated to single DB"""
+    return SessionLocal()
 
 
 @shared_task(name='extract_change_learnings')

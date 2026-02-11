@@ -1,0 +1,249 @@
+"""
+Shared test fixtures for tenant isolation tests.
+
+Sets up an in-memory SQLite database with two orgs and two admin users
+to verify that tenant boundaries are enforced across all endpoints.
+"""
+import os
+
+# Set environment variables BEFORE any app imports
+# (security.py validates SECRET_KEY at import time)
+os.environ.setdefault("SECRET_KEY", "test-secret-key-for-tenant-isolation-tests-minimum-32-chars")
+os.environ.setdefault("ENVIRONMENT", "development")
+os.environ.setdefault("POSTGRES_PASSWORD", "testpassword")
+os.environ.setdefault("POSTGRES_SERVER", "localhost")
+os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
+
+import pytest
+from datetime import datetime
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.orm import sessionmaker, Session
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+from fastapi.testclient import TestClient
+
+# ---------------------------------------------------------------------------
+# PostgreSQL type compatibility for SQLite
+# ---------------------------------------------------------------------------
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+
+@compiles(ARRAY, "sqlite")
+def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+
+# BigInteger PK + autoincrement requires the exact type "INTEGER" in SQLite.
+# Without this, BigInteger compiles to "BIGINT" and SQLite won't autoincrement.
+from sqlalchemy import BigInteger
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
+
+
+# Now it's safe to import app modules
+# NOTE: We import individual route modules instead of app.main to avoid
+# importing heavy ML libraries (xgboost, lightgbm, etc.) that require
+# system-level dependencies (libomp) not available in the test environment.
+from fastapi import FastAPI
+
+from app.db.session import Base, get_db
+from app.models.sqlalchemy_models import (
+    User, Organization, OrganizationMember, RevokedToken,
+    Conversation, Message, Notification, CampaignAlert,
+    UserEmailPreference, MessageTemplate, LLMTokenUsage,
+    GoogleAdsData, FacilityService,
+)
+from app.models.activity_models import UserActivity, SecurityEvent
+from app.core.security import create_access_token, get_password_hash
+
+# Explicit list of tables needed for tenant isolation tests.
+# We cannot use Base.metadata.create_all() because other models
+# (e.g. change_events → recommendation_feedback) have FK refs to
+# tables that aren't registered yet, causing NoReferencedTableError.
+_TEST_TABLES = [
+    Organization.__table__,
+    User.__table__,
+    RevokedToken.__table__,
+    OrganizationMember.__table__,
+    FacilityService.__table__,
+    GoogleAdsData.__table__,
+    CampaignAlert.__table__,
+    UserEmailPreference.__table__,
+    Conversation.__table__,
+    Message.__table__,
+    Notification.__table__,
+    MessageTemplate.__table__,
+    LLMTokenUsage.__table__,
+    UserActivity.__table__,
+    SecurityEvent.__table__,
+]
+
+# Import only the route modules needed for tenant isolation tests
+from app.routes import (
+    conversation_api,
+    notification_api,
+    message_templates_api,
+    token_usage_api,
+    activity_api,
+)
+
+# Build a minimal FastAPI app with just the routers under test
+app = FastAPI(title="Tenant Isolation Test App")
+app.include_router(conversation_api.router)
+app.include_router(notification_api.router)
+app.include_router(message_templates_api.router)
+app.include_router(token_usage_api.router)
+app.include_router(activity_api.router)
+
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+ORG_A_ID = "00000000-0000-4000-a000-aaaaaaaa0001"
+ORG_B_ID = "00000000-0000-4000-a000-bbbbbbbb0002"
+
+
+# ---------------------------------------------------------------------------
+# Engine (session-scoped — tables created once)
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="session")
+def test_engine():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    # Enable foreign keys
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_conn, connection_record):
+        cursor = dbapi_conn.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
+    yield engine
+
+
+# ---------------------------------------------------------------------------
+# Per-test session with cleanup
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def db_session(test_engine):
+    """Yield a fresh DB session; clean up all rows after each test."""
+    TestSession = sessionmaker(bind=test_engine)
+    session = TestSession()
+    yield session
+    session.rollback()
+    # Truncate only the test tables (disable FK checks for ordering)
+    session.execute(text("PRAGMA foreign_keys=OFF"))
+    for table in reversed(_TEST_TABLES):
+        session.execute(table.delete())
+    session.execute(text("PRAGMA foreign_keys=ON"))
+    session.commit()
+    session.close()
+
+
+# ---------------------------------------------------------------------------
+# Seed data
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def seed_orgs(db_session):
+    """Create two organizations."""
+    org_a = Organization(
+        id=ORG_A_ID,
+        name="Org Alpha",
+        slug="org-alpha",
+        industry="addiction_treatment",
+        status="active",
+    )
+    org_b = Organization(
+        id=ORG_B_ID,
+        name="Org Beta",
+        slug="org-beta",
+        industry="healthcare",
+        status="active",
+    )
+    db_session.add_all([org_a, org_b])
+    db_session.commit()
+    return {"org_a": org_a, "org_b": org_b}
+
+
+@pytest.fixture
+def seed_users(db_session, seed_orgs):
+    """Create two admin users, one per org, with memberships."""
+    user_a = User(
+        email="admin-a@orgalpha.com",
+        hashed_password=get_password_hash("testpassword"),
+        full_name="Admin Alpha",
+        is_active=True,
+        role="admin",
+    )
+    user_b = User(
+        email="admin-b@orgbeta.com",
+        hashed_password=get_password_hash("testpassword"),
+        full_name="Admin Beta",
+        is_active=True,
+        role="admin",
+    )
+    db_session.add_all([user_a, user_b])
+    db_session.flush()  # Assign auto-incremented IDs
+
+    mem_a = OrganizationMember(
+        id="mem-aaa-001",
+        organization_id=ORG_A_ID,
+        user_id=user_a.id,
+        role="admin",
+        status="active",
+    )
+    mem_b = OrganizationMember(
+        id="mem-bbb-002",
+        organization_id=ORG_B_ID,
+        user_id=user_b.id,
+        role="admin",
+        status="active",
+    )
+    db_session.add_all([mem_a, mem_b])
+    db_session.commit()
+    return {"user_a": user_a, "user_b": user_b, "mem_a": mem_a, "mem_b": mem_b}
+
+
+# ---------------------------------------------------------------------------
+# Authenticated TestClient instances
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def client_a(db_session, seed_users):
+    """TestClient authenticated as Org A admin."""
+    def _override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = _override_get_db
+    token = create_access_token(data={"sub": seed_users["user_a"].id})
+    with TestClient(app) as client:
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        yield client
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client_b(db_session, seed_users):
+    """TestClient authenticated as Org B admin."""
+    def _override_get_db():
+        try:
+            yield db_session
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = _override_get_db
+    token = create_access_token(data={"sub": seed_users["user_b"].id})
+    with TestClient(app) as client:
+        client.headers.update({"Authorization": f"Bearer {token}"})
+        yield client
+    app.dependency_overrides.clear()

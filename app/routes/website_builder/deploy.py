@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsiteDeployment
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import DeployRequest, DeploymentResponse
 from .codegen import _generate_nextjs_project
@@ -32,7 +33,8 @@ async def deploy_website(
     website_id: int,
     request: DeployRequest = None,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Deploy a website to GitHub + Vercel.
@@ -49,10 +51,12 @@ async def deploy_website(
     from app.integrations.github_client import github_client
     from app.integrations.vercel_client import vercel_client
 
-    website = db.query(Website).filter(
+    deploy_q = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
-    ).first()
+    )
+    deploy_q = apply_org_filter(deploy_q, Website, ctx.org_id)
+    website = deploy_q.first()
 
     if not website:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -196,13 +200,16 @@ async def deploy_website(
 async def list_deployments(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """List all deployments for a website."""
-    website = db.query(Website).filter(
+    list_dep_q = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
-    ).first()
+    )
+    list_dep_q = apply_org_filter(list_dep_q, Website, ctx.org_id)
+    website = list_dep_q.first()
 
     if not website:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -228,7 +235,8 @@ async def list_deployments(
 async def get_deployment_status(
     deployment_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get the current status of a deployment."""
     from app.integrations.vercel_client import vercel_client

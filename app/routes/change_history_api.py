@@ -13,11 +13,12 @@ from datetime import datetime, timedelta
 from pydantic import BaseModel
 from loguru import logger
 
-from app.db.session import get_marketing_db, get_db
+from app.db.session import get_db
 from app.core.security import get_current_active_user
 from app.models.sqlalchemy_models import User
 from app.integrations.google_ads_client import get_google_ads_client
 from app.workers.recommendation_linkage_tasks import process_user_match_confirmation
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/change-history", tags=["Change History"])
 
@@ -463,7 +464,8 @@ async def get_change_events(
     sort_by: str = Query("change_date_time", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc, desc)"),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get change events from google_ads_change_events with optional filtering and performance outcomes.
@@ -494,9 +496,10 @@ async def get_change_events(
             WHERE 1=1
             AND (ce.old_resource_json::text NOT LIKE '%ip_block%' OR ce.old_resource_json IS NULL)
             AND (ce.new_resource_json::text NOT LIKE '%ip_block%' OR ce.new_resource_json IS NULL)
+            AND ce.organization_id = :org_id
         """
 
-        params = {}
+        params = {"org_id": str(ctx.org_id)}
 
         # Apply filters
         if customer_id:
@@ -684,17 +687,19 @@ async def get_change_stats(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get statistics about change events from google_ads_change_events.
     """
     try:
-        params = {}
+        params = {"org_id": str(ctx.org_id)}
         # Filter out IP exclusion changes (ip_block in old/new resource JSON)
         where_clause = """WHERE 1=1
             AND (old_resource_json::text NOT LIKE '%ip_block%' OR old_resource_json IS NULL)
-            AND (new_resource_json::text NOT LIKE '%ip_block%' OR new_resource_json IS NULL)"""
+            AND (new_resource_json::text NOT LIKE '%ip_block%' OR new_resource_json IS NULL)
+            AND organization_id = :org_id"""
 
         if customer_id:
             where_clause += " AND customer_id = :customer_id"
@@ -758,7 +763,8 @@ async def get_change_stats(
 @router.get("/accounts")
 async def get_accounts(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of customer accounts for filtering (derived from change events).
@@ -769,9 +775,10 @@ async def get_accounts(
             SELECT DISTINCT customer_id::text
             FROM google_ads_change_events
             WHERE customer_id IS NOT NULL
+            AND organization_id = :org_id
             ORDER BY customer_id
         """
-        result = marketing_db.execute(text(query))
+        result = marketing_db.execute(text(query), {"org_id": str(ctx.org_id)})
         accounts = [{"customer_id": row[0], "account_name": get_account_name(row[0])} for row in result]
         return accounts
 
@@ -783,7 +790,8 @@ async def get_accounts(
 @router.get("/users")
 async def get_change_users(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of users who made changes.
@@ -793,9 +801,10 @@ async def get_change_users(
             SELECT DISTINCT user_email
             FROM google_ads_change_events
             WHERE user_email IS NOT NULL
+            AND organization_id = :org_id
             ORDER BY user_email
         """
-        result = marketing_db.execute(text(query))
+        result = marketing_db.execute(text(query), {"org_id": str(ctx.org_id)})
         users = [row[0] for row in result]
         return users
 
@@ -807,7 +816,8 @@ async def get_change_users(
 @router.get("/change-types")
 async def get_change_types(
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of change resource types.
@@ -817,9 +827,10 @@ async def get_change_types(
             SELECT DISTINCT change_resource_type
             FROM google_ads_change_events
             WHERE change_resource_type IS NOT NULL
+            AND organization_id = :org_id
             ORDER BY change_resource_type
         """
-        result = marketing_db.execute(text(query))
+        result = marketing_db.execute(text(query), {"org_id": str(ctx.org_id)})
         types = [row[0] for row in result]
         return types
 
@@ -1052,7 +1063,8 @@ async def measure_change_impact(
     change_id: int,
     days: int = Query(7, description="Measurement period in days (7, 30, 90)"),
     current_user: User = Depends(get_current_active_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Measure the impact of a specific change over a custom time period.
@@ -1068,8 +1080,9 @@ async def measure_change_impact(
                 ce.campaign_name, ce.ad_group_name
             FROM google_ads_change_events ce
             WHERE ce.id = :change_id
+            AND ce.organization_id = :org_id
         """
-        result = marketing_db.execute(text(query), {"change_id": change_id}).fetchone()
+        result = marketing_db.execute(text(query), {"change_id": change_id, "org_id": str(ctx.org_id)}).fetchone()
 
         if not result:
             raise HTTPException(status_code=404, detail="Change event not found")
@@ -1459,7 +1472,8 @@ async def confirm_recommendation_change_match(
     change_id: int,
     current_user: User = Depends(get_current_active_user),
     app_db: Session = Depends(get_db),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Confirm that a specific Google Ads change corresponds to a recommendation.
@@ -1480,11 +1494,11 @@ async def confirm_recommendation_change_match(
     try:
         logger.info(f"User {current_user.email} confirming match between recommendation {recommendation_id} and change {change_id}")
 
-        # Verify the change exists in marketing_db
+        # Verify the change exists in marketing_db and belongs to same org
         change_query = """
-            SELECT id FROM google_ads_change_events WHERE id = :change_id
+            SELECT id FROM google_ads_change_events WHERE id = :change_id AND organization_id = :org_id
         """
-        change_exists = marketing_db.execute(text(change_query), {"change_id": change_id}).fetchone()
+        change_exists = marketing_db.execute(text(change_query), {"change_id": change_id, "org_id": str(ctx.org_id)}).fetchone()
 
         if not change_exists:
             raise HTTPException(status_code=404, detail=f"Change event {change_id} not found")

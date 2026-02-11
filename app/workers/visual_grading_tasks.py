@@ -13,7 +13,7 @@ from typing import Optional
 from loguru import logger
 from celery import shared_task
 
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.services.vision_analyzer import analyze_image_from_url, flatten_analysis_to_features
 from sqlalchemy import text
 import boto3
@@ -228,7 +228,7 @@ def analyze_new_images() -> dict:
     """
     logger.info("Starting analysis of new images")
 
-    db = MarketingSessionLocal()
+    db = get_unscoped_session()
     s3_client = get_s3_client()
 
     try:
@@ -342,7 +342,7 @@ def grade_all_ads() -> dict:
     """
     logger.info("Starting daily ad grading")
 
-    db = MarketingSessionLocal()
+    db = get_unscoped_session()
 
     try:
         # Get all accounts

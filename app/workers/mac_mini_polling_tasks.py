@@ -18,7 +18,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import AppSessionLocal, MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     LeadMessage,
     Notification,
@@ -105,8 +105,8 @@ def poll_incoming_messages():
     logger.info("Starting Mac mini message polling task")
 
     fleet = get_mac_mini_fleet_manager()
-    app_db = AppSessionLocal()
-    marketing_db = MarketingSessionLocal()
+    app_db = get_unscoped_session()
+    marketing_db = get_unscoped_session()
 
     try:
         # Get lookback window (only check messages from last N seconds)
@@ -206,6 +206,7 @@ def poll_incoming_messages():
                     # Create new inbound message record
                     new_message = LeadMessage(
                         lead_id=lead.id,
+                        organization_id=lead.organization_id,
                         direction="inbound",
                         content=content,
                         message_provider="mac_mini",
@@ -398,7 +399,7 @@ def health_check_fleet():
     logger.info("Starting Mac mini fleet health check")
 
     fleet = get_mac_mini_fleet_manager()
-    app_db = AppSessionLocal()
+    app_db = get_unscoped_session()
 
     try:
         results = []
@@ -484,7 +485,7 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
     """
     logger.info(f"Cleaning up health logs older than {days_to_keep} days")
 
-    app_db = AppSessionLocal()
+    app_db = get_unscoped_session()
 
     try:
         cutoff_date = datetime.utcnow() - timedelta(days=days_to_keep)
@@ -527,6 +528,7 @@ def send_welcome_message(
     phone_number: str,
     full_name: str = None,
     facility_name: str = None,
+    organization_id: str = None,
 ):
     """
     Celery task to send welcome message to new lead via Mac Mini fleet.
@@ -544,9 +546,9 @@ def send_welcome_message(
         phone_number: Lead phone number
         full_name: Lead name for personalization
         facility_name: Facility name for personalization
+        organization_id: Organization ID for tenant isolation
     """
-    marketing_db = MarketingSessionLocal()
-    app_db = AppSessionLocal()
+    db = get_unscoped_session()
 
     try:
         logger.info(f"Processing welcome message for lead {lead_id}")
@@ -587,8 +589,14 @@ def send_welcome_message(
             f"Business hours={in_business_hours}, Message='{message}'"
         )
 
+        # Resolve organization_id from lead if not provided
+        if not organization_id:
+            lead_record = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+            if lead_record:
+                organization_id = lead_record.organization_id
+
         # Check for conversation pinning (in case welcome message is resent)
-        prior_msg = app_db.query(LeadMessage).filter(
+        prior_msg = db.query(LeadMessage).filter(
             LeadMessage.lead_id == lead_id,
             LeadMessage.direction == 'outbound',
             LeadMessage.status == 'sent',
@@ -609,9 +617,10 @@ def send_welcome_message(
         )
 
         if result:
-            # Record message in app database
+            # Record message in database
             db_message = LeadMessage(
                 lead_id=lead_id,
+                organization_id=organization_id,
                 direction='outbound',
                 content=message,
                 message_provider='mac_mini',
@@ -620,11 +629,11 @@ def send_welcome_message(
                 status='sent',
                 sent_at=datetime.utcnow(),
             )
-            app_db.add(db_message)
-            app_db.commit()
+            db.add(db_message)
+            db.commit()
 
             # Update lead's welcome message tracking
-            lead = marketing_db.query(PowerDialerLead).filter(
+            lead = db.query(PowerDialerLead).filter(
                 PowerDialerLead.id == lead_id
             ).first()
 
@@ -632,7 +641,7 @@ def send_welcome_message(
                 lead.welcome_message_sent_at = datetime.utcnow()
                 lead.welcome_message_id = result.get('message_id')
                 lead.welcome_message_status = 'sent'
-                marketing_db.commit()
+                db.commit()
 
             logger.info(
                 f"✅ Welcome message sent to lead {lead_id} ({full_name}) "
@@ -664,5 +673,4 @@ def send_welcome_message(
         }
 
     finally:
-        marketing_db.close()
-        app_db.close()
+        db.close()

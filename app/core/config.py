@@ -15,54 +15,34 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     PROJECT_NAME: str = "ClearPath ML Analytics"
 
-    # Marketing Data Database (clarion_postgres) - Google Ads, Keywords, Calls, CRM
+    # Consolidated Database (clarion_postgres) - All tables in one database
     POSTGRES_SERVER: str = os.getenv("POSTGRES_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
     POSTGRES_USER: str = os.getenv("POSTGRES_USER", "postgres")
     POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD")
     POSTGRES_DB: str = os.getenv("POSTGRES_DB", "clarion_postgres")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT", "5432")
 
-    # Application Data Database (clearpath_app_db) - Users, Conversations, Notifications
-    APP_DB_SERVER: str = os.getenv("APP_DB_SERVER", "clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com")
-    APP_DB_USER: str = os.getenv("APP_DB_USER", "postgres")
-    APP_DB_PASSWORD: str = os.getenv("APP_DB_PASSWORD")
-    APP_DB_NAME: str = os.getenv("APP_DB_NAME", "clearpath_app_db")
-    APP_DB_PORT: str = os.getenv("APP_DB_PORT", "5432")
-
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # Validate that we're connecting to AWS database only
-        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
-            raise ValueError(
-                "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED.\n"
-                "This application requires AWS Clarion Postgres connection.\n"
-                f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
-            )
-        if self.POSTGRES_DB != "clarion_postgres":
-            raise ValueError(
-                "❌ INVALID MARKETING DATABASE NAME.\n"
-                "This application requires connection to 'clarion_postgres'.\n"
-                f"Current POSTGRES_DB: {self.POSTGRES_DB}"
-            )
+        env = os.getenv("ENVIRONMENT", "development")
+        is_dev = env == "development"
 
-        # Validate app database configuration
-        if not self.APP_DB_SERVER or not self.APP_DB_PASSWORD:
-            raise ValueError(
-                "❌ APPLICATION DATABASE NOT CONFIGURED.\n"
-                "Please set APP_DB_SERVER and APP_DB_PASSWORD in .env file.\n"
-                "See docs/DATABASE_SETUP_GUIDE.md for setup instructions."
-            )
-        # Allow both clearpath_app_db (legacy) and clarion_postgres (consolidated)
-        allowed_app_dbs = ["clearpath_app_db", "clarion_postgres"]
-        if self.APP_DB_NAME not in allowed_app_dbs:
-            raise ValueError(
-                "❌ INVALID APPLICATION DATABASE NAME.\n"
-                f"This application requires connection to one of: {allowed_app_dbs}.\n"
-                f"Current APP_DB_NAME: {self.APP_DB_NAME}"
-            )
+        # In production, block localhost connections and enforce DB names
+        if not is_dev:
+            if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+                raise ValueError(
+                    "❌ LOCAL DATABASE CONNECTIONS ARE DISABLED IN PRODUCTION.\n"
+                    "This application requires AWS Clarion Postgres connection.\n"
+                    f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
+                )
+            if self.POSTGRES_DB != "clarion_postgres":
+                raise ValueError(
+                    "❌ INVALID MARKETING DATABASE NAME.\n"
+                    "This application requires connection to 'clarion_postgres'.\n"
+                    f"Current POSTGRES_DB: {self.POSTGRES_DB}"
+                )
 
         # Validate SECRET_KEY in production
-        env = os.getenv("ENVIRONMENT", "development")
         if env == "production":
             if not self.SECRET_KEY or "dev-only" in self.SECRET_KEY or "CHANGE-THIS" in self.SECRET_KEY:
                 raise ValueError(
@@ -78,14 +58,16 @@ class Settings(BaseSettings):
                 )
 
     @property
-    def DATABASE_URI(self) -> str:
-        """Marketing data database URI (clarion_postgres)"""
-        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode=require"
+    def _sslmode(self) -> str:
+        """SSL mode: disable for localhost, require for remote (RDS) connections."""
+        if "localhost" in self.POSTGRES_SERVER or "127.0.0.1" in self.POSTGRES_SERVER:
+            return "disable"
+        return "require"
 
     @property
-    def APP_DATABASE_URI(self) -> str:
-        """Application data database URI (clearpath_app_db)"""
-        return f"postgresql://{self.APP_DB_USER}:{self.APP_DB_PASSWORD}@{self.APP_DB_SERVER}:{self.APP_DB_PORT}/{self.APP_DB_NAME}?sslmode=require"
+    def DATABASE_URI(self) -> str:
+        """Primary database URI (clarion_postgres — consolidated single database)"""
+        return f"postgresql://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}@{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}?sslmode={self._sslmode}"
 
     # API settings
     API_KEY: Optional[str] = os.getenv("API_KEY")

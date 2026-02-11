@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token, is_encrypted
-from app.models.saas_models import SaaSoAuthConnection
+from app.models.sqlalchemy_models import OrganizationOAuthConnection
 
 
 # Buffer time before token expiration to trigger refresh (in seconds)
@@ -40,7 +40,7 @@ class TokenRefreshError(Exception):
         super().__init__(message)
 
 
-async def refresh_meta_token(connection: SaaSoAuthConnection, db: Session) -> str:
+async def refresh_meta_token(connection: OrganizationOAuthConnection, db: Session) -> str:
     """
     Refresh a Meta (Facebook) long-lived access token.
 
@@ -133,7 +133,7 @@ async def refresh_meta_token(connection: SaaSoAuthConnection, db: Session) -> st
         raise TokenRefreshError(f"Network error: {e}")
 
 
-async def refresh_salesforce_token(connection: SaaSoAuthConnection, db: Session) -> str:
+async def refresh_salesforce_token(connection: OrganizationOAuthConnection, db: Session) -> str:
     """
     Refresh a Salesforce access token using the refresh token.
 
@@ -227,7 +227,7 @@ async def refresh_salesforce_token(connection: SaaSoAuthConnection, db: Session)
 
 
 async def get_valid_token(
-    connection: SaaSoAuthConnection,
+    connection: OrganizationOAuthConnection,
     db: Session,
     force_refresh: bool = False
 ) -> str:
@@ -262,7 +262,7 @@ async def get_valid_token(
 
 
 async def _get_valid_meta_token(
-    connection: SaaSoAuthConnection,
+    connection: OrganizationOAuthConnection,
     db: Session,
     force_refresh: bool = False
 ) -> str:
@@ -293,7 +293,7 @@ async def _get_valid_meta_token(
 
 
 async def _get_valid_salesforce_token(
-    connection: SaaSoAuthConnection,
+    connection: OrganizationOAuthConnection,
     db: Session,
     force_refresh: bool = False
 ) -> str:
@@ -326,7 +326,7 @@ async def _get_valid_salesforce_token(
 
 
 async def validate_and_refresh_connection(
-    connection: SaaSoAuthConnection,
+    connection: OrganizationOAuthConnection,
     db: Session
 ) -> Tuple[bool, Optional[str]]:
     """
@@ -351,7 +351,7 @@ async def validate_and_refresh_connection(
 
 
 def mark_connection_unhealthy(
-    connection: SaaSoAuthConnection,
+    connection: OrganizationOAuthConnection,
     db: Session,
     error_message: str,
     requires_reauth: bool = False

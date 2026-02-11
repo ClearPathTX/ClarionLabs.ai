@@ -5,7 +5,7 @@ from sqlalchemy.pool import QueuePool
 from app.core.config import settings
 
 # ============================================================================
-# Connection Pool Settings for Remote AWS RDS
+# Connection Pool Settings
 # - pool_size: Number of persistent connections to maintain
 # - max_overflow: Additional connections allowed when pool is exhausted
 # - pool_timeout: Seconds to wait for a connection from pool
@@ -38,49 +38,30 @@ def set_pg_session_options(dbapi_conn, connection_record):
     cursor.close()
 
 # ============================================================================
-# Marketing Data Database (clarion_postgres)
-# Contains: google_ads_data, keyword_performance, call_level_data, crm_enhancement
+# Consolidated Database (clarion_postgres)
+# All tables live in a single database after multi-tenant consolidation.
 # ============================================================================
-marketing_engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
-# Apply PostgreSQL session options to all connections
-event.listen(marketing_engine, "connect", set_pg_session_options)
-MarketingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=marketing_engine)
-
-# ============================================================================
-# Application Data Database (clearpath_app_db)
-# Contains: users, conversations, messages, user_email_preferences,
-#           campaign_alerts, notifications
-# ============================================================================
-app_engine = create_engine(settings.APP_DATABASE_URI, **POOL_SETTINGS)
-# Apply PostgreSQL session options to all connections
-event.listen(app_engine, "connect", set_pg_session_options)
-AppSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=app_engine)
+engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
+event.listen(engine, "connect", set_pg_session_options)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 # Base for SQLAlchemy models
 Base = declarative_base()
 
 # ============================================================================
-# Database Dependencies for FastAPI
+# Database Dependency for FastAPI
 # ============================================================================
 
-def get_marketing_db():
+def get_db():
     """
-    Get marketing database session (clarion_postgres).
-
-    Use this for routes that access:
-    - google_ads_data
-    - keyword_performance
-    - call_level_data
-    - crm_enhancement
-    - campaign_performance
-    - conversion_actions
+    Get database session (clarion_postgres — consolidated single database).
 
     Example:
         @router.get("/data")
-        async def get_data(db: Session = Depends(get_marketing_db)):
-            return db.query(GoogleAdsData).all()
+        async def get_data(db: Session = Depends(get_db)):
+            return db.query(SomeModel).all()
     """
-    db = MarketingSessionLocal()
+    db = SessionLocal()
     try:
         yield db
     finally:
@@ -88,37 +69,31 @@ def get_marketing_db():
         db.close()
 
 
-def get_app_db():
+def get_org_scoped_session(org_id: str):
     """
-    Get application database session (clearpath_app_db).
+    Create a session for org-scoped worker tasks.
 
-    Use this for routes that access:
-    - users
-    - conversations
-    - messages
-    - user_email_preferences
-    - campaign_alerts
-    - notifications
-
-    Example:
-        @router.post("/login")
-        async def login(db: Session = Depends(get_app_db)):
-            return db.query(User).filter_by(email=email).first()
+    Usage in Celery workers:
+        db = get_org_scoped_session(org_id)
+        try:
+            leads = db.query(Lead).filter(Lead.organization_id == org_id).all()
+        finally:
+            db.close()
     """
-    db = AppSessionLocal()
-    try:
-        yield db
-    finally:
-        db.rollback()  # Explicitly rollback any uncommitted transaction
-        db.close()
+    return SessionLocal()
 
 
-# Backward compatibility - defaults to marketing DB
-def get_db():
+def get_unscoped_session():
     """
-    [DEPRECATED] Use get_marketing_db() or get_app_db() instead.
+    Create a session for cross-org operations (ML learning, analytics aggregation).
 
-    This function is kept for backward compatibility and defaults to marketing database.
-    New code should explicitly use get_marketing_db() or get_app_db().
+    Explicitly named to flag intentional bypass of tenant isolation.
+
+    Usage in Celery workers:
+        db = get_unscoped_session()
+        try:
+            all_data = db.query(Model).all()  # Cross-org intentionally
+        finally:
+            db.close()
     """
-    return get_marketing_db()
+    return SessionLocal()

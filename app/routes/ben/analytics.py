@@ -12,13 +12,14 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, cast, Date, extract, Integer, distinct
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     BenPatient,
     BenInsurancePolicy,
     BenEligibilityCheck,
     User,
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.models.ben_schemas import (
     BENDashboardResponse,
     DashboardSummary,
@@ -59,7 +60,8 @@ STATE_NAMES = {
 
 @router.get("/eligibility/filter-options")
 async def get_eligibility_filter_options(
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get available filter options for the eligibility checks list.
@@ -67,25 +69,29 @@ async def get_eligibility_filter_options(
     """
     # Get unique payer names
     payers = db.query(distinct(BenInsurancePolicy.payer_name)).filter(
-        BenInsurancePolicy.payer_name.isnot(None)
+        BenInsurancePolicy.payer_name.isnot(None),
+        BenInsurancePolicy.organization_id == ctx.org_id,
     ).order_by(BenInsurancePolicy.payer_name).all()
     payer_names = [p[0] for p in payers if p[0]]
 
     # Get unique facilities (provider_name_used)
     facilities = db.query(distinct(BenEligibilityCheck.provider_name_used)).filter(
-        BenEligibilityCheck.provider_name_used.isnot(None)
+        BenEligibilityCheck.provider_name_used.isnot(None),
+        BenEligibilityCheck.organization_id == ctx.org_id,
     ).order_by(BenEligibilityCheck.provider_name_used).all()
     facility_names = [f[0] for f in facilities if f[0]]
 
     # Get unique plan types
     plan_types_query = db.query(distinct(BenEligibilityCheck.plan_type)).filter(
-        BenEligibilityCheck.plan_type.isnot(None)
+        BenEligibilityCheck.plan_type.isnot(None),
+        BenEligibilityCheck.organization_id == ctx.org_id,
     ).order_by(BenEligibilityCheck.plan_type).all()
     plan_types = [p[0] for p in plan_types_query if p[0]]
 
     # Get users who have run checks
     user_ids = db.query(distinct(BenEligibilityCheck.requested_by)).filter(
-        BenEligibilityCheck.requested_by.isnot(None)
+        BenEligibilityCheck.requested_by.isnot(None),
+        BenEligibilityCheck.organization_id == ctx.org_id,
     ).all()
     user_id_list = [u[0] for u in user_ids if u[0] and u[0].isdigit()]
 
@@ -111,7 +117,8 @@ async def get_eligibility_filter_options(
 async def get_dashboard_analytics(
     start_date: Optional[date] = Query(None, description="Start date for filtering (default: 7 days ago)"),
     end_date: Optional[date] = Query(None, description="End date for filtering (default: today)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get B.E.N. dashboard analytics data.
@@ -148,19 +155,25 @@ async def get_dashboard_analytics(
     # ==========================================================================
 
     # Total patients (all time)
-    total_patients = db.query(func.count(BenPatient.id)).scalar() or 0
+    total_patients = db.query(func.count(BenPatient.id)).filter(
+        BenPatient.organization_id == ctx.org_id
+    ).scalar() or 0
 
     # Total VOBs (all time)
-    total_vobs = db.query(func.count(BenEligibilityCheck.id)).scalar() or 0
+    total_vobs = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id
+    ).scalar() or 0
 
     # Total VOBs in period
     total_vobs_period = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime
     ).scalar() or 0
 
     # VOBs in previous period (for comparison)
     vobs_previous_period = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= prev_start_datetime,
         BenEligibilityCheck.created_at <= prev_end_datetime
     ).scalar() or 0
@@ -174,12 +187,14 @@ async def get_dashboard_analytics(
 
     # New patients in current period
     patients_current_period = db.query(func.count(BenPatient.id)).filter(
+        BenPatient.organization_id == ctx.org_id,
         BenPatient.created_at >= start_datetime,
         BenPatient.created_at <= end_datetime
     ).scalar() or 0
 
     # New patients in previous period
     patients_previous_period = db.query(func.count(BenPatient.id)).filter(
+        BenPatient.organization_id == ctx.org_id,
         BenPatient.created_at >= prev_start_datetime,
         BenPatient.created_at <= prev_end_datetime
     ).scalar() or 0
@@ -193,6 +208,7 @@ async def get_dashboard_analytics(
 
     # Total unique facilities (from provider_name_used)
     total_facilities = db.query(func.count(func.distinct(BenEligibilityCheck.provider_name_used))).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.provider_name_used.isnot(None)
     ).scalar() or 0
     if total_facilities == 0:
@@ -200,6 +216,7 @@ async def get_dashboard_analytics(
 
     # Active coverage rate
     active_count = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.is_active == True
     ).scalar() or 0
     active_coverage_rate = (active_count / total_vobs * 100) if total_vobs > 0 else 0.0
@@ -209,12 +226,14 @@ async def get_dashboard_analytics(
     # ==========================================================================
 
     success_count = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.status == 'success'
     ).scalar() or 0
 
     error_count = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.status.in_(['error', 'timeout', 'failed'])
@@ -233,6 +252,7 @@ async def get_dashboard_analytics(
             extract('epoch', BenEligibilityCheck.created_at)
         )
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.response_received_at.isnot(None),
@@ -265,6 +285,7 @@ async def get_dashboard_analytics(
         cast(BenEligibilityCheck.created_at, Date).label('date'),
         func.count(BenEligibilityCheck.id).label('count')
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime
     ).group_by(
@@ -300,6 +321,7 @@ async def get_dashboard_analytics(
     ).join(
         BenPatient, BenEligibilityCheck.patient_id == BenPatient.id
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         state_expr.isnot(None),
@@ -325,6 +347,7 @@ async def get_dashboard_analytics(
     ).join(
         BenInsurancePolicy, BenEligibilityCheck.policy_id == BenInsurancePolicy.id
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime
     ).group_by(BenInsurancePolicy.payer_name).order_by(
@@ -345,6 +368,7 @@ async def get_dashboard_analytics(
         BenEligibilityCheck.plan_type,
         func.count(BenEligibilityCheck.id).label('count')
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.plan_type.isnot(None)
@@ -360,6 +384,7 @@ async def get_dashboard_analytics(
         ).join(
             BenInsurancePolicy, BenEligibilityCheck.policy_id == BenInsurancePolicy.id
         ).filter(
+            BenEligibilityCheck.organization_id == ctx.org_id,
             BenEligibilityCheck.created_at >= start_datetime,
             BenEligibilityCheck.created_at <= end_datetime,
             BenInsurancePolicy.plan_type.isnot(None)
@@ -380,12 +405,14 @@ async def get_dashboard_analytics(
     insurance_types_data = []
 
     medicare_count = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.is_medicare == True
     ).scalar() or 0
 
     medicaid_count = db.query(func.count(BenEligibilityCheck.id)).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.is_medicaid == True
@@ -413,6 +440,7 @@ async def get_dashboard_analytics(
         BenEligibilityCheck.workflow_status,
         func.count(BenEligibilityCheck.id).label('count')
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime
     ).group_by(BenEligibilityCheck.workflow_status).order_by(
@@ -432,6 +460,7 @@ async def get_dashboard_analytics(
         BenEligibilityCheck.priority,
         func.count(BenEligibilityCheck.id).label('count')
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime
     ).group_by(BenEligibilityCheck.priority).order_by(
@@ -456,6 +485,7 @@ async def get_dashboard_analytics(
     ).join(
         BenInsurancePolicy, BenEligibilityCheck.policy_id == BenInsurancePolicy.id
     ).filter(
+        BenEligibilityCheck.organization_id == ctx.org_id,
         BenEligibilityCheck.created_at >= start_datetime,
         BenEligibilityCheck.created_at <= end_datetime,
         BenEligibilityCheck.is_active.isnot(None)  # Only count where we have coverage status

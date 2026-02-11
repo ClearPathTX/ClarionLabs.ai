@@ -18,7 +18,7 @@ from sqlalchemy import func, case, or_
 
 import uuid
 
-from app.db.session import get_marketing_db, AppSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.core.security import verify_zapier_webhook, get_current_active_user
 from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
@@ -37,7 +37,9 @@ from app.models.power_dialer_schemas import (
 from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.workers.mac_mini_polling_tasks import send_welcome_message as send_welcome_message_task
 
 logger = logging.getLogger(__name__)
@@ -83,7 +85,7 @@ def _compute_dynamic_max_attempts(lead) -> int:
     return get_max_attempts_for_age_group(age_group)
 
 
-def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
+def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None, organization_id: Optional[str] = None) -> None:
     """
     Ensure a facility exists in the facilities table (app_db).
 
@@ -94,37 +96,46 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
     Args:
         facility_name: The facility name from the lead
         transfer_number: Optional transfer phone number from the lead
+        organization_id: Organization ID to set on the facility
     """
     if not facility_name:
         return
 
     try:
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             # Check if facility exists
             existing = app_db.query(Facility).filter(
                 Facility.name == facility_name
             ).first()
 
             if existing:
+                updated = False
                 # Update transfer number if we have one and the existing doesn't
                 if transfer_number and not existing.transfer_number:
                     existing.transfer_number = transfer_number
+                    updated = True
+                # Backfill organization_id if missing
+                if organization_id and not existing.organization_id:
+                    existing.organization_id = organization_id
+                    updated = True
+                if updated:
                     existing.updated_at = datetime.utcnow()
                     app_db.commit()
-                    logger.info(f"Updated transfer number for facility '{facility_name}'")
+                    logger.info(f"Updated facility '{facility_name}'")
                 return
 
             # Create new facility
             new_facility = Facility(
                 id=str(uuid.uuid4()),
                 name=facility_name,
+                organization_id=organization_id,
                 transfer_number=transfer_number,
                 is_active=True,
                 created_at=datetime.utcnow()
             )
             app_db.add(new_facility)
             app_db.commit()
-            logger.info(f"Auto-created facility '{facility_name}' from incoming lead")
+            logger.info(f"Auto-created facility '{facility_name}' for org {organization_id}")
 
     except Exception as e:
         # Don't fail the lead ingestion if facility creation fails
@@ -138,7 +149,7 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
 @router.post("/webhook", response_model=WebhookResponse)
 async def ingest_lead_webhook(
     payload: ZapierLeadPayload,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
     """
@@ -177,6 +188,10 @@ async def ingest_lead_webhook(
                 is_duplicate=False
             )
 
+        # Resolve organization from facility name
+        facility = mapped_data.get('facility_name')
+        org_id = resolve_organization_id(db, facility)
+
         # Check for duplicates by meta_lead_id + form_id (exact same lead)
         meta_lead_id = mapped_data.get('meta_lead_id')
         form_id = mapped_data.get('form_id')
@@ -184,7 +199,8 @@ async def ingest_lead_webhook(
         if meta_lead_id and form_id:
             existing_lead = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == meta_lead_id,
-                PowerDialerLead.form_id == form_id
+                PowerDialerLead.form_id == form_id,
+                PowerDialerLead.organization_id == org_id
             ).first()
 
             if existing_lead:
@@ -199,16 +215,17 @@ async def ingest_lead_webhook(
 
         # Also check for duplicate phone + facility (different lead, same person)
         phone_normalized = mapped_data['phone_number']
-        facility = mapped_data.get('facility_name')
 
         existing_by_phone = db.query(PowerDialerLead).filter(
             PowerDialerLead.phone_number == phone_normalized,
             PowerDialerLead.facility_name == facility,
-            PowerDialerLead.is_duplicate == False
+            PowerDialerLead.is_duplicate == False,
+            PowerDialerLead.organization_id == org_id
         ).first()
 
         # Create new lead
         new_lead = PowerDialerLead(
+            organization_id=org_id,
             meta_lead_id=mapped_data.get('meta_lead_id'),
             form_id=mapped_data.get('form_id'),
             ad_id=mapped_data.get('ad_id'),
@@ -247,10 +264,11 @@ async def ingest_lead_webhook(
                 phone_number=new_lead.phone_number,
                 full_name=new_lead.full_name,
                 facility_name=new_lead.facility_name,
+                organization_id=org_id,
             )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)
-        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
+        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'), organization_id=org_id)
 
         if existing_by_phone:
             logger.info(f"Created duplicate lead {new_lead.id} (same phone as {existing_by_phone.id}) for {facility}")
@@ -280,7 +298,7 @@ async def ingest_lead_webhook(
 @router.post("/webhook/bulk", response_model=BulkWebhookResponse)
 async def ingest_leads_bulk(
     payload: BulkZapierPayload,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
     """
@@ -302,6 +320,10 @@ async def ingest_leads_bulk(
                 errors.append(f"Row {idx}: No valid phone number")
                 continue
 
+            # Resolve organization from facility name
+            facility = mapped_data.get('facility_name')
+            org_id = resolve_organization_id(db, facility)
+
             # Check for exact duplicate (same meta_lead_id + form_id)
             meta_lead_id = mapped_data.get('meta_lead_id')
             form_id = mapped_data.get('form_id')
@@ -309,7 +331,8 @@ async def ingest_leads_bulk(
             if meta_lead_id and form_id:
                 existing = db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == meta_lead_id,
-                    PowerDialerLead.form_id == form_id
+                    PowerDialerLead.form_id == form_id,
+                    PowerDialerLead.organization_id == org_id
                 ).first()
 
                 if existing:
@@ -318,15 +341,16 @@ async def ingest_leads_bulk(
 
             # Check for phone duplicate
             phone_normalized = mapped_data['phone_number']
-            facility = mapped_data.get('facility_name')
 
             existing_by_phone = db.query(PowerDialerLead).filter(
                 PowerDialerLead.phone_number == phone_normalized,
                 PowerDialerLead.facility_name == facility,
-                PowerDialerLead.is_duplicate == False
+                PowerDialerLead.is_duplicate == False,
+                PowerDialerLead.organization_id == org_id
             ).first()
 
             new_lead = PowerDialerLead(
+                organization_id=org_id,
                 meta_lead_id=mapped_data.get('meta_lead_id'),
                 form_id=mapped_data.get('form_id'),
                 ad_id=mapped_data.get('ad_id'),
@@ -371,8 +395,9 @@ async def ingest_leads_bulk(
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
     # Ensure all facilities exist in the facilities table
-    for facility_name, transfer_number in facilities_to_sync.items():
-        ensure_facility_exists(facility_name, transfer_number)
+    for fac_name, transfer_number in facilities_to_sync.items():
+        fac_org_id = resolve_organization_id(db, fac_name)
+        ensure_facility_exists(fac_name, transfer_number, organization_id=fac_org_id)
 
     return BulkWebhookResponse(
         success=len(errors) == 0,
@@ -396,14 +421,15 @@ async def list_leads(
     include_duplicates: bool = Query(False, description="Include duplicate leads"),
     limit: int = Query(100, ge=1, le=1000),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get paginated list of power dialer leads (requires authentication)."""
     from datetime import datetime, timedelta
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
 
-    query = db.query(PowerDialerLead)
+    query = db.query(PowerDialerLead).filter(PowerDialerLead.organization_id == ctx.org_id)
 
     if not include_duplicates:
         query = query.filter(PowerDialerLead.is_duplicate == False)
@@ -477,12 +503,13 @@ async def list_leads(
 
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get statistics about power dialer leads."""
     # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
     if not is_admin_user(current_user):
@@ -524,11 +551,12 @@ async def get_lead_stats(
 @router.get("/{lead_id}", response_model=PowerDialerLeadResponse)
 async def get_lead(
     lead_id: int,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a single lead by ID."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -550,11 +578,12 @@ async def get_lead(
 async def update_lead_status(
     lead_id: int,
     status_update: LeadStatusUpdate,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update lead dialer status."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -569,8 +598,9 @@ async def update_lead_status(
 async def update_lead(
     lead_id: int,
     update_data: PowerDialerLeadUpdate,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Update a lead with CRM enhancement fields.
@@ -578,7 +608,7 @@ async def update_lead(
     Only fields provided in the request body will be updated.
     All fields are optional.
     """
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -608,8 +638,9 @@ async def update_lead(
 async def toggle_keep_in_dialer(
     lead_id: int,
     toggle_data: KeepInDialerToggle,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Toggle whether a lead should be kept in the dialer queue.
@@ -622,7 +653,7 @@ async def toggle_keep_in_dialer(
     leads to call. Setting it to False removes the lead from the queue without
     changing their actual status.
     """
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 
@@ -657,8 +688,9 @@ async def toggle_keep_in_dialer(
 async def toggle_keep_in_dialer_by_phone(
     phone_number: str,
     toggle_data: KeepInDialerToggle,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Toggle keep_in_dialer by phone number (for Salesforce Flow integration).
@@ -683,7 +715,8 @@ async def toggle_keep_in_dialer_by_phone(
 
     # Find all matching leads
     matching_leads = db.query(PowerDialerLead).filter(
-        PowerDialerLead.phone_number.in_(phones_to_check)
+        PowerDialerLead.phone_number.in_(phones_to_check),
+        PowerDialerLead.organization_id == ctx.org_id
     ).all()
 
     if not matching_leads:
@@ -727,12 +760,13 @@ async def toggle_keep_in_dialer_by_phone(
 
 @router.get("/facilities/list", response_model=List[FacilityLeadCount])
 async def list_facilities(
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get list of all facilities/sheet names with lead counts."""
     # Create base filter list
-    base_filter = [PowerDialerLead.is_duplicate == False]
+    base_filter = [PowerDialerLead.is_duplicate == False, PowerDialerLead.organization_id == ctx.org_id]
 
     # Apply facility-based access control for non-admin users
     if not is_admin_user(current_user):
@@ -767,11 +801,12 @@ async def list_facilities(
 @router.delete("/{lead_id}")
 async def delete_lead(
     lead_id: int,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_active_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a lead by ID."""
-    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+    lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id, PowerDialerLead.organization_id == ctx.org_id).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 

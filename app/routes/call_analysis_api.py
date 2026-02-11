@@ -23,7 +23,7 @@ from anthropic import Anthropic
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.core.config import settings
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.ml.call_prediction import (
     CallPredictionFeatureEngineer,
     CallPredictionModel,
@@ -31,6 +31,7 @@ from app.ml.call_prediction import (
 )
 from app.utils.ad_group_categorizer import AdGroupCostCategorizer, categorize_recommendation_cost
 from app.utils.recommendation_conflict_checker import RecommendationConflictChecker
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/call-analysis", tags=["Call Analysis"])
 
@@ -208,8 +209,9 @@ def get_ml_model() -> CallPredictionModel:
 @router.post("/analyze", response_model=CallAnalysisResponse)
 async def analyze_campaign_performance(
     request: CallAnalysisRequest,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Analyze campaign performance for call generation
@@ -242,8 +244,9 @@ async def analyze_campaign_performance(
 @router.post("/compare")
 async def compare_periods(
     request: ComparisonRequest,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Compare two time periods (e.g., this week vs last week)
@@ -274,8 +277,9 @@ async def compare_periods(
 @router.post("/recommendations", response_model=RecommendationResponse)
 async def get_recommendations(
     request: RecommendationRequest,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get ML-powered recommendations to increase calls
@@ -308,8 +312,9 @@ async def get_recommendations(
 @router.post("/chat")
 async def chat_analysis(
     request: ChatRequest,
-    db: Session = Depends(get_marketing_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     # RecommendationFeedback is now in clarion_postgres (marketing_db)
     """

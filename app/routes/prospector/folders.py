@@ -11,13 +11,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     Prospect,
     ProspectorFolder,
     ProspectorFolderAssignment,
 )
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from .helpers import FOLDER_COLORS, prospect_to_dict
 from .schemas import (
     FolderCreate,
@@ -39,7 +40,8 @@ router = APIRouter()
 )
 async def list_folders(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     List all folders for the current user with prospect counts.
@@ -57,13 +59,13 @@ async def list_folders(
         .subquery()
     )
 
-    folders_with_counts = (
+    folders_q = (
         db.query(ProspectorFolder, func.coalesce(prospect_count_subq.c.count, 0).label("prospect_count"))
         .outerjoin(prospect_count_subq, ProspectorFolder.id == prospect_count_subq.c.folder_id)
         .filter(ProspectorFolder.user_id == current_user.id)
-        .order_by(ProspectorFolder.order.asc(), ProspectorFolder.created_at.asc())
-        .all()
     )
+    folders_q = apply_org_filter(folders_q, ProspectorFolder, ctx.org_id)
+    folders_with_counts = folders_q.order_by(ProspectorFolder.order.asc(), ProspectorFolder.created_at.asc()).all()
 
     folders = []
     for folder, prospect_count in folders_with_counts:
@@ -90,7 +92,8 @@ async def list_folders(
 async def get_folder(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get a specific folder with its prospect IDs.
@@ -142,7 +145,8 @@ async def get_folder(
 async def create_folder(
     folder_data: FolderCreate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Create a new folder.
@@ -184,6 +188,7 @@ async def create_folder(
     # Create the folder
     folder = ProspectorFolder(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         name=folder_data.name,
         color=folder_data.color or "blue",
         order=next_order,
@@ -213,7 +218,8 @@ async def update_folder(
     folder_id: int,
     folder_data: FolderUpdate,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Update a folder's name and/or color.
@@ -298,7 +304,8 @@ async def update_folder(
 async def delete_folder(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Delete a folder.
@@ -341,7 +348,8 @@ async def delete_folder(
 async def assign_prospects_to_folder(
     request: AssignToFolderRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Assign prospects to a folder.
@@ -427,7 +435,8 @@ async def assign_prospects_to_folder(
 async def remove_prospects_from_folder(
     request: RemoveFromFolderRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Remove prospects from a folder.
@@ -479,7 +488,8 @@ async def remove_prospects_from_folder(
 async def get_folder_prospects(
     folder_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get all prospects in a folder.

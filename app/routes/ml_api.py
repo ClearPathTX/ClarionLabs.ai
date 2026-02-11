@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key
 from app.core.task_manager import example_ml_task
-from app.db.session import get_marketing_db
+from app.db.session import get_db
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/ml", tags=["Machine Learning"])
 
@@ -31,7 +32,8 @@ class MLTaskResponse(BaseModel):
 async def trigger_model_training(
     request: MLTaskRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Trigger model training task
@@ -60,7 +62,8 @@ async def trigger_model_training(
 async def get_predictions(
     campaign_id: int,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get ML predictions for a campaign

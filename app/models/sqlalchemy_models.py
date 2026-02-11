@@ -9,8 +9,13 @@ try:
     from pgvector.sqlalchemy import Vector
     PGVECTOR_AVAILABLE = True
 except ImportError:
-    # Fallback to Text if pgvector not installed
-    Vector = Text  # type: ignore
+    # Fallback: create a Vector-like type that ignores the dimension argument
+    # Text() in PostgreSQL doesn't accept a length, so we wrap it
+    class _TextVector(Text):
+        """Fallback for Vector when pgvector is not installed."""
+        def __init__(self, *args, **kwargs):
+            super().__init__()
+    Vector = _TextVector  # type: ignore
     PGVECTOR_AVAILABLE = False
 
 from sqlalchemy.orm import relationship, backref
@@ -35,6 +40,16 @@ class User(Base):
     last_login = Column(DateTime, nullable=True)
     # Tokens issued before this time are invalid (set on password change/reset)
     tokens_invalidated_at = Column(DateTime, nullable=True)
+
+    # SaaS user fields (added for unified auth)
+    user_type = Column(String(20), default='internal', nullable=False, index=True)  # 'internal' or 'saas'
+    company_name = Column(String(255), nullable=True)
+    first_name = Column(String(100), nullable=True)
+    last_name = Column(String(100), nullable=True)
+    is_email_verified = Column(Boolean, default=True)  # True for internal users by default
+    email_verification_token = Column(String(64), nullable=True, index=True)
+    email_verification_token_expires = Column(DateTime, nullable=True)
+    legacy_saas_user_id = Column(String(36), nullable=True, unique=True, index=True)  # Migration tracking
 
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
@@ -91,6 +106,7 @@ class FacilityService(Base):
     __tablename__ = "facility_services"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Service identification
@@ -131,6 +147,7 @@ class CRMEnhancement(Base):
 
     # Primary identification
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String, index=True)
     gclid = Column(String, index=True)  # Google Click ID - key for call matching
 
@@ -393,6 +410,7 @@ class GoogleAdsData(Base):
     __tablename__ = "google_ads_data"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
     ad_group_id = Column(BigInteger, index=True)
@@ -422,6 +440,7 @@ class CallLevelData(Base):
 
     gclid = Column(String, index=True)
     call_id = Column(BigInteger, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     caller_phone = Column(String)
     call_datetime = Column(DateTime, index=True)
     call_duration_seconds = Column(Integer)
@@ -443,6 +462,7 @@ class ConversionAction(Base):
     __tablename__ = "conversion_actions"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
     conversion_action_id = Column(BigInteger, index=True)
     conversion_action_name = Column(String, index=True)
@@ -469,6 +489,7 @@ class CampaignPerformance(Base):
     __tablename__ = 'campaign_performance'
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -518,6 +539,7 @@ class KeywordPerformance(Base):
     __tablename__ = "keyword_performance"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(String, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -564,6 +586,7 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     title = Column(String(500), nullable=False)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     is_pinned = Column(Boolean, default=False, index=True)
@@ -587,6 +610,7 @@ class Message(Base):
     __tablename__ = "messages"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
     role = Column(String(20), nullable=False)  # 'user' or 'assistant'
     content = Column(Text, nullable=False)
@@ -615,6 +639,7 @@ class LLMTokenUsage(Base):
 
     # Primary key - BigInteger like UserActivity for high-volume tracking
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # User/Conversation linkage (all optional - not all calls have conversation context)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
@@ -669,6 +694,7 @@ class UserEmailPreference(Base):
     __tablename__ = "user_email_preferences"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     email = Column(String(255), nullable=False)
     is_primary = Column(Boolean, default=False)
@@ -690,6 +716,7 @@ class CampaignAlert(Base):
     __tablename__ = "campaign_alerts"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     campaign_id = Column(BigInteger, nullable=True, index=True)  # Null = all campaigns
     campaign_name = Column(String, nullable=True)
@@ -712,6 +739,7 @@ class Notification(Base):
     __tablename__ = "notifications"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     title = Column(String(255), nullable=False)
     message = Column(Text, nullable=False)
@@ -735,6 +763,7 @@ class SearchTermPerformance(Base):
     __tablename__ = "search_term_performance"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -782,6 +811,7 @@ class AdGroupPerformance(Base):
     __tablename__ = "ad_group_performance"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -836,6 +866,7 @@ class AdsPerformance(Base):
     __tablename__ = "ads_performance"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, index=True)
     campaign_id = Column(BigInteger, index=True)
     campaign_name = Column(String)
@@ -884,6 +915,7 @@ class SearchTermKeywordRecommendation(Base):
     __tablename__ = "search_term_keyword_recommendations"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     campaign_id = Column(Integer, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
@@ -925,6 +957,7 @@ class SearchTermNegativeKeywordRecommendation(Base):
     __tablename__ = "search_term_negative_recommendations"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     campaign_id = Column(Integer, nullable=False, index=True)
     campaign_name = Column(String(255), nullable=False)
     search_term = Column(String(500), nullable=False, index=True)
@@ -969,6 +1002,7 @@ class DirectMessage(Base):
     __tablename__ = "direct_messages"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     sender_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     recipient_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     content = Column(Text, nullable=False)
@@ -992,6 +1026,7 @@ class ConversationShare(Base):
     __tablename__ = "conversation_shares"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     conversation_id = Column(Integer, ForeignKey('conversations.id', ondelete='CASCADE'), nullable=False, index=True)
     shared_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     shared_with_user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
@@ -1015,6 +1050,7 @@ class ChatRoom(Base):
     __tablename__ = "chat_rooms"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     created_by_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
@@ -1037,6 +1073,7 @@ class ChatRoomMember(Base):
     __tablename__ = "chat_room_members"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     role = Column(String(20), default='member')  # 'admin' or 'member'
@@ -1057,6 +1094,7 @@ class ChatRoomMessage(Base):
     __tablename__ = "chat_room_messages"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     room_id = Column(Integer, ForeignKey('chat_rooms.id', ondelete='CASCADE'), nullable=False, index=True)
     sender_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
@@ -1082,6 +1120,7 @@ class ProspectorSearch(Base):
     __tablename__ = "prospector_searches"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     search_name = Column(String(255), nullable=True)  # Optional name for the search
     location = Column(String(500), nullable=False)  # City, address, or coordinates
@@ -1108,6 +1147,7 @@ class Prospect(Base):
     __tablename__ = "prospects"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     search_id = Column(Integer, ForeignKey('prospector_searches.id', ondelete='CASCADE'), nullable=True, index=True)  # Nullable for website-imported leads
     user_id = Column(Integer, ForeignKey('users.id'), nullable=True, index=True)  # Direct user ownership for website imports
 
@@ -1165,6 +1205,7 @@ class ProspectorCustomColumn(Base):
     __bind_key__ = "app"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     column_order = Column(Integer, default=0)  # For ordering columns
@@ -1188,6 +1229,7 @@ class ProspectorCustomColumnValue(Base):
     __bind_key__ = "app"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     column_id = Column(Integer, ForeignKey("prospector_custom_columns.id", ondelete="CASCADE"), nullable=False, index=True)
     prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
     value = Column(Text, nullable=True)
@@ -1215,6 +1257,7 @@ class ProspectorFolder(Base):
     __bind_key__ = "app"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     name = Column(String(100), nullable=False)
     color = Column(String(20), default="gray")  # Color for visual identification
@@ -1238,6 +1281,7 @@ class ProspectorFolderAssignment(Base):
     __bind_key__ = "app"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     folder_id = Column(Integer, ForeignKey("prospector_folders.id", ondelete="CASCADE"), nullable=False, index=True)
     prospect_id = Column(Integer, ForeignKey("prospects.id", ondelete="CASCADE"), nullable=False, index=True)
     added_at = Column(DateTime, default=datetime.utcnow)
@@ -1265,6 +1309,7 @@ class GoogleAdsChangeEvent(Base):
     __tablename__ = "google_ads_change_events"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     customer_id = Column(BigInteger, nullable=True, index=True)
     resource_name = Column(String(500), nullable=False)
     change_resource_name = Column(String(500), nullable=False)
@@ -1297,69 +1342,6 @@ class GoogleAdsChangeEvent(Base):
 
 
 # =============================================================================
-# CHANGE EVENTS (App DB - legacy table, kept for backward compatibility)
-# =============================================================================
-
-class ChangeEvent(Base):
-    """
-    Legacy change events table in app database.
-
-    NOTE: Prefer using GoogleAdsChangeEvent from marketing DB for change history.
-    This table is kept for backward compatibility with existing ML features.
-    """
-    __tablename__ = "change_events"
-
-    id = Column(Integer, primary_key=True, index=True)
-
-    # Google Ads identifiers (existing columns)
-    resource_name = Column(String(500), nullable=False, index=True)  # Google Ads resource identifier
-    customer_id = Column(String(50), nullable=True, index=True)  # Google Ads customer ID (string in existing table)
-
-    # Change metadata (existing columns)
-    change_date_time = Column(DateTime, nullable=False, index=True)  # When the change was made
-    user_email = Column(String(255), nullable=True, index=True)  # Who made the change
-    client_type = Column(String(100), nullable=True, index=True)  # How: 'GOOGLE_ADS_WEB_CLIENT', 'GOOGLE_ADS_RECOMMENDATIONS', 'API', etc.
-
-    # What was changed (existing columns)
-    change_resource_type = Column(String(100), nullable=True, index=True)  # 'CAMPAIGN', 'AD_GROUP', 'AD_GROUP_CRITERION', 'CAMPAIGN_BUDGET', etc.
-    change_resource_name = Column(String(500), nullable=True)  # Human-readable name of changed resource
-    operation = Column(String(50), nullable=True, index=True)  # 'CREATE', 'UPDATE', 'REMOVE'
-
-    # Change details (existing column)
-    changes = Column(JSONB, nullable=True)  # Array of change objects with old/new values
-
-    # Timestamps (existing column)
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-
-    # ==========================================================================
-    # NEW COLUMNS FOR ML LEARNING (to be added via migration)
-    # ==========================================================================
-
-    # Related entities for easier querying
-    campaign_id = Column(BigInteger, nullable=True, index=True)
-    campaign_name = Column(String(255), nullable=True)
-    ad_group_id = Column(BigInteger, nullable=True, index=True)
-    ad_group_name = Column(String(255), nullable=True)
-
-    # For linking to recommendations that triggered this change
-    recommendation_feedback_id = Column(Integer, ForeignKey('recommendation_feedback.id', ondelete='SET NULL'), nullable=True, index=True)
-
-    # Outcome tracking (populated later by background job)
-    performance_before = Column(JSONB, nullable=True)  # Metrics 7 days before change
-    performance_after = Column(JSONB, nullable=True)  # Metrics 7 days after change
-    impact_measured = Column(Boolean, default=False, index=True)
-    impact_score = Column(Double, nullable=True)  # -1 to 1, calculated from before/after comparison
-
-    # Updated timestamp
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    __table_args__ = (
-        Index('ix_change_events_customer_date', 'customer_id', 'change_date_time'),
-        Index('ix_change_events_resource_type_date', 'change_resource_type', 'change_date_time'),
-    )
-
-
-# =============================================================================
 # TASK MANAGEMENT SYSTEM (App DB - clearpath_app_db)
 # =============================================================================
 
@@ -1376,6 +1358,7 @@ class Task(Base):
     __tablename__ = "tasks"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Core task data
@@ -1438,6 +1421,7 @@ class TaskTag(Base):
     __tablename__ = "task_tags"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     task_id = Column(Integer, ForeignKey('tasks.id', ondelete='CASCADE'), nullable=False, index=True)
     tag_name = Column(String(100), nullable=False, index=True)
 
@@ -1466,6 +1450,7 @@ class Website(Base):
     __tablename__ = "websites"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, nullable=False, index=True)  # References users.id in clearpath_app_db (no FK constraint - cross-database)
 
     # Basic info
@@ -1508,6 +1493,7 @@ class WebsitePage(Base):
     __tablename__ = "website_pages"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Page info
@@ -1547,6 +1533,7 @@ class WebsiteAsset(Base):
     __tablename__ = "website_assets"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # File info
@@ -1587,6 +1574,7 @@ class WebsiteDeployment(Base):
     __tablename__ = "website_deployments"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     website_id = Column(Integer, ForeignKey('websites.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # GitHub info
@@ -1624,6 +1612,7 @@ class GeneratedMedia(Base):
     __tablename__ = "generated_media"
 
     id = Column(String(36), primary_key=True, index=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     media_type = Column(String(20), nullable=False, index=True)  # 'image' or 'video'
     filename = Column(String(255), nullable=False, unique=True)  # Local filename
     local_path = Column(String(512), nullable=False)  # Full path on disk
@@ -1654,6 +1643,7 @@ class MetaAdsAccount(Base):
     __tablename__ = "meta_ads_accounts"
 
     account_id = Column(String(50), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(500), nullable=True)
     currency = Column(String(10), nullable=True)
     timezone_name = Column(String(100), nullable=True)
@@ -1669,6 +1659,7 @@ class MetaAdsCampaign(Base):
     __tablename__ = "meta_ads_campaigns"
 
     campaign_id = Column(String(50), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     name = Column(String(500), nullable=False)
     objective = Column(String(100), nullable=True)
@@ -1687,6 +1678,7 @@ class MetaAdsAdSet(Base):
     __tablename__ = "meta_ads_ad_sets"
 
     adset_id = Column(String(50), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=False, index=True)
     name = Column(String(500), nullable=False)
@@ -1706,6 +1698,7 @@ class MetaAdsCreative(Base):
     __tablename__ = "meta_ads_creatives"
 
     creative_id = Column(String(50), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     name = Column(String(255), nullable=True)
     headline = Column(String(500), nullable=True)
@@ -1730,6 +1723,7 @@ class MetaAdsImage(Base):
     __tablename__ = "meta_ads_images"
 
     image_hash = Column(String(64), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     s3_path = Column(Text, nullable=True)
     original_url = Column(Text, nullable=True)
@@ -1747,6 +1741,7 @@ class MetaAdsAd(Base):
     __tablename__ = "meta_ads_ads"
 
     ad_id = Column(String(50), primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=False, index=True)
     adset_id = Column(String(50), nullable=True, index=True)
@@ -1769,6 +1764,7 @@ class MetaAdsInsightsDaily(Base):
     __tablename__ = "meta_ads_insights_daily"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     ad_id = Column(String(50), nullable=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=False, index=True)
@@ -1828,6 +1824,7 @@ class MetaAdsInsightsDemographics(Base):
     __tablename__ = "meta_ads_insights_demographics"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     ad_id = Column(String(50), nullable=True, index=True)
     account_id = Column(String(50), nullable=False, index=True)
     campaign_id = Column(String(50), nullable=True, index=True)
@@ -1867,6 +1864,7 @@ class PowerDialerLead(Base):
     __tablename__ = "power_dialer_leads"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Meta Ads source identifiers (prefixes stripped: l:, ag:, as:, c:, f:)
     meta_lead_id = Column(String(50), nullable=True, index=True)  # From 'id' column, strip 'l:'
@@ -2110,6 +2108,7 @@ class MessageTemplate(Base):
     __tablename__ = "message_templates"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Template identification
     name = Column(String(100), nullable=False)  # e.g., "Forward Recovery Welcome"
@@ -2149,6 +2148,7 @@ class LeadMessage(Base):
     __tablename__ = "lead_messages"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Link to the lead
     lead_id = Column(Integer, ForeignKey('power_dialer_leads.id', ondelete='CASCADE'), nullable=False, index=True)
@@ -2217,6 +2217,7 @@ class MacMiniDevice(Base):
     __tablename__ = "mac_mini_devices"
 
     id = Column(Integer, primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     device_name = Column(String(50), nullable=False)
     hostname = Column(String(255), nullable=False, unique=True)
     phone_number = Column(String(50), nullable=False, unique=True)
@@ -2255,6 +2256,7 @@ class MacMiniHealthLog(Base):
     __tablename__ = "mac_mini_health_log"
 
     id = Column(Integer, primary_key=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     device_id = Column(Integer, ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False)
 
     # Health check details
@@ -2286,6 +2288,7 @@ class Facility(Base):
     __tablename__ = "facilities"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False, unique=True, index=True)
     transfer_number = Column(String(20), nullable=True)
     npi = Column(String(10), nullable=True)  # 10-digit National Provider Identifier
@@ -2312,6 +2315,7 @@ class FacilityRep(Base):
     __tablename__ = "facility_reps"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     facility_id = Column(String(36), ForeignKey('facilities.id', ondelete='CASCADE'), nullable=False, index=True)
     rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
     assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -2342,6 +2346,7 @@ class FacilityRepAssignmentDB(Base):
     __tablename__ = "facility_rep_assignments"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Facility name (matches power_dialer_leads.facility_name)
     facility_name = Column(String(255), nullable=False, index=True)
@@ -2377,6 +2382,7 @@ class RepDialerSessionDB(Base):
     __tablename__ = "rep_dialer_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     rep_id = Column(Integer, nullable=False, unique=True, index=True)  # User ID (no FK - cross-db)
 
     # Session state
@@ -2425,6 +2431,7 @@ class RepActiveCallDB(Base):
     __tablename__ = "rep_active_calls"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     rep_id = Column(Integer, nullable=False, index=True)  # User ID (no FK - cross-db)
     session_id = Column(Integer, ForeignKey('rep_dialer_sessions.id', ondelete='SET NULL'), nullable=True, index=True)
 
@@ -2475,6 +2482,7 @@ class CTMTransferCorrelation(Base):
     __tablename__ = "ctm_transfer_correlations"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Correlation key fields
     twilio_from_number = Column(String(20), nullable=False, index=True)
@@ -2541,6 +2549,7 @@ class BenPatient(Base):
     __tablename__ = "ben_patients"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     lead_id = Column(String(36), nullable=True, index=True)  # FK to CRM leads (optional)
 
     # Demographics (required for eligibility check)
@@ -2583,6 +2592,7 @@ class BenInsurancePolicy(Base):
     __tablename__ = "ben_insurance_policies"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     patient_id = Column(String(36), ForeignKey('ben_patients.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Payer info
@@ -2635,6 +2645,7 @@ class BenEligibilityCheck(Base):
     __tablename__ = "ben_eligibility_checks"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     patient_id = Column(String(36), ForeignKey('ben_patients.id', ondelete='CASCADE'), nullable=False, index=True)
     policy_id = Column(String(36), ForeignKey('ben_insurance_policies.id', ondelete='CASCADE'), nullable=False, index=True)
 
@@ -2852,7 +2863,7 @@ class BenEligibilityCheck(Base):
     payer_notes = Column(Text, nullable=True)
 
     # Team features
-    assigned_to = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     priority = Column(String(20), default='normal')  # urgent, high, normal, low
     tags = Column(ARRAY(Text), default=[])
     internal_notes = Column(Text, nullable=True)
@@ -2890,6 +2901,7 @@ class BenBenefit(Base):
     __tablename__ = "ben_benefits"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Benefit identification
@@ -2973,6 +2985,7 @@ class BenCheckHistory(Base):
     __tablename__ = "ben_check_history"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
     action = Column(String(50), nullable=False, index=True)  # created, retried, viewed, exported, etc.
     performed_by = Column(String(36), nullable=True)  # User who performed the action
@@ -2988,8 +3001,9 @@ class BenCheckNote(Base):
     __tablename__ = "ben_check_notes"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     check_id = Column(String(36), ForeignKey('ben_eligibility_checks.id', ondelete='CASCADE'), nullable=False, index=True)
-    user_id = Column(String(36), ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
     content = Column(Text, nullable=False)
     note_type = Column(String(20), default='comment')  # comment, system, alert, resolution
     is_pinned = Column(Boolean, default=False)
@@ -3013,6 +3027,7 @@ class OutboundFacility(Base):
     __tablename__ = "outbound_facilities"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False)
     location = Column(String(255), nullable=True)
 
@@ -3044,6 +3059,7 @@ class OutboundPhoneNumber(Base):
     __tablename__ = "outbound_phone_numbers"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Vapi phone number info
     vapi_phone_number_id = Column(String(255), nullable=False)
@@ -3086,6 +3102,7 @@ class VapiAssistant(Base):
     __tablename__ = "vapi_assistants"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     vapi_assistant_id = Column(String(255), nullable=True, unique=True, index=True)
 
     # Basic info
@@ -3135,6 +3152,7 @@ class OutboundCallConfig(Base):
     __tablename__ = "outbound_call_configs"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Config scope
     google_sheet_id = Column(String(255), nullable=True, unique=True, index=True)
@@ -3199,6 +3217,7 @@ class OutboundCall(Base):
     __tablename__ = "outbound_calls"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Lead source info (from Google Sheet)
     google_sheet_id = Column(String(255), nullable=False, index=True)
@@ -3286,6 +3305,7 @@ class OutboundCallAttempt(Base):
     __tablename__ = "outbound_call_attempts"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=False, index=True)
 
     # Attempt info
@@ -3345,6 +3365,7 @@ class OutboundCallback(Base):
     __tablename__ = "outbound_callbacks"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=True)
 
     # Lead info
@@ -3387,6 +3408,7 @@ class OutboundDailyStat(Base):
     __tablename__ = "outbound_daily_stats"
 
     id = Column(String(36), primary_key=True)  # UUID
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Date and scope
     stat_date = Column(Date, nullable=False, index=True)
@@ -3437,6 +3459,7 @@ class WebsiteContact(Base):
     __tablename__ = "contacts"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     name = Column(String(255), nullable=False)
     email = Column(String(255), nullable=False, index=True)
     phone = Column(String(50), nullable=True)
@@ -3452,6 +3475,7 @@ class WebsiteAssessment(Base):
     __tablename__ = "assessments"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     service_type = Column(String(100), nullable=False, index=True)
     answers = Column(JSONB, nullable=False)  # Structured Q&A responses
     contact_name = Column(String(255), nullable=False)
@@ -3475,6 +3499,7 @@ class DialerCallAttemptDB(Base):
 
     # Primary Key
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Call identifiers
     call_sid = Column(String(50), nullable=False, unique=True, index=True)  # Twilio call SID
@@ -3522,23 +3547,15 @@ class DialerCallAttemptDB(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        # Time-series queries
-        Index('ix_dialer_call_attempts_rep_date', 'rep_id', 'started_at'),
-        Index('ix_dialer_call_attempts_ended_at', 'ended_at'),
-
-        # Performance analysis
-        Index('ix_dialer_call_attempts_outcome', 'outcome', 'started_at'),
-        Index('ix_dialer_call_attempts_status_outcome', 'status', 'outcome'),
-
-        # Rep analytics
-        Index('ix_dialer_call_attempts_rep_status', 'rep_id', 'status', 'started_at'),
-        Index('ix_dialer_call_attempts_rep_outcome', 'rep_id', 'outcome', 'started_at'),
-
-        # Facility performance
-        Index('ix_dialer_call_attempts_facility_date', 'facility_name', 'started_at'),
-
-        # Lead history
-        Index('ix_dialer_call_attempts_lead_date', 'lead_id', 'started_at'),
+        # Composite indexes for multi-column queries
+        # Note: single-column indexes are created by Column(index=True) above
+        Index('ix_dca_rep_started', 'rep_id', 'started_at'),
+        Index('ix_dca_outcome_started', 'outcome', 'started_at'),
+        Index('ix_dca_status_outcome', 'status', 'outcome'),
+        Index('ix_dca_rep_status_started', 'rep_id', 'status', 'started_at'),
+        Index('ix_dca_rep_outcome_started', 'rep_id', 'outcome', 'started_at'),
+        Index('ix_dca_facility_started', 'facility_name', 'started_at'),
+        Index('ix_dca_lead_started', 'lead_id', 'started_at'),
     )
 
 
@@ -3551,6 +3568,7 @@ class RepSessionEventDB(Base):
 
     # Primary Key
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
 
     # Session linkage
     session_id = Column(Integer, ForeignKey('rep_dialer_sessions.id', ondelete='CASCADE'), nullable=False, index=True)
@@ -3597,6 +3615,7 @@ class RepDailyStatsDB(Base):
 
     # Composite Primary Key
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     rep_id = Column(Integer, nullable=False, index=True)  # Cross-db reference: users.id in app DB
     stat_date = Column(Date, nullable=False, index=True)  # Date in UTC
 
@@ -3662,3 +3681,346 @@ class RepDailyStatsDB(Base):
         Index('ix_rep_daily_stats_answer_rate', 'answer_rate', 'stat_date'),
         Index('ix_rep_daily_stats_transfer_rate', 'transfer_rate', 'stat_date'),
     )
+
+
+# =============================================================================
+# Multi-Tenant Organization Models
+# =============================================================================
+# These models establish the tenant hierarchy for multi-tenant architecture.
+# Organization is the root entity — all tenant-scoped data links to it.
+# =============================================================================
+
+import uuid as _uuid
+
+
+def _generate_uuid():
+    """Generate a UUID string for primary keys"""
+    return str(_uuid.uuid4())
+
+
+class Organization(Base):
+    """
+    Core tenant entity for multi-tenant architecture.
+
+    Every client/company is an Organization. All tenant-scoped data
+    (campaigns, leads, calls, etc.) will link to an Organization via
+    organization_id foreign keys.
+    """
+    __tablename__ = "organizations"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(100), unique=True, nullable=False, index=True)  # URL-safe identifier
+
+    # Business details
+    legal_name = Column(String(255), nullable=True)
+    tax_id = Column(String(20), nullable=True)  # EIN for HIPAA BAA
+
+    # Industry classification (for cross-tenant learning tiers)
+    industry = Column(String(50), nullable=True, index=True)  # 'addiction_treatment', 'legal_services', 'healthcare', etc.
+
+    # Healthcare provider info (for B.E.N.)
+    npi = Column(String(10), nullable=True)
+    taxonomy_code = Column(String(20), nullable=True)
+    address = Column(JSONB, nullable=True)
+    phone = Column(String(20), nullable=True)
+
+    # Settings
+    settings = Column(JSONB, default=dict)
+
+    # Stripe billing (for SaaS customers)
+    stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
+    stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
+    subscription_tier = Column(String(50), default='internal', nullable=False)  # internal, free, professional
+    subscription_status = Column(String(50), default='active', nullable=False)  # active, trialing, canceled, past_due
+    trial_ends_at = Column(DateTime, nullable=True)
+    subscription_current_period_end = Column(DateTime, nullable=True)
+    subscription_cancel_at_period_end = Column(Boolean, default=False)
+
+    # Status
+    status = Column(String(20), default='active', nullable=False, index=True)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    members = relationship("OrganizationMember", back_populates="organization", cascade="all, delete-orphan")
+    google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+    meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+    oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
+    billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        Index('ix_organization_status', 'status'),
+        Index('ix_organization_industry', 'industry'),
+    )
+
+    def __repr__(self):
+        return f"<Organization(id={self.id}, name='{self.name}', slug='{self.slug}')>"
+
+
+class OrganizationMember(Base):
+    """
+    Organization membership — links users to organizations with roles.
+
+    Replaces the legacy allowed_campaign_ids/allowed_customer_ids JSONB
+    arrays on the User model with proper relational membership.
+    """
+    __tablename__ = "organization_members"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # Role: owner, admin, member, viewer
+    role = Column(String(50), nullable=False, default='member')
+    permissions = Column(JSONB, default=dict)
+
+    # Status
+    status = Column(String(20), default='active', nullable=False)
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="members")
+    user = relationship("User", backref="organization_memberships")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'user_id', name='uq_org_member_org_user'),
+        Index('ix_org_member_user', 'user_id'),
+        Index('ix_org_member_org', 'organization_id'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationMember(org={self.organization_id}, user={self.user_id}, role='{self.role}')>"
+
+
+class OrganizationGoogleAdsAccount(Base):
+    """
+    Google Ads account connections per organization.
+
+    Links Google Ads customer IDs to organizations (not individual users).
+    Supports the multi-tenant learning plan Phase 4.
+    """
+    __tablename__ = "organization_google_ads_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    customer_id = Column(BigInteger, nullable=False)  # Google Ads customer ID
+    customer_name = Column(String(255), nullable=True)
+    refresh_token = Column(Text, nullable=True)  # Encrypted
+    access_token = Column(Text, nullable=True)  # Encrypted
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    last_sync = Column(DateTime, nullable=True)
+    is_active = Column(Boolean, default=True)
+
+    # Relationship
+    organization = relationship("Organization", back_populates="google_ads_accounts")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'customer_id', name='uq_org_gads_org_customer'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationGoogleAdsAccount(org={self.organization_id}, customer_id={self.customer_id})>"
+
+
+class OrganizationMetaAdsAccount(Base):
+    """
+    Meta Ads account connections per organization.
+
+    Links Meta (Facebook) Ads account IDs to organizations.
+    """
+    __tablename__ = "organization_meta_ads_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    account_id = Column(String(50), nullable=False)
+    account_name = Column(String(255), nullable=True)
+    access_token = Column(Text, nullable=True)  # Encrypted
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    last_sync = Column(DateTime, nullable=True)
+    is_active = Column(Boolean, default=True)
+
+    # Relationship
+    organization = relationship("Organization", back_populates="meta_ads_accounts")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'account_id', name='uq_org_meta_org_account'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
+
+
+class AuditLog(Base):
+    """
+    Audit log for HIPAA compliance.
+
+    Captures all data access with user, timestamp, IP, and changes.
+    Required for HIPAA access controls and audit reporting.
+    """
+    __tablename__ = "audit_log"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+
+    # Action details
+    action = Column(String(50), nullable=False)  # view, create, update, delete, export
+    resource_type = Column(String(100), nullable=False)
+    resource_id = Column(String(100), nullable=True)
+
+    # Context
+    ip_address = Column(String(45), nullable=True)  # Supports IPv6
+    changes = Column(JSONB, nullable=True)
+
+    # Timestamp
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_audit_log_org_created', 'organization_id', 'created_at'),
+        Index('ix_audit_log_user_created', 'user_id', 'created_at'),
+        Index('ix_audit_log_action', 'action', 'resource_type'),
+    )
+
+    def __repr__(self):
+        return f"<AuditLog(id={self.id}, action='{self.action}', resource='{self.resource_type}')>"
+
+
+# =============================================================================
+# UNIFIED OAUTH CONNECTIONS (replaces saas_oauth_connections +
+# organization_google_ads_accounts + organization_meta_ads_accounts)
+# =============================================================================
+
+class OrganizationOAuthConnection(Base):
+    """
+    Unified OAuth connection table for all external service integrations.
+
+    Stores encrypted access/refresh tokens at the organization level for:
+    - Google Ads (MCC and individual accounts)
+    - Google Analytics 4
+    - Salesforce CRM
+    - Meta (Facebook) Ads
+    - Call Tracking Metrics (API key)
+    """
+    __tablename__ = "organization_oauth_connections"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    connected_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    # Service identification
+    service = Column(String(50), nullable=False)  # google_ads, ga4, salesforce, ctm, meta_ads
+
+    # OAuth tokens (encrypted at rest using Fernet)
+    access_token_encrypted = Column(Text, nullable=True)
+    refresh_token_encrypted = Column(Text, nullable=True)
+    token_expires_at = Column(DateTime, nullable=True)
+
+    # Service-specific data
+    account_id = Column(String(255), nullable=True)  # e.g., Google Ads customer ID
+    account_name = Column(String(255), nullable=True)
+    scopes = Column(ARRAY(String), nullable=True)
+
+    # Connection health tracking
+    is_connected = Column(Boolean, default=False)
+    is_healthy = Column(Boolean, default=False)
+    last_refresh_at = Column(DateTime, nullable=True)
+    last_health_check = Column(DateTime, nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    # Timestamps
+    connected_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="oauth_connections")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'service', 'account_id', name='uix_org_oauth_service_account'),
+        Index('ix_org_oauth_service', 'service'),
+        Index('ix_org_oauth_health', 'is_connected', 'is_healthy'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationOAuthConnection(org={self.organization_id}, service={self.service}, connected={self.is_connected})>"
+
+    def set_access_token(self, token: str) -> None:
+        """Set the access token with encryption."""
+        from app.core.encryption import encrypt_token
+        self.access_token_encrypted = encrypt_token(token) if token else None
+
+    def get_access_token(self):
+        """Get the decrypted access token."""
+        if not self.access_token_encrypted:
+            return None
+        from app.core.encryption import decrypt_token
+        return decrypt_token(self.access_token_encrypted)
+
+    def set_refresh_token(self, token: str) -> None:
+        """Set the refresh token with encryption."""
+        from app.core.encryption import encrypt_token
+        self.refresh_token_encrypted = encrypt_token(token) if token else None
+
+    def get_refresh_token(self):
+        """Get the decrypted refresh token."""
+        if not self.refresh_token_encrypted:
+            return None
+        from app.core.encryption import decrypt_token
+        return decrypt_token(self.refresh_token_encrypted)
+
+    def set_tokens(self, access_token: str, refresh_token=None, expires_at=None) -> None:
+        """Set both tokens with encryption in a single call."""
+        self.set_access_token(access_token)
+        if refresh_token:
+            self.set_refresh_token(refresh_token)
+        if expires_at:
+            self.token_expires_at = expires_at
+
+    def is_token_expired(self) -> bool:
+        """Check if the access token has expired."""
+        if not self.token_expires_at:
+            return False
+        return datetime.utcnow() > self.token_expires_at
+
+
+# =============================================================================
+# ORGANIZATION BILLING EVENTS (replaces saas_billing_events)
+# =============================================================================
+
+class OrganizationBillingEvent(Base):
+    """
+    Audit log for Stripe billing events at the organization level.
+
+    Records all webhook events for debugging, compliance, and analytics.
+    """
+    __tablename__ = "organization_billing_events"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+
+    # Stripe event data
+    stripe_event_id = Column(String(255), nullable=False, unique=True)
+    event_type = Column(String(100), nullable=False)
+    amount_cents = Column(Integer, nullable=True)
+    currency = Column(String(3), nullable=True)
+    status = Column(String(50), nullable=True)
+    event_metadata = Column(JSONB, nullable=True)
+
+    # Timestamp
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="billing_events")
+
+    __table_args__ = (
+        Index('ix_org_billing_event_type', 'event_type'),
+        Index('ix_org_billing_org_created', 'organization_id', 'created_at'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationBillingEvent(id={self.id}, type={self.event_type})>"

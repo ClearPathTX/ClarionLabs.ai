@@ -16,9 +16,10 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 
-from app.db.session import get_app_db, get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
+    OrganizationMember,
     PowerDialerLead,
     RepDialerSessionDB,
     DialerCallAttemptDB,
@@ -39,6 +40,7 @@ from app.models.auto_dialer_schemas import (
 )
 from app.core.security import get_current_user
 from app.services.auto_dialer_service import RepDialerSessionManager
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +75,9 @@ async def require_rep_admin(current_user: User = Depends(get_current_user)) -> U
 @router.get("/admin/reps/status", response_model=AdminDashboardResponse)
 async def get_all_reps_status(
     current_user: User = Depends(require_rep_admin),
-    db: Session = Depends(get_app_db),
-    mkt_db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get status of all rep dialer sessions for admin dashboard.
@@ -85,10 +88,15 @@ async def get_all_reps_status(
     - Lead breakdowns, call metrics, performance rates
     - Total active calls across all reps
     """
-    # Get all rep users from app database
+    # Get all rep users from app database (users linked via org membership)
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
     reps = db.query(User).filter(
         User.role.in_(['rep', 'rep_admin']),
-        User.is_active == True
+        User.is_active == True,
+        User.id.in_(org_user_ids),
     ).all()
     rep_ids = [r.id for r in reps]
 
@@ -97,7 +105,9 @@ async def get_all_reps_status(
     live_sessions = {s['rep_id']: s for s in manager.get_all_sessions_status()}
 
     # Get persisted sessions from marketing database
-    persisted_sessions = mkt_db.query(RepDialerSessionDB).all()
+    persisted_sessions = mkt_db.query(RepDialerSessionDB).filter(
+        RepDialerSessionDB.organization_id == ctx.org_id,
+    ).all()
     persisted_map = {s.rep_id: s for s in persisted_sessions}
 
     # Batch query: Lead status breakdown per rep
@@ -107,7 +117,10 @@ async def get_all_reps_status(
             PowerDialerLead.dialer_status,
             func.count(PowerDialerLead.id),
         )
-        .filter(PowerDialerLead.assigned_rep_id.in_(rep_ids))
+        .filter(
+            PowerDialerLead.assigned_rep_id.in_(rep_ids),
+            PowerDialerLead.organization_id == ctx.org_id,
+        )
         .group_by(PowerDialerLead.assigned_rep_id, PowerDialerLead.dialer_status)
         .all()
     )
@@ -125,6 +138,7 @@ async def get_all_reps_status(
         .filter(
             PowerDialerLead.assigned_rep_id.in_(rep_ids),
             PowerDialerLead.last_outcome != None,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
         .group_by(PowerDialerLead.assigned_rep_id, PowerDialerLead.last_outcome)
         .all()
@@ -150,6 +164,7 @@ async def get_all_reps_status(
             DialerCallAttemptDB.rep_id.in_(rep_ids),
             DialerCallAttemptDB.started_at >= today_start,
             DialerCallAttemptDB.status == 'completed',
+            DialerCallAttemptDB.organization_id == ctx.org_id,
         )
         .group_by(DialerCallAttemptDB.rep_id)
         .all()
@@ -176,6 +191,7 @@ async def get_all_reps_status(
             DialerCallAttemptDB.rep_id.in_(rep_ids),
             DialerCallAttemptDB.started_at >= today_start,
             DialerCallAttemptDB.outcome != None,
+            DialerCallAttemptDB.organization_id == ctx.org_id,
         )
         .group_by(DialerCallAttemptDB.rep_id, DialerCallAttemptDB.outcome)
         .all()
@@ -193,6 +209,7 @@ async def get_all_reps_status(
         .filter(
             PowerDialerLead.assigned_rep_id.in_(rep_ids),
             PowerDialerLead.facility_name != None,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
         .group_by(PowerDialerLead.assigned_rep_id)
         .all()
@@ -208,6 +225,7 @@ async def get_all_reps_status(
         .filter(
             PowerDialerLead.assigned_rep_id.in_(rep_ids),
             PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry_scheduled']),
+            PowerDialerLead.organization_id == ctx.org_id,
         )
         .group_by(PowerDialerLead.assigned_rep_id)
         .all()
@@ -343,7 +361,8 @@ async def get_rep_history(
     rep_id: int,
     days: int = Query(default=14, ge=1, le=90),
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get historical analytics for a rep over a date range.
@@ -361,6 +380,7 @@ async def get_rep_history(
             RepDailyStatsDB.rep_id == rep_id,
             RepDailyStatsDB.stat_date >= start_date,
             RepDailyStatsDB.stat_date <= today,
+            RepDailyStatsDB.organization_id == ctx.org_id,
         )
         .order_by(RepDailyStatsDB.stat_date.asc())
         .all()
@@ -446,7 +466,8 @@ async def get_rep_history(
 async def assign_leads_to_rep(
     request: LeadAssignmentRequest,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Assign leads to a specific rep.
@@ -459,7 +480,9 @@ async def assign_leads_to_rep(
     - overwrite_existing=False: Only assign unassigned leads (default)
     - overwrite_existing=True: Reassign even if already assigned to another rep
     """
-    query = mkt_db.query(PowerDialerLead)
+    query = mkt_db.query(PowerDialerLead).filter(
+        PowerDialerLead.organization_id == ctx.org_id,
+    )
 
     if request.lead_ids:
         # Individual lead assignment
@@ -503,7 +526,8 @@ async def assign_leads_to_rep(
 async def unassign_leads(
     request: UnassignLeadsRequest,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Unassign leads (set assigned_rep_id to NULL).
@@ -513,7 +537,9 @@ async def unassign_leads(
     - All leads from a facility
     - All leads assigned to a specific rep
     """
-    query = mkt_db.query(PowerDialerLead)
+    query = mkt_db.query(PowerDialerLead).filter(
+        PowerDialerLead.organization_id == ctx.org_id,
+    )
 
     if request.lead_ids:
         query = query.filter(PowerDialerLead.id.in_(request.lead_ids))
@@ -546,7 +572,8 @@ async def unassign_leads(
 @router.get("/admin/leads/unassigned", response_model=List[FacilityLeadSummary])
 async def get_unassigned_leads_summary(
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get summary of unassigned leads by facility.
@@ -560,6 +587,7 @@ async def get_unassigned_leads_summary(
     ).filter(
         PowerDialerLead.assigned_rep_id == None,
         PowerDialerLead.dialer_status.in_(['pending', 'retry_scheduled']),
+        PowerDialerLead.organization_id == ctx.org_id,
     ).group_by(
         PowerDialerLead.facility_name
     ).all()
@@ -577,7 +605,8 @@ async def get_unassigned_leads_summary(
 async def get_rep_lead_summary(
     rep_id: int,
     current_user: User = Depends(require_rep_admin),
-    mkt_db: Session = Depends(get_marketing_db),
+    mkt_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get summary of leads assigned to a specific rep, grouped by facility.
@@ -588,6 +617,7 @@ async def get_rep_lead_summary(
     ).filter(
         PowerDialerLead.assigned_rep_id == rep_id,
         PowerDialerLead.dialer_status.in_(['pending', 'retry_scheduled']),
+        PowerDialerLead.organization_id == ctx.org_id,
     ).group_by(
         PowerDialerLead.facility_name
     ).all()

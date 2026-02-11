@@ -15,7 +15,7 @@ from typing import Optional
 from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     DialerCallAttemptDB,
     RepSessionEventDB,
@@ -40,6 +40,7 @@ class RepAnalyticsService:
         lead_state: Optional[str] = None,
         facility_name: Optional[str] = None,
         attempt_number: Optional[int] = None,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> Optional[DialerCallAttemptDB]:
         """
@@ -63,7 +64,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
@@ -79,6 +80,7 @@ class RepAnalyticsService:
                 lead_state=lead_state,
                 facility_name=facility_name,
                 attempt_number=attempt_number,
+                organization_id=organization_id,
                 status='dialing',
                 started_at=datetime.utcnow(),
             )
@@ -108,6 +110,7 @@ class RepAnalyticsService:
         call_sid: str,
         status: str,
         timestamp: datetime,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> bool:
         """
@@ -124,12 +127,15 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
 
-            attempt = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid).first()
+            query = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid)
+            if organization_id is not None:
+                query = query.filter(DialerCallAttemptDB.organization_id == organization_id)
+            attempt = query.first()
 
             if not attempt:
                 logger.warning(f"Call attempt not found: {call_sid}")
@@ -174,6 +180,7 @@ class RepAnalyticsService:
         ended_at: datetime,
         total_duration: Optional[int] = None,
         transfer_success: Optional[bool] = None,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> bool:
         """
@@ -192,12 +199,15 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
 
-            attempt = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid).first()
+            query = db.query(DialerCallAttemptDB).filter_by(call_sid=call_sid)
+            if organization_id is not None:
+                query = query.filter(DialerCallAttemptDB.organization_id == organization_id)
+            attempt = query.first()
 
             if not attempt:
                 logger.warning(f"Call attempt not found: {call_sid}")
@@ -229,6 +239,7 @@ class RepAnalyticsService:
                 RepAnalyticsService.update_daily_stats_for_call(
                     rep_id=attempt.rep_id,
                     call_attempt=attempt,
+                    organization_id=organization_id,
                     db=db,
                 )
 
@@ -258,6 +269,7 @@ class RepAnalyticsService:
         active_calls: int = 0,
         completed_today: int = 0,
         transferred_today: int = 0,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> bool:
         """
@@ -283,7 +295,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
@@ -302,6 +314,7 @@ class RepAnalyticsService:
                 active_calls_at_event=active_calls,
                 completed_today_at_event=completed_today,
                 transferred_today_at_event=transferred_today,
+                organization_id=organization_id,
             )
 
             db.add(event)
@@ -328,6 +341,7 @@ class RepAnalyticsService:
     def update_daily_stats_for_call(
         rep_id: int,
         call_attempt: DialerCallAttemptDB,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> bool:
         """
@@ -343,7 +357,7 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
@@ -405,6 +419,7 @@ class RepAnalyticsService:
                     unique_leads_called=1 if call_attempt.lead_id else 0,
                     first_call_at=call_attempt.started_at,
                     last_call_at=call_attempt.started_at,
+                    organization_id=organization_id,
                     created_at=datetime.utcnow(),
                 )
                 .on_conflict_do_update(
@@ -435,6 +450,7 @@ class RepAnalyticsService:
         rep_id: int,
         start_date: datetime,
         end_date: datetime,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> list:
         """
@@ -451,21 +467,22 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
 
-            calls = (
+            query = (
                 db.query(DialerCallAttemptDB)
                 .filter(
                     DialerCallAttemptDB.rep_id == rep_id,
                     DialerCallAttemptDB.started_at >= start_date,
                     DialerCallAttemptDB.started_at <= end_date,
                 )
-                .order_by(DialerCallAttemptDB.started_at.desc())
-                .all()
             )
+            if organization_id is not None:
+                query = query.filter(DialerCallAttemptDB.organization_id == organization_id)
+            calls = query.order_by(DialerCallAttemptDB.started_at.desc()).all()
 
             return calls
 
@@ -482,6 +499,7 @@ class RepAnalyticsService:
         rep_id: int,
         start_date: date,
         end_date: date,
+        organization_id: Optional[str] = None,
         db: Optional[Session] = None,
     ) -> list:
         """
@@ -498,21 +516,22 @@ class RepAnalyticsService:
         """
         try:
             if db is None:
-                db = MarketingSessionLocal()
+                db = get_unscoped_session()
                 close_session = True
             else:
                 close_session = False
 
-            stats = (
+            query = (
                 db.query(RepDailyStatsDB)
                 .filter(
                     RepDailyStatsDB.rep_id == rep_id,
                     RepDailyStatsDB.stat_date >= start_date,
                     RepDailyStatsDB.stat_date <= end_date,
                 )
-                .order_by(RepDailyStatsDB.stat_date.desc())
-                .all()
             )
+            if organization_id is not None:
+                query = query.filter(RepDailyStatsDB.organization_id == organization_id)
+            stats = query.order_by(RepDailyStatsDB.stat_date.desc()).all()
 
             return stats
 

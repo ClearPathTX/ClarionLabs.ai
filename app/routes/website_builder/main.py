@@ -13,8 +13,9 @@ from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_clearpath_employee
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, Website, WebsitePage, WebsiteAsset, WebsiteDeployment
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import (
     CreateWebsiteRequest,
@@ -108,7 +109,8 @@ async def list_section_categories(
 async def create_website(
     request: CreateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Create a new website project.
@@ -123,6 +125,7 @@ async def create_website(
     # Create website record
     website = Website(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         name=request.name,
         description=request.description,
         template_id=request.template_id or "blank",
@@ -177,10 +180,12 @@ async def list_websites(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """List all websites for the current user"""
     query = db.query(Website).filter(Website.user_id == current_user.id)
+    query = apply_org_filter(query, Website, ctx.org_id)
 
     if status:
         query = query.filter(Website.status == status)
@@ -214,13 +219,16 @@ async def list_websites(
 async def get_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a website with all its pages, assets, and deployments"""
-    website = db.query(Website).filter(
+    get_q = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
-    ).first()
+    )
+    get_q = apply_org_filter(get_q, Website, ctx.org_id)
+    website = get_q.first()
 
     if not website:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -284,13 +292,16 @@ async def update_website(
     website_id: int,
     request: UpdateWebsiteRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update a website's settings"""
-    website = db.query(Website).filter(
+    update_q = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
-    ).first()
+    )
+    update_q = apply_org_filter(update_q, Website, ctx.org_id)
+    website = update_q.first()
 
     if not website:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -317,13 +328,16 @@ async def update_website(
 async def delete_website(
     website_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a website and all its pages, assets, and deployments"""
-    website = db.query(Website).filter(
+    del_q = db.query(Website).filter(
         Website.id == website_id,
         Website.user_id == current_user.id
-    ).first()
+    )
+    del_q = apply_org_filter(del_q, Website, ctx.org_id)
+    website = del_q.first()
 
     if not website:
         raise HTTPException(status_code=404, detail="Website not found")
@@ -345,7 +359,8 @@ async def create_page(
     website_id: int,
     request: CreatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Add a new page to a website"""
     website = db.query(Website).filter(
@@ -415,7 +430,8 @@ async def update_page(
     page_id: int,
     request: UpdatePageRequest,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update a page's content and settings"""
     website = db.query(Website).filter(
@@ -486,7 +502,8 @@ async def delete_page(
     website_id: int,
     page_id: int,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a page from a website"""
     website = db.query(Website).filter(
@@ -517,7 +534,8 @@ async def reorder_pages(
     website_id: int,
     page_ids: List[int],
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Reorder pages by providing ordered list of page IDs"""
     website = db.query(Website).filter(
@@ -553,7 +571,8 @@ async def add_section(
     section: SectionConfig,
     position: Optional[int] = Query(None, description="Position to insert at (default: end)"),
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Add a section to a page"""
     website = db.query(Website).filter(
@@ -596,7 +615,8 @@ async def remove_section(
     page_id: int,
     section_id: str,
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Remove a section from a page"""
     website = db.query(Website).filter(
@@ -631,10 +651,13 @@ async def remove_section(
 @router.get("/stats/summary")
 async def get_website_stats(
     current_user: User = Depends(get_current_clearpath_employee),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get summary statistics for the user's websites"""
-    total_websites = db.query(Website).filter(Website.user_id == current_user.id).count()
+    stats_q = db.query(Website).filter(Website.user_id == current_user.id)
+    stats_q = apply_org_filter(stats_q, Website, ctx.org_id)
+    total_websites = stats_q.count()
     draft_websites = db.query(Website).filter(
         Website.user_id == current_user.id,
         Website.status == "draft"

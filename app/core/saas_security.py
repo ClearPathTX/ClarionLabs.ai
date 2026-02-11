@@ -21,8 +21,8 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import get_app_db
-from app.models.saas_models import SaaSUser, SaaSRefreshToken
+from app.db.session import get_db
+from app.models.saas_models import SaaSRefreshToken
 
 # JWT Bearer token authentication
 saas_security = HTTPBearer()
@@ -62,13 +62,15 @@ def get_password_hash(password: str) -> str:
 # =============================================================================
 
 def create_saas_access_token(
-    user_id: str,
+    user_id,
     email: str,
     expires_delta: Optional[timedelta] = None
 ) -> str:
     """
     Create a JWT access token for SaaS user.
-    Default expiry: 30 minutes
+    Default expiry: 30 minutes.
+
+    user_id: Integer ID from unified users table (or legacy UUID string during transition).
     """
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -209,77 +211,44 @@ def revoke_all_user_tokens(db: Session, user_id: str) -> int:
 
 async def get_current_saas_user(
     credentials: HTTPAuthorizationCredentials = Security(saas_security),
-    db: Session = Depends(get_app_db)
-) -> SaaSUser:
+    db: Session = Depends(get_db)
+) -> "User":
     """
     Get the current authenticated SaaS user from JWT token.
-    Use as dependency in protected SaaS routes.
+    Thin wrapper around unified get_current_user that validates user_type='saas'.
+
+    Returns a User object from the unified users table.
     """
-    if not credentials:
-        logger.warning("SaaS auth failed: No credentials provided")
+    from app.core.security import get_current_user as _get_unified_user
+
+    user = await _get_unified_user(credentials=credentials, db=db)
+
+    if getattr(user, 'user_type', 'internal') != 'saas':
+        logger.warning(f"Non-SaaS user {user.id} attempted SaaS-only endpoint")
         raise HTTPException(
-            status_code=401,
-            detail="Not authenticated",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=403,
+            detail="SaaS access required"
         )
 
-    token = credentials.credentials
-    logger.debug(f"SaaS auth attempt with token: {token[:20]}...")
-
-    payload = decode_saas_access_token(token)
-
-    user_id = payload.get("sub")
-    if not user_id:
-        logger.warning(f"No user_id in SaaS token payload")
-        raise HTTPException(
-            status_code=401,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Fetch user from database
-    user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
-    if not user:
-        logger.warning(f"SaaS user not found: {user_id}")
-        raise HTTPException(
-            status_code=401,
-            detail="User not found",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    if not user.is_active:
-        logger.warning(f"Inactive SaaS user attempted access: {user_id}")
-        raise HTTPException(status_code=400, detail="Inactive user")
-
-    # Update last login
-    user.last_login = datetime.utcnow()
-    db.commit()
-
-    logger.debug(f"SaaS auth successful: {user.email}")
     return user
 
 
 async def get_current_saas_user_optional(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(saas_security_optional),
-    db: Session = Depends(get_app_db)
-) -> Optional[SaaSUser]:
+    db: Session = Depends(get_db)
+) -> Optional["User"]:
     """
     Get current SaaS user if token provided, otherwise return None.
-    Use for endpoints that work with or without authentication.
+    Returns a User object from the unified users table.
     """
     if not credentials:
         return None
 
     try:
-        payload = decode_saas_access_token(credentials.credentials)
-        user_id = payload.get("sub")
-        if not user_id:
+        from app.core.security import get_current_user as _get_unified_user
+        user = await _get_unified_user(credentials=credentials, db=db)
+        if getattr(user, 'user_type', 'internal') != 'saas':
             return None
-
-        user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
-        if not user or not user.is_active:
-            return None
-
         return user
     except Exception:
         return None

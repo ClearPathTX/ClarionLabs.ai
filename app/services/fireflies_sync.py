@@ -99,7 +99,7 @@ class FirefliesSyncService:
             logger.error(f"Error syncing Fireflies transcripts: {e}")
             return {"success": False, "error": str(e)}
 
-    async def sync_for_user(self, db: Session, user_email: str) -> dict:
+    async def sync_for_user(self, db: Session, user_email: str, organization_id: str = None) -> dict:
         """
         Sync transcripts and only create tasks where the user is mentioned
 
@@ -170,7 +170,8 @@ class FirefliesSyncService:
                         transcript_id=transcript_id,
                         user_id=user.id,  # User is the creator
                         db_session=db,
-                        task_assignments=user_assignments
+                        task_assignments=user_assignments,
+                        organization_id=organization_id
                     )
                     new_tasks_count += len(task_ids)
                     logger.info(f"Created {len(task_ids)} tasks for {user_email} from transcript {transcript_id} (smart matching)")

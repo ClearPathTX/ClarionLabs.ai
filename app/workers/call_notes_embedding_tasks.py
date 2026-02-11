@@ -10,7 +10,7 @@ Celery tasks for:
 from datetime import datetime, timedelta
 from sqlalchemy import text
 from loguru import logger
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.llm.embedding_service import EmbeddingService
 
 
@@ -24,7 +24,7 @@ def embed_all_call_notes():
     """
     logger.info("🚀 Starting bulk embedding task for all call notes...")
 
-    db = MarketingSessionLocal()
+    db = get_unscoped_session()
     embedding_service = EmbeddingService()
 
     try:
@@ -114,7 +114,7 @@ def embed_call_notes_batch(offset: int = 0, limit: int = 1000):
     """
     logger.info(f"Processing batch: offset={offset}, limit={limit}")
 
-    db = MarketingSessionLocal()
+    db = get_unscoped_session()
     embedding_service = EmbeddingService()
 
     try:
@@ -174,7 +174,7 @@ def embed_new_call_notes_daily():
     """
     logger.info("🌅 Running daily embedding task for new call notes...")
 
-    db = MarketingSessionLocal()
+    db = get_unscoped_session()
     embedding_service = EmbeddingService()
 
     try:

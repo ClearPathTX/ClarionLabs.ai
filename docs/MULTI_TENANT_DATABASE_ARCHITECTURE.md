@@ -11,6 +11,45 @@ This provides the best balance of strict data isolation, operational simplicity,
 
 ---
 
+## Implementation Progress
+
+| Phase | Description | Status |
+|-------|-------------|--------|
+| Phase 1 | Create Organization Model | **COMPLETE** |
+| Phase 2 | Add organization_id to Existing Tables | **COMPLETE** |
+| Phase 3 | Data Migration (backfill organization_ids) | **COMPLETE** |
+| Phase 4 | Enable Row Level Security | Not Started |
+| Phase 5 | Update Application Layer (tenant filtering) | **COMPLETE** |
+| Phase 6 | Database Consolidation (single DB) | **COMPLETE** |
+| Phase 7 | Server Defaults (migration 038) | **COMPLETE** |
+| Production Deployment | Migrations 032-038 run on production DB | **COMPLETE** |
+
+### What's Been Done
+
+- **Alembic migrations 032-038** created and deployed to production:
+  - `032` — Consolidate `clearpath_app_db` tables into `clarion_postgres`
+  - `033` — Organization models (`organizations`, `organization_members`, audit_log, etc.)
+  - `034` — Align schema after consolidation
+  - `035` — Add `organization_id` column to all tenant-scoped tables
+  - `036` — Backfill `organization_id` values across all rows
+  - `037` — Enforce NOT NULL on `organization_id` columns
+  - `038` — Add server defaults (`DEFAULT '00000000-0000-4000-a000-000000000001'`) on all org_id columns
+- **Application-layer tenant filtering** across 60+ route files, 16 workers, 7 services
+- **TenantContext middleware** (`app/core/tenant.py`) resolves org from user membership
+- **21 cross-tenant isolation tests** passing (conversation, notification, template, token, security event isolation)
+- **Database consolidation** validated — app runs on single `clarion_postgres` DB (no `clearpath_app_db` needed)
+- **Production backups** created on EC2 at `/home/ubuntu/db-backups/`
+- **`config.py` SSL fix** — `_sslmode` now hostname-based (localhost=disable, RDS=require)
+
+### What's Remaining
+
+- **RLS policies** (Phase 4) — not yet implemented; current isolation is application-layer via `TenantContext`
+- **Audit log implementation** — table defined in schema but logging not wired up
+- **Legacy field deprecation** — `allowed_campaign_ids`, `allowed_customer_ids` still on User model
+- **Learning system updates** — `search_term_learning_tasks.py` and `search_term_optimizer.py` need org_id for account/industry-tier learnings
+
+---
+
 ## Why Single Database?
 
 | Factor | Current (Two DBs) | Single DB + RLS | DB per Tenant |
@@ -33,12 +72,14 @@ This provides the best balance of strict data isolation, operational simplicity,
 
 ---
 
-## Current State
+## Current State (Production)
 
-- **clarion_postgres**: Marketing data (Google Ads, Meta, CRM, B.E.N., power dialer leads)
-- **clearpath_app_db**: App data (users, conversations, notifications, outbound calls)
-- **Multi-tenancy**: JSONB arrays on User (`allowed_campaign_ids`, `allowed_customer_ids`)
-- **Isolation**: Application-layer only - no database enforcement
+- **clarion_postgres**: Single consolidated database — all tables (marketing + app) with `organization_id` NOT NULL + server default on every tenant-scoped table
+- **clearpath_app_db**: No longer used — all data consolidated into `clarion_postgres`
+- **Migrations**: 032-038 deployed to production
+- **Multi-tenancy**: `TenantContext` middleware resolves org from `saas_organization_members`, every query filtered by `organization_id`
+- **Isolation**: Application-layer filtering via `TenantContext` (RLS not yet enabled)
+- **Server defaults**: All `organization_id` columns have `DEFAULT '00000000-0000-4000-a000-000000000001'` — safety net for workers/webhooks that omit org_id
 - **Learning System (Phase 1 complete)**: 140 global patterns in `search_term_learnings` table
 
 ---
@@ -49,10 +90,10 @@ Your existing [MULTI_TENANT_LEARNING_PLAN.md](MULTI_TENANT_LEARNING_PLAN.md) out
 
 | Phase | Description | Status | DB Architecture Dependency |
 |-------|-------------|--------|---------------------------|
-| Phase 1 | Global Learnings | ✅ Done | No tenant isolation needed |
+| Phase 1 | Global Learnings | Done | No tenant isolation needed |
 | Phase 2 | Account-Level Segmentation | Planned | Needs `organization_id` on data tables |
 | Phase 3 | Industry Segmentation | Planned | Needs `industry` field on Organizations |
-| Phase 4 | Multi-Tenant User System | Planned | **This plan provides the foundation** |
+| Phase 4 | Multi-Tenant User System | **Done (app layer)** | **Foundation now in place** |
 | Phase 5 | Frontend Dashboard | Planned | Depends on Phase 4 |
 
 **This database plan provides the foundation for Phases 2-5** by establishing:
@@ -65,132 +106,43 @@ Your existing [MULTI_TENANT_LEARNING_PLAN.md](MULTI_TENANT_LEARNING_PLAN.md) out
 
 ## Implementation Plan
 
-### Phase 1: Create Organization Model
+### Phase 1: Create Organization Model — COMPLETE
 
-Add new tables to handle multi-tenancy:
+New tables created via migrations 032-033:
 
-**New Tables:**
+- `saas_organizations` — Core tenant entity (id, name, slug, industry, NPI, settings, status)
+- `saas_organization_members` — User-to-org membership (user_id, organization_id, role, status)
 
-```sql
--- Core tenant entity
-CREATE TABLE organizations (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name VARCHAR(255) NOT NULL,
-    slug VARCHAR(100) UNIQUE NOT NULL,  -- URL-safe identifier
+**Actual table names** use `saas_` prefix (differs from original plan's unprefixed names). Models defined in `app/models/saas_models.py`.
 
-    -- Business details
-    legal_name VARCHAR(255),
-    tax_id VARCHAR(20),  -- EIN for HIPAA BAA
+**Migration files:**
+- `032_add_saas_organization_tables.py`
+- `033_add_user_org_membership.py` (creates default org, links all existing users)
 
-    -- Industry classification (for Phase 3 learnings)
-    industry VARCHAR(50),  -- 'addiction_treatment', 'legal_services', 'healthcare', etc.
+### Phase 2: Add organization_id to Existing Tables — COMPLETE
 
-    -- Healthcare provider info (for B.E.N.)
-    npi VARCHAR(10),
-    taxonomy_code VARCHAR(20),
-    address JSONB,
-    phone VARCHAR(20),
+`organization_id` (VARCHAR, NOT NULL) added to all tenant-scoped tables via migration 035, enforced NOT NULL via migration 037.
 
-    -- Settings
-    settings JSONB DEFAULT '{}',
+**Tables with organization_id:**
+- Marketing: campaign_performance, keyword_performance, search_term_performance, ad_group_performance, ads_performance, call_level_data, crm_enhancement, meta_ads_*, power_dialer_leads, ben_patients, ben_eligibility_checks
+- App: conversations, messages, notifications, outbound_calls, message_templates, token_usage, security_events, prospector_*, facility_services, and all others
+- Learning: search_term_learnings
 
-    -- Status
-    status VARCHAR(20) DEFAULT 'active',
+**Migration files:**
+- `035_add_organization_id_to_all_tables.py`
+- `037_enforce_organization_id_not_null.py`
 
-    -- Timestamps
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
+### Phase 3: Data Migration — COMPLETE
 
--- Google Ads account connections (per organization)
--- Aligns with MULTI_TENANT_LEARNING_PLAN Phase 4
-CREATE TABLE organization_google_ads_accounts (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    customer_id BIGINT NOT NULL,  -- Google Ads customer ID
-    customer_name VARCHAR(255),
-    refresh_token TEXT,  -- Encrypted
-    access_token TEXT,   -- Encrypted
-    connected_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    last_sync TIMESTAMP WITH TIME ZONE,
-    is_active BOOLEAN DEFAULT true,
-    UNIQUE(organization_id, customer_id)
-);
+Migration 036 backfills `organization_id` on all historical data:
+1. Identifies the default organization from `saas_organizations`
+2. Sets `organization_id` on every row in every tenant-scoped table
+3. Verified: 0 NULL values remaining across all tables
 
--- Meta Ads account connections (per organization)
-CREATE TABLE organization_meta_ads_accounts (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    account_id VARCHAR(50) NOT NULL,
-    account_name VARCHAR(255),
-    access_token TEXT,  -- Encrypted
-    connected_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    last_sync TIMESTAMP WITH TIME ZONE,
-    is_active BOOLEAN DEFAULT true,
-    UNIQUE(organization_id, account_id)
-);
+**Migration file:**
+- `036_backfill_organization_ids.py`
 
--- Organization membership (users belong to organizations)
-CREATE TABLE organization_members (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role VARCHAR(50) NOT NULL DEFAULT 'member',  -- owner, admin, member, viewer
-    permissions JSONB DEFAULT '{}',
-    status VARCHAR(20) DEFAULT 'active',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(organization_id, user_id)
-);
-
--- Audit log for HIPAA compliance
-CREATE TABLE audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    organization_id UUID REFERENCES organizations(id),
-    user_id INTEGER REFERENCES users(id),
-    action VARCHAR(50) NOT NULL,  -- view, create, update, delete, export
-    resource_type VARCHAR(100) NOT NULL,
-    resource_id VARCHAR(100),
-    ip_address INET,
-    changes JSONB,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-);
-```
-
-**Files to modify:**
-- `app/models/sqlalchemy_models.py` - Add Organization, OrganizationMember, OrganizationGoogleAdsAccount, AuditLog models
-
-### Phase 2: Add organization_id to Existing Tables
-
-Add `organization_id UUID REFERENCES organizations(id)` to all tenant-scoped tables:
-
-**Marketing tables:**
-- campaign_performance, keyword_performance, search_term_performance
-- ad_group_performance, ads_performance, call_level_data, crm_enhancement
-- meta_ads_accounts, meta_ads_campaigns, meta_ads_ad_sets, meta_ads_ads, meta_ads_insights_daily
-- power_dialer_leads, ben_patients, ben_eligibility_checks
-
-**Learning tables (for Phase 2-3 of learning plan):**
-- search_term_learnings: Add `organization_id` column (already planned: `customer_id`, `learning_tier`, `industry`)
-
-**App tables:**
-- conversations, messages (already have user_id - get org via user)
-- facility_services, prospector_* tables
-
-**Create indexes** on `organization_id` for RLS performance.
-
-### Phase 3: Data Migration
-
-Create migration script to:
-1. Identify unique tenants from existing patterns:
-   - Each `facility_name` on User model
-   - Each unique `customer_id` in campaign_performance
-   - Each unique `account_id` in meta_ads_accounts
-2. Create Organization records with industry classification
-3. Create OrganizationMember records linking users
-4. Create OrganizationGoogleAdsAccount records
-5. Backfill `organization_id` on all historical data
-
-### Phase 4: Enable Row Level Security
+### Phase 4: Enable Row Level Security — NOT STARTED
 
 ```sql
 -- Enable RLS on tenant tables
@@ -217,28 +169,39 @@ CREATE POLICY learning_aggregation ON search_term_performance
 
 **Important for Learning System:** The learning extraction task needs to read across all organizations to compute global/industry learnings. Create a separate database role (`app_learning_service`) with read-only access that bypasses tenant RLS.
 
-### Phase 5: Update Application Layer
+### Phase 5: Update Application Layer — COMPLETE
 
-**Security middleware updates:**
-- `app/core/security.py` - Add `get_current_organization()` dependency
-- Set PostgreSQL session variable `app.current_org_id` on each request
+**Tenant middleware (`app/core/tenant.py`):**
+- `TenantContext` class resolves organization from authenticated user's membership
+- `get_tenant_context` FastAPI dependency injected into all route endpoints
+- Supports `X-Organization-Id` header for multi-org users
 
-**Database session updates:**
-- `app/db/session.py` - Add:
-  - `get_db_with_tenant()` - Sets tenant RLS context
-  - `get_db_for_learning()` - Uses learning service role (no RLS)
+**Database session helpers (`app/db/session.py`):**
+- `get_org_scoped_session()` — returns session + org_id for filtered queries
+- `get_unscoped_session()` — for cross-tenant operations (learning aggregation)
+- `apply_org_filter()` — helper to add org filter to any SQLAlchemy query
 
-**Remove legacy filtering:**
-- Replace `filter_campaigns_by_user()` pattern with RLS
-- Remove manual `allowed_campaign_ids` filtering from endpoints
+**Application-layer coverage:**
+- 60+ route files — all queries filter by `ctx.org_id`, all creates stamp `organization_id`
+- 16 worker files — all Celery tasks propagate `organization_id`
+- 7 service files — all service methods accept and use `organization_id`
+- SecurityService — all 8 methods scoped to organization
 
-### Phase 6: Database Consolidation
+**Cross-tenant isolation tests (21 passing):**
+- TenantContext resolution (single/multi org, wrong org, inactive org)
+- Conversation, notification, message template, token usage, security event isolation
+- Cross-org ID access blocked (returns 404)
+- Create operations stamp correct org_id
 
-After RLS is working:
-1. Create unified database (or rename existing)
-2. Migrate all tables to single database
-3. Update connection config to use single DATABASE_URI
-4. Remove dual-database logic from session.py
+### Phase 6: Database Consolidation — COMPLETE
+
+Migration 032 consolidates `clearpath_app_db` tables into `clarion_postgres`:
+1. All tables from both databases now in single `clarion_postgres`
+2. `config.py` updated to use single `DATABASE_URI` (no more `APP_DATABASE_URI`)
+3. `session.py` uses single engine (no more `MarketingSessionLocal` / `AppSessionLocal` split)
+
+**Migration file:**
+- `032_consolidate_databases.py`
 
 ---
 
@@ -272,33 +235,36 @@ for org in get_all_organizations():
 
 ---
 
-## Migration Files Structure
+## Migration Files (Actual)
 
 ```
 alembic/versions/
-  xxx_create_organizations_table.py
-  xxx_create_organization_google_ads_accounts.py
-  xxx_create_organization_meta_ads_accounts.py
-  xxx_create_organization_members_table.py
-  xxx_create_audit_log_table.py
-  xxx_add_organization_id_to_marketing_tables.py
-  xxx_add_organization_id_to_learning_tables.py
-  xxx_backfill_organization_ids.py
-  xxx_enable_rls_policies.py
+  032_consolidate_databases.py             # Merge clearpath_app_db into clarion_postgres
+  033_add_organization_models.py           # Create organizations, organization_members, audit_log, etc.
+  034_align_schema_after_consolidation.py  # Fix column type mismatches between model/DB
+  035_add_organization_id_to_all_tables.py # Add organization_id column (nullable)
+  036_backfill_organization_ids.py         # Set organization_id on all rows
+  037_enforce_organization_id_not_null.py  # Make organization_id NOT NULL
+  038_add_org_id_server_defaults.py        # Add DEFAULT on all organization_id columns
+  (future) xxx_enable_rls_policies.py      # RLS policies
 ```
 
 ---
 
 ## Critical Files
 
-| File | Changes |
-|------|---------|
-| `app/models/sqlalchemy_models.py` | Add Organization, OrganizationMember, OrganizationGoogleAdsAccount, AuditLog; add organization_id to existing models |
-| `app/core/security.py` | Add tenant context management, organization dependencies |
-| `app/db/session.py` | Update session factories to set RLS context; add learning service session |
-| `app/core/config.py` | Consolidate to single DATABASE_URI |
-| `app/routes/analytics_api.py` | Remove manual campaign filtering (RLS handles it) |
-| `app/workers/search_term_learning_tasks.py` | Update to use organization_id for account-level learnings |
+| File | Changes | Status |
+|------|---------|--------|
+| `app/models/saas_models.py` | SaaSOrganization, SaaSOrganizationMember models | Done |
+| `app/models/sqlalchemy_models.py` | `organization_id` added to all models | Done |
+| `app/core/tenant.py` | TenantContext middleware, get_tenant_context dependency | Done |
+| `app/core/config.py` | Single DATABASE_URI, hostname-based SSL mode | Done |
+| `app/db/session.py` | Single engine, org-scoped session helpers | Done |
+| `app/services/security_service.py` | All 8 methods scoped to organization_id | Done |
+| `app/routes/*` (60+ files) | All endpoints use TenantContext filtering | Done |
+| `app/workers/*` (16 files) | All tasks propagate organization_id | Done |
+| `app/services/*` (7 files) | All services accept organization_id | Done |
+| `tests/test_tenant_isolation/` | 21 cross-tenant isolation tests | Done |
 
 ---
 
@@ -309,27 +275,28 @@ alembic/versions/
 │                         TENANT HIERARCHY                            │
 └─────────────────────────────────────────────────────────────────────┘
 
-┌─────────────────┐
-│  organizations  │──────────────┬─────────────────┬──────────────────┐
-│  (tenant root)  │              │                 │                  │
-│                 │              │                 │                  │
-│  - id (UUID)    │              │                 │                  │
-│  - name         │              │                 │                  │
-│  - industry     │◄── For Phase 3 learnings      │                  │
-│  - npi          │              │                 │                  │
-│  - status       │              │                 │                  │
-└────────┬────────┘              │                 │                  │
-         │                       │                 │                  │
-         │ 1:N                   │ 1:N             │ 1:N              │ 1:N
-         ▼                       ▼                 ▼                  ▼
-┌─────────────────┐  ┌───────────────────┐  ┌───────────────┐  ┌───────────────┐
-│ organization_   │  │ organization_     │  │ organization_ │  │ campaign_     │
-│ members         │  │ google_ads_       │  │ meta_ads_     │  │ performance   │
-│                 │  │ accounts          │  │ accounts      │  │               │
-│ - user_id ──────┼──│ - customer_id     │  │ - account_id  │  │ - org_id (FK) │
-│ - role          │  │ - refresh_token   │  │ - access_token│  │ - campaign_id │
-└────────┬────────┘  │ - org_id (FK)     │  │ - org_id (FK) │  │ - metrics...  │
-         │           └───────────────────┘  └───────────────┘  └───────────────┘
+┌─────────────────────┐
+│  saas_organizations  │──────────────┬──────────────────────────────┐
+│  (tenant root)       │              │                              │
+│                      │              │                              │
+│  - id (VARCHAR)      │              │                              │
+│  - name              │              │                              │
+│  - industry          │◄── For Phase 3 learnings                   │
+│  - npi               │              │                              │
+│  - status            │              │                              │
+└────────┬─────────────┘              │                              │
+         │                            │                              │
+         │ 1:N                        │ 1:N                          │ 1:N
+         ▼                            ▼                              ▼
+┌──────────────────────────┐  ┌───────────────┐  ┌─────────────────────────┐
+│ saas_organization_       │  │ All tenant-   │  │ campaign_performance,   │
+│ members                  │  │ scoped tables │  │ power_dialer_leads,     │
+│                          │  │ have          │  │ ben_patients,           │
+│ - user_id ───────────────│  │ organization_ │  │ conversations,          │
+│ - organization_id        │  │ id (NOT NULL) │  │ security_events, etc.   │
+│ - role                   │  │               │  │                         │
+│ - status                 │  │               │  │ - organization_id (FK)  │
+└────────┬─────────────────┘  └───────────────┘  └─────────────────────────┘
          │ N:1
          ▼
 ┌─────────────────┐
@@ -337,8 +304,8 @@ alembic/versions/
 │                 │                                                   │
 │ - id            │                                                   │
 │ - email         │  (Legacy fields to deprecate:)                   │
-│ - role          │  - allowed_campaign_ids  ──► Remove after migration
-│ - facility_*    │  - allowed_customer_ids  ──► Remove after migration
+│ - role          │  - allowed_campaign_ids  ──► Remove after RLS
+│ - facility_*    │  - allowed_customer_ids  ──► Remove after RLS
 └─────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -363,8 +330,8 @@ alembic/versions/
 
 The new architecture addresses HIPAA requirements:
 
-1. **Access Control**: RLS prevents cross-tenant PHI access at database level
-2. **Audit Controls**: `audit_log` table captures all PHI access with user, timestamp, IP
+1. **Access Control**: Application-layer TenantContext enforces tenant isolation (RLS planned as additional layer)
+2. **Audit Controls**: `audit_log` table defined in schema (implementation pending)
 3. **Integrity**: Foreign keys with CASCADE ensure complete tenant data deletion
 4. **Person Authentication**: Organization membership validates user-to-tenant relationship
 
@@ -372,18 +339,30 @@ The new architecture addresses HIPAA requirements:
 
 ## Verification Plan
 
-1. **Unit tests**: Create tests that attempt cross-tenant data access (must fail)
-2. **RLS validation**: Query with wrong `app.current_org_id` should return 0 rows
-3. **Audit logging**: Verify all PHI access creates audit records
-4. **Data migration**: Compare record counts pre/post migration
-5. **Performance**: Benchmark queries with RLS vs manual filtering
-6. **Learning system**: Verify global learnings still aggregate correctly across orgs
+1. **Unit tests**: 21 cross-tenant isolation tests passing (attempt cross-tenant data access — blocked)
+2. **RLS validation**: Pending (Phase 4) — query with wrong `app.current_org_id` should return 0 rows
+3. **Audit logging**: Pending — verify all PHI access creates audit records
+4. **Data migration**: Verified on production — 0 NULL organization_ids, all users linked to org
+5. **Performance**: Pending benchmark — queries with RLS vs application-layer filtering
+6. **Learning system**: Pending — verify global learnings still aggregate correctly across orgs
+
+---
+
+## Production Deployment — COMPLETE
+
+Migrations 032-038 have been deployed to the production `clarion_postgres` database on AWS RDS.
+
+**Backups available at** `/home/ubuntu/db-backups/` on EC2:
+- `clarion_postgres_pre_multitenant_20260210.dump` (254 MB)
+- `clearpath_app_db_pre_multitenant_20260210.dump` (6.5 MB)
 
 ---
 
 ## Rollback Plan
 
 If issues arise:
-1. RLS policies can be disabled without data loss: `ALTER TABLE x DISABLE ROW LEVEL SECURITY`
-2. Keep legacy `allowed_campaign_ids` columns during transition
-3. Run old and new filtering in parallel until confident
+1. Restore from pre-migration backups on EC2 (`/home/ubuntu/db-backups/`)
+2. Revert to previous Docker image (pre-merge code)
+3. RLS policies (when implemented) can be disabled without data loss: `ALTER TABLE x DISABLE ROW LEVEL SECURITY`
+4. Keep legacy `allowed_campaign_ids` columns during transition
+5. Run old and new filtering in parallel until confident

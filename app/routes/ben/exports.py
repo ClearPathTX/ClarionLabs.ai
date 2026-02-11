@@ -17,8 +17,9 @@ from fastapi.responses import StreamingResponse, Response
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import BenEligibilityCheck, BenCheckHistory
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(tags=["B.E.N. - Exports"])
 
@@ -30,7 +31,8 @@ router = APIRouter(tags=["B.E.N. - Exports"])
 @router.get("/eligibility/checks/{check_id}/export/json")
 async def export_check_json(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Export eligibility check as JSON for external use.
@@ -40,7 +42,7 @@ async def export_check_json(
     - Custom report generation
     - Data archival
     """
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
 
@@ -168,14 +170,15 @@ async def export_check_json(
 @router.get("/eligibility/checks/{check_id}/export/csv")
 async def export_check_csv(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Export eligibility check as CSV.
 
     Returns a CSV file suitable for Excel or other spreadsheet applications.
     """
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
 
@@ -305,7 +308,8 @@ async def export_check_csv(
 @router.get("/eligibility/checks/{check_id}/export/pdf")
 async def export_check_pdf(
     check_id: str,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Export eligibility check as a professional PDF VOB report.
@@ -314,7 +318,7 @@ async def export_check_pdf(
     """
     from app.services.vob_pdf_service import vob_pdf_service
 
-    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id).first()
+    check = db.query(BenEligibilityCheck).filter(BenEligibilityCheck.id == check_id, BenEligibilityCheck.organization_id == ctx.org_id).first()
     if not check:
         raise HTTPException(status_code=404, detail=f"Eligibility check {check_id} not found")
 
@@ -339,6 +343,7 @@ async def export_check_pdf(
             id=str(uuid.uuid4()),
             check_id=check_id,
             action="exported_pdf",
+            organization_id=ctx.org_id,
         )
         db.add(db_history)
         db.commit()

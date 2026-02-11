@@ -24,8 +24,9 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_user
-from app.db.session import get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, ProspectorSearch, Prospect, CRMEnhancement
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import (
     SearchRequest,
@@ -61,7 +62,8 @@ router = APIRouter(tags=["Lead Prospector - Search"])
 async def run_prospector_search(
     request: SearchRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Run a lead prospector search to find businesses without websites.
@@ -105,6 +107,7 @@ async def run_prospector_search(
     # Create search record
     search_record = ProspectorSearch(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         search_name=request.search_name,
         location=request.location,
         latitude=lat,
@@ -265,12 +268,15 @@ async def list_searches(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """List all prospector searches for the current user."""
-    searches = db.query(ProspectorSearch).filter(
+    query = db.query(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id
-    ).order_by(desc(ProspectorSearch.created_at)).offset(offset).limit(limit).all()
+    )
+    query = apply_org_filter(query, ProspectorSearch, ctx.org_id)
+    searches = query.order_by(desc(ProspectorSearch.created_at)).offset(offset).limit(limit).all()
 
     return [SearchSummary(
         id=s.id,
@@ -288,13 +294,16 @@ async def get_search(
     search_id: int,
     filter_no_website: bool = Query(default=False, description="Only return prospects without websites"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get a specific search with all prospects."""
-    search = db.query(ProspectorSearch).filter(
+    query = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
         ProspectorSearch.user_id == current_user.id
-    ).first()
+    )
+    query = apply_org_filter(query, ProspectorSearch, ctx.org_id)
+    search = query.first()
 
     if not search:
         raise HTTPException(status_code=404, detail="Search not found")
@@ -346,13 +355,16 @@ async def get_search(
 async def delete_search(
     search_id: int,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Delete a search and all its prospects."""
-    search = db.query(ProspectorSearch).filter(
+    query = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
         ProspectorSearch.user_id == current_user.id
-    ).first()
+    )
+    query = apply_org_filter(query, ProspectorSearch, ctx.org_id)
+    search = query.first()
 
     if not search:
         raise HTTPException(status_code=404, detail="Search not found")
@@ -372,7 +384,8 @@ async def update_prospect(
     prospect_id: int,
     request: UpdateProspectRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Update a prospect's status or notes."""
     # Get prospect and verify ownership
@@ -436,36 +449,47 @@ async def update_prospect(
 @router.get("/stats", response_model=ProspectorStats)
 async def get_stats(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get overall prospector statistics for the current user."""
     # Total searches
-    total_searches = db.query(func.count(ProspectorSearch.id)).filter(
+    searches_q = db.query(func.count(ProspectorSearch.id)).filter(
         ProspectorSearch.user_id == current_user.id
-    ).scalar() or 0
+    )
+    searches_q = apply_org_filter(searches_q, ProspectorSearch, ctx.org_id)
+    total_searches = searches_q.scalar() or 0
 
     # Total prospects
-    total_prospects = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
+    prospects_q = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id
-    ).scalar() or 0
+    )
+    prospects_q = apply_org_filter(prospects_q, ProspectorSearch, ctx.org_id)
+    total_prospects = prospects_q.scalar() or 0
 
     # No website prospects
-    no_website_prospects = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
+    no_website_q = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.has_website == False
-    ).scalar() or 0
+    )
+    no_website_q = apply_org_filter(no_website_q, ProspectorSearch, ctx.org_id)
+    no_website_prospects = no_website_q.scalar() or 0
 
     # Converted prospects
-    converted_prospects = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
+    converted_q = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.lead_status == "converted"
-    ).scalar() or 0
+    )
+    converted_q = apply_org_filter(converted_q, ProspectorSearch, ctx.org_id)
+    converted_prospects = converted_q.scalar() or 0
 
     # Contacted prospects
-    contacted_prospects = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
+    contacted_q = db.query(func.count(Prospect.id)).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.lead_status.in_(["contacted", "qualified", "converted"])
-    ).scalar() or 0
+    )
+    contacted_q = apply_org_filter(contacted_q, ProspectorSearch, ctx.org_id)
+    contacted_prospects = contacted_q.scalar() or 0
 
     return ProspectorStats(
         total_searches=total_searches,
@@ -485,14 +509,17 @@ async def export_search_csv(
     search_id: int,
     filter_no_website: bool = Query(default=True, description="Only export prospects without websites"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Export search results as CSV."""
     # Verify ownership
-    search = db.query(ProspectorSearch).filter(
+    export_q = db.query(ProspectorSearch).filter(
         ProspectorSearch.id == search_id,
         ProspectorSearch.user_id == current_user.id
-    ).first()
+    )
+    export_q = apply_org_filter(export_q, ProspectorSearch, ctx.org_id)
+    search = export_q.first()
 
     if not search:
         raise HTTPException(status_code=404, detail="Search not found")
@@ -564,13 +591,15 @@ async def get_all_no_website_prospects(
     offset: int = Query(default=0, ge=0),
     lead_status: Optional[str] = Query(default=None, description="Filter by lead status"),
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """Get all prospects without websites across all searches."""
     query = db.query(Prospect).join(ProspectorSearch).filter(
         ProspectorSearch.user_id == current_user.id,
         Prospect.has_website == False
     )
+    query = apply_org_filter(query, ProspectorSearch, ctx.org_id)
 
     if lead_status:
         query = query.filter(Prospect.lead_status == lead_status)
@@ -607,7 +636,8 @@ async def get_all_no_website_prospects(
 async def run_enhanced_prospector_search(
     request: EnhancedSearchRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Run an enhanced lead prospector search with grid coverage and keyword variations.
@@ -662,6 +692,7 @@ async def run_enhanced_prospector_search(
     # Create search record
     search_record = ProspectorSearch(
         user_id=current_user.id,
+        organization_id=ctx.org_id,
         search_name=request.search_name or f"Enhanced: {business_type_display} in {request.location}",
         location=request.location,
         latitude=center_lat,
@@ -872,7 +903,8 @@ async def get_available_keyword_variations(
 async def save_prospects_to_crm(
     request: SaveToCRMRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Save selected prospects to CRM as leads.

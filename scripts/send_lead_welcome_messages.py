@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, '/Users/benjamincastro/Documents/GitHub/ClarionLabs.ai')
 
-from app.db.session import AppSessionLocal, get_app_db
+from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, LeadMessage
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 
@@ -41,20 +41,19 @@ def is_business_hours() -> bool:
     return 10 <= hour < 18  # 10 AM to 6 PM Pacific
 
 
-async def send_message_to_lead(lead_id: int, marketing_db, app_db) -> bool:
+async def send_message_to_lead(lead_id: int, db) -> bool:
     """
     Send welcome message to a single lead.
 
     Args:
         lead_id: ID of the lead to message
-        marketing_db: Marketing database session
-        app_db: App database session
+        db: Database session
 
     Returns:
         True if successful, False otherwise
     """
     try:
-        lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
 
         if not lead:
             print(f"❌ Lead {lead_id} not found")
@@ -83,7 +82,7 @@ async def send_message_to_lead(lead_id: int, marketing_db, app_db) -> bool:
         )
 
         if result:
-            # Record message in app database
+            # Record message in database
             db_message = LeadMessage(
                 lead_id=lead_id,
                 direction='outbound',
@@ -94,14 +93,14 @@ async def send_message_to_lead(lead_id: int, marketing_db, app_db) -> bool:
                 status='sent',
                 sent_at=datetime.utcnow(),
             )
-            app_db.add(db_message)
-            app_db.commit()
+            db.add(db_message)
+            db.commit()
 
             # Update lead's welcome message tracking
             lead.welcome_message_sent_at = datetime.utcnow()
             lead.welcome_message_id = result.get('message_id')
             lead.welcome_message_status = 'sent'
-            marketing_db.commit()
+            db.commit()
 
             print(f"✅ Lead {lead_id}: {lead.full_name} ({lead.facility_name})")
             print(f"   Phone: {lead.phone_number}")
@@ -136,14 +135,11 @@ async def send_messages_to_leads(
     Returns:
         Tuple of (successful, failed) counts
     """
-    from app.db.session import MarketingSessionLocal
-
-    marketing_db = MarketingSessionLocal()
-    app_db = AppSessionLocal()
+    db = SessionLocal()
 
     try:
         # Build query
-        query = marketing_db.query(PowerDialerLead)
+        query = db.query(PowerDialerLead)
 
         if lead_ids:
             query = query.filter(PowerDialerLead.id.in_(lead_ids))
@@ -175,7 +171,7 @@ async def send_messages_to_leads(
         failed = 0
 
         for lead in leads:
-            if await send_message_to_lead(lead.id, marketing_db, app_db):
+            if await send_message_to_lead(lead.id, db):
                 success += 1
             else:
                 failed += 1
@@ -185,8 +181,7 @@ async def send_messages_to_leads(
 
         return success, failed
     finally:
-        marketing_db.close()
-        app_db.close()
+        db.close()
 
 
 def main():

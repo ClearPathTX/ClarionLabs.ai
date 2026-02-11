@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
 from app.core.security import get_api_key
-from app.db.session import get_marketing_db
+from app.db.session import get_db
 from app.utils.data_validator import DataValidator, validate_campaign_report
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from loguru import logger
 
 
@@ -40,7 +41,7 @@ class TableMetadataResponse(BaseModel):
 async def get_table_metadata(
     table_name: str,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get comprehensive metadata for a table including:
@@ -67,7 +68,7 @@ async def get_table_metadata(
 async def validate_metrics(
     request: ValidationRequest,
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Cross-validate metrics across all data sources
@@ -114,7 +115,7 @@ async def validate_campaign(
     end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
     format: str = Query("json", description="Output format: json or markdown"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Validate data for a specific campaign
@@ -156,7 +157,7 @@ async def verify_aggregation(
     expected_value: float = Query(..., description="Expected aggregation result"),
     tolerance: float = Query(0.01, description="Acceptable difference percentage (default 1%)"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Verify an aggregation result matches expectations
@@ -200,7 +201,7 @@ async def get_data_quality_report(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
     api_key: str = Depends(get_api_key),
-    db: Session = Depends(get_marketing_db)
+    db: Session = Depends(get_db)
 ):
     """
     Get overall data quality report

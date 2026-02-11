@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, or_, and_
 
-from app.db.session import get_app_db, get_marketing_db, MarketingSessionLocal
+from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -39,6 +39,7 @@ from app.models.auto_dialer_schemas import (
 from app.services.auto_dialer_service import get_rep_dialer_session_sync
 from app.services import salesforce_service
 from app.core.security import get_current_user, get_current_active_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
 from .helpers import get_dialer_service, _clear_active_calls_for_lead
@@ -56,6 +57,7 @@ router = APIRouter(tags=["Auto-Dialer - My Session"])
 async def start_my_dialer(
     request: StartDialerRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Start the dialer for the current authenticated rep.
@@ -65,6 +67,7 @@ async def start_my_dialer(
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
 
     if request.leads:
@@ -93,11 +96,13 @@ async def start_my_dialer(
 @router.post("/my/stop", response_model=DialerState)
 async def stop_my_dialer(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Stop the current rep's dialer."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     state = await session.stop()
     return state
@@ -107,11 +112,13 @@ async def stop_my_dialer(
 async def pause_my_dialer(
     request: PauseDialerRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Pause or resume the current rep's dialer."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
 
     if request.paused:
@@ -126,11 +133,13 @@ async def pause_my_dialer(
 async def set_my_availability(
     request: RepAvailableRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Set current rep's availability status."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     await session.set_rep_available(request.available)
     return session.get_state()
@@ -139,11 +148,13 @@ async def set_my_availability(
 @router.get("/my/status", response_model=DialerState)
 async def get_my_dialer_status(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get current rep's dialer status."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return session.get_state()
 
@@ -155,6 +166,7 @@ async def get_my_dialer_status(
 @router.get("/my/leads")
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
     limit: int = 100,
@@ -164,9 +176,10 @@ async def get_my_assigned_leads(
 
     Shows combined view of all assigned facilities.
     """
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id
+            PowerDialerLead.assigned_rep_id == current_user.id,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
 
         if status:
@@ -197,11 +210,12 @@ async def get_my_assigned_leads(
 @router.get("/my/facilities")
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
     """
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         results = db.query(
             PowerDialerLead.facility_name,
             func.count(PowerDialerLead.id).label('total'),
@@ -209,7 +223,8 @@ async def get_my_facilities(
                 func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
             ).label('pending'),
         ).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id
+            PowerDialerLead.assigned_rep_id == current_user.id,
+            PowerDialerLead.organization_id == ctx.org_id,
         ).group_by(
             PowerDialerLead.facility_name
         ).all()
@@ -232,11 +247,13 @@ async def get_my_facilities(
 async def get_my_recent_calls(
     limit: int = Query(50, ge=1, le=500, description="Maximum calls to return"),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get recent call history for the current rep's session with pagination."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return session.get_recent_calls(limit)
 
@@ -244,11 +261,13 @@ async def get_my_recent_calls(
 @router.get("/my/config", response_model=DialerConfig)
 async def get_my_config(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get dialer configuration for current rep's session."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return session.get_config()
 
@@ -257,11 +276,13 @@ async def get_my_config(
 async def update_my_config(
     config: DialerConfig,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update dialer configuration for current rep's session."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return session.update_config(config)
 
@@ -275,11 +296,13 @@ async def get_my_queue(
     limit: int = Query(100, ge=1, le=500, description="Maximum leads to return"),
     offset: int = Query(0, ge=0, description="Number of leads to skip"),
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get leads currently in the rep's dialing queue with pagination."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     queue = session.get_queue()
     return queue[offset:offset + limit]
@@ -289,11 +312,13 @@ async def get_my_queue(
 async def add_to_my_queue(
     request: AddLeadsRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Add leads to the current rep's dialing queue."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     added = session.add_leads(request.leads)
     return {"added": added, "total_queued": len(session.get_queue())}
@@ -307,11 +332,13 @@ async def add_to_my_queue(
 async def make_my_test_call(
     request: TestCallRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Make a single test call from current rep's session."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
 
     call = await session.make_test_call(
@@ -331,11 +358,13 @@ async def make_my_test_call(
 async def block_my_lead(
     request: BlockLeadRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Block a lead from current rep's session - add to DNC list."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     success = session.block_lead(request.lead_id, request.reason)
 
@@ -349,11 +378,13 @@ async def block_my_lead(
 async def unblock_my_lead(
     phone_number: str,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Remove a phone number from the current rep's block/DNC list."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
 
     # Format phone number
@@ -376,6 +407,7 @@ async def unblock_my_lead(
 async def reset_my_lead(
     request: ResetLeadRequest,
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Reset a lead's attempts to 0 and clear retry scheduling.
@@ -395,6 +427,7 @@ async def reset_my_lead(
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
 
     success = session.reset_lead(request.lead_id)
@@ -408,11 +441,13 @@ async def reset_my_lead(
 @router.get("/my/blocked")
 async def get_my_blocked_numbers(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all blocked/DNC phone numbers for current rep's session."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     blocked = session.get_blocked_numbers()
     return {
@@ -431,11 +466,13 @@ async def get_my_blocked_numbers(
 @router.get("/my/stats")
 async def get_my_dialer_stats(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get dialer statistics for current rep's session."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return session.get_stats()
 
@@ -443,6 +480,7 @@ async def get_my_dialer_stats(
 @router.get("/my/history")
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     outcome: Optional[str] = Query(None, description="Filter by last_outcome"),
@@ -453,16 +491,17 @@ async def get_my_call_history(
     """
     from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
     from app.models.power_dialer_schemas import PowerDialerLeadResponse
-    from app.db.session import AppSessionLocal
+    from app.db.session import SessionLocal
 
-    with MarketingSessionLocal() as db:
+    with SessionLocal() as db:
         # Primary filter: leads this rep actually dialed (last_connected_rep_id is
         # stamped at call time).  For historical leads dialed before this field was
         # populated, fall back to the rep's assigned facilities.
-        with AppSessionLocal() as app_db:
+        with SessionLocal() as app_db:
             assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
                 FacilityRepAssignmentDB.rep_id == current_user.id,
-                FacilityRepAssignmentDB.is_active == True
+                FacilityRepAssignmentDB.is_active == True,
+                FacilityRepAssignmentDB.organization_id == ctx.org_id,
             ).all()
             assigned_facilities = [a.facility_name for a in assignments]
 
@@ -479,6 +518,7 @@ async def get_my_call_history(
         query = db.query(PowerDialerLead).filter(
             PowerDialerLead.attempts > 0,
             PowerDialerLead.is_duplicate == False,
+            PowerDialerLead.organization_id == ctx.org_id,
             rep_filter,
         )
 
@@ -522,11 +562,13 @@ async def get_my_call_history(
 @router.get("/my/debug")
 async def get_my_dialer_debug(
     current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get debug info about current rep's dialing task."""
     session = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     task_running = session._dialing_task is not None and not session._dialing_task.done()
     task_cancelled = session._dialing_task.cancelled() if session._dialing_task else False
@@ -559,7 +601,8 @@ async def get_my_dialer_debug(
 async def set_age_group_selection(
     request: AgeGroupSelectionRequest,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Set the rep's selected age group for dialing."""
     from app.config.agent_cadences import VALID_AGE_GROUPS
@@ -572,7 +615,10 @@ async def set_age_group_selection(
         service.set_age_group_selection(request.age_group)
 
     # Also persist to database
-    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    session = db.query(RepDialerSessionDB).filter(
+        RepDialerSessionDB.rep_id == current_user.id,
+        RepDialerSessionDB.organization_id == ctx.org_id,
+    ).first()
     if session:
         session.selected_age_group = request.age_group
         db.commit()
@@ -583,10 +629,14 @@ async def set_age_group_selection(
 @router.get("/my/age-group")
 async def get_age_group_selection(
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_app_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get the rep's current age group selection."""
-    session = db.query(RepDialerSessionDB).filter(RepDialerSessionDB.rep_id == current_user.id).first()
+    session = db.query(RepDialerSessionDB).filter(
+        RepDialerSessionDB.rep_id == current_user.id,
+        RepDialerSessionDB.organization_id == ctx.org_id,
+    ).first()
     age_group = session.selected_age_group if session else "all"
     return {"age_group": age_group}
 
@@ -594,7 +644,8 @@ async def get_age_group_selection(
 @router.get("/my/age-group-stats")
 async def get_age_group_stats(
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db),
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get lead counts per age group for the rep's assigned facilities."""
     from app.config.agent_cadences import AGE_GROUP_CONFIGS
@@ -604,7 +655,8 @@ async def get_age_group_stats(
     # NOTE: FacilityRepAssignmentDB is in the marketing database, not app database
     assignments = marketing_db.query(FacilityRepAssignmentDB).filter(
         FacilityRepAssignmentDB.rep_id == current_user.id,
-        FacilityRepAssignmentDB.is_active == True
+        FacilityRepAssignmentDB.is_active == True,
+        FacilityRepAssignmentDB.organization_id == ctx.org_id,
     ).all()
     facility_names = [a.facility_name for a in assignments]
 
@@ -633,6 +685,7 @@ async def get_age_group_stats(
             and_(
                 PowerDialerLead.facility_name.in_(facility_names),
                 PowerDialerLead.keep_in_dialer == True,
+                PowerDialerLead.organization_id == ctx.org_id,
                 effective_created >= min_created,
                 effective_created < max_created
             )
@@ -645,7 +698,8 @@ async def get_age_group_stats(
     all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
         and_(
             PowerDialerLead.facility_name.in_(facility_names),
-            PowerDialerLead.keep_in_dialer == True
+            PowerDialerLead.keep_in_dialer == True,
+            PowerDialerLead.organization_id == ctx.org_id,
         )
     ).scalar() or 0
     stats["all"] = all_count
@@ -696,13 +750,17 @@ async def get_salesforce_lead_statuses(
 async def submit_lead_decision(
     request: LeadDecisionRequest,
     current_user: User = Depends(get_current_user),
-    marketing_db: Session = Depends(get_marketing_db)
+    marketing_db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Submit decision to claim or keep lead in dialer after connected call."""
     if request.decision not in ['claim', 'keep_in_dialer']:
         raise HTTPException(status_code=400, detail="Decision must be 'claim' or 'keep_in_dialer'")
 
-    lead = marketing_db.query(PowerDialerLead).filter(PowerDialerLead.id == int(request.lead_id)).first()
+    lead = marketing_db.query(PowerDialerLead).filter(
+        PowerDialerLead.id == int(request.lead_id),
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).first()
     if not lead:
         raise HTTPException(status_code=404, detail="Lead not found")
 

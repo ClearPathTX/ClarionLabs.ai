@@ -11,10 +11,11 @@ from typing import List, Optional
 from datetime import datetime, timedelta
 from pydantic import BaseModel
 
-from app.db.session import get_marketing_db as get_db
+from app.db.session import get_db
 from app.models.manual_action import ManualAction
 from app.models.sqlalchemy_models import User
 from app.core.security import get_current_user
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 import logging
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,8 @@ class ManualActionResponse(BaseModel):
 def create_manual_action(
     action: ManualActionCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Create a new manual action to track"""
     try:
@@ -76,7 +78,8 @@ def create_manual_action(
             implementation_date=datetime.utcnow(),
             measurement_period=action.measurement_period or 7,
             feedback_status='measuring',
-            created_by=current_user.email if current_user else None
+            created_by=current_user.email if current_user else None,
+            organization_id=ctx.org_id,
         )
 
         # Get baseline metrics (last 7 days before action)
@@ -103,11 +106,12 @@ def get_manual_actions(
     status: Optional[str] = Query(None, description="Filter by status (measuring, completed)"),
     limit: int = Query(100, description="Maximum number of results"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get all manual actions with optional filters"""
     try:
-        query = db.query(ManualAction)
+        query = db.query(ManualAction).filter(ManualAction.organization_id == ctx.org_id)
 
         if campaign_id:
             query = query.filter(ManualAction.campaign_id == campaign_id)
@@ -133,10 +137,11 @@ def get_manual_actions(
 def get_manual_action(
     action_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get a specific manual action by ID"""
-    action = db.query(ManualAction).filter(ManualAction.id == action_id).first()
+    action = db.query(ManualAction).filter(ManualAction.id == action_id, ManualAction.organization_id == ctx.org_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
@@ -147,10 +152,11 @@ def update_manual_action(
     action_id: int,
     update: ManualActionUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Update a manual action (e.g., add outcome notes)"""
-    action = db.query(ManualAction).filter(ManualAction.id == action_id).first()
+    action = db.query(ManualAction).filter(ManualAction.id == action_id, ManualAction.organization_id == ctx.org_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
@@ -171,10 +177,11 @@ def update_manual_action(
 def measure_manual_action_outcome(
     action_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Manually trigger measurement of an action's outcome using real Google Ads data"""
-    action = db.query(ManualAction).filter(ManualAction.id == action_id).first()
+    action = db.query(ManualAction).filter(ManualAction.id == action_id, ManualAction.organization_id == ctx.org_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
@@ -225,10 +232,11 @@ def schedule_remeasure(
     action_id: int,
     days_from_now: int = Query(7, description="Days from now to remeasure (default 7)"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Schedule a re-measurement of a manual action to track longer-term impact"""
-    action = db.query(ManualAction).filter(ManualAction.id == action_id).first()
+    action = db.query(ManualAction).filter(ManualAction.id == action_id, ManualAction.organization_id == ctx.org_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 
@@ -256,10 +264,11 @@ def schedule_remeasure(
 def delete_manual_action(
     action_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Delete a manual action"""
-    action = db.query(ManualAction).filter(ManualAction.id == action_id).first()
+    action = db.query(ManualAction).filter(ManualAction.id == action_id, ManualAction.organization_id == ctx.org_id).first()
     if not action:
         raise HTTPException(status_code=404, detail="Manual action not found")
 

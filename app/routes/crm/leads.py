@@ -31,10 +31,11 @@ from .schemas import (
     BulkDeleteRequest,
     CallDetail,
 )
-from .helpers import get_user_or_api_key
+from .helpers import get_user_or_api_key, get_org_id_for_user
 from app.core.security import get_api_key, get_current_user
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 
 router = APIRouter(tags=["CRM - Leads"])
@@ -61,7 +62,7 @@ async def get_leads(
     page_size: int = Query(50, ge=1, le=500, description="Items per page"),
     sort_by: str = Query("lead_created_at", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order (asc/desc)"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -69,8 +70,13 @@ async def get_leads(
     By default, soft-deleted leads are excluded.
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Build query
         query = db.query(CRMEnhancement)
+
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
 
         # Filter out soft-deleted leads by default (Feature 1.3)
         if not include_deleted:
@@ -148,7 +154,7 @@ async def get_leads(
 async def get_deleted_leads(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(50, ge=1, le=100, description="Items per page"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -156,7 +162,12 @@ async def get_deleted_leads(
     Admin endpoint to view deleted leads for potential restoration.
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         query = db.query(CRMEnhancement).filter(CRMEnhancement.is_deleted == True)
+
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
 
         total = query.count()
 
@@ -183,7 +194,7 @@ async def get_deleted_leads(
 @router.get("/leads/{lead_id}", response_model=LeadDetail)
 async def get_lead_by_id(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -193,7 +204,12 @@ async def get_lead_by_id(
     and enriches from power_dialer_leads if needed.
     """
     try:
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
@@ -260,8 +276,8 @@ async def get_lead_by_id(
 @router.post("/leads", response_model=LeadDetail)
 async def create_lead(
     lead_data: LeadCreateRequest,
-    db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
+    db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -269,11 +285,14 @@ async def create_lead(
     This allows users to add leads that weren't captured through Google Ads.
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # Generate a unique lead_id for manual entries
         lead_id = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
 
         # Create the new lead
         new_lead = CRMEnhancement(
+            organization_id=org_id,
             lead_id=lead_id,
             lead_source=lead_data.lead_source,
             campaign_id=lead_data.campaign_id,
@@ -331,7 +350,7 @@ async def create_lead(
 @router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
 async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -339,6 +358,8 @@ async def bulk_update_leads(
     Maximum 100 leads per request.
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk update")
 
@@ -352,10 +373,13 @@ async def bulk_update_leads(
         # Process each lead
         for lead_id in bulk_data.lead_ids:
             try:
-                lead = db.query(CRMEnhancement).filter(
+                lead_query = db.query(CRMEnhancement).filter(
                     CRMEnhancement.id == lead_id,
                     or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
-                ).first()
+                )
+                if org_id:
+                    lead_query = lead_query.filter(CRMEnhancement.organization_id == org_id)
+                lead = lead_query.first()
 
                 if not lead:
                     failed_ids.append(lead_id)
@@ -408,7 +432,7 @@ async def bulk_update_leads(
 @router.delete("/leads/{lead_id}")
 async def delete_lead(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -416,7 +440,12 @@ async def delete_lead(
     The lead is marked as deleted but not permanently removed.
     """
     try:
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
@@ -446,7 +475,7 @@ async def delete_lead(
 @router.delete("/leads/bulk", response_model=BulkUpdateResponse)
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -454,6 +483,8 @@ async def bulk_delete_leads(
     Maximum 100 leads per request.
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         if len(bulk_data.lead_ids) > 100:
             raise HTTPException(status_code=400, detail="Maximum 100 leads per bulk delete")
 
@@ -463,10 +494,13 @@ async def bulk_delete_leads(
 
         for lead_id in bulk_data.lead_ids:
             try:
-                lead = db.query(CRMEnhancement).filter(
+                lead_query = db.query(CRMEnhancement).filter(
                     CRMEnhancement.id == lead_id,
                     or_(CRMEnhancement.is_deleted == False, CRMEnhancement.is_deleted.is_(None))
-                ).first()
+                )
+                if org_id:
+                    lead_query = lead_query.filter(CRMEnhancement.organization_id == org_id)
+                lead = lead_query.first()
 
                 if not lead:
                     failed_ids.append(lead_id)
@@ -504,14 +538,19 @@ async def bulk_delete_leads(
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
 async def restore_lead(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
     Restore a soft-deleted lead (Feature 1.3).
     """
     try:
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
@@ -543,7 +582,7 @@ async def restore_lead(
 async def update_lead_status(
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -551,7 +590,12 @@ async def update_lead_status(
     Supports all editable fields including contact info, assignment, and custom fields.
     """
     try:
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")
@@ -624,7 +668,7 @@ async def update_lead_status(
 @router.get("/leads/{lead_id}/calls", response_model=List[CallDetail])
 async def get_lead_calls(
     lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_marketing_db),
+    db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
     """
@@ -632,8 +676,13 @@ async def get_lead_calls(
     Returns full call details including transcript, keyword, and landing page
     """
     try:
+        org_id = get_org_id_for_user(user, db)
+
         # First get the lead to find its GCLID
-        lead = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id).first()
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
 
         if not lead:
             raise HTTPException(status_code=404, detail="Lead not found")

@@ -26,7 +26,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.db.session import MarketingSessionLocal
+from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import PowerDialerLead
 
 
@@ -897,7 +897,7 @@ async def log_call_to_salesforce_background(
             return
 
         # Create database session
-        marketing_db = MarketingSessionLocal()
+        marketing_db = get_unscoped_session()
 
         # Get the lead
         lead = marketing_db.query(PowerDialerLead).filter_by(id=lead_id).first()

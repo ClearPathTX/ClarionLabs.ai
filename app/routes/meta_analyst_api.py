@@ -17,12 +17,11 @@ from loguru import logger
 import json
 import re
 
-from app.db.session import get_marketing_db, get_app_db
+from app.db.session import get_db
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
-from app.core.security import get_unified_current_user, UnifiedUser
-from app.models.sqlalchemy_models import User, MetaAdsAccount
-from app.models.saas_models import SaaSoAuthConnection
+from app.core.security import get_current_user
+from app.models.sqlalchemy_models import User, MetaAdsAccount, OrganizationOAuthConnection, OrganizationMember
 from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS
 from app.llm.creative_analyzer import CreativeAnalyzer
 from app.services.s3_meta_media import get_ad_media_urls
@@ -33,30 +32,33 @@ from app.llm.schemas import (
 )
 from app.llm.llm_service import ClaudeService
 from app.llm.rag_service import RAGService
+from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 import httpx
 
 
-def get_saas_user_meta_accounts(db: Session, saas_user_id: str) -> List[str]:
+def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
     """
-    Get the list of Meta ad account IDs that a SaaS user has connected.
+    Get the list of Meta ad account IDs that a SaaS user's organization has connected.
     Returns empty list if no Meta accounts are connected.
     """
-    connections = db.query(SaaSoAuthConnection).filter(
-        SaaSoAuthConnection.user_id == saas_user_id,
-        SaaSoAuthConnection.service == "meta_ads",
-        SaaSoAuthConnection.is_connected == True
+    member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user_id,
+        OrganizationMember.status == 'active'
+    ).first()
+    if not member:
+        return []
+
+    connections = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == member.organization_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.is_connected == True
     ).all()
 
-    account_ids = []
-    for conn in connections:
-        if conn.account_id:
-            account_ids.append(conn.account_id)
-
-    return account_ids
+    return [conn.account_id for conn in connections if conn.account_id]
 
 
 def validate_saas_data_access(
-    current_user: UnifiedUser,
+    current_user: User,
     app_db: Session,
     requested_account_ids: Optional[List[str]] = None
 ) -> Optional[List[str]]:
@@ -73,7 +75,7 @@ def validate_saas_data_access(
         return requested_account_ids
 
     # SaaS user - get their connected accounts
-    connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+    connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
 
     if not connected_accounts:
         raise HTTPException(
@@ -139,10 +141,11 @@ class MetaAccountResponse(BaseModel):
 @router.post("/insights", response_model=MetaInsightResponse)
 async def generate_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights for Meta Ads data.
@@ -238,10 +241,11 @@ class SmartMetaInsightRequest(BaseModel):
 @router.post("/insights/smart")
 async def generate_smart_meta_insights(
     request: SmartMetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Generate AI-powered insights with smart query parsing and clarification.
@@ -702,9 +706,10 @@ NEVER:
 @router.post("/insights/call-notes")
 async def analyze_call_notes(
     request: SmartMetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Analyze call notes and barriers to treatment admission.
@@ -742,10 +747,11 @@ async def analyze_call_notes(
 @router.post("/insights/stream")
 async def stream_meta_insights(
     request: MetaInsightRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Stream AI-powered insights for Meta Ads data using Server-Sent Events (SSE).
@@ -813,9 +819,10 @@ async def stream_meta_insights(
 
 @router.get("/accounts", response_model=List[MetaAccountResponse])
 async def list_meta_accounts(
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     List available Meta ad accounts.
@@ -827,7 +834,7 @@ async def list_meta_accounts(
     try:
         if current_user.user_type == "saas":
             # SaaS users only see their connected accounts
-            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
 
             if not connected_accounts:
                 # Return empty list - frontend should prompt to connect
@@ -836,6 +843,7 @@ async def list_meta_accounts(
 
             # Fetch account details from database for connected accounts
             accounts = marketing_db.query(MetaAdsAccount).filter(
+                MetaAdsAccount.organization_id == ctx.org_id,
                 MetaAdsAccount.account_id.in_(connected_accounts)
             ).all()
 
@@ -854,7 +862,9 @@ async def list_meta_accounts(
         # Internal users - return all accounts
         db_accounts = []
         try:
-            accounts = marketing_db.query(MetaAdsAccount).all()
+            accounts = marketing_db.query(MetaAdsAccount).filter(
+                MetaAdsAccount.organization_id == ctx.org_id
+            ).all()
             db_accounts = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
@@ -895,9 +905,10 @@ async def list_meta_accounts(
 async def get_account_summary(
     account_id: str,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick summary of a specific Meta ad account.
@@ -1025,9 +1036,10 @@ class QuickScoreRequest(BaseModel):
 @router.post("/creatives/analyze")
 async def analyze_creative(
     request: CreativeAnalysisRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Analyze a single ad creative using Claude Vision.
@@ -1049,7 +1061,7 @@ async def analyze_creative(
 
     # Validate access to the account for SaaS users
     if request.account_id and current_user.user_type == "saas":
-        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+        connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
         if request.account_id not in connected_accounts:
             raise HTTPException(
                 status_code=403,
@@ -1087,9 +1099,10 @@ async def analyze_creative(
 @router.post("/creatives/compare")
 async def compare_creatives(
     request: CreativeCompareRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare 2-4 ad creatives and rank them.
@@ -1126,9 +1139,10 @@ async def compare_creatives(
 @router.post("/creatives/quick-score")
 async def quick_score_creative(
     request: QuickScoreRequest,
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS))
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.AI_ANALYTICS)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get quick numerical scores for a creative.
@@ -1168,9 +1182,10 @@ async def quick_score_creative(
 @router.get("/creatives/{ad_id}")
 async def get_creative_info(
     ad_id: str,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get creative information for a specific ad with presigned media URLs.
@@ -1188,13 +1203,16 @@ async def get_creative_info(
         from app.models.sqlalchemy_models import MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily
 
         # Get ad with creative
-        ad = marketing_db.query(MetaAdsAd).filter(MetaAdsAd.ad_id == ad_id).first()
+        ad = marketing_db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.ad_id == ad_id
+        ).first()
         if not ad:
             raise HTTPException(status_code=404, detail=f"Ad {ad_id} not found")
 
         # Validate access to this ad's account for SaaS users
         if current_user.user_type == "saas":
-            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            connected_accounts = get_saas_user_meta_accounts(app_db, current_user.id)
             if ad.account_id not in connected_accounts:
                 raise HTTPException(
                     status_code=403,
@@ -1335,10 +1353,11 @@ class CrossPlatformComparisonResponse(BaseModel):
 @router.post("/compare", response_model=CrossPlatformComparisonResponse)
 async def compare_platforms(
     request: CrossPlatformComparisonRequest,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Compare Google Ads and Meta Ads performance with AI-powered analysis.
@@ -1414,9 +1433,10 @@ async def compare_platforms(
 async def get_cross_platform_summary(
     facility_name: Optional[str] = None,
     days: int = 30,
-    marketing_db: Session = Depends(get_marketing_db),
-    app_db: Session = Depends(get_app_db),
-    current_user: UnifiedUser = Depends(get_unified_current_user)
+    marketing_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Get a quick cross-platform metrics summary without AI analysis.
@@ -1447,7 +1467,7 @@ async def get_cross_platform_summary(
         # For SaaS users, get their connected Meta accounts
         saas_meta_account_ids = None
         if current_user.user_type == "saas":
-            saas_meta_account_ids = get_saas_user_meta_accounts(app_db, current_user.saas_user_id)
+            saas_meta_account_ids = get_saas_user_meta_accounts(app_db, current_user.id)
             if not saas_meta_account_ids:
                 # SaaS user with no connected accounts
                 return {
