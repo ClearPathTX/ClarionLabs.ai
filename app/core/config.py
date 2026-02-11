@@ -161,6 +161,9 @@ class Settings(BaseSettings):
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
+    # Inbound message notification - email domain to notify
+    INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
@@ -284,6 +287,7 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_1_LAT: float = float(os.getenv("MAC_MINI_DEVICE_1_LAT", "41.8781"))
     MAC_MINI_DEVICE_1_LON: float = float(os.getenv("MAC_MINI_DEVICE_1_LON", "-87.6298"))
     MAC_MINI_DEVICE_1_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_1_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_1_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_1_SSH_PORT", "22")
     MAC_MINI_DEVICE_1_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_1_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_1_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_1_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
 
@@ -295,6 +299,7 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_2_LAT: float = float(os.getenv("MAC_MINI_DEVICE_2_LAT", "34.0522"))
     MAC_MINI_DEVICE_2_LON: float = float(os.getenv("MAC_MINI_DEVICE_2_LON", "-118.2437"))
     MAC_MINI_DEVICE_2_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_2_SSH_USER", "jimsmith")
+    MAC_MINI_DEVICE_2_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_2_SSH_PORT", "22")
     MAC_MINI_DEVICE_2_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_2_SCRIPT_PATH", "/Users/jimsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_2_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_2_DB_PATH", "/Users/jimsmith/Library/Messages/chat.db")
 
@@ -306,6 +311,7 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_3_LAT: float = float(os.getenv("MAC_MINI_DEVICE_3_LAT", "26.7153"))
     MAC_MINI_DEVICE_3_LON: float = float(os.getenv("MAC_MINI_DEVICE_3_LON", "-80.0534"))
     MAC_MINI_DEVICE_3_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_3_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_3_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_3_SSH_PORT", "22")
     MAC_MINI_DEVICE_3_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_3_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_3_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_3_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
 
@@ -317,6 +323,7 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_4_LAT: float = float(os.getenv("MAC_MINI_DEVICE_4_LAT", "40.7128"))
     MAC_MINI_DEVICE_4_LON: float = float(os.getenv("MAC_MINI_DEVICE_4_LON", "-74.0060"))
     MAC_MINI_DEVICE_4_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_4_SSH_USER", "johnsmith")
+    MAC_MINI_DEVICE_4_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_4_SSH_PORT", "22")
     MAC_MINI_DEVICE_4_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_4_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_4_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_4_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
 
@@ -360,6 +367,7 @@ class Settings(BaseSettings):
                 "lat": self.MAC_MINI_DEVICE_1_LAT,
                 "lon": self.MAC_MINI_DEVICE_1_LON,
                 "ssh_user": self.MAC_MINI_DEVICE_1_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_1_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_1_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_1_DB_PATH,
             },
@@ -371,6 +379,7 @@ class Settings(BaseSettings):
                 "lat": self.MAC_MINI_DEVICE_2_LAT,
                 "lon": self.MAC_MINI_DEVICE_2_LON,
                 "ssh_user": self.MAC_MINI_DEVICE_2_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_2_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_2_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_2_DB_PATH,
             },
@@ -382,6 +391,7 @@ class Settings(BaseSettings):
                 "lat": self.MAC_MINI_DEVICE_3_LAT,
                 "lon": self.MAC_MINI_DEVICE_3_LON,
                 "ssh_user": self.MAC_MINI_DEVICE_3_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_3_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_3_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_3_DB_PATH,
             },
@@ -393,6 +403,7 @@ class Settings(BaseSettings):
                 "lat": self.MAC_MINI_DEVICE_4_LAT,
                 "lon": self.MAC_MINI_DEVICE_4_LON,
                 "ssh_user": self.MAC_MINI_DEVICE_4_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_4_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_4_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_4_DB_PATH,
             },

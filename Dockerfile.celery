@@ -28,8 +28,9 @@ RUN poetry install --no-dev --no-interaction --no-ansi
 # Copy application code
 COPY ./app ./app
 
-# Create non-root user
-RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app
+# Create non-root user with .ssh directory for Mac Mini fleet key
+RUN useradd -m -u 1000 celeryuser && chown -R celeryuser:celeryuser /app \
+    && mkdir -p /home/celeryuser/.ssh && chown celeryuser:celeryuser /home/celeryuser/.ssh
 USER celeryuser
 
 # Run Celery worker

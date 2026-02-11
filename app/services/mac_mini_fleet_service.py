@@ -49,6 +49,7 @@ class MacMiniDevice:
     ssh_key_path: str
     script_path: str
     db_path: str
+    ssh_port: int = 22
     is_healthy: bool = True
     last_health_check: Optional[datetime] = None
     last_used_at: Optional[datetime] = None
@@ -95,9 +96,15 @@ class MacMiniFleetManager:
         for device_id in range(1, 5):
             config = devices_config.get(device_id)
             if not config:
-                raise ValueError(f"Missing configuration for device {device_id}")
+                logger.warning(f"Device {device_id} not configured, skipping")
+                continue
 
-            # Validate required fields
+            # Skip devices without a host (not configured)
+            if not config.get("host") or not config.get("phone"):
+                logger.info(f"Device {device_id} not configured (missing host or phone), skipping")
+                continue
+
+            # Validate required fields for configured devices
             required_fields = ["host", "phone", "state", "area_code", "lat", "lon"]
             for field in required_fields:
                 if not config.get(field):
@@ -116,6 +123,7 @@ class MacMiniFleetManager:
                 longitude=float(config["lon"]),
                 ssh_user=config.get("ssh_user", settings.MAC_MINI_SSH_USER),
                 ssh_key_path=settings.MAC_MINI_SSH_KEY_PATH,
+                ssh_port=int(config.get("ssh_port", 22)),
                 script_path=config.get("script_path", settings.MAC_MINI_SCRIPT_PATH),
                 db_path=config.get("db_path", settings.MAC_MINI_DB_PATH),
             )
@@ -125,6 +133,12 @@ class MacMiniFleetManager:
             logger.info(
                 f"Initialized Device {device_id}: {config['state']} "
                 f"({config['phone']}) at {config['host']}"
+            )
+
+        if not self._devices:
+            raise ValueError(
+                "No Mac mini devices configured! Set at least MAC_MINI_DEVICE_1_HOST "
+                "and other required Device 1 environment variables."
             )
 
         logger.info(f"Mac mini fleet initialized with {len(self._devices)} devices")
@@ -146,11 +160,16 @@ class MacMiniFleetManager:
         lead_location: Optional[Any] = None,  # LeadLocation from location_service
         use_geographic_routing: bool = True,
         max_retries: int = 3,
+        pinned_device_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Send a message via the Mac mini fleet.
 
-        Supports two routing strategies:
+        Routing priority:
+        0. Conversation pinning (if pinned_device_id provided):
+           - Reuse the device that previously messaged this lead
+           - Ensures leads always see the same phone number
+
         1. Geographic routing (if enabled and lead_location provided):
            - Exact state match: use device in same state
            - Closest distance: use geographically closest device
@@ -167,6 +186,7 @@ class MacMiniFleetManager:
             lead_location: LeadLocation object with state/coordinates (for geographic routing)
             use_geographic_routing: Enable geographic routing strategy
             max_retries: Number of devices to try before giving up
+            pinned_device_id: Device ID from a previous conversation (conversation pinning)
 
         Returns:
             Dict with keys: device_id, from_phone, message_id, status, routing_type, device_state
@@ -182,6 +202,40 @@ class MacMiniFleetManager:
 
         # Normalize phone number
         to_phone = self._normalize_phone(to_phone)
+
+        # === CONVERSATION PINNING (highest priority) ===
+        if pinned_device_id and pinned_device_id in self._devices:
+            pinned_device = self._devices[pinned_device_id]
+            if pinned_device.is_healthy:
+                try:
+                    logger.info(
+                        f"Conversation pinning: Device {pinned_device.device_id} "
+                        f"({pinned_device.phone_number}) for {to_phone}"
+                    )
+                    message_id = await self._execute_applescript(
+                        pinned_device, to_phone, content
+                    )
+                    pinned_device.last_used_at = datetime.utcnow()
+                    pinned_device.total_messages_sent += 1
+                    return {
+                        "device_id": pinned_device.device_id,
+                        "from_phone": pinned_device.phone_number,
+                        "message_id": message_id,
+                        "status": "sent",
+                        "routing_type": "conversation_pinned",
+                        "device_state": pinned_device.state,
+                        "distance_miles": None,
+                    }
+                except (MacMiniSSHError, MacMiniScriptError) as e:
+                    logger.warning(
+                        f"Pinned device {pinned_device.device_id} failed: {e}, "
+                        f"falling back to geographic/round-robin"
+                    )
+            else:
+                logger.warning(
+                    f"Pinned device {pinned_device_id} is unhealthy, "
+                    f"falling back to geographic/round-robin"
+                )
 
         # === GEOGRAPHIC ROUTING (if enabled) ===
         if use_geographic_routing and lead_location and settings.MAC_MINI_USE_GEOGRAPHIC_ROUTING:
@@ -378,10 +432,10 @@ class MacMiniFleetManager:
         try:
             ssh_client = await self._get_ssh_connection(device)
 
-            # Convert datetime to Apple timestamp (seconds since 2001-01-01)
-            # Python datetime timestamp is seconds since 1970-01-01
+            # Convert datetime to Apple timestamp (nanoseconds since 2001-01-01)
+            # macOS 10.13+ stores message.date in nanoseconds
             apple_epoch = datetime(2001, 1, 1)
-            since_timestamp = int((since - apple_epoch).total_seconds())
+            since_timestamp = int((since - apple_epoch).total_seconds() * 1_000_000_000)
 
             # SQL query to get messages sent TO the Mac mini phone number (inbound)
             query = f"""
@@ -523,12 +577,13 @@ class MacMiniFleetManager:
             client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
 
             logger.debug(
-                f"Establishing SSH connection to {device.hostname} "
+                f"Establishing SSH connection to {device.hostname}:{device.ssh_port} "
                 f"as {device.ssh_user} with key {device.ssh_key_path}"
             )
 
             client.connect(
                 hostname=device.hostname,
+                port=device.ssh_port,
                 username=device.ssh_user,
                 key_filename=device.ssh_key_path,
                 timeout=settings.MAC_MINI_SSH_TIMEOUT,

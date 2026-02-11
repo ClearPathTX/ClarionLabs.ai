@@ -12,6 +12,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -20,14 +21,20 @@ from app.core.config import settings
 from app.db.session import SessionLocal, get_unscoped_session, get_org_scoped_session
 from app.models.sqlalchemy_models import (
     LeadMessage,
+    Notification,
     PowerDialerLead,
     MacMiniDevice,
     MacMiniHealthLog,
+    User,
 )
+from app.services.email_service import email_service
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+# Eastern timezone for business hours calculation
+EASTERN_TZ = ZoneInfo("America/New_York")
 
 
 def run_async(coro):
@@ -109,6 +116,7 @@ def poll_incoming_messages():
         total_messages = 0
         total_errors = 0
         devices_polled = 0
+        new_inbound_messages = []
 
         # Poll each device
         for device in fleet._devices.values():
@@ -147,10 +155,10 @@ def poll_incoming_messages():
                     phone_clean = normalize_phone_number(phone_number)
 
                     # Convert Apple timestamp to Python datetime
-                    # Apple uses seconds since 2001-01-01
+                    # macOS 10.13+ stores message.date in nanoseconds since 2001-01-01
                     apple_epoch = datetime(2001, 1, 1)
                     message_date = apple_epoch + timedelta(
-                        seconds=message_date_ts
+                        seconds=message_date_ts / 1_000_000_000
                     )
 
                     # Find lead by phone number (try both formats)
@@ -214,6 +222,16 @@ def poll_incoming_messages():
                     app_db.add(new_message)
                     total_messages += 1
 
+                    # Collect for email notification
+                    new_inbound_messages.append({
+                        "lead_id": lead.id,
+                        "lead_name": getattr(lead, 'full_name', None) or "Unknown",
+                        "lead_phone": phone_clean,
+                        "content": content,
+                        "device_phone": device.phone_number,
+                        "device_id": device.device_id,
+                    })
+
                     logger.info(
                         f"Saved inbound message for lead {lead.id} "
                         f"from {phone_clean} via device {device.device_id}"
@@ -229,6 +247,13 @@ def poll_incoming_messages():
                 )
                 total_errors += 1
                 continue
+
+        # Send email notifications for new inbound messages
+        if new_inbound_messages:
+            try:
+                _send_inbound_message_notifications(app_db, new_inbound_messages)
+            except Exception as e:
+                logger.error(f"Failed to send inbound message notifications: {e}", exc_info=True)
 
         return {
             "status": "success",
@@ -249,6 +274,102 @@ def poll_incoming_messages():
     finally:
         app_db.close()
         marketing_db.close()
+
+
+def _send_inbound_message_notifications(app_db, new_messages):
+    """Send email notifications to @clearpathtx.com users for new inbound messages."""
+    domain = settings.INBOUND_MESSAGE_NOTIFY_DOMAIN
+    recipients = (
+        app_db.query(User)
+        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
+        .all()
+    )
+
+    if not recipients:
+        logger.info(f"No active @{domain} users to notify")
+        return
+
+    for msg_info in new_messages:
+        lead_name = msg_info["lead_name"]
+        lead_phone = msg_info["lead_phone"]
+        content = msg_info["content"]
+        lead_id = msg_info["lead_id"]
+        device_phone = msg_info["device_phone"]
+
+        subject = f"New reply from {lead_name} ({lead_phone})"
+        conversation_url = f"{settings.FRONTEND_URL}/messenger/{lead_id}"
+
+        body_html = f"""
+        <html>
+        <head>
+            <style>
+                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                          color: white; padding: 20px; border-radius: 8px 8px 0 0; }}
+                .content {{ background: #f9fafb; padding: 20px; border-radius: 0 0 8px 8px;
+                           border: 1px solid #e5e7eb; }}
+                .message-box {{ background: #fff; border-left: 4px solid #06b6d4; padding: 15px;
+                               margin: 15px 0; border-radius: 4px; }}
+                .btn {{ display: inline-block; background: #667eea; color: white; padding: 12px 24px;
+                       text-decoration: none; border-radius: 6px; margin-top: 15px; }}
+                .footer {{ margin-top: 20px; font-size: 12px; color: #666; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h2 style="margin: 0;">New Lead Reply</h2>
+                </div>
+                <div class="content">
+                    <p><strong>{lead_name}</strong> ({lead_phone}) replied to {device_phone}:</p>
+                    <div class="message-box">
+                        <p style="margin: 0;">{content}</p>
+                    </div>
+                    <a href="{conversation_url}" class="btn">View Conversation</a>
+                    <div class="footer">
+                        <p>ClarionLabs.AI Messaging</p>
+                    </div>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+
+        for user in recipients:
+            try:
+                # In-app notification
+                notification = Notification(
+                    user_id=user.id,
+                    title=f"New reply from {lead_name}",
+                    message=f"{lead_name} ({lead_phone}): {content[:100]}",
+                    notification_type="lead_reply",
+                    severity="info",
+                    extra_data={
+                        "lead_id": lead_id,
+                        "lead_phone": lead_phone,
+                        "device_phone": device_phone,
+                        "conversation_url": f"/messenger/{lead_id}",
+                    },
+                )
+                app_db.add(notification)
+
+                # Email notification
+                email_service.send_email(
+                    to_email=user.email,
+                    subject=subject,
+                    body_html=body_html,
+                    body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
+                )
+            except Exception as e:
+                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+
+        # Commit all in-app notifications
+        try:
+            app_db.commit()
+        except Exception as e:
+            logger.error(f"Failed to commit notifications: {e}")
+            app_db.rollback()
 
 
 @celery_app.task(
@@ -395,3 +516,161 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
 
     finally:
         app_db.close()
+
+
+@celery_app.task(
+    name="app.workers.mac_mini_polling_tasks.send_welcome_message",
+    time_limit=60,  # 60 second hard limit
+    soft_time_limit=45,  # 45 second soft limit
+)
+def send_welcome_message(
+    lead_id: int,
+    phone_number: str,
+    full_name: str = None,
+    facility_name: str = None,
+    organization_id: str = None,
+):
+    """
+    Celery task to send welcome message to new lead via Mac Mini fleet.
+
+    This task is queued when a new lead is created via Zapier webhook.
+    It runs asynchronously in a Celery worker and:
+    1. Checks if it's business hours (10 AM - 6 PM)
+    2. Builds personalized welcome message
+    3. Sends via Mac Mini fleet (geographic routing)
+    4. Records message in lead_messages table
+    5. Updates lead's welcome_message_sent_at field
+
+    Args:
+        lead_id: ID of the lead to message
+        phone_number: Lead phone number
+        full_name: Lead name for personalization
+        facility_name: Facility name for personalization
+        organization_id: Organization ID for tenant isolation
+    """
+    db = get_unscoped_session()
+
+    try:
+        logger.info(f"Processing welcome message for lead {lead_id}")
+
+        # Detect lead location from phone number for geographic routing
+        from app.services.location_service import LocationService, LeadLocation
+
+        state = LocationService.extract_state_from_phone(phone_number)
+        lead_location = None
+        if state:
+            # Get state center coordinates for distance calculation
+            coords = LocationService.STATE_COORDINATES.get(state)
+            if coords:
+                lead_location = LeadLocation(
+                    state=state,
+                    latitude=coords[0],
+                    longitude=coords[1],
+                    confidence=0.8,
+                    source="phone_number",
+                )
+                logger.info(f"Detected lead location: {state} from phone {phone_number}")
+
+        # Check business hours (10 AM - 6 PM Eastern time)
+        now_utc = datetime.now(ZoneInfo("UTC"))
+        now_eastern = now_utc.astimezone(EASTERN_TZ)
+        hour = now_eastern.hour
+        in_business_hours = 10 <= hour < 18
+
+        # Build personalized welcome message
+        if in_business_hours:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call shortly."
+        else:
+            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call once our offices open."
+
+        logger.info(
+            f"Sending welcome message to lead {lead_id}: "
+            f"Time={now_eastern.strftime('%I:%M %p %Z')}, "
+            f"Business hours={in_business_hours}, Message='{message}'"
+        )
+
+        # Resolve organization_id from lead if not provided
+        if not organization_id:
+            lead_record = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+            if lead_record:
+                organization_id = lead_record.organization_id
+
+        # Check for conversation pinning (in case welcome message is resent)
+        prior_msg = db.query(LeadMessage).filter(
+            LeadMessage.lead_id == lead_id,
+            LeadMessage.direction == 'outbound',
+            LeadMessage.status == 'sent',
+            LeadMessage.mac_mini_device_id.isnot(None),
+        ).order_by(LeadMessage.created_at.desc()).first()
+        pinned_device_id = prior_msg.mac_mini_device_id if prior_msg else None
+
+        # Send message via Mac Mini fleet with geographic routing
+        fleet_manager = get_mac_mini_fleet_manager()
+        result = run_async(
+            fleet_manager.send_message(
+                to_phone=phone_number,
+                content=message,
+                lead_location=lead_location,
+                use_geographic_routing=True,
+                pinned_device_id=pinned_device_id,
+            )
+        )
+
+        if result:
+            # Record message in database
+            db_message = LeadMessage(
+                lead_id=lead_id,
+                organization_id=organization_id,
+                direction='outbound',
+                content=message,
+                message_provider='mac_mini',
+                mac_mini_device_id=result.get('device_id'),
+                mac_mini_phone_number=result.get('from_phone'),
+                status='sent',
+                sent_at=datetime.utcnow(),
+            )
+            db.add(db_message)
+            db.commit()
+
+            # Update lead's welcome message tracking
+            lead = db.query(PowerDialerLead).filter(
+                PowerDialerLead.id == lead_id
+            ).first()
+
+            if lead:
+                lead.welcome_message_sent_at = datetime.utcnow()
+                lead.welcome_message_id = result.get('message_id')
+                lead.welcome_message_status = 'sent'
+                db.commit()
+
+            logger.info(
+                f"✅ Welcome message sent to lead {lead_id} ({full_name}) "
+                f"via {result.get('device_id', 'unknown device')}"
+            )
+
+            return {
+                "status": "success",
+                "lead_id": lead_id,
+                "device_id": result.get('device_id'),
+                "sent_at": datetime.utcnow().isoformat(),
+            }
+        else:
+            logger.error(f"❌ Failed to send welcome message to lead {lead_id}")
+            return {
+                "status": "failed",
+                "lead_id": lead_id,
+                "error": "Fleet returned no result",
+                "failed_at": datetime.utcnow().isoformat(),
+            }
+
+    except Exception as e:
+        logger.error(f"❌ Error sending welcome message for lead {lead_id}: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "lead_id": lead_id,
+            "error": str(e),
+            "failed_at": datetime.utcnow().isoformat(),
+        }
+
+    finally:
+        db.close()

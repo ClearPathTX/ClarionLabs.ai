@@ -603,6 +603,24 @@ async def sync_leads_from_form(
 
         db.commit()
 
+        # Queue welcome messages for all newly created leads
+        db.refresh(db.query(PowerDialerLead).all())
+        for lead_data in leads:
+            lead_id = lead_data.get("id")
+            existing = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id == lead_id
+            ).first()
+
+            if existing and not existing.welcome_message_sent_at:
+                # Queue welcome message for new lead
+                from app.workers.mac_mini_polling_tasks import send_welcome_message
+                send_welcome_message.delay(
+                    lead_id=existing.id,
+                    phone_number=existing.phone_number,
+                    full_name=existing.full_name,
+                    facility_name=existing.facility_name,
+                )
+
         # Ensure facility exists
         background_tasks.add_task(ensure_facility_exists, request.facility_name)
 
@@ -788,13 +806,21 @@ async def bulk_sync_all_leads(
             if not request.dry_run and form_synced > 0:
                 db.commit()
 
-                # Sync newly created leads to Salesforce (non-blocking)
+                # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
+                from app.workers.mac_mini_polling_tasks import send_welcome_message
                 for new_lead in newly_created_lead_ids:
                     try:
                         db.refresh(new_lead)
                         background_tasks.add_task(
                             _sync_lead_to_salesforce_background,
                             lead_id=new_lead.id,
+                        )
+                        # Queue welcome message for new lead
+                        send_welcome_message.delay(
+                            lead_id=new_lead.id,
+                            phone_number=new_lead.phone_number,
+                            full_name=new_lead.full_name,
+                            facility_name=new_lead.facility_name,
                         )
                     except Exception:
                         pass  # Lead sync failure should never block the sync-all flow

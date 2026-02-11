@@ -32,6 +32,7 @@ celery_app = Celery(
         'app.workers.copy_learning_tasks',
         'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
+        'app.workers.mac_mini_polling_tasks',
     ]
 )
 
@@ -488,5 +489,27 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(day_of_month=1, hour=4, minute=0),  # Monthly 1st at 4 AM
         'kwargs': {'retention_days': 365},
         'options': {'expires': 7200}
+    },
+    # =========================================================================
+    # MAC MINI IMESSAGE FLEET TASKS
+    # =========================================================================
+    # Poll Mac mini devices for incoming messages every 30 seconds
+    'mac-mini-poll-messages': {
+        'task': 'app.workers.mac_mini_polling_tasks.poll_incoming_messages',
+        'schedule': 30.0,  # Every 30 seconds
+        'options': {'expires': 30}
+    },
+    # Health check Mac mini fleet every 60 seconds
+    'mac-mini-health-check': {
+        'task': 'app.workers.mac_mini_polling_tasks.health_check_fleet',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 60}
+    },
+    # Cleanup old health logs daily at 2 AM
+    'mac-mini-cleanup-health-logs': {
+        'task': 'app.workers.mac_mini_polling_tasks.cleanup_old_health_logs',
+        'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
+        'kwargs': {'days_to_keep': 7},
+        'options': {'expires': 3600}  # 1 hour expiry
     },
 }

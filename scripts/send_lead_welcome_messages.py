@@ -19,6 +19,7 @@ import sys
 import asyncio
 from datetime import datetime
 from typing import Optional, List
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, '/Users/benjamincastro/Documents/GitHub/ClarionLabs.ai')
 
@@ -26,14 +27,18 @@ from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, LeadMessage
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 
+# Pacific timezone for business hours calculation
+PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
+
 
 def is_business_hours() -> bool:
     """
-    Check if current time is within business hours (10 AM - 6 PM).
+    Check if current time is within business hours (10 AM - 6 PM Pacific time).
     """
-    now = datetime.now()
-    hour = now.hour
-    return 10 <= hour < 18  # 10 AM to 6 PM
+    now_utc = datetime.now(ZoneInfo("UTC"))
+    now_pacific = now_utc.astimezone(PACIFIC_TZ)
+    hour = now_pacific.hour
+    return 10 <= hour < 18  # 10 AM to 6 PM Pacific
 
 
 async def send_message_to_lead(lead_id: int, db) -> bool:
@@ -155,8 +160,10 @@ async def send_messages_to_leads(
             return 0, 0
 
         print(f"\n📱 SENDING WELCOME MESSAGES TO {len(leads)} LEADS\n")
-        print(f"Business Hours: 10 AM - 6 PM")
-        print(f"Current Time: {datetime.now().strftime('%I:%M %p')}")
+        print(f"Business Hours: 10 AM - 6 PM Pacific")
+        now_utc = datetime.now(ZoneInfo("UTC"))
+        now_pacific = now_utc.astimezone(PACIFIC_TZ)
+        print(f"Current Time: {now_pacific.strftime('%I:%M %p %Z')}")
         print(f"In Business Hours: {is_business_hours()}\n")
         print("=" * 70)
 

@@ -12,7 +12,7 @@ import logging
 from typing import List, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Depends, Query, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case, or_
 
@@ -40,6 +40,7 @@ from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.workers.mac_mini_polling_tasks import send_welcome_message as send_welcome_message_task
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/power-dialer-leads", tags=["Power Dialer Leads"])
@@ -142,87 +143,12 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
 
 
 # =============================================================================
-# Background Tasks
-# =============================================================================
-
-async def _send_welcome_message_background(
-    lead_id: int,
-    phone_number: str,
-    full_name: str = None,
-    facility_name: str = None,
-    organization_id: str = None,
-):
-    """
-    Background task to send welcome message via Mac Mini fleet.
-    Uses a new DB session since background tasks run after response is sent.
-    """
-    from app.db.session import SessionLocal
-
-    db = SessionLocal()
-    try:
-        # Get current hour to determine business hours message
-        # Using local system time (Pacific/Eastern)
-        now = datetime.now()
-        hour = now.hour
-        in_business_hours = 10 <= hour < 18  # 10 AM - 6 PM local time
-
-        # Build welcome message based on business hours
-        if in_business_hours:
-            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call shortly."
-        else:
-            message = f"Hi {full_name}, welcome to {facility_name}! You should be receiving a call once our offices open."
-
-        # Send message via Mac Mini fleet
-        fleet_manager = get_mac_mini_fleet_manager()
-        result = await fleet_manager.send_message(
-            to_phone=phone_number,
-            content=message,
-        )
-
-        if result:
-            # Record message in app database
-            db_message = LeadMessage(
-                lead_id=lead_id,
-                organization_id=organization_id,
-                direction='outbound',
-                content=message,
-                message_provider='mac_mini',
-                mac_mini_device_id=result.get('device_id'),
-                mac_mini_phone_number=result.get('from_phone'),
-                status='sent',
-                sent_at=datetime.utcnow(),
-            )
-            db.add(db_message)
-            db.commit()
-
-            # Update lead's welcome message tracking
-            lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
-            if lead:
-                lead.welcome_message_sent_at = datetime.utcnow()
-                lead.welcome_message_id = result.get('message_id')
-                lead.welcome_message_status = 'sent'
-                db.commit()
-
-            logger.info(f"Sent welcome message to lead {lead_id} ({full_name}) at {facility_name}")
-        else:
-            logger.error(f"Failed to send welcome message to lead {lead_id}")
-
-    except Exception as e:
-        logger.error(f"Background task failed to send welcome message for lead {lead_id}: {e}")
-        import traceback
-        traceback.print_exc()
-    finally:
-        db.close()
-
-
-# =============================================================================
 # Zapier Webhook Endpoints
 # =============================================================================
 
 @router.post("/webhook", response_model=WebhookResponse)
 async def ingest_lead_webhook(
     payload: ZapierLeadPayload,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     _auth: str = Depends(verify_zapier_webhook)
 ):
@@ -333,8 +259,7 @@ async def ingest_lead_webhook(
 
         # Send welcome message via Mac Mini fleet (only for new, non-duplicate leads)
         if not existing_by_phone:  # Only send for non-duplicate leads
-            background_tasks.add_task(
-                _send_welcome_message_background,
+            send_welcome_message_task.delay(
                 lead_id=new_lead.id,
                 phone_number=new_lead.phone_number,
                 full_name=new_lead.full_name,

@@ -291,6 +291,18 @@ async def send_message(
     db.refresh(db_message)
 
     try:
+        # === CONVERSATION PINNING: Check if lead already has a prior conversation ===
+        prior_message = db.query(LeadMessage).filter(
+            LeadMessage.lead_id == lead_id,
+            LeadMessage.direction == 'outbound',
+            LeadMessage.status == 'sent',
+            LeadMessage.mac_mini_device_id.isnot(None),
+        ).order_by(LeadMessage.created_at.desc()).first()
+
+        pinned_device_id = prior_message.mac_mini_device_id if prior_message else None
+        if pinned_device_id:
+            logger.info(f"Lead {lead_id}: pinning to device {pinned_device_id} from prior conversation")
+
         # === MAC MINI FLEET (with geographic routing) ===
         # Detect lead location for geographic routing
         from app.services.location_service import LocationService
@@ -314,6 +326,7 @@ async def send_message(
             media_url=message.media_url,
             lead_location=lead_location,
             use_geographic_routing=True,
+            pinned_device_id=pinned_device_id,
         )
 
         # Update message with Mac mini response
@@ -680,11 +693,22 @@ async def send_direct_message(
         db.refresh(db_message)
 
         try:
+            # Check for conversation pinning
+            prior_msg = db.query(LeadMessage).filter(
+                LeadMessage.lead_id == lead.id,
+                LeadMessage.direction == 'outbound',
+                LeadMessage.status == 'sent',
+                LeadMessage.mac_mini_device_id.isnot(None),
+            ).order_by(LeadMessage.created_at.desc()).first()
+
+            pinned_id = prior_msg.mac_mini_device_id if prior_msg else None
+
             # Use Mac Mini fleet for sending
             fleet_manager = get_mac_mini_fleet_manager()
             result = await fleet_manager.send_message(
-                phone_number=phone_clean,
+                to_phone=phone_clean,
                 content=content,
+                pinned_device_id=pinned_id,
             )
 
             db_message.message_provider = 'mac_mini'
