@@ -151,8 +151,6 @@ async def register(
                 "full_name": new_user.full_name,
                 "is_active": new_user.is_active,
                 "role": getattr(new_user, 'role', 'admin'),
-                "allowed_campaign_ids": getattr(new_user, 'allowed_campaign_ids', None),
-                "allowed_customer_ids": getattr(new_user, 'allowed_customer_ids', None)
             }
         )
 
@@ -268,8 +266,6 @@ async def login(
                         "full_name": user.full_name,
                         "is_active": user.is_active,
                         "role": getattr(user, 'role', 'admin'),
-                        "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
-                        "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
                     },
                     user_type="internal"
                 )

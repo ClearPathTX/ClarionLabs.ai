@@ -7,7 +7,7 @@ Team Messaging API Routes
 """
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, and_, or_, func
 from sqlalchemy.orm import Session, joinedload
@@ -19,6 +19,7 @@ from app.models.sqlalchemy_models import (
 )
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from loguru import logger
 
 router = APIRouter(prefix="/messaging", tags=["messaging"])
@@ -347,7 +348,9 @@ def get_dm_thread(
 def send_direct_message(
     user_id: int,
     message_data: DirectMessageCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Send a direct message to another user"""
@@ -390,6 +393,9 @@ def send_direct_message(
         }
     )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "DirectMessage",
+              ip_address=get_client_ip(request),
+              changes={"recipient_id": user_id})
     db.commit()
     db.refresh(message)
 
@@ -467,7 +473,9 @@ def mark_all_dm_read(
 @router.delete("/dm/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_dm(
     message_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Soft delete a direct message (for current user only)"""
@@ -490,6 +498,8 @@ def delete_dm(
             detail="Cannot delete this message"
         )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "DirectMessage",
+              resource_id=str(message_id), ip_address=get_client_ip(request))
     db.commit()
     return None
 
@@ -561,7 +571,9 @@ def get_shared_by_me(
 @router.post("/share", response_model=List[ConversationShareResponse], status_code=status.HTTP_201_CREATED)
 def share_conversation(
     share_data: ShareConversationRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Share an AI conversation with other users"""
@@ -637,6 +649,9 @@ def share_conversation(
                 }
             )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "ConversationShare",
+              resource_id=str(share_data.conversation_id), ip_address=get_client_ip(request),
+              changes={"shared_with_user_ids": share_data.user_ids, "permission": share_data.permission_level})
     db.commit()
 
     # Refresh and return
@@ -665,7 +680,9 @@ def share_conversation(
 @router.delete("/share/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_share(
     share_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Revoke a conversation share (only owner can do this)"""
@@ -680,6 +697,8 @@ def revoke_share(
             detail="Share not found or you don't own it"
         )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "ConversationShare",
+              resource_id=str(share_id), ip_address=get_client_ip(request))
     db.delete(share)
     db.commit()
 
@@ -794,7 +813,9 @@ def get_rooms(
 @router.post("/rooms", response_model=ChatRoomDetailResponse, status_code=status.HTTP_201_CREATED)
 def create_room(
     room_data: ChatRoomCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Create a new chat room"""
@@ -865,6 +886,9 @@ def create_room(
                     last_read_at=None
                 ))
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "ChatRoom",
+              resource_id=str(room.id), ip_address=get_client_ip(request),
+              changes={"name": room_data.name, "member_count": len(members)})
     db.commit()
     db.refresh(room)
 
@@ -961,7 +985,9 @@ def get_room(
 def update_room(
     room_id: int,
     update_data: ChatRoomUpdate,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Update room (admin only)"""
@@ -985,9 +1011,13 @@ def update_room(
             detail="Room not found"
         )
 
-    for field, value in update_data.model_dump(exclude_unset=True).items():
+    changes = update_data.model_dump(exclude_unset=True)
+    for field, value in changes.items():
         setattr(room, field, value)
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "ChatRoom",
+              resource_id=str(room_id), ip_address=get_client_ip(request),
+              changes=changes)
     db.commit()
     db.refresh(room)
 
@@ -1011,7 +1041,9 @@ def update_room(
 @router.delete("/rooms/{room_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_room(
     room_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Delete room (admin only)"""
@@ -1034,6 +1066,8 @@ def delete_room(
             detail="Room not found"
         )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "ChatRoom",
+              resource_id=str(room_id), ip_address=get_client_ip(request))
     db.delete(room)  # Cascade will delete members and messages
     db.commit()
 
@@ -1044,7 +1078,9 @@ def delete_room(
 def add_room_members(
     room_id: int,
     members_data: AddMembersRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Add members to room (admin only)"""
@@ -1110,6 +1146,10 @@ def add_room_members(
                 last_read_at=None
             ))
 
+    if new_members:
+        log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "ChatRoom",
+                  resource_id=str(room_id), ip_address=get_client_ip(request),
+                  changes={"action": "add_members", "user_ids": members_data.user_ids})
     db.commit()
 
     return new_members
@@ -1119,7 +1159,9 @@ def add_room_members(
 def remove_room_member(
     room_id: int,
     user_id: int,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Remove member from room (admin only, or self)"""
@@ -1153,6 +1195,9 @@ def remove_room_member(
             detail="Member not found"
         )
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "ChatRoom",
+              resource_id=str(room_id), ip_address=get_client_ip(request),
+              changes={"action": "remove_member", "removed_user_id": user_id})
     db.delete(target_membership)
     db.commit()
 
@@ -1212,7 +1257,9 @@ def get_room_messages(
 def send_room_message(
     room_id: int,
     message_data: ChatRoomMessageCreate,
+    request: Request,
     current_user: User = Depends(get_current_user),
+    ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db)
 ):
     """Send a message to a room"""
@@ -1249,6 +1296,8 @@ def send_room_message(
     # Update sender's last_read_at
     membership.last_read_at = datetime.utcnow()
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "ChatRoomMessage",
+              resource_id=str(room_id), ip_address=get_client_ip(request))
     db.commit()
     db.refresh(message)
 

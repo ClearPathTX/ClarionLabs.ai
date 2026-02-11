@@ -85,7 +85,7 @@ set -- "${POSITIONAL_ARGS[@]}"
 AWS_HOST="${1:-}"
 AWS_USER="${2:-ubuntu}"
 SSH_KEY="${3:-$HOME/Documents/ssh/clearpath-prod-key.pem}"
-REMOTE_DIR="${4:-/home/ubuntu/clearpath}"
+REMOTE_DIR="${4:-/opt/clearpath-ml-analytics}"
 
 # Validate required parameters
 if [ -z "$AWS_HOST" ]; then
@@ -262,8 +262,12 @@ echo "🔄 Restarting backend and celery services..."
 docker-compose -f docker-compose.prod.yml restart backend celery
 
 echo ""
-echo "⏳ Waiting for services to restart..."
+echo "⏳ Waiting for services to start..."
 sleep 10
+
+echo ""
+echo "🗄️  Running database migrations..."
+docker exec clearpath-backend alembic upgrade head && echo "✅ Migrations applied successfully" || echo "⚠️  Migration failed - check logs"
 
 echo ""
 echo "📊 Container status:"
@@ -302,6 +306,10 @@ docker-compose -f docker-compose.prod.yml up -d --force-recreate --remove-orphan
 echo ""
 echo "⏳ Waiting for services to start..."
 sleep 15
+
+echo ""
+echo "🗄️  Running database migrations..."
+docker exec clearpath-backend alembic upgrade head && echo "✅ Migrations applied successfully" || echo "⚠️  Migration failed - check logs"
 
 echo ""
 echo "📊 Container status:"

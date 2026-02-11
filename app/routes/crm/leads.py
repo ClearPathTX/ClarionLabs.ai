@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -36,6 +36,7 @@ from app.core.security import get_api_key, get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, CRMEnhancement, CallLevelData, PowerDialerLead
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 
 router = APIRouter(tags=["CRM - Leads"])
@@ -276,6 +277,7 @@ async def get_lead_by_id(
 @router.post("/leads", response_model=LeadDetail)
 async def create_lead(
     lead_data: LeadCreateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -334,6 +336,8 @@ async def create_lead(
         )
 
         db.add(new_lead)
+        log_audit(db, org_id, user.id if user else None, ACTION_CREATE, "CRMEnhancement",
+                  resource_id=lead_id, ip_address=get_client_ip(request))
         db.commit()
         db.refresh(new_lead)
 
@@ -350,6 +354,7 @@ async def create_lead(
 @router.post("/leads/bulk-update", response_model=BulkUpdateResponse)
 async def bulk_update_leads(
     bulk_data: BulkUpdateRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -411,6 +416,10 @@ async def bulk_update_leads(
                 failed_ids.append(lead_id)
                 errors.append(f"Error updating lead {lead_id}: {str(e)}")
 
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement_bulk",
+                  ip_address=get_client_ip(request),
+                  changes={"lead_ids": bulk_data.lead_ids, "updates": bulk_data.updates,
+                           "updated_count": updated_count, "failed_count": len(failed_ids)})
         db.commit()
 
         logger.info(f"Bulk updated {updated_count} leads, {len(failed_ids)} failed")
@@ -431,6 +440,7 @@ async def bulk_update_leads(
 
 @router.delete("/leads/{lead_id}")
 async def delete_lead(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -458,6 +468,8 @@ async def delete_lead(
         lead.deleted_by_user_id = user.id if user else None
         lead.updated_at = datetime.now()
 
+        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement",
+                  resource_id=str(lead_id), ip_address=get_client_ip(request))
         db.commit()
 
         logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
@@ -475,6 +487,7 @@ async def delete_lead(
 @router.delete("/leads/bulk", response_model=BulkUpdateResponse)
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
 ):
@@ -517,6 +530,10 @@ async def bulk_delete_leads(
                 failed_ids.append(lead_id)
                 errors.append(f"Error deleting lead {lead_id}: {str(e)}")
 
+        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement_bulk",
+                  ip_address=get_client_ip(request),
+                  changes={"lead_ids": bulk_data.lead_ids, "deleted_count": updated_count,
+                           "failed_count": len(failed_ids)})
         db.commit()
 
         logger.info(f"Bulk deleted {updated_count} leads, {len(failed_ids)} failed")
@@ -537,6 +554,7 @@ async def bulk_delete_leads(
 
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
 async def restore_lead(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     db: Session = Depends(get_db),
     user: Optional[User] = Depends(get_user_or_api_key)
@@ -563,6 +581,9 @@ async def restore_lead(
         lead.deleted_by_user_id = None
         lead.updated_at = datetime.now()
 
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement",
+                  resource_id=str(lead_id), ip_address=get_client_ip(request),
+                  changes={"action": "restore", "is_deleted": {"old": True, "new": False}})
         db.commit()
         db.refresh(lead)
 
@@ -580,6 +601,7 @@ async def restore_lead(
 
 @router.patch("/leads/{lead_id}/status")
 async def update_lead_status(
+    request: Request,
     lead_id: int = Path(..., description="Lead database ID"),
     update_data: LeadUpdateRequest = None,
     db: Session = Depends(get_db),
@@ -652,6 +674,8 @@ async def update_lead_status(
         # Update timestamp
         lead.updated_at = datetime.now()
 
+        log_audit(db, org_id, user.id if user else None, ACTION_UPDATE, "CRMEnhancement",
+                  resource_id=str(lead_id), ip_address=get_client_ip(request))
         db.commit()
         db.refresh(lead)
 

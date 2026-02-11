@@ -3,7 +3,7 @@ API routes for conversation history management
 """
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import desc, or_, func
@@ -12,6 +12,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import Conversation, Message, User
 from app.core.security import get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_DELETE
 from loguru import logger
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -196,6 +197,7 @@ async def get_conversation(
 @router.post("/", response_model=ConversationDetailResponse)
 async def create_conversation(
     conversation_data: ConversationCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -239,6 +241,8 @@ async def create_conversation(
             db.add(message)
             messages.append(message)
 
+        log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "Conversation",
+                  resource_id=str(conversation.id), ip_address=get_client_ip(request))
         db.commit()
         db.refresh(conversation)
 
@@ -331,6 +335,7 @@ async def update_conversation(
 @router.delete("/{conversation_id}")
 async def delete_conversation(
     conversation_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -351,6 +356,8 @@ async def delete_conversation(
 
         # Delete conversation (messages will be cascade deleted)
         db.delete(conversation)
+        log_audit(db, ctx.org_id, current_user.id, ACTION_DELETE, "Conversation",
+                  resource_id=str(conversation_id), ip_address=get_client_ip(request))
         db.commit()
 
         return {"message": "Conversation deleted successfully"}

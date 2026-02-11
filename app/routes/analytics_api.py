@@ -60,37 +60,6 @@ async def get_user_or_api_key(
         )
 
 
-def filter_campaigns_by_user(campaign_ids: Optional[List[int]], user: Optional[User]) -> Optional[List[int]]:
-    """
-    Filter campaign IDs based on user permissions.
-    - If user is None (API key), return all campaigns (no filtering)
-    - If user is admin, return all campaigns (no filtering)
-    - If user is client, return only allowed campaigns
-    """
-    if user is None:
-        # API key authentication - no filtering
-        return campaign_ids
-
-    if not hasattr(user, 'role'):
-        # Old user model without role - treat as admin
-        return campaign_ids
-
-    if user.role == 'admin':
-        # Admin can see all campaigns
-        return campaign_ids
-
-    # Client user - filter by allowed campaigns
-    allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
-    if not allowed_campaigns:
-        # Client has no campaigns assigned - return empty
-        return []
-
-    if campaign_ids is None:
-        # No specific campaigns requested - return all allowed
-        return allowed_campaigns
-
-    # Return intersection of requested and allowed campaigns
-    return [cid for cid in campaign_ids if cid in allowed_campaigns]
 
 
 class KPIData(BaseModel):
@@ -342,12 +311,6 @@ async def get_facilities(
             if not campaign_name:
                 continue
 
-            # Filter by user permissions
-            if user and hasattr(user, 'role') and user.role == 'client':
-                allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
-                if campaign_id not in allowed_campaigns:
-                    continue
-
             # Extract facility name - prioritize the first meaningful part
             # Examples:
             # "Wellness Haven | Leads-Search - CPTS" -> "Wellness Haven"
@@ -401,8 +364,7 @@ async def get_kpis(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-        # Filter campaigns by user permissions
-        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
+
 
         # Check cache first
         cache_key = generate_cache_key(
@@ -673,8 +635,7 @@ async def get_campaigns(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-        # Filter campaigns by user permissions
-        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
+
 
         # Check cache first
         cache_key = generate_cache_key(
@@ -785,8 +746,7 @@ async def get_timeseries(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-        # Filter campaigns by user permissions
-        campaign_id_list = filter_campaigns_by_user(campaign_id_list, user)
+
 
         # Date range - use full calendar days, not hours
         end_date = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
@@ -858,15 +818,6 @@ async def get_campaign_details(
     logger.info(f"Fetching detailed data for campaign {campaign_id} (last {days} days)")
 
     try:
-        # Check if user has permission to view this campaign
-        if user and hasattr(user, 'role') and user.role == 'client':
-            allowed_campaigns = getattr(user, 'allowed_campaign_ids', None) or []
-            if campaign_id not in allowed_campaigns:
-                raise HTTPException(
-                    status_code=403,
-                    detail="You do not have permission to view this campaign"
-                )
-
         # Date range - use full calendar days, not hours
         # If days > 3650 (10 years), treat as "all time" with no date filter
         if days > 3650:

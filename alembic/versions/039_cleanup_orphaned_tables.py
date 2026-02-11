@@ -27,8 +27,8 @@ depends_on = None
 
 TABLES_TO_DROP = [
     'change_events',
-    'dialer_accounts',
     'dialer_account_reps',
+    'dialer_accounts',
     'meta_ad_insights',
     'meta_ads',
     'meta_campaigns',

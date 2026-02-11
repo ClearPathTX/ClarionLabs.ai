@@ -13,7 +13,7 @@ import logging
 from typing import List, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Depends, Query
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, or_, and_
 
@@ -40,6 +40,7 @@ from app.services.auto_dialer_service import get_rep_dialer_session_sync
 from app.services import salesforce_service
 from app.core.security import get_current_user, get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 from .schemas import RepAvailableRequest, AgeGroupSelectionRequest, LeadDecisionRequest
 from .helpers import get_dialer_service, _clear_active_calls_for_lead
@@ -357,7 +358,9 @@ async def make_my_test_call(
 @router.post("/my/block")
 async def block_my_lead(
     request: BlockLeadRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Block a lead from current rep's session - add to DNC list."""
@@ -371,13 +374,20 @@ async def block_my_lead(
     if not success:
         raise HTTPException(status_code=404, detail="Lead not found")
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              resource_id=request.lead_id, ip_address=get_client_ip(http_request),
+              changes={"action": "block", "reason": request.reason})
+    db.commit()
+
     return {"success": True, "message": f"Lead blocked (reason: {request.reason})"}
 
 
 @router.delete("/my/block/{phone_number}")
 async def unblock_my_lead(
     phone_number: str,
+    http_request: Request,
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Remove a phone number from the current rep's block/DNC list."""
@@ -400,13 +410,20 @@ async def unblock_my_lead(
     if not success:
         raise HTTPException(status_code=404, detail="Phone number not in block list")
 
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              ip_address=get_client_ip(http_request),
+              changes={"action": "unblock", "phone_number": phone_number})
+    db.commit()
+
     return {"success": True, "message": f"Phone {phone_number} unblocked"}
 
 
 @router.post("/my/reset-lead")
 async def reset_my_lead(
     request: ResetLeadRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
@@ -434,6 +451,11 @@ async def reset_my_lead(
 
     if not success:
         raise HTTPException(status_code=404, detail="Lead not found")
+
+    log_audit(db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              resource_id=request.lead_id, ip_address=get_client_ip(http_request),
+              changes={"action": "reset_lead"})
+    db.commit()
 
     return {"success": True, "message": f"Lead {request.lead_id} reset successfully"}
 
@@ -749,6 +771,7 @@ async def get_salesforce_lead_statuses(
 @router.post("/my/lead-decision")
 async def submit_lead_decision(
     request: LeadDecisionRequest,
+    http_request: Request,
     current_user: User = Depends(get_current_user),
     marketing_db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
@@ -807,6 +830,9 @@ async def submit_lead_decision(
                 f"scheduled for retry"
             )
 
+    log_audit(marketing_db, ctx.org_id, current_user.id, ACTION_UPDATE, "PowerDialerLead",
+              resource_id=request.lead_id, ip_address=get_client_ip(http_request),
+              changes={"decision": request.decision})
     marketing_db.commit()
 
     # ==========================================================================
