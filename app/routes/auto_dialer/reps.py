@@ -18,7 +18,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from app.db.session import get_db
-from app.models.sqlalchemy_models import User, PowerDialerLead
+from app.models.sqlalchemy_models import User, PowerDialerLead, OrganizationMember
 from app.core.security import get_current_user
 from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -65,10 +65,14 @@ async def list_reps(
     These are the sales reps that can be assigned to accounts.
     James (rep_admin) can select which rep handles which facility.
     """
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
     reps = db.query(User).filter(
         User.role.in_(['rep', 'rep_admin']),
         User.is_active == True,
-        User.organization_id == ctx.org_id,
+        User.id.in_(org_user_ids),
     ).offset(offset).limit(limit).all()
 
     return [

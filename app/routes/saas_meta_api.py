@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.models.saas_models import SaaSUser, SaaSoAuthConnection
+from app.models.sqlalchemy_models import User, OrganizationOAuthConnection, OrganizationMember
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -81,27 +81,39 @@ class SaaSMetaAccount(BaseModel):
 # Helper Functions
 # =============================================================================
 
+def _get_user_org_id(user_id: int, db: Session) -> Optional[str]:
+    """Get the organization ID for a user via membership."""
+    member = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == user_id,
+        OrganizationMember.status == 'active'
+    ).first()
+    return member.organization_id if member else None
+
+
 async def get_user_meta_connection(
-    user_id: str,
+    user_id: int,
     db: Session
-) -> Optional[SaaSoAuthConnection]:
-    """Get user's Meta Ads connection"""
-    return db.query(SaaSoAuthConnection).filter(
-        SaaSoAuthConnection.user_id == user_id,
-        SaaSoAuthConnection.service == "meta_ads",
-        SaaSoAuthConnection.is_connected == True
+) -> Optional[OrganizationOAuthConnection]:
+    """Get user's organization Meta Ads connection"""
+    org_id = _get_user_org_id(user_id, db)
+    if not org_id:
+        return None
+    return db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "meta_ads",
+        OrganizationOAuthConnection.is_connected == True
     ).first()
 
 
 class MetaConnectionWithToken:
     """Container for Meta connection and its valid access token."""
-    def __init__(self, connection: SaaSoAuthConnection, access_token: str):
+    def __init__(self, connection: OrganizationOAuthConnection, access_token: str):
         self.connection = connection
         self.access_token = access_token
 
 
 async def require_meta_connection(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ) -> MetaConnectionWithToken:
     """
@@ -166,7 +178,7 @@ def extract_leads_from_actions(actions: List[Dict]) -> int:
 
 @router.get("/status", response_model=SaaSMetaConnectionStatus)
 async def get_connection_status(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """Get Meta Ads connection status for current user"""

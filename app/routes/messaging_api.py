@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    User, Notification, Conversation,
+    User, Notification, Conversation, OrganizationMember,
     DirectMessage, ConversationShare, ChatRoom, ChatRoomMember, ChatRoomMessage
 )
 from app.core.security import get_current_user
@@ -1356,10 +1356,14 @@ def search_users(
     db: Session = Depends(get_db)
 ):
     """Search users by name or email for recipient selection (same organization only)"""
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
     users = db.query(User).filter(
         User.id != current_user.id,
         User.is_active == True,
-        User.organization_id == ctx.org_id,
+        User.id.in_(org_user_ids),
         or_(
             User.full_name.ilike(f"%{q}%"),
             User.email.ilike(f"%{q}%")

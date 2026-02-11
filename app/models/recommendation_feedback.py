@@ -17,6 +17,7 @@ class RecommendationFeedback(Base):
     __tablename__ = "recommendation_feedback"
 
     id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, nullable=False, index=True)  # FK removed to avoid cross-DB issues
     conversation_id = Column(Integer, nullable=True, index=True)  # FK removed
     message_id = Column(Integer, nullable=True)  # FK removed

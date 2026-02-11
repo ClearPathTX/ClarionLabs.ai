@@ -190,12 +190,12 @@ async def login(
     try:
         logger.info(f"Login attempt for email: {credentials.email}")
 
-        # First, try to find user in internal users table
+        # Look up user in unified users table (handles both internal and SaaS users)
         user = db.query(User).filter(User.email == credentials.email).first()
 
         if user:
-            # INTERNAL USER LOGIN
-            logger.info(f"Internal user found: {user.email} (ID: {user.id})")
+            user_type = getattr(user, 'user_type', 'internal')
+            logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
 
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
@@ -223,41 +223,65 @@ async def login(
             user.last_login = datetime.utcnow()
             db.commit()
 
-            logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+            if user_type == 'saas':
+                # SaaS user — 30-minute token with type: saas_access
+                logger.info(f"SaaS user logged in: {user.email} (ID: {user.id})")
+                access_token = create_saas_access_token(
+                    user_id=user.id,
+                    email=user.email
+                )
+                full_name = ' '.join(filter(None, [
+                    getattr(user, 'first_name', None),
+                    getattr(user, 'last_name', None)
+                ])) or user.full_name or ''
 
-            # Create internal access token
-            access_token_expires = timedelta(days=7)
-            access_token = create_access_token(
-                data={"sub": user.id, "email": user.email},
-                expires_delta=access_token_expires
-            )
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": full_name,
+                        "is_active": user.is_active,
+                        "role": "saas_user",
+                        "company_name": getattr(user, 'company_name', None),
+                    },
+                    user_type="saas"
+                )
+            else:
+                # Internal user — 7-day token
+                logger.info(f"Internal user logged in: {user.email} (ID: {user.id})")
+                access_token_expires = timedelta(days=7)
+                access_token = create_access_token(
+                    data={"sub": user.id, "email": user.email},
+                    expires_delta=access_token_expires
+                )
 
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=int(access_token_expires.total_seconds()),
-                user={
-                    "id": user.id,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "is_active": user.is_active,
-                    "role": getattr(user, 'role', 'admin'),
-                    "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
-                    "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
-                },
-                user_type="internal"
-            )
+                return Token(
+                    access_token=access_token,
+                    token_type="bearer",
+                    expires_in=int(access_token_expires.total_seconds()),
+                    user={
+                        "id": user.id,
+                        "email": user.email,
+                        "full_name": user.full_name,
+                        "is_active": user.is_active,
+                        "role": getattr(user, 'role', 'admin'),
+                        "allowed_campaign_ids": getattr(user, 'allowed_campaign_ids', None),
+                        "allowed_customer_ids": getattr(user, 'allowed_customer_ids', None)
+                    },
+                    user_type="internal"
+                )
 
-        # Not found in internal users, check SaaS users
+        # Fallback: check legacy saas_users table (transition safety net)
         saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
 
         if saas_user:
-            # SAAS USER LOGIN
-            logger.info(f"SaaS user found: {saas_user.email} (ID: {saas_user.id})")
+            logger.info(f"Legacy SaaS user found: {saas_user.email} (ID: {saas_user.id})")
 
-            # Verify password
             if not verify_saas_password(credentials.password, saas_user.hashed_password):
-                logger.warning(f"Password verification failed for SaaS user: {credentials.email}")
+                logger.warning(f"Password verification failed for legacy SaaS user: {credentials.email}")
                 SecurityService.log_failed_login_event(
                     db, ip_address, credentials.email, user_agent
                 )
@@ -267,23 +291,21 @@ async def login(
                     headers={"WWW-Authenticate": "Bearer"},
                 )
 
-            # Check if user is active
             if not saas_user.is_active:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Inactive user account"
                 )
 
-            # Clear failed login attempts
             clear_failed_logins(ip_address)
-
-            # Update last login
             saas_user.last_login = datetime.utcnow()
             db.commit()
 
-            logger.info(f"SaaS user logged in: {saas_user.email} (ID: {saas_user.id})")
+            logger.warning(
+                f"SaaS user {saas_user.email} logged in via legacy table. "
+                f"Run migration 041 to migrate to unified users table."
+            )
 
-            # Create SaaS access token (with type: saas_access)
             access_token = create_saas_access_token(
                 user_id=str(saas_user.id),
                 email=saas_user.email
@@ -300,8 +322,6 @@ async def login(
                     "is_active": saas_user.is_active,
                     "role": "saas_user",
                     "company_name": saas_user.company_name,
-                    "subscription_tier": saas_user.subscription_tier,
-                    "subscription_status": saas_user.subscription_status
                 },
                 user_type="saas"
             )

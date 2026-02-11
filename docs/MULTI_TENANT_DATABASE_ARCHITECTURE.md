@@ -17,21 +17,23 @@ This provides the best balance of strict data isolation, operational simplicity,
 |-------|-------------|--------|
 | Phase 1 | Create Organization Model | **COMPLETE** |
 | Phase 2 | Add organization_id to Existing Tables | **COMPLETE** |
-| Phase 3 | Data Migration (backfill organization_ids) | **COMPLETE** (validated on test clone) |
+| Phase 3 | Data Migration (backfill organization_ids) | **COMPLETE** |
 | Phase 4 | Enable Row Level Security | Not Started |
 | Phase 5 | Update Application Layer (tenant filtering) | **COMPLETE** |
-| Phase 6 | Database Consolidation (single DB) | **COMPLETE** (validated on test clone) |
-| Production Deployment | Run migrations on production DB | Not Started |
+| Phase 6 | Database Consolidation (single DB) | **COMPLETE** |
+| Phase 7 | Server Defaults (migration 038) | **COMPLETE** |
+| Production Deployment | Migrations 032-038 run on production DB | **COMPLETE** |
 
 ### What's Been Done
 
-- **Alembic migrations 032-037** created and validated against `clarion_postgres_test` (production clone):
-  - `032` — SaaS organization tables (`saas_organizations`, `saas_organization_members`)
-  - `033` — User org membership + default org creation
-  - `034` — Consolidate `clearpath_app_db` tables into `clarion_postgres`
+- **Alembic migrations 032-038** created and deployed to production:
+  - `032` — Consolidate `clearpath_app_db` tables into `clarion_postgres`
+  - `033` — Organization models (`organizations`, `organization_members`, audit_log, etc.)
+  - `034` — Align schema after consolidation
   - `035` — Add `organization_id` column to all tenant-scoped tables
   - `036` — Backfill `organization_id` values across all rows
   - `037` — Enforce NOT NULL on `organization_id` columns
+  - `038` — Add server defaults (`DEFAULT '00000000-0000-4000-a000-000000000001'`) on all org_id columns
 - **Application-layer tenant filtering** across 60+ route files, 16 workers, 7 services
 - **TenantContext middleware** (`app/core/tenant.py`) resolves org from user membership
 - **21 cross-tenant isolation tests** passing (conversation, notification, template, token, security event isolation)
@@ -43,8 +45,8 @@ This provides the best balance of strict data isolation, operational simplicity,
 
 - **RLS policies** (Phase 4) — not yet implemented; current isolation is application-layer via `TenantContext`
 - **Audit log implementation** — table defined in schema but logging not wired up
-- **Production deployment** — merge branch, clean alembic heads, run migrations on prod
 - **Legacy field deprecation** — `allowed_campaign_ids`, `allowed_customer_ids` still on User model
+- **Learning system updates** — `search_term_learning_tasks.py` and `search_term_optimizer.py` need org_id for account/industry-tier learnings
 
 ---
 
@@ -70,20 +72,15 @@ This provides the best balance of strict data isolation, operational simplicity,
 
 ---
 
-## Current State (Post-Migration on Test Clone)
+## Current State (Production)
 
-- **clarion_postgres_test**: All tables consolidated (marketing + app) with `organization_id` on every tenant-scoped table — NOT NULL enforced, backfill verified (0 NULLs)
-- **clearpath_app_db_test**: No longer needed — confirmed app works without it
+- **clarion_postgres**: Single consolidated database — all tables (marketing + app) with `organization_id` NOT NULL + server default on every tenant-scoped table
+- **clearpath_app_db**: No longer used — all data consolidated into `clarion_postgres`
+- **Migrations**: 032-038 deployed to production
 - **Multi-tenancy**: `TenantContext` middleware resolves org from `saas_organization_members`, every query filtered by `organization_id`
 - **Isolation**: Application-layer filtering via `TenantContext` (RLS not yet enabled)
+- **Server defaults**: All `organization_id` columns have `DEFAULT '00000000-0000-4000-a000-000000000001'` — safety net for workers/webhooks that omit org_id
 - **Learning System (Phase 1 complete)**: 140 global patterns in `search_term_learnings` table
-
-### Production State (Unchanged)
-
-- **clarion_postgres**: Marketing data (Google Ads, Meta, CRM, B.E.N., power dialer leads)
-- **clearpath_app_db**: App data (users, conversations, notifications, outbound calls)
-- **Multi-tenancy**: Still JSONB arrays on User (`allowed_campaign_ids`, `allowed_customer_ids`)
-- Migrations 032-037 have NOT been run on production yet
 
 ---
 
@@ -135,7 +132,7 @@ New tables created via migrations 032-033:
 - `035_add_organization_id_to_all_tables.py`
 - `037_enforce_organization_id_not_null.py`
 
-### Phase 3: Data Migration — COMPLETE (on test clone)
+### Phase 3: Data Migration — COMPLETE
 
 Migration 036 backfills `organization_id` on all historical data:
 1. Identifies the default organization from `saas_organizations`
@@ -196,16 +193,15 @@ CREATE POLICY learning_aggregation ON search_term_performance
 - Cross-org ID access blocked (returns 404)
 - Create operations stamp correct org_id
 
-### Phase 6: Database Consolidation — COMPLETE (on test clone)
+### Phase 6: Database Consolidation — COMPLETE
 
-Migration 034 consolidates `clearpath_app_db` tables into `clarion_postgres`:
+Migration 032 consolidates `clearpath_app_db` tables into `clarion_postgres`:
 1. All tables from both databases now in single `clarion_postgres`
 2. `config.py` updated to use single `DATABASE_URI` (no more `APP_DATABASE_URI`)
 3. `session.py` uses single engine (no more `MarketingSessionLocal` / `AppSessionLocal` split)
-4. Validated: app runs correctly against consolidated `clarion_postgres_test`
 
 **Migration file:**
-- `034_consolidate_databases.py`
+- `032_consolidate_databases.py`
 
 ---
 
@@ -243,14 +239,14 @@ for org in get_all_organizations():
 
 ```
 alembic/versions/
-  032_add_saas_organization_tables.py      # Create saas_organizations, saas_organization_members
-  033_add_user_org_membership.py           # Default org + link all users
-  034_consolidate_databases.py             # Merge clearpath_app_db into clarion_postgres
+  032_consolidate_databases.py             # Merge clearpath_app_db into clarion_postgres
+  033_add_organization_models.py           # Create organizations, organization_members, audit_log, etc.
+  034_align_schema_after_consolidation.py  # Fix column type mismatches between model/DB
   035_add_organization_id_to_all_tables.py # Add organization_id column (nullable)
   036_backfill_organization_ids.py         # Set organization_id on all rows
   037_enforce_organization_id_not_null.py  # Make organization_id NOT NULL
+  038_add_org_id_server_defaults.py        # Add DEFAULT on all organization_id columns
   (future) xxx_enable_rls_policies.py      # RLS policies
-  (future) xxx_create_audit_log_table.py   # Audit log
 ```
 
 ---
@@ -346,21 +342,15 @@ The new architecture addresses HIPAA requirements:
 1. **Unit tests**: 21 cross-tenant isolation tests passing (attempt cross-tenant data access — blocked)
 2. **RLS validation**: Pending (Phase 4) — query with wrong `app.current_org_id` should return 0 rows
 3. **Audit logging**: Pending — verify all PHI access creates audit records
-4. **Data migration**: Verified on test clone — 0 NULL organization_ids, all users linked to org
+4. **Data migration**: Verified on production — 0 NULL organization_ids, all users linked to org
 5. **Performance**: Pending benchmark — queries with RLS vs application-layer filtering
 6. **Learning system**: Pending — verify global learnings still aggregate correctly across orgs
 
 ---
 
-## Production Deployment Plan
+## Production Deployment — COMPLETE
 
-1. Merge `feature/multi-tenant-migration` branch to `main`
-2. SSH into EC2 (`ssh -i /Users/krod/ssh/clearpath-prod-key.pem ubuntu@18.188.30.46`)
-3. Clean alembic_version table on production (remove stale multi-head entries, keep `031_add_geographic_routing`)
-4. Rebuild Docker containers
-5. Run `alembic upgrade head` against production `clarion_postgres`
-6. Verify health + test key endpoints
-7. Drop test databases (`clarion_postgres_test`, `clearpath_app_db_test`)
+Migrations 032-038 have been deployed to the production `clarion_postgres` database on AWS RDS.
 
 **Backups available at** `/home/ubuntu/db-backups/` on EC2:
 - `clarion_postgres_pre_multitenant_20260210.dump` (254 MB)

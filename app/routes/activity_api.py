@@ -17,7 +17,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
-from app.models.sqlalchemy_models import User, Conversation, Message
+from app.models.sqlalchemy_models import User, Conversation, Message, OrganizationMember
 from app.core.security import get_current_user, get_current_admin_user
 from app.services.activity_service import ActivityService
 from app.services.security_service import SecurityService
@@ -252,7 +252,13 @@ async def get_online_users(
     for data in online_data:
         user_id = data.get("user_id")
         if user_id:
-            user = db.query(User).filter(User.id == user_id, User.organization_id == ctx.org_id).first()
+            user = db.query(User).join(
+                OrganizationMember, OrganizationMember.user_id == User.id
+            ).filter(
+                User.id == user_id,
+                OrganizationMember.organization_id == ctx.org_id,
+                OrganizationMember.status == 'active',
+            ).first()
             if not user:
                 continue
             users.append(OnlineUserResponse(
@@ -333,7 +339,13 @@ async def get_user_details(
     - Resource access
     """
     # Get user profile - must be in same org
-    user = db.query(User).filter(User.id == user_id, User.organization_id == ctx.org_id).first()
+    user = db.query(User).join(
+        OrganizationMember, OrganizationMember.user_id == User.id
+    ).filter(
+        User.id == user_id,
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    ).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
@@ -698,7 +710,11 @@ async def get_user_details(
             break
 
     # Total users count (same org)
-    total_users_count = db.query(func.count(User.id)).filter(User.organization_id == ctx.org_id).scalar() or 0
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
+    total_users_count = db.query(func.count(User.id)).filter(User.id.in_(org_user_ids)).scalar() or 0
 
     # Days since last active
     days_since_last_active = None
@@ -811,7 +827,11 @@ async def get_all_users_with_activity(
         seven_days_ago = datetime.utcnow() - timedelta(days=7)
 
         # Get all users in same organization
-        users = db.query(User).filter(User.organization_id == ctx.org_id).order_by(desc(User.last_login)).all()
+        org_user_ids = db.query(OrganizationMember.user_id).filter(
+            OrganizationMember.organization_id == ctx.org_id,
+            OrganizationMember.status == 'active',
+        )
+        users = db.query(User).filter(User.id.in_(org_user_ids)).order_by(desc(User.last_login)).all()
 
         # Get online users
         online_user_ids = set()

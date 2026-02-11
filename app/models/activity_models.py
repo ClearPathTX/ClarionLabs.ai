@@ -52,7 +52,7 @@ class UserActivity(Base):
     __tablename__ = "user_activities"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
 
     # Request details
@@ -116,7 +116,7 @@ class SecurityEvent(Base):
     __tablename__ = "security_events"
 
     id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
 
     # Event classification

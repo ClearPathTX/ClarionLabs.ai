@@ -1156,7 +1156,8 @@ async def sync_fireflies_transcripts(
     try:
         result = await fireflies_sync_service.sync_for_user(
             db=db,
-            user_email=current_user.email
+            user_email=current_user.email,
+            organization_id=ctx.org_id
         )
 
         if result["success"]:

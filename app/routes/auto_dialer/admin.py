@@ -19,6 +19,7 @@ from sqlalchemy import func, case
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
+    OrganizationMember,
     PowerDialerLead,
     RepDialerSessionDB,
     DialerCallAttemptDB,
@@ -87,11 +88,15 @@ async def get_all_reps_status(
     - Lead breakdowns, call metrics, performance rates
     - Total active calls across all reps
     """
-    # Get all rep users from app database
+    # Get all rep users from app database (users linked via org membership)
+    org_user_ids = db.query(OrganizationMember.user_id).filter(
+        OrganizationMember.organization_id == ctx.org_id,
+        OrganizationMember.status == 'active',
+    )
     reps = db.query(User).filter(
         User.role.in_(['rep', 'rep_admin']),
         User.is_active == True,
-        User.organization_id == ctx.org_id,
+        User.id.in_(org_user_ids),
     ).all()
     rep_ids = [r.id for r in reps]
 

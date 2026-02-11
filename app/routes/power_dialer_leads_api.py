@@ -37,6 +37,7 @@ from app.models.power_dialer_schemas import (
 from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
 from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -83,7 +84,7 @@ def _compute_dynamic_max_attempts(lead) -> int:
     return get_max_attempts_for_age_group(age_group)
 
 
-def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None) -> None:
+def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = None, organization_id: Optional[str] = None) -> None:
     """
     Ensure a facility exists in the facilities table (app_db).
 
@@ -94,6 +95,7 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
     Args:
         facility_name: The facility name from the lead
         transfer_number: Optional transfer phone number from the lead
+        organization_id: Organization ID to set on the facility
     """
     if not facility_name:
         return
@@ -106,25 +108,33 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
             ).first()
 
             if existing:
+                updated = False
                 # Update transfer number if we have one and the existing doesn't
                 if transfer_number and not existing.transfer_number:
                     existing.transfer_number = transfer_number
+                    updated = True
+                # Backfill organization_id if missing
+                if organization_id and not existing.organization_id:
+                    existing.organization_id = organization_id
+                    updated = True
+                if updated:
                     existing.updated_at = datetime.utcnow()
                     app_db.commit()
-                    logger.info(f"Updated transfer number for facility '{facility_name}'")
+                    logger.info(f"Updated facility '{facility_name}'")
                 return
 
             # Create new facility
             new_facility = Facility(
                 id=str(uuid.uuid4()),
                 name=facility_name,
+                organization_id=organization_id,
                 transfer_number=transfer_number,
                 is_active=True,
                 created_at=datetime.utcnow()
             )
             app_db.add(new_facility)
             app_db.commit()
-            logger.info(f"Auto-created facility '{facility_name}' from incoming lead")
+            logger.info(f"Auto-created facility '{facility_name}' for org {organization_id}")
 
     except Exception as e:
         # Don't fail the lead ingestion if facility creation fails
@@ -140,6 +150,7 @@ async def _send_welcome_message_background(
     phone_number: str,
     full_name: str = None,
     facility_name: str = None,
+    organization_id: str = None,
 ):
     """
     Background task to send welcome message via Mac Mini fleet.
@@ -172,6 +183,7 @@ async def _send_welcome_message_background(
             # Record message in app database
             db_message = LeadMessage(
                 lead_id=lead_id,
+                organization_id=organization_id,
                 direction='outbound',
                 content=message,
                 message_provider='mac_mini',
@@ -250,6 +262,10 @@ async def ingest_lead_webhook(
                 is_duplicate=False
             )
 
+        # Resolve organization from facility name
+        facility = mapped_data.get('facility_name')
+        org_id = resolve_organization_id(db, facility)
+
         # Check for duplicates by meta_lead_id + form_id (exact same lead)
         meta_lead_id = mapped_data.get('meta_lead_id')
         form_id = mapped_data.get('form_id')
@@ -257,7 +273,8 @@ async def ingest_lead_webhook(
         if meta_lead_id and form_id:
             existing_lead = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == meta_lead_id,
-                PowerDialerLead.form_id == form_id
+                PowerDialerLead.form_id == form_id,
+                PowerDialerLead.organization_id == org_id
             ).first()
 
             if existing_lead:
@@ -272,16 +289,17 @@ async def ingest_lead_webhook(
 
         # Also check for duplicate phone + facility (different lead, same person)
         phone_normalized = mapped_data['phone_number']
-        facility = mapped_data.get('facility_name')
 
         existing_by_phone = db.query(PowerDialerLead).filter(
             PowerDialerLead.phone_number == phone_normalized,
             PowerDialerLead.facility_name == facility,
-            PowerDialerLead.is_duplicate == False
+            PowerDialerLead.is_duplicate == False,
+            PowerDialerLead.organization_id == org_id
         ).first()
 
         # Create new lead
         new_lead = PowerDialerLead(
+            organization_id=org_id,
             meta_lead_id=mapped_data.get('meta_lead_id'),
             form_id=mapped_data.get('form_id'),
             ad_id=mapped_data.get('ad_id'),
@@ -321,10 +339,11 @@ async def ingest_lead_webhook(
                 phone_number=new_lead.phone_number,
                 full_name=new_lead.full_name,
                 facility_name=new_lead.facility_name,
+                organization_id=org_id,
             )
 
         # Ensure facility exists in the facilities table (for the Facilities tab)
-        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'))
+        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'), organization_id=org_id)
 
         if existing_by_phone:
             logger.info(f"Created duplicate lead {new_lead.id} (same phone as {existing_by_phone.id}) for {facility}")
@@ -376,6 +395,10 @@ async def ingest_leads_bulk(
                 errors.append(f"Row {idx}: No valid phone number")
                 continue
 
+            # Resolve organization from facility name
+            facility = mapped_data.get('facility_name')
+            org_id = resolve_organization_id(db, facility)
+
             # Check for exact duplicate (same meta_lead_id + form_id)
             meta_lead_id = mapped_data.get('meta_lead_id')
             form_id = mapped_data.get('form_id')
@@ -383,7 +406,8 @@ async def ingest_leads_bulk(
             if meta_lead_id and form_id:
                 existing = db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == meta_lead_id,
-                    PowerDialerLead.form_id == form_id
+                    PowerDialerLead.form_id == form_id,
+                    PowerDialerLead.organization_id == org_id
                 ).first()
 
                 if existing:
@@ -392,15 +416,16 @@ async def ingest_leads_bulk(
 
             # Check for phone duplicate
             phone_normalized = mapped_data['phone_number']
-            facility = mapped_data.get('facility_name')
 
             existing_by_phone = db.query(PowerDialerLead).filter(
                 PowerDialerLead.phone_number == phone_normalized,
                 PowerDialerLead.facility_name == facility,
-                PowerDialerLead.is_duplicate == False
+                PowerDialerLead.is_duplicate == False,
+                PowerDialerLead.organization_id == org_id
             ).first()
 
             new_lead = PowerDialerLead(
+                organization_id=org_id,
                 meta_lead_id=mapped_data.get('meta_lead_id'),
                 form_id=mapped_data.get('form_id'),
                 ad_id=mapped_data.get('ad_id'),
@@ -445,8 +470,9 @@ async def ingest_leads_bulk(
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
 
     # Ensure all facilities exist in the facilities table
-    for facility_name, transfer_number in facilities_to_sync.items():
-        ensure_facility_exists(facility_name, transfer_number)
+    for fac_name, transfer_number in facilities_to_sync.items():
+        fac_org_id = resolve_organization_id(db, fac_name)
+        ensure_facility_exists(fac_name, transfer_number, organization_id=fac_org_id)
 
     return BulkWebhookResponse(
         success=len(errors) == 0,

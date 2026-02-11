@@ -84,25 +84,29 @@ async def get_current_active_user(current_user: User = Depends(get_current_user)
 # Helper Functions
 # =============================================================================
 
-def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
+def _get_facility_lead_stats(db: Session, facility_name: str, organization_id: str = None) -> dict:
     """Helper to get lead stats for a facility from marketing database."""
     try:
         with SessionLocal() as mkt_db:
             # Get today's start timestamp (UTC)
             today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
+            base_filters = [PowerDialerLead.facility_name == facility_name]
+            if organization_id:
+                base_filters.append(PowerDialerLead.organization_id == organization_id)
+
             total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name
+                *base_filters
             ).scalar() or 0
 
             pending = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name,
+                *base_filters,
                 PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
             ).scalar() or 0
 
             # Count leads that were called today (have last_call_at >= today)
             calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                PowerDialerLead.facility_name == facility_name,
+                *base_filters,
                 PowerDialerLead.last_call_at >= today_start
             ).scalar() or 0
 
@@ -115,7 +119,8 @@ def _get_facility_lead_stats(db: Session, facility_name: str) -> dict:
 def _build_facility_response(
     facility: FacilityDB,
     db: Session,
-    include_stats: bool = True
+    include_stats: bool = True,
+    organization_id: str = None,
 ) -> FacilityResponse:
     """Helper to build a FacilityResponse from a facility model."""
     # Get assigned reps with user info
@@ -136,7 +141,7 @@ def _build_facility_response(
     # Get lead stats if requested
     stats = {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
     if include_stats:
-        stats = _get_facility_lead_stats(db, facility.name)
+        stats = _get_facility_lead_stats(db, facility.name, organization_id=organization_id)
 
     return FacilityResponse(
         id=facility.id,
@@ -170,10 +175,10 @@ async def get_all_facilities(
     Get all facilities with their lead counts and assigned reps with pagination.
     Facility names come from power_dialer_leads.facility_name.
     """
-    # TODO: Pass org_id to service for org-scoped facility listing
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     facilities = service.get_all_facilities()
     return facilities[offset:offset + limit]
@@ -189,10 +194,10 @@ async def assign_rep_to_facility(
     Assign a rep to a facility.
     The rep will be able to handle leads from this facility.
     """
-    # TODO: Pass org_id to service for org-scoped facility assignment
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     success = service.assign_rep_to_facility(
         facility_name=request.facility_name,
@@ -211,10 +216,10 @@ async def remove_rep_from_facility_legacy(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Remove a rep from a facility."""
-    # TODO: Pass org_id to service for org-scoped facility removal
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     success = service.remove_rep_from_facility(
         facility_name=request.facility_name,
@@ -234,6 +239,7 @@ async def get_facility_stats(
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return service.get_facility_stats()
 
@@ -248,6 +254,7 @@ async def get_facilities_for_rep(
     service = get_rep_dialer_session_sync(
         rep_id=current_user.id,
         rep_name=current_user.full_name or current_user.email,
+        organization_id=ctx.org_id,
     )
     return {"facilities": service.get_facilities_for_rep(rep_id)}
 
@@ -282,7 +289,7 @@ async def list_all_facilities(
 
     facilities = query.order_by(FacilityDB.name).offset(offset).limit(limit).all()
 
-    return [_build_facility_response(f, db, include_stats=True) for f in facilities]
+    return [_build_facility_response(f, db, include_stats=True, organization_id=ctx.org_id) for f in facilities]
 
 
 @router.post("/facilities/create", response_model=FacilityResponse)
@@ -325,7 +332,7 @@ async def create_facility(
 
     logger.info(f"Facility '{facility.name}' created by user {current_user.id}")
 
-    return _build_facility_response(facility, db, include_stats=False)
+    return _build_facility_response(facility, db, include_stats=False, organization_id=ctx.org_id)
 
 
 @router.put("/facilities/{facility_id}", response_model=FacilityResponse)
@@ -377,7 +384,7 @@ async def update_facility(
 
     logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
 
-    return _build_facility_response(facility, db, include_stats=True)
+    return _build_facility_response(facility, db, include_stats=True, organization_id=ctx.org_id)
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
@@ -474,7 +481,8 @@ async def assign_reps_to_facility(
                             facility_name=facility.name,
                             rep_id=rep_id,
                             rep_name=rep_name,
-                            is_active=True
+                            is_active=True,
+                            organization_id=ctx.org_id,
                         )
                         mkt_db.add(legacy_assignment)
 

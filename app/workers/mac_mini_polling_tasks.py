@@ -198,6 +198,7 @@ def poll_incoming_messages():
                     # Create new inbound message record
                     new_message = LeadMessage(
                         lead_id=lead.id,
+                        organization_id=lead.organization_id,
                         direction="inbound",
                         content=content,
                         message_provider="mac_mini",

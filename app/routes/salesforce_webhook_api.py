@@ -50,6 +50,7 @@ from app.core.security import verify_salesforce_webhook
 from app.db.session import get_db
 from app.models.sqlalchemy_models import PowerDialerLead
 from app.services.salesforce_service import meta_lead_id_variants
+from app.services.org_resolver import CLEARPATH_ORG_ID
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
@@ -280,11 +281,16 @@ async def salesforce_dnc_webhook(
                 logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone matching")
 
             # Tier 1: DNC status — hard block
+            # NOTE: meta_lead_id matching is globally unique; phone matching defaults
+            # to ClearPath org until per-org Salesforce webhook secrets are added.
             if status in dnc_statuses:
-                matching_leads = db.query(PowerDialerLead).filter(
+                dnc_query = db.query(PowerDialerLead).filter(
                     match_filter,
                     PowerDialerLead.dialer_status != 'do_not_call',
-                ).all()
+                )
+                if not meta_lead_id:
+                    dnc_query = dnc_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
+                matching_leads = dnc_query.all()
 
                 if not matching_leads:
                     logger.info(f"[SF-WEBHOOK] No matching dialer leads for {match_desc}")
@@ -306,10 +312,13 @@ async def salesforce_dnc_webhook(
                 continue
 
             # Tier 3: Non-dialable status (not DNC, not dialable) — soft remove
-            matching_leads = db.query(PowerDialerLead).filter(
+            soft_query = db.query(PowerDialerLead).filter(
                 match_filter,
                 PowerDialerLead.dialer_status.notin_(['do_not_call', 'contacted']),
-            ).all()
+            )
+            if not meta_lead_id:
+                soft_query = soft_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
+            matching_leads = soft_query.all()
 
             if not matching_leads:
                 logger.info(f"[SF-WEBHOOK] No matching active dialer leads for {match_desc}")
@@ -395,7 +404,8 @@ async def salesforce_keep_in_dialer_toggle(
                 phones_to_check.append(request.phone)
 
             matching_leads = db.query(PowerDialerLead).filter(
-                PowerDialerLead.phone_number.in_(phones_to_check)
+                PowerDialerLead.phone_number.in_(phones_to_check),
+                PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
             ).all()
             match_desc = f"phone={request.phone}"
             logger.warning(f"[SF-KEEP-IN-DIALER] No meta_lead_id provided, falling back to phone matching")
@@ -489,7 +499,8 @@ async def salesforce_keep_in_dialer_simple(
                 phones_to_check.append(phone)
 
             matching_leads = db.query(PowerDialerLead).filter(
-                PowerDialerLead.phone_number.in_(phones_to_check)
+                PowerDialerLead.phone_number.in_(phones_to_check),
+                PowerDialerLead.organization_id == CLEARPATH_ORG_ID,
             ).all()
             match_desc = f"phone={phone}"
             logger.warning(f"[SF-KEEP-IN-DIALER-SIMPLE] No meta_lead_id provided, falling back to phone matching")

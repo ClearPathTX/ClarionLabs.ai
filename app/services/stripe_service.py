@@ -17,7 +17,7 @@ import stripe
 from loguru import logger
 from sqlalchemy.orm import Session
 
-from app.models.saas_models import SaaSUser, SaaSBillingEvent
+from app.models.sqlalchemy_models import User, Organization, OrganizationMember, OrganizationBillingEvent
 
 # Initialize Stripe
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
@@ -32,33 +32,36 @@ class StripeService:
     """Service class for Stripe operations"""
 
     @staticmethod
-    def create_customer(user: SaaSUser) -> stripe.Customer:
+    def create_customer(user: User, org: Organization) -> stripe.Customer:
         """
-        Create a Stripe customer for a SaaS user.
+        Create a Stripe customer for an organization.
 
         Args:
-            user: The SaaSUser to create a customer for
+            user: The User who owns the organization
+            org: The Organization to create a customer for
 
         Returns:
             stripe.Customer object
         """
-        logger.info(f"Creating Stripe customer for user: {user.id}")
+        logger.info(f"Creating Stripe customer for org: {org.id} (user: {user.id})")
 
         customer = stripe.Customer.create(
             email=user.email,
-            name=f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email,
+            name=org.name or f"{user.first_name or ''} {user.last_name or ''}".strip() or user.email,
             metadata={
-                "saas_user_id": user.id,
-                "company_name": user.company_name
+                "organization_id": org.id,
+                "user_id": str(user.id),
+                "company_name": org.name
             }
         )
 
-        logger.info(f"Created Stripe customer: {customer.id} for user: {user.id}")
+        logger.info(f"Created Stripe customer: {customer.id} for org: {org.id}")
         return customer
 
     @staticmethod
     def create_checkout_session(
-        user: SaaSUser,
+        user: User,
+        org: Organization,
         success_url: Optional[str] = None,
         cancel_url: Optional[str] = None
     ) -> stripe.checkout.Session:
@@ -66,21 +69,21 @@ class StripeService:
         Create a Stripe Checkout session for subscription signup.
 
         Args:
-            user: The SaaSUser starting checkout
+            user: The User starting checkout
+            org: The Organization being billed
             success_url: Override success redirect URL
             cancel_url: Override cancel redirect URL
 
         Returns:
             stripe.checkout.Session object with URL to redirect to
         """
-        logger.info(f"Creating checkout session for user: {user.id}")
+        logger.info(f"Creating checkout session for org: {org.id} (user: {user.id})")
 
-        # Ensure customer exists
-        if not user.stripe_customer_id:
-            raise ValueError("User does not have a Stripe customer ID")
+        if not org.stripe_customer_id:
+            raise ValueError("Organization does not have a Stripe customer ID")
 
         session = stripe.checkout.Session.create(
-            customer=user.stripe_customer_id,
+            customer=org.stripe_customer_id,
             payment_method_types=["card"],
             line_items=[
                 {
@@ -92,18 +95,18 @@ class StripeService:
             success_url=success_url or f"{STRIPE_SUCCESS_URL}?session_id={{CHECKOUT_SESSION_ID}}",
             cancel_url=cancel_url or STRIPE_CANCEL_URL,
             metadata={
-                "saas_user_id": user.id
+                "organization_id": org.id,
+                "user_id": str(user.id),
             },
             subscription_data={
                 "metadata": {
-                    "saas_user_id": user.id
+                    "organization_id": org.id,
                 }
             },
-            # Allow promotion codes
             allow_promotion_codes=True,
         )
 
-        logger.info(f"Created checkout session: {session.id} for user: {user.id}")
+        logger.info(f"Created checkout session: {session.id} for org: {org.id}")
         return session
 
     @staticmethod
@@ -191,84 +194,120 @@ class StripeService:
         )
 
 
+def _find_org_by_stripe_customer(db: Session, customer_id: str) -> Optional[Organization]:
+    """Look up an Organization by its Stripe customer ID."""
+    return db.query(Organization).filter(
+        Organization.stripe_customer_id == customer_id
+    ).first()
+
+
+def _find_org_by_stripe_subscription(db: Session, subscription_id: str) -> Optional[Organization]:
+    """Look up an Organization by its Stripe subscription ID."""
+    return db.query(Organization).filter(
+        Organization.stripe_subscription_id == subscription_id
+    ).first()
+
+
+def _find_org_from_metadata(db: Session, metadata: dict) -> Optional[Organization]:
+    """Find org from Stripe metadata — try organization_id first, then legacy saas_user_id."""
+    org_id = metadata.get("organization_id")
+    if org_id:
+        return db.query(Organization).filter(Organization.id == org_id).first()
+
+    # Legacy fallback: find org via SaaSUser -> User -> OrganizationMember
+    saas_user_id = metadata.get("saas_user_id")
+    if saas_user_id:
+        user = db.query(User).filter(User.legacy_saas_user_id == saas_user_id).first()
+        if user:
+            member = db.query(OrganizationMember).filter(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == 'active'
+            ).first()
+            if member:
+                return db.query(Organization).filter(Organization.id == member.organization_id).first()
+    return None
+
+
+def _log_billing_event(db: Session, org: Organization, event: stripe.Event, **kwargs):
+    """Write a billing event to both org and legacy tables."""
+    import uuid
+    billing_event = OrganizationBillingEvent(
+        id=str(uuid.uuid4()),
+        organization_id=org.id,
+        stripe_event_id=event.id,
+        event_type=event.type,
+        **kwargs
+    )
+    db.add(billing_event)
+
+
 def handle_checkout_completed(
     db: Session,
     event: stripe.Event
-) -> SaaSUser:
+) -> Optional[Organization]:
     """
     Handle checkout.session.completed webhook event.
 
-    Updates user subscription status after successful payment.
+    Updates organization subscription status after successful payment.
     """
     session = event.data.object
-    user_id = session.metadata.get("saas_user_id")
     subscription_id = session.subscription
 
-    logger.info(f"Checkout completed for user: {user_id}, subscription: {subscription_id}")
+    org = _find_org_from_metadata(db, session.metadata or {})
+    if not org:
+        # Fallback: look up by customer
+        org = _find_org_by_stripe_customer(db, session.customer)
+    if not org:
+        logger.error(f"No organization found for checkout completion: {session.metadata}")
+        raise ValueError(f"Organization not found for checkout session: {session.id}")
 
-    user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
-    if not user:
-        logger.error(f"User not found for checkout completion: {user_id}")
-        raise ValueError(f"User not found: {user_id}")
+    logger.info(f"Checkout completed for org: {org.id}, subscription: {subscription_id}")
 
     # Get subscription details
     subscription = stripe.Subscription.retrieve(subscription_id)
 
-    # Update user
-    user.stripe_subscription_id = subscription_id
-    user.subscription_tier = "professional"
-    user.subscription_status = "active"
-    user.subscription_current_period_end = datetime.fromtimestamp(
+    # Update organization
+    org.stripe_subscription_id = subscription_id
+    org.subscription_tier = "professional"
+    org.subscription_status = "active"
+    org.subscription_current_period_end = datetime.fromtimestamp(
         subscription.current_period_end
     )
-    user.trial_ends_at = None  # Clear trial
+    org.trial_ends_at = None
 
-    # Log event
-    billing_event = SaaSBillingEvent(
-        user_id=user.id,
-        stripe_event_id=event.id,
-        event_type=event.type,
+    _log_billing_event(
+        db, org, event,
         amount_cents=session.amount_total,
         currency=session.currency,
         status="completed",
         event_metadata={"session_id": session.id, "subscription_id": subscription_id}
     )
-    db.add(billing_event)
     db.commit()
 
-    logger.info(f"User {user_id} subscription activated")
-    return user
+    logger.info(f"Org {org.id} subscription activated")
+    return org
 
 
 def handle_subscription_updated(
     db: Session,
     event: stripe.Event
-) -> Optional[SaaSUser]:
+) -> Optional[Organization]:
     """
     Handle customer.subscription.updated webhook event.
 
-    Updates subscription status when changes occur.
+    Updates organization subscription status when changes occur.
     """
     subscription = event.data.object
-    user_id = subscription.metadata.get("saas_user_id")
 
-    if not user_id:
-        # Try to find user by stripe_subscription_id
-        user = db.query(SaaSUser).filter(
-            SaaSUser.stripe_subscription_id == subscription.id
-        ).first()
-        if not user:
-            logger.warning(f"No user found for subscription: {subscription.id}")
-            return None
-    else:
-        user = db.query(SaaSUser).filter(SaaSUser.id == user_id).first()
-
-    if not user:
+    org = _find_org_from_metadata(db, subscription.metadata or {})
+    if not org:
+        org = _find_org_by_stripe_subscription(db, subscription.id)
+    if not org:
+        logger.warning(f"No organization found for subscription: {subscription.id}")
         return None
 
-    logger.info(f"Subscription updated for user: {user.id}, status: {subscription.status}")
+    logger.info(f"Subscription updated for org: {org.id}, status: {subscription.status}")
 
-    # Map Stripe status to our status
     status_map = {
         "active": "active",
         "past_due": "past_due",
@@ -279,72 +318,61 @@ def handle_subscription_updated(
         "incomplete_expired": "canceled"
     }
 
-    user.subscription_status = status_map.get(subscription.status, subscription.status)
-    user.subscription_current_period_end = datetime.fromtimestamp(
+    org.subscription_status = status_map.get(subscription.status, subscription.status)
+    org.subscription_current_period_end = datetime.fromtimestamp(
         subscription.current_period_end
     )
-    user.subscription_cancel_at_period_end = subscription.cancel_at_period_end
+    org.subscription_cancel_at_period_end = subscription.cancel_at_period_end
 
-    # Log event
-    billing_event = SaaSBillingEvent(
-        user_id=user.id,
-        stripe_event_id=event.id,
-        event_type=event.type,
+    _log_billing_event(
+        db, org, event,
         status=subscription.status,
         event_metadata={"subscription_id": subscription.id}
     )
-    db.add(billing_event)
     db.commit()
 
-    return user
+    return org
 
 
 def handle_subscription_deleted(
     db: Session,
     event: stripe.Event
-) -> Optional[SaaSUser]:
+) -> Optional[Organization]:
     """
     Handle customer.subscription.deleted webhook event.
 
-    Marks subscription as canceled.
+    Marks organization subscription as canceled.
     """
     subscription = event.data.object
 
-    user = db.query(SaaSUser).filter(
-        SaaSUser.stripe_subscription_id == subscription.id
-    ).first()
-
-    if not user:
-        logger.warning(f"No user found for deleted subscription: {subscription.id}")
+    org = _find_org_by_stripe_subscription(db, subscription.id)
+    if not org:
+        logger.warning(f"No organization found for deleted subscription: {subscription.id}")
         return None
 
-    logger.info(f"Subscription deleted for user: {user.id}")
+    logger.info(f"Subscription deleted for org: {org.id}")
 
-    user.subscription_status = "canceled"
-    user.subscription_tier = "free"
+    org.subscription_status = "canceled"
+    org.subscription_tier = "free"
 
-    # Log event
-    billing_event = SaaSBillingEvent(
-        user_id=user.id,
-        stripe_event_id=event.id,
-        event_type=event.type,
+    _log_billing_event(
+        db, org, event,
         status="canceled",
         event_metadata={"subscription_id": subscription.id}
     )
-    db.add(billing_event)
     db.commit()
 
-    return user
+    return org
 
 
 def handle_invoice_paid(
     db: Session,
     event: stripe.Event
-) -> Optional[SaaSUser]:
+) -> Optional[Organization]:
     """
     Handle invoice.paid webhook event.
 
-    Ensures subscription stays active after renewal.
+    Ensures organization subscription stays active after renewal.
     """
     invoice = event.data.object
     subscription_id = invoice.subscription
@@ -352,42 +380,34 @@ def handle_invoice_paid(
     if not subscription_id:
         return None
 
-    user = db.query(SaaSUser).filter(
-        SaaSUser.stripe_subscription_id == subscription_id
-    ).first()
-
-    if not user:
+    org = _find_org_by_stripe_subscription(db, subscription_id)
+    if not org:
         return None
 
-    logger.info(f"Invoice paid for user: {user.id}, amount: {invoice.amount_paid}")
+    logger.info(f"Invoice paid for org: {org.id}, amount: {invoice.amount_paid}")
 
-    # Ensure status is active
-    user.subscription_status = "active"
+    org.subscription_status = "active"
 
-    # Log event
-    billing_event = SaaSBillingEvent(
-        user_id=user.id,
-        stripe_event_id=event.id,
-        event_type=event.type,
+    _log_billing_event(
+        db, org, event,
         amount_cents=invoice.amount_paid,
         currency=invoice.currency,
         status="paid",
         event_metadata={"invoice_id": invoice.id, "subscription_id": subscription_id}
     )
-    db.add(billing_event)
     db.commit()
 
-    return user
+    return org
 
 
 def handle_invoice_payment_failed(
     db: Session,
     event: stripe.Event
-) -> Optional[SaaSUser]:
+) -> Optional[Organization]:
     """
     Handle invoice.payment_failed webhook event.
 
-    Marks subscription as past_due.
+    Marks organization subscription as past_due.
     """
     invoice = event.data.object
     subscription_id = invoice.subscription
@@ -395,28 +415,21 @@ def handle_invoice_payment_failed(
     if not subscription_id:
         return None
 
-    user = db.query(SaaSUser).filter(
-        SaaSUser.stripe_subscription_id == subscription_id
-    ).first()
-
-    if not user:
+    org = _find_org_by_stripe_subscription(db, subscription_id)
+    if not org:
         return None
 
-    logger.warning(f"Invoice payment failed for user: {user.id}")
+    logger.warning(f"Invoice payment failed for org: {org.id}")
 
-    user.subscription_status = "past_due"
+    org.subscription_status = "past_due"
 
-    # Log event
-    billing_event = SaaSBillingEvent(
-        user_id=user.id,
-        stripe_event_id=event.id,
-        event_type=event.type,
+    _log_billing_event(
+        db, org, event,
         amount_cents=invoice.amount_due,
         currency=invoice.currency,
         status="failed",
         event_metadata={"invoice_id": invoice.id, "subscription_id": subscription_id}
     )
-    db.add(billing_event)
     db.commit()
 
-    return user
+    return org

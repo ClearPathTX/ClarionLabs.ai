@@ -303,10 +303,11 @@ class AutoDialerService:
     - Syncs state to rep_dialer_sessions table for persistence
     """
 
-    def __init__(self, rep_id: Optional[int] = None, rep_name: Optional[str] = None):
+    def __init__(self, rep_id: Optional[int] = None, rep_name: Optional[str] = None, organization_id: Optional[str] = None):
         # Per-rep session tracking
         self._rep_id = rep_id
         self._rep_name = rep_name
+        self._organization_id = organization_id
         self._session_db_id: Optional[int] = None  # ID in rep_dialer_sessions table
 
         self._twilio_client: Optional[Client] = None
@@ -427,6 +428,7 @@ class AutoDialerService:
                 new_session = RepDialerSessionDB(
                     rep_id=self._rep_id,
                     rep_name=self._rep_name,
+                    organization_id=self._organization_id,
                     status='stopped',
                     is_available=False,
                 )
@@ -799,7 +801,10 @@ class AutoDialerService:
                 return False
 
             with self._db_session_scope() as db:
-                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+                query = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int)
+                if self._organization_id:
+                    query = query.filter(PowerDialerLead.organization_id == self._organization_id)
+                db_lead = query.first()
 
                 if not db_lead:
                     logger.warning(f"Lead {lead_id} not found in database")
@@ -851,7 +856,10 @@ class AutoDialerService:
 
             attempts_value = None  # Track for logging outside context
             with self._db_session_scope() as db:
-                db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+                query = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int)
+                if self._organization_id:
+                    query = query.filter(PowerDialerLead.organization_id == self._organization_id)
+                db_lead = query.first()
 
                 if not db_lead:
                     logger.warning(f"Lead {lead_id} not found in database")
@@ -929,12 +937,15 @@ class AutoDialerService:
             with self._db_session_scope() as db:
                 # Atomic UPDATE with WHERE clause - only succeeds if lead is still claimable
                 # 'scheduled' is included for delayed retry calls (status was set to scheduled to prevent race condition)
+                claim_filters = [
+                    PowerDialerLead.id == lead_id_int,
+                    PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled']),
+                ]
+                if self._organization_id:
+                    claim_filters.append(PowerDialerLead.organization_id == self._organization_id)
                 result = db.execute(
                     update(PowerDialerLead)
-                    .where(
-                        PowerDialerLead.id == lead_id_int,
-                        PowerDialerLead.dialer_status.in_(['new', 'retry', 'queued', 'scheduled'])
-                    )
+                    .where(*claim_filters)
                     .values(
                         dialer_status='calling',
                         last_connected_rep_id=self._rep_id,
@@ -1002,6 +1013,9 @@ class AutoDialerService:
 
                 # Build base filters
                 base_filters = [
+                    # Must belong to this organization
+                    PowerDialerLead.organization_id == self._organization_id,
+
                     # Must be callable status:
                     # - 'new' or 'retry' are immediately callable
                     # - 'scheduled' leads are callable when their next_retry_at time has passed
@@ -1464,11 +1478,15 @@ class AutoDialerService:
             cutoff_time = now - timedelta(minutes=5)
 
             with self._db_session_scope() as db:
+                # Org filter for all stuck-lead queries
+                org_filter = [PowerDialerLead.organization_id == self._organization_id] if self._organization_id else []
+
                 # Find leads stuck in 'calling' status for more than 5 minutes
                 stuck_calling = db.query(PowerDialerLead).filter(
                     and_(
                         PowerDialerLead.dialer_status == 'calling',
-                        PowerDialerLead.updated_at < cutoff_time
+                        PowerDialerLead.updated_at < cutoff_time,
+                        *org_filter
                     )
                 ).all()
 
@@ -1476,7 +1494,8 @@ class AutoDialerService:
                 stuck_scheduled = db.query(PowerDialerLead).filter(
                     and_(
                         PowerDialerLead.dialer_status == 'scheduled',
-                        PowerDialerLead.next_retry_at <= now
+                        PowerDialerLead.next_retry_at <= now,
+                        *org_filter
                     )
                 ).all()
 
@@ -1485,7 +1504,8 @@ class AutoDialerService:
                 stuck_queued = db.query(PowerDialerLead).filter(
                     and_(
                         PowerDialerLead.dialer_status == 'queued',
-                        PowerDialerLead.updated_at < cutoff_time
+                        PowerDialerLead.updated_at < cutoff_time,
+                        *org_filter
                     )
                 ).all()
 
@@ -1494,7 +1514,8 @@ class AutoDialerService:
                 stuck_connected = db.query(PowerDialerLead).filter(
                     and_(
                         PowerDialerLead.dialer_status == 'connected',
-                        PowerDialerLead.updated_at < cutoff_time
+                        PowerDialerLead.updated_at < cutoff_time,
+                        *org_filter
                     )
                 ).all()
 
@@ -3642,7 +3663,10 @@ class AutoDialerService:
             try:
                 with self._db_session_scope() as db:
                     lead_id_int = int(lead_id)
-                    db_lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int).first()
+                    query = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id_int)
+                    if self._organization_id:
+                        query = query.filter(PowerDialerLead.organization_id == self._organization_id)
+                    db_lead = query.first()
 
                     if not db_lead:
                         logger.warning(f"Lead {lead_id} not found in database for blocking")
@@ -3722,9 +3746,12 @@ class AutoDialerService:
 
                 # Search for lead with any of these formats
                 from sqlalchemy import or_
-                db_lead = db.query(PowerDialerLead).filter(
+                query = db.query(PowerDialerLead).filter(
                     or_(*[PowerDialerLead.phone_number == fmt for fmt in phone_formats])
-                ).first()
+                )
+                if self._organization_id:
+                    query = query.filter(PowerDialerLead.organization_id == self._organization_id)
+                db_lead = query.first()
 
                 if db_lead:
                     sys.stderr.write(f"[UNBLOCK] Found lead ID {db_lead.id} with phone {db_lead.phone_number}, current status: {db_lead.dialer_status}\n")
@@ -3782,9 +3809,10 @@ class AutoDialerService:
         """
         try:
             with self._db_session_scope() as db:
-                db_lead = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.id == lead_id
-                ).first()
+                query = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id)
+                if self._organization_id:
+                    query = query.filter(PowerDialerLead.organization_id == self._organization_id)
+                db_lead = query.first()
 
                 if not db_lead:
                     logger.warning(f"Reset failed: Lead {lead_id} not found")
@@ -3818,9 +3846,12 @@ class AutoDialerService:
         try:
             print(f"[DIALER] _load_facility_assignments_from_db: Starting load...", flush=True)
             with self._db_session_scope() as db:
-                assignments = db.query(FacilityRepAssignmentDB).filter(
+                query = db.query(FacilityRepAssignmentDB).filter(
                     FacilityRepAssignmentDB.is_active == True
-                ).all()
+                )
+                if self._organization_id:
+                    query = query.filter(FacilityRepAssignmentDB.organization_id == self._organization_id)
+                assignments = query.all()
                 print(f"[DIALER] _load_facility_assignments_from_db: Found {len(assignments)} assignments in DB", flush=True)
 
                 self._facility_assignments.clear()
@@ -3857,15 +3888,18 @@ class AutoDialerService:
             with self._db_session_scope() as db:
                 # Only load numbers that are genuinely invalid/unreachable
                 # Do NOT block by contacted/DNC status - that's per-lead, not per-phone
+                blocked_filters = [
+                    PowerDialerLead.blocked_at.isnot(None),
+                    PowerDialerLead.blocked_reason.in_([
+                        'invalid_number',
+                        'invalid_phone_format',
+                        'undeliverable',
+                    ]),
+                ]
+                if self._organization_id:
+                    blocked_filters.append(PowerDialerLead.organization_id == self._organization_id)
                 blocked_leads = db.query(PowerDialerLead).filter(
-                    and_(
-                        PowerDialerLead.blocked_at.isnot(None),
-                        PowerDialerLead.blocked_reason.in_([
-                            'invalid_number',
-                            'invalid_phone_format',
-                            'undeliverable',
-                        ])
-                    )
+                    and_(*blocked_filters)
                 ).all()
 
                 loaded_count = 0
@@ -3892,13 +3926,18 @@ class AutoDialerService:
             with self._db_session_scope() as db:
                 # Get distinct facility names, lead counts, and transfer numbers from leads table
                 from sqlalchemy import func
+                facility_filters = [
+                    PowerDialerLead.facility_name.isnot(None),
+                    PowerDialerLead.facility_name != '',
+                ]
+                if self._organization_id:
+                    facility_filters.append(PowerDialerLead.organization_id == self._organization_id)
                 facility_data = db.query(
                     PowerDialerLead.facility_name,
                     func.count(PowerDialerLead.id).label('count'),
                     func.max(PowerDialerLead.facility_transfer_number).label('transfer_number')
                 ).filter(
-                    PowerDialerLead.facility_name.isnot(None),
-                    PowerDialerLead.facility_name != ''
+                    *facility_filters
                 ).group_by(PowerDialerLead.facility_name).all()
 
                 for facility_name, lead_count, transfer_number in facility_data:
@@ -3921,9 +3960,14 @@ class AutoDialerService:
         try:
             with self._db_session_scope() as db:
                 # Check if already assigned
-                existing = db.query(FacilityRepAssignmentDB).filter(
+                assign_filters = [
                     FacilityRepAssignmentDB.facility_name == facility_name,
-                    FacilityRepAssignmentDB.rep_id == rep_id
+                    FacilityRepAssignmentDB.rep_id == rep_id,
+                ]
+                if self._organization_id:
+                    assign_filters.append(FacilityRepAssignmentDB.organization_id == self._organization_id)
+                existing = db.query(FacilityRepAssignmentDB).filter(
+                    *assign_filters
                 ).first()
 
                 if existing:
@@ -3935,7 +3979,8 @@ class AutoDialerService:
                         facility_name=facility_name,
                         rep_id=rep_id,
                         rep_name=rep_name,
-                        is_active=True
+                        is_active=True,
+                        organization_id=self._organization_id,
                     )
                     db.add(new_assignment)
                     logger.info(f"Assigned rep {rep_name} to facility {facility_name}")
@@ -3952,9 +3997,14 @@ class AutoDialerService:
         """Remove a rep from a facility. Persists to database."""
         try:
             with self._db_session_scope() as db:
-                db.query(FacilityRepAssignmentDB).filter(
+                remove_filters = [
                     FacilityRepAssignmentDB.facility_name == facility_name,
-                    FacilityRepAssignmentDB.rep_id == rep_id
+                    FacilityRepAssignmentDB.rep_id == rep_id,
+                ]
+                if self._organization_id:
+                    remove_filters.append(FacilityRepAssignmentDB.organization_id == self._organization_id)
+                db.query(FacilityRepAssignmentDB).filter(
+                    *remove_filters
                 ).delete()
                 logger.info(f"Removed rep {rep_id} from facility {facility_name}")
 
@@ -4031,13 +4081,14 @@ class RepDialerSessionManager:
             cls._instance = cls()
         return cls._instance
 
-    async def get_session(self, rep_id: int, rep_name: Optional[str] = None) -> AutoDialerService:
+    async def get_session(self, rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
         """
         Get or create a dialer session for a specific rep.
 
         Args:
             rep_id: The rep's user ID
             rep_name: The rep's display name (optional, for new sessions)
+            organization_id: The rep's organization ID for tenant isolation
 
         Returns:
             AutoDialerService instance scoped to this rep
@@ -4045,21 +4096,29 @@ class RepDialerSessionManager:
         async with self._sessions_lock:
             if rep_id not in self._sessions:
                 # Create new session for this rep
-                service = AutoDialerService(rep_id=rep_id, rep_name=rep_name)
+                service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
                 self._sessions[rep_id] = service
                 logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
+            else:
+                # Update org_id on existing session if provided
+                if organization_id and not self._sessions[rep_id]._organization_id:
+                    self._sessions[rep_id]._organization_id = organization_id
             return self._sessions[rep_id]
 
-    def get_session_sync(self, rep_id: int, rep_name: Optional[str] = None) -> AutoDialerService:
+    def get_session_sync(self, rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
         """
         Get or create a dialer session for a specific rep (synchronous version).
 
         For use in non-async contexts like dependency injection.
         """
         if rep_id not in self._sessions:
-            service = AutoDialerService(rep_id=rep_id, rep_name=rep_name)
+            service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
             self._sessions[rep_id] = service
             logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
+        else:
+            # Update org_id on existing session if provided
+            if organization_id and not self._sessions[rep_id]._organization_id:
+                self._sessions[rep_id]._organization_id = organization_id
         return self._sessions[rep_id]
 
     def get_all_sessions(self) -> Dict[int, AutoDialerService]:
@@ -4123,7 +4182,7 @@ class RepDialerSessionManager:
 # =============================================================================
 
 
-async def get_rep_dialer_session(rep_id: int, rep_name: Optional[str] = None) -> AutoDialerService:
+async def get_rep_dialer_session(rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
     """
     Get the dialer session for a specific rep.
 
@@ -4133,22 +4192,23 @@ async def get_rep_dialer_session(rep_id: int, rep_name: Optional[str] = None) ->
     Args:
         rep_id: The rep's user ID
         rep_name: The rep's display name (optional)
+        organization_id: The rep's organization ID for tenant isolation
 
     Returns:
         AutoDialerService instance scoped to this rep
     """
     manager = await RepDialerSessionManager.get_instance()
-    return await manager.get_session(rep_id, rep_name)
+    return await manager.get_session(rep_id, rep_name, organization_id)
 
 
-def get_rep_dialer_session_sync(rep_id: int, rep_name: Optional[str] = None) -> AutoDialerService:
+def get_rep_dialer_session_sync(rep_id: int, rep_name: Optional[str] = None, organization_id: Optional[str] = None) -> AutoDialerService:
     """
     Get the dialer session for a specific rep (synchronous version).
 
     For use in FastAPI dependency injection.
     """
     manager = RepDialerSessionManager.get_instance_sync()
-    return manager.get_session_sync(rep_id, rep_name)
+    return manager.get_session_sync(rep_id, rep_name, organization_id)
 
 
 def get_service_for_call(call_sid: str) -> Optional[AutoDialerService]:

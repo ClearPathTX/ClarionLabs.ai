@@ -651,6 +651,7 @@ async def stream_chat_with_assistant(
             # Save assistant response after streaming completes
             assistant_message = Message(
                 conversation_id=conversation.id,
+                organization_id=ctx.org_id,
                 role="assistant",
                 content=full_response,
                 error=False

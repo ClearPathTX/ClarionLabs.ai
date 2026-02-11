@@ -230,6 +230,7 @@ async def create_conversation(
         for msg_data in conversation_data.messages:
             message = Message(
                 conversation_id=conversation.id,
+                organization_id=ctx.org_id,
                 role=msg_data.role,
                 content=msg_data.content,
                 data_summary=msg_data.data_summary,
@@ -388,6 +389,7 @@ async def add_message(
         # Create message
         message = Message(
             conversation_id=conversation_id,
+            organization_id=ctx.org_id,
             role=message_data.role,
             content=message_data.content,
             data_summary=message_data.data_summary,

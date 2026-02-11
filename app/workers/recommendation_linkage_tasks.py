@@ -16,8 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    # RecommendationFeedback,  # TODO: Model not found - needs to be created
-    ChangeEvent,
     GoogleAdsChangeEvent
 )
 
