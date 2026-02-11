@@ -31,7 +31,7 @@
 
 ## Migration Scope
 
-**In scope:** Main EC2 instance only (`18.224.18.240`) running Docker Compose with:
+**In scope:** Main EC2 instance only (`18.188.30.46`) running Docker Compose with:
 - FastAPI Backend
 - React Frontend (nginx)
 - Celery Workers (x2 replicas)
@@ -53,7 +53,7 @@ All three systems use **separate Redis brokers** and **separate codebases**, so 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     EC2 Instance (Single)                    │
-│                     18.224.18.240                            │
+│                     18.188.30.46                            │
 │  ┌─────────────────────────────────────────────────────┐    │
 │  │  Docker Compose                                      │    │
 │  │  ├── Nginx Reverse Proxy (SSL, ~30 location blocks) │    │
@@ -1149,7 +1149,7 @@ Compare to current EC2 (t3.medium + EBS) + current RDS: ~$90-110/month
 
 If issues occur during migration:
 
-1. **DNS Rollback:** Point `clarionlabs.ai` back to EC2 IP `18.224.18.240`
+1. **DNS Rollback:** Point `clarionlabs.ai` back to EC2 IP `18.188.30.46`
 2. **EC2 is still running:** Just restart Docker Compose
 3. **Data is safe:** RDS is external, no data migration needed
 4. **Redis is separate:** ElastiCache is new; EC2's Redis still has its data

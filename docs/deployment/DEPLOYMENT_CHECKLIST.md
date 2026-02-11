@@ -144,7 +144,7 @@ WEBSOCKET_HOST=wss://www.clarionlabs.ai
 
 **Option B: After deploying** - SSH to server and fix:
 ```bash
-ssh -i ~/Documents/ssh/clearpath-prod-key.pem ubuntu@18.224.18.240
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
 
 # Edit the production .env
 nano /opt/clearpath-ml-analytics/.env

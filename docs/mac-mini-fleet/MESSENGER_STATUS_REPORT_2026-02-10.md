@@ -43,7 +43,7 @@ However, **two critical issues** need immediate attention:
 
 ```bash
 # Check status
-ssh ec2-user@18.224.18.240
+ssh ec2-user@18.188.30.46
 docker ps | grep celery
 
 # Check logs
@@ -125,7 +125,7 @@ Last messages queued on **2026-01-27 at 15:21:21 UTC**:
 ### PRIORITY 1: Fix Celery Queue (Urgent)
 ```bash
 # Step 1: SSH into server
-ssh ec2-user@18.224.18.240
+ssh ec2-user@18.188.30.46
 
 # Step 2: Check Docker containers
 docker ps
@@ -212,4 +212,4 @@ Once these are fixed, you'll have a fully operational automated lead messaging s
 
 **Generated:** 2026-02-10
 **Database:** AWS RDS PostgreSQL (clarion_postgres)
-**Deployment:** AWS EC2 (18.224.18.240)
+**Deployment:** AWS EC2 (18.188.30.46)
