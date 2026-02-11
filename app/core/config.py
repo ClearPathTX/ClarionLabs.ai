@@ -179,6 +179,9 @@ class Settings(BaseSettings):
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
+    # Inbound message notification - email domain to notify
+    INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")

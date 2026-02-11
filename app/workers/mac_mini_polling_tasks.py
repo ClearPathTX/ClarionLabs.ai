@@ -24,7 +24,9 @@ from app.models.sqlalchemy_models import (
     PowerDialerLead,
     MacMiniDevice,
     MacMiniHealthLog,
+    User,
 )
+from app.services.email_service import email_service
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.workers.celery_app import celery_app
 
@@ -113,6 +115,7 @@ def poll_incoming_messages():
         total_messages = 0
         total_errors = 0
         devices_polled = 0
+        new_inbound_messages = []
 
         # Poll each device
         for device in fleet._devices.values():
@@ -217,6 +220,16 @@ def poll_incoming_messages():
                     app_db.add(new_message)
                     total_messages += 1
 
+                    # Collect for email notification
+                    new_inbound_messages.append({
+                        "lead_id": lead.id,
+                        "lead_name": getattr(lead, 'full_name', None) or "Unknown",
+                        "lead_phone": phone_clean,
+                        "content": content,
+                        "device_phone": device.phone_number,
+                        "device_id": device.device_id,
+                    })
+
                     logger.info(
                         f"Saved inbound message for lead {lead.id} "
                         f"from {phone_clean} via device {device.device_id}"
@@ -232,6 +245,13 @@ def poll_incoming_messages():
                 )
                 total_errors += 1
                 continue
+
+        # Send email notifications for new inbound messages
+        if new_inbound_messages:
+            try:
+                _send_inbound_message_notifications(app_db, new_inbound_messages)
+            except Exception as e:
+                logger.error(f"Failed to send inbound message notifications: {e}", exc_info=True)
 
         return {
             "status": "success",
@@ -252,6 +272,78 @@ def poll_incoming_messages():
     finally:
         app_db.close()
         marketing_db.close()
+
+
+def _send_inbound_message_notifications(app_db, new_messages):
+    """Send email notifications to @clearpathtx.com users for new inbound messages."""
+    domain = settings.INBOUND_MESSAGE_NOTIFY_DOMAIN
+    recipients = (
+        app_db.query(User)
+        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
+        .all()
+    )
+
+    if not recipients:
+        logger.info(f"No active @{domain} users to notify")
+        return
+
+    for msg_info in new_messages:
+        lead_name = msg_info["lead_name"]
+        lead_phone = msg_info["lead_phone"]
+        content = msg_info["content"]
+        lead_id = msg_info["lead_id"]
+        device_phone = msg_info["device_phone"]
+
+        subject = f"New reply from {lead_name} ({lead_phone})"
+        conversation_url = f"{settings.FRONTEND_URL}/messenger/{lead_id}"
+
+        body_html = f"""
+        <html>
+        <head>
+            <style>
+                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                          color: white; padding: 20px; border-radius: 8px 8px 0 0; }}
+                .content {{ background: #f9fafb; padding: 20px; border-radius: 0 0 8px 8px;
+                           border: 1px solid #e5e7eb; }}
+                .message-box {{ background: #fff; border-left: 4px solid #06b6d4; padding: 15px;
+                               margin: 15px 0; border-radius: 4px; }}
+                .btn {{ display: inline-block; background: #667eea; color: white; padding: 12px 24px;
+                       text-decoration: none; border-radius: 6px; margin-top: 15px; }}
+                .footer {{ margin-top: 20px; font-size: 12px; color: #666; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h2 style="margin: 0;">New Lead Reply</h2>
+                </div>
+                <div class="content">
+                    <p><strong>{lead_name}</strong> ({lead_phone}) replied to {device_phone}:</p>
+                    <div class="message-box">
+                        <p style="margin: 0;">{content}</p>
+                    </div>
+                    <a href="{conversation_url}" class="btn">View Conversation</a>
+                    <div class="footer">
+                        <p>ClarionLabs.AI Messaging</p>
+                    </div>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+
+        for user in recipients:
+            try:
+                email_service.send_email(
+                    to_email=user.email,
+                    subject=subject,
+                    body_html=body_html,
+                    body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
+                )
+            except Exception as e:
+                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
 
 
 @celery_app.task(
