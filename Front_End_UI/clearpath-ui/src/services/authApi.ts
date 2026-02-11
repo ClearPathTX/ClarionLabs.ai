@@ -19,8 +19,6 @@ export interface LoginResponse {
     full_name: string
     is_active: boolean
     role?: string
-    allowed_campaign_ids?: number[]
-    allowed_customer_ids?: string[]
     company_name?: string
     subscription_tier?: string
     subscription_status?: string
@@ -34,8 +32,6 @@ export interface User {
   full_name: string
   is_active: boolean
   role?: string
-  allowed_campaign_ids?: number[]
-  allowed_customer_ids?: string[]
   company_name?: string
   subscription_tier?: string
   subscription_status?: string
@@ -227,16 +223,6 @@ class AuthApiService {
   isMediaGenerator(): boolean {
     const user = this.getUser()
     return user?.role === 'media_generator'
-  }
-
-  /**
-   * Get allowed campaign IDs for current user
-   */
-  getAllowedCampaignIds(): number[] | null {
-    const user = this.getUser()
-    if (!user) return null
-    if (this.isAdmin()) return null // Admins can see all
-    return user.allowed_campaign_ids || []
   }
 
   /**

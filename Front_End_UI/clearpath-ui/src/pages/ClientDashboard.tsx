@@ -32,13 +32,8 @@ export const ClientDashboard = () => {
     setError(null)
 
     try {
-      // Get client's allowed campaign IDs
-      const allowedCampaignIds = authApi.getAllowedCampaignIds()
-      const campaignIds = allowedCampaignIds && Array.isArray(allowedCampaignIds) ? allowedCampaignIds : undefined
-
       const options = {
         days: dateRange,
-        campaign_ids: campaignIds
       }
 
       // Load all data in parallel

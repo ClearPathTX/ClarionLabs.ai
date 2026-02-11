@@ -262,7 +262,7 @@ echo "🔄 Restarting backend and celery services..."
 docker-compose -f docker-compose.prod.yml restart backend celery
 
 echo ""
-echo "⏳ Waiting for services to restart..."
+echo "⏳ Waiting for services to start..."
 sleep 10
 
 echo ""

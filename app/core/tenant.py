@@ -12,7 +12,7 @@ from fastapi import Depends, Header, HTTPException
 from sqlalchemy.orm import Session, Query
 
 from app.core.security import get_current_user
-from app.db.session import get_db
+from app.db.session import get_db, _current_org_id, activate_rls
 from app.models.sqlalchemy_models import User, Organization, OrganizationMember
 
 
@@ -84,6 +84,11 @@ async def get_tenant_context(
         org.industry == 'platform_provider'
         and membership.role in ('admin', 'owner')
     )
+
+    # Activate RLS on the request's db session (SET ROLE app_user + org_id)
+    # Also set context var for Celery workers using get_org_scoped_session()
+    _current_org_id.set(org.id)
+    activate_rls(db, org.id)
 
     return TenantContext(
         organization=org,

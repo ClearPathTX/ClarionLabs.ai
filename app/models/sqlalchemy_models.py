@@ -33,8 +33,6 @@ class User(Base):
     is_active = Column(Boolean, default=True, index=True)
     is_superuser = Column(Boolean, default=False)
     role = Column(String(50), default='client', nullable=False, index=True)  # 'clearpath_employee' or 'client'
-    allowed_campaign_ids = Column(JSONB, default=list, nullable=True)  # List of campaign IDs client can access (null = all for employees)
-    allowed_customer_ids = Column(JSONB, default=list, nullable=True)  # List of customer IDs (facilities) client can access
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_login = Column(DateTime, nullable=True)

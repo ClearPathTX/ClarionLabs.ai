@@ -7,12 +7,13 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, HTTPException, status, Depends, Query
+from fastapi import APIRouter, HTTPException, status, Depends, Query, Request
 from loguru import logger
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 from app.models.sqlalchemy_models import BenPatient, BenInsurancePolicy
 from app.models.ben_schemas import (
     PatientCreate,
@@ -34,6 +35,7 @@ router = APIRouter(tags=["B.E.N. - Patients"])
 @router.post("/patients", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
 async def create_patient(
     patient: PatientCreate,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -59,6 +61,8 @@ async def create_patient(
     )
 
     db.add(db_patient)
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "BenPatient",
+              resource_id=db_patient.id, ip_address=get_client_ip(request))
     db.commit()
     db.refresh(db_patient)
 
@@ -119,6 +123,7 @@ async def get_patient(
 async def update_patient(
     patient_id: str,
     patient_update: PatientUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -133,10 +138,14 @@ async def update_patient(
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
     update_data = patient_update.model_dump(exclude_unset=True)
+    original = {k: getattr(patient, k) for k in update_data}
     for field, value in update_data.items():
         setattr(patient, field, value)
 
     patient.updated_at = datetime.utcnow()
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "BenPatient",
+              resource_id=patient_id, ip_address=get_client_ip(request),
+              changes=compute_changes(original, update_data))
     db.commit()
     db.refresh(patient)
 
@@ -146,6 +155,7 @@ async def update_patient(
 @router.delete("/patients/{patient_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_patient(
     patient_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -160,6 +170,8 @@ async def delete_patient(
         raise HTTPException(status_code=404, detail=f"Patient {patient_id} not found")
 
     db.delete(patient)
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "BenPatient",
+              resource_id=patient_id, ip_address=get_client_ip(request))
     db.commit()
 
     logger.info(f"Deleted patient: {patient_id}")
@@ -172,6 +184,7 @@ async def delete_patient(
 @router.post("/policies", response_model=InsurancePolicyResponse, status_code=status.HTTP_201_CREATED)
 async def create_policy(
     policy: InsurancePolicyCreate,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -205,6 +218,8 @@ async def create_policy(
     )
 
     db.add(db_policy)
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "BenInsurancePolicy",
+              resource_id=db_policy.id, ip_address=get_client_ip(request))
     db.commit()
     db.refresh(db_policy)
 
@@ -239,6 +254,7 @@ async def get_policy(
 async def update_policy(
     policy_id: str,
     policy_update: InsurancePolicyUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -256,10 +272,14 @@ async def update_policy(
         raise HTTPException(status_code=404, detail=f"Policy {policy_id} not found")
 
     update_data = policy_update.model_dump(exclude_unset=True)
+    original = {k: getattr(policy, k) for k in update_data}
     for field, value in update_data.items():
         setattr(policy, field, value)
 
     policy.updated_at = datetime.utcnow()
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "BenInsurancePolicy",
+              resource_id=policy_id, ip_address=get_client_ip(request),
+              changes=compute_changes(original, update_data))
     db.commit()
     db.refresh(policy)
 
@@ -269,6 +289,7 @@ async def update_policy(
 @router.delete("/policies/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_policy(
     policy_id: str,
+    request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -286,6 +307,8 @@ async def delete_policy(
         raise HTTPException(status_code=404, detail=f"Policy {policy_id} not found")
 
     db.delete(policy)
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "BenInsurancePolicy",
+              resource_id=policy_id, ip_address=get_client_ip(request))
     db.commit()
 
     logger.info(f"Deleted policy: {policy_id}")

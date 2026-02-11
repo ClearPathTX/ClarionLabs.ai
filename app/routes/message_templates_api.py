@@ -6,7 +6,7 @@ to new Meta leads via Mac Mini iMessage fleet.
 """
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -22,6 +22,7 @@ from app.models.message_template_schemas import (
 from app.core.security import get_current_user
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +61,7 @@ async def list_templates(
 @router.post("", response_model=MessageTemplateResponse, status_code=201)
 async def create_template(
     template: MessageTemplateCreate,
+    request: Request,
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
@@ -77,6 +79,8 @@ async def create_template(
     )
 
     db.add(db_template)
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "MessageTemplate",
+              resource_id=str(db_template.id), ip_address=get_client_ip(request))
     db.commit()
     db.refresh(db_template)
 
@@ -101,6 +105,7 @@ async def get_template(
 async def update_template(
     template_id: int,
     updates: MessageTemplateUpdate,
+    request: Request,
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
@@ -110,9 +115,13 @@ async def update_template(
         raise HTTPException(status_code=404, detail="Template not found")
 
     update_data = updates.model_dump(exclude_unset=True)
+    original = {k: getattr(template, k) for k in update_data}
     for field, value in update_data.items():
         setattr(template, field, value)
 
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "MessageTemplate",
+              resource_id=str(template_id), ip_address=get_client_ip(request),
+              changes=compute_changes(original, update_data))
     db.commit()
     db.refresh(template)
 
@@ -123,6 +132,7 @@ async def update_template(
 @router.delete("/{template_id}", status_code=204)
 async def delete_template(
     template_id: int,
+    request: Request,
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ):
@@ -131,6 +141,8 @@ async def delete_template(
     if not template:
         raise HTTPException(status_code=404, detail="Template not found")
 
+    log_audit(db, ctx.org_id, ctx.user.id, ACTION_DELETE, "MessageTemplate",
+              resource_id=str(template_id), ip_address=get_client_ip(request))
     db.delete(template)
     db.commit()
 

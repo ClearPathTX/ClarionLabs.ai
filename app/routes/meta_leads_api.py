@@ -35,6 +35,8 @@ from sqlalchemy.exc import IntegrityError
 from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.org_resolver import resolve_organization_id
+from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -349,6 +351,7 @@ async def receive_webhook(
                     # This maps the Meta form to a facility in the system
                     form_name = lead_data.get("form_name", "")
                     facility_name = determine_facility_from_form(form_name, page_id)
+                    org_id = resolve_organization_id(db, facility_name)
 
                     # Look up transfer number from Facility table
                     transfer_number = get_facility_transfer_number(facility_name)
@@ -368,6 +371,7 @@ async def receive_webhook(
 
                     # Create lead record
                     new_lead = PowerDialerLead(
+                        organization_id=org_id,
                         meta_lead_id=leadgen_id,
                         form_id=value.get("form_id") or lead_data.get("form_id"),
                         ad_id=value.get("ad_id") or lead_data.get("ad_id"),
@@ -397,12 +401,14 @@ async def receive_webhook(
                     )
 
                     db.add(new_lead)
+                    log_audit(db, org_id, None, ACTION_CREATE, "PowerDialerLead",
+                              resource_id=leadgen_id, ip_address=get_client_ip(request))
                     try:
                         db.commit()
                         db.refresh(new_lead)
 
                         # Ensure facility exists
-                        background_tasks.add_task(ensure_facility_exists, facility_name)
+                        background_tasks.add_task(ensure_facility_exists, facility_name, org_id)
 
                         # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
                         background_tasks.add_task(
@@ -507,8 +513,10 @@ async def get_lead_forms(
 @router.post("/sync", response_model=SyncLeadsResponse)
 async def sync_leads_from_form(
     request: SyncLeadsRequest,
+    http_request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Manually sync leads from a Meta lead form.
@@ -537,9 +545,10 @@ async def sync_leads_from_form(
         for lead_data in leads:
             lead_id = lead_data.get("id")
 
-            # Check for duplicate
+            # Check for duplicate (scoped to org)
             existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id
+                PowerDialerLead.meta_lead_id == lead_id,
+                PowerDialerLead.organization_id == ctx.org_id
             ).first()
 
             if existing:
@@ -571,6 +580,7 @@ async def sync_leads_from_form(
 
                 # Create lead
                 new_lead = PowerDialerLead(
+                    organization_id=ctx.org_id,
                     meta_lead_id=lead_id,
                     form_id=request.form_id,
                     ad_id=lead_data.get("ad_id"),
@@ -601,14 +611,17 @@ async def sync_leads_from_form(
                 logger.error(f"Error creating lead {lead_id}: {e}")
                 errors += 1
 
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
+                  resource_id=request.form_id, ip_address=get_client_ip(http_request),
+                  changes={"synced": synced, "duplicates_skipped": duplicates, "errors": errors})
         db.commit()
 
         # Queue welcome messages for all newly created leads
-        db.refresh(db.query(PowerDialerLead).all())
         for lead_data in leads:
             lead_id = lead_data.get("id")
             existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id
+                PowerDialerLead.meta_lead_id == lead_id,
+                PowerDialerLead.organization_id == ctx.org_id
             ).first()
 
             if existing and not existing.welcome_message_sent_at:
@@ -619,10 +632,11 @@ async def sync_leads_from_form(
                     phone_number=existing.phone_number,
                     full_name=existing.full_name,
                     facility_name=existing.facility_name,
+                    organization_id=ctx.org_id,
                 )
 
         # Ensure facility exists
-        background_tasks.add_task(ensure_facility_exists, request.facility_name)
+        background_tasks.add_task(ensure_facility_exists, request.facility_name, ctx.org_id)
 
         return SyncLeadsResponse(
             synced=synced,
@@ -639,8 +653,10 @@ async def sync_leads_from_form(
 @router.post("/sync-all", response_model=BulkSyncResponse)
 async def bulk_sync_all_leads(
     request: BulkSyncRequest,
+    http_request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
     Bulk sync leads from ALL accessible forms across all pages.
@@ -725,9 +741,10 @@ async def bulk_sync_all_leads(
             for lead_data in leads:
                 lead_id = lead_data.get("id")
 
-                # Check for duplicate
+                # Check for duplicate (scoped to org)
                 existing = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.meta_lead_id == lead_id
+                    PowerDialerLead.meta_lead_id == lead_id,
+                    PowerDialerLead.organization_id == ctx.org_id
                 ).first()
 
                 if existing:
@@ -769,6 +786,7 @@ async def bulk_sync_all_leads(
 
                     # Create lead
                     new_lead = PowerDialerLead(
+                        organization_id=ctx.org_id,
                         meta_lead_id=lead_id,
                         form_id=form_id,
                         ad_id=lead_data.get("ad_id"),
@@ -821,6 +839,7 @@ async def bulk_sync_all_leads(
                             phone_number=new_lead.phone_number,
                             full_name=new_lead.full_name,
                             facility_name=new_lead.facility_name,
+                            organization_id=ctx.org_id,
                         )
                     except Exception:
                         pass  # Lead sync failure should never block the sync-all flow
@@ -845,7 +864,7 @@ async def bulk_sync_all_leads(
         # Ensure facilities exist (background task)
         if not request.dry_run:
             for facility_name in facilities_to_create:
-                background_tasks.add_task(ensure_facility_exists, facility_name)
+                background_tasks.add_task(ensure_facility_exists, facility_name, ctx.org_id)
 
         # Retry SF sync for leads that weren't found on previous attempts (within 24h window)
         # This handles the race condition where we receive a lead before SF has processed it
@@ -861,6 +880,7 @@ async def bulk_sync_all_leads(
                 # - salesforce_sync_attempted_at is within last 24 hours (still in retry window)
                 # - Are not duplicates
                 unmatched_leads = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.organization_id == ctx.org_id,
                     PowerDialerLead.meta_lead_id.isnot(None),
                     PowerDialerLead.salesforce_lead_id.is_(None),
                     PowerDialerLead.salesforce_sync_attempted_at.isnot(None),
@@ -879,6 +899,13 @@ async def bulk_sync_all_leads(
                 logger.warning(f"SF-RETRY: Error querying unmatched leads: {e}")
 
         logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
+
+        if not request.dry_run and total_synced > 0:
+            log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
+                      ip_address=get_client_ip(http_request),
+                      changes={"total_synced": total_synced, "total_duplicates": total_duplicates,
+                               "total_errors": total_errors, "forms_processed": len(form_results)})
+            db.commit()
 
         return BulkSyncResponse(
             total_pages=len(pages),
@@ -1358,7 +1385,7 @@ async def _sync_lead_to_salesforce_background(lead_id: int) -> None:
                 pass
 
 
-def ensure_facility_exists(facility_name: str) -> None:
+def ensure_facility_exists(facility_name: str, organization_id: str = None) -> None:
     """
     Ensure a facility exists in the facilities table.
 
@@ -1380,12 +1407,13 @@ def ensure_facility_exists(facility_name: str) -> None:
             new_facility = Facility(
                 id=str(uuid.uuid4()),
                 name=facility_name,
+                organization_id=organization_id,
                 is_active=True,
                 created_at=datetime.utcnow()
             )
             mkt_db.add(new_facility)
             mkt_db.commit()
-            logger.info(f"Auto-created facility '{facility_name}' from Meta webhook lead")
+            logger.info(f"Auto-created facility '{facility_name}' (org={organization_id}) from Meta webhook lead")
 
     except Exception as e:
         logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
@@ -1424,6 +1452,7 @@ class SalesforceBackfillResponse(BaseModel):
 @router.post("/backfill-salesforce", response_model=SalesforceBackfillResponse)
 async def backfill_salesforce_leads(
     request: SalesforceBackfillRequest,
+    http_request: Request,
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
@@ -1563,5 +1592,13 @@ async def backfill_salesforce_leads(
         f"matched={results['matched_in_salesforce']}, updated={results['updated_in_salesforce']}, "
         f"not_found={results['not_found_in_salesforce']}, errors={results['errors']}"
     )
+
+    if not request.dry_run:
+        log_audit(db, ctx.org_id, ctx.user.id, ACTION_UPDATE, "salesforce_backfill",
+                  ip_address=get_client_ip(http_request),
+                  changes={"scanned": results['total_leads_scanned'],
+                           "matched": results['matched_in_salesforce'],
+                           "updated": results['updated_in_salesforce']})
+        db.commit()
 
     return SalesforceBackfillResponse(**results)
