@@ -4,7 +4,8 @@
 # FIX SMS INBOX MESSENGER - CELERY WORKER QUEUE ISSUE
 # ============================================================================
 # This script fixes the 54 messages stuck in QUEUED status
-# Run this on your AWS server: ssh ec2-user@18.188.30.46, then run this
+# Legacy EC2 script - production now on ECS Fargate (cluster: clearpath-prod)
+# For ECS, use: aws ecs execute-command --cluster clearpath-prod --task <task-id> --container backend --interactive --command "bash"
 # ============================================================================
 
 set -e

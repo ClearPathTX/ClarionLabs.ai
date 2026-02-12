@@ -307,17 +307,12 @@ git pull origin main
 # Verify deployment scripts
 ls scripts/deployment/
 
-# Run deployment
-./scripts/deployment/deploy-to-aws-complete.sh <AWS_IP>
+# Production runs on ECS Fargate (cluster: clearpath-prod)
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 
-# Or manually:
-# 1. SSH to EC2 instance
-# 2. cd /opt/clearpath-ml-analytics
-# 3. git pull origin main
-# 4. docker-compose -f docker-compose.prod.yml pull
-# 5. docker-compose -f docker-compose.prod.yml up -d
-# 6. docker-compose exec backend alembic upgrade head
-# 7. Monitor logs: docker-compose logs -f backend
+# Monitor deployment:
+# aws ecs describe-services --cluster clearpath-prod --services clearpath-backend
+# aws logs tail /ecs/clearpath-backend --follow
 ```
 
 ---

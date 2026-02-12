@@ -295,7 +295,7 @@ async def send_message(
         prior_message = db.query(LeadMessage).filter(
             LeadMessage.lead_id == lead_id,
             LeadMessage.direction == 'outbound',
-            LeadMessage.status == 'sent',
+            LeadMessage.status.in_(['sent', 'queued']),
             LeadMessage.mac_mini_device_id.isnot(None),
         ).order_by(LeadMessage.created_at.desc()).first()
 
@@ -303,8 +303,7 @@ async def send_message(
         if pinned_device_id:
             logger.info(f"Lead {lead_id}: pinning to device {pinned_device_id} from prior conversation")
 
-        # === MAC MINI FLEET (with geographic routing) ===
-        # Detect lead location for geographic routing
+        # === SELECT DEVICE (geographic routing + conversation pinning) ===
         from app.services.location_service import LocationService
 
         lead_location = LocationService.detect_lead_location(
@@ -314,42 +313,31 @@ async def send_message(
             lead_city=getattr(lead, 'city', None),
         )
 
-        logger.info(
-            f"Sending to lead {lead_id} via Mac mini fleet "
-            f"(detected location: {lead_location.state if lead_location else 'unknown'})"
-        )
-
         fleet = get_mac_mini_fleet_manager()
-        result = await fleet.send_message(
-            to_phone=lead.phone_number,
-            content=message.content,
-            media_url=message.media_url,
+        selected = fleet.select_device(
             lead_location=lead_location,
-            use_geographic_routing=True,
             pinned_device_id=pinned_device_id,
         )
 
-        # Update message with Mac mini response
+        # Queue message for Mac Mini agent to pick up
         db_message.message_provider = 'mac_mini'
-        db_message.message_provider_id = result.get('message_id')
-        db_message.mac_mini_device_id = result.get('device_id')
-        db_message.mac_mini_phone_number = result.get('from_phone')
-        db_message.status = 'sent'
-        db_message.sent_at = datetime.utcnow()
+        db_message.mac_mini_device_id = selected['device_id']
+        db_message.mac_mini_phone_number = selected['from_phone']
+        db_message.status = 'queued'
 
         # Store routing information
-        db_message.routing_type = result.get('routing_type')
-        db_message.routing_state = result.get('device_state')
+        db_message.routing_type = selected.get('routing_type')
+        db_message.routing_state = selected.get('device_state')
         if lead_location:
             db_message.routing_source = lead_location.source
-            db_message.routing_distance_miles = result.get('distance_miles')
+            db_message.routing_distance_miles = selected.get('distance_miles')
 
         db.commit()
         db.refresh(db_message)
 
         logger.info(
-            f"Message sent to lead {lead_id} via Device {result.get('device_id')} "
-            f"({result.get('routing_type')})"
+            f"Message queued for lead {lead_id} → Device {selected['device_id']} "
+            f"({selected.get('routing_type')})"
         )
 
         return SendMessageResponse(
@@ -357,26 +345,13 @@ async def send_message(
             message=MessageResponse.model_validate(db_message),
         )
 
-    except MacMiniAllDevicesFailedError as e:
-        db_message.status = 'failed'
-        db_message.error_message = str(e)
-        db.commit()
-        db.refresh(db_message)
-
-        logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
-
-        return SendMessageResponse(
-            success=False,
-            message=MessageResponse.model_validate(db_message),
-            error="All Mac mini devices failed. Please try again."
-        )
     except Exception as e:
         db_message.status = 'failed'
         db_message.error_message = str(e)
         db.commit()
         db.refresh(db_message)
 
-        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}", exc_info=True)
+        logger.error(f"Error queuing message for lead {lead_id}: {e}", exc_info=True)
 
         return SendMessageResponse(
             success=False,
@@ -697,43 +672,41 @@ async def send_direct_message(
             prior_msg = db.query(LeadMessage).filter(
                 LeadMessage.lead_id == lead.id,
                 LeadMessage.direction == 'outbound',
-                LeadMessage.status == 'sent',
+                LeadMessage.status.in_(['sent', 'queued']),
                 LeadMessage.mac_mini_device_id.isnot(None),
             ).order_by(LeadMessage.created_at.desc()).first()
 
             pinned_id = prior_msg.mac_mini_device_id if prior_msg else None
 
-            # Use Mac Mini fleet for sending
+            # Select device and queue message for Mac Mini agent
             fleet_manager = get_mac_mini_fleet_manager()
-            result = await fleet_manager.send_message(
-                to_phone=phone_clean,
-                content=content,
-                pinned_device_id=pinned_id,
-            )
+            selected = fleet_manager.select_device(pinned_device_id=pinned_id)
 
             db_message.message_provider = 'mac_mini'
-            db_message.mac_mini_device_id = result.get('device_id')
-            db_message.mac_mini_phone_number = result.get('from_phone')
-            db_message.status = 'sent'
-            db_message.sent_at = datetime.utcnow()
+            db_message.mac_mini_device_id = selected['device_id']
+            db_message.mac_mini_phone_number = selected['from_phone']
+            db_message.status = 'queued'
+            db_message.routing_type = selected.get('routing_type')
+            db_message.routing_state = selected.get('device_state')
             db.commit()
 
             return {
                 "success": True,
                 "message_provider": "mac_mini",
-                "device_id": result.get('device_id'),
+                "device_id": selected['device_id'],
                 "lead_id": lead.id,
                 "phone": phone_clean,
+                "status": "queued",
             }
 
-        except MacMiniAllDevicesFailedError as e:
+        except Exception as e:
             db_message.status = 'failed'
             db_message.error_message = str(e)
             db.commit()
 
             return {
                 "success": False,
-                "error": "Failed to send message via Mac mini fleet. Please try again.",
+                "error": f"Failed to queue message: {str(e)}",
                 "lead_id": lead.id,
             }
 

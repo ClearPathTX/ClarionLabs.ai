@@ -1123,14 +1123,12 @@ class TestNotesCRUD:
     See app/routes/ben/team.py and app/models/ben_schemas.py.
     """
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int")
     def test_list_notes(self, client):
         r = client.get(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes")
         assert r.status_code == 200
         notes = r.json()
         assert len(notes) >= 1
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int")
     def test_list_notes_pinned_first(self, client):
         """17.3 — pinned notes appear first."""
         r = client.get(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes")
@@ -1142,7 +1140,6 @@ class TestNotesCRUD:
         r = client.get("/api/v1/ben/eligibility/checks/nonexistent/notes")
         assert r.status_code == 404
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int after commit")
     def test_add_note(self, client):
         r = client.post(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes", json={
             "content": "Test note content",
@@ -1153,7 +1150,6 @@ class TestNotesCRUD:
         assert d["note_type"] == "comment"  # default
         assert d["check_id"] == CHECK1_ID
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int after commit")
     def test_add_note_with_type(self, client):
         r = client.post(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes", json={
             "content": "Alert note", "note_type": "alert",
@@ -1161,7 +1157,6 @@ class TestNotesCRUD:
         assert r.status_code == 200
         assert r.json()["note_type"] == "alert"
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int after commit")
     def test_add_note_pinned(self, client):
         r = client.post(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes", json={
             "content": "Pinned note", "is_pinned": True,
@@ -1175,7 +1170,6 @@ class TestNotesCRUD:
         })
         assert r.status_code == 404
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int after commit")
     def test_update_note_content(self, client):
         # Create a note first
         r = client.post(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes", json={
@@ -1197,7 +1191,6 @@ class TestNotesCRUD:
         )
         assert r.status_code == 404
 
-    @pytest.mark.xfail(reason="PRODUCTION BUG: CheckNoteResponse.user_id expects str, DB returns int after commit")
     def test_delete_note(self, client):
         # Create a note to delete
         r = client.post(f"/api/v1/ben/eligibility/checks/{CHECK1_ID}/notes", json={
@@ -3262,3 +3255,148 @@ class TestStediConstants:
 
     def test_quantity_qualifier_vs(self):
         assert StediService.QUANTITY_QUALIFIERS["VS"] == "Visits"
+
+
+# ===========================================================================
+# Section 21 — Widget Verification Tests (B.E.N.md)
+# ===========================================================================
+
+
+class TestWidgetVerify:
+    """POST /ben/widget/verify — Section 21.1-21.9"""
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_verify_active(self, mock_stedi, client):
+        """21.1 — successful widget verification → active coverage."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": True, "search_id": "stedi-w-001", "data": {},
+        })
+        mock_stedi.parse_eligibility_response.return_value = {
+            "is_active": True, "coverage_status": "Active",
+            "plan_name": "Aetna PPO", "plan_type": "PPO",
+            "ind_deductible_remaining": 1200.0, "network_status": "In-Network",
+        }
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "WidgetA", "last_name": "TestUser",
+            "date_of_birth": "1990-01-15", "payer_name": "Aetna",
+            "member_id": "W999888777",
+        })
+        assert r.status_code == 200
+        d = r.json()
+        assert d["is_active"] is True
+        assert d["plan_name"] == "Aetna PPO"
+        assert d["check_id"] is not None
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_verify_inactive(self, mock_stedi, client):
+        """21.2 — widget verification returns inactive."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": True, "data": {},
+        })
+        mock_stedi.parse_eligibility_response.return_value = {
+            "is_active": False, "coverage_status": "Inactive",
+        }
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "InactiveW", "last_name": "User",
+            "date_of_birth": "1985-06-01", "payer_name": "Unknown",
+            "member_id": "INV000",
+        })
+        assert r.status_code == 200
+        assert r.json()["is_active"] is False
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_verify_stedi_error(self, mock_stedi, client):
+        """21.3 — Stedi returns error → inactive with reason."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": False, "error": "Payer not responding",
+        })
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "ErrorW", "last_name": "Test",
+            "date_of_birth": "2000-01-01", "payer_name": "Down Payer",
+            "member_id": "ERR001",
+        })
+        assert r.status_code == 200
+        d = r.json()
+        assert d["is_active"] is False
+        assert "not responding" in (d["reason"] or "")
+
+    def test_widget_verify_invalid_date(self, client):
+        """21.4 — invalid date format → 400."""
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "Bad", "last_name": "Date",
+            "date_of_birth": "01-15-1990", "payer_name": "Aetna",
+            "member_id": "W123",
+        })
+        assert r.status_code == 400
+        assert "date format" in r.json()["detail"].lower()
+
+    def test_widget_verify_missing_fields(self, client):
+        """21.5 — missing required fields → 422."""
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "Only",
+        })
+        assert r.status_code == 422
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_reuses_existing_patient(self, mock_stedi, client):
+        """21.6 — existing patient found by name+DOB is reused."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": True, "data": {},
+        })
+        mock_stedi.parse_eligibility_response.return_value = {
+            "is_active": True, "coverage_status": "Active",
+        }
+        # John Smith (PATIENT1_ID) exists with DOB 1990-05-15
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "John", "last_name": "Smith",
+            "date_of_birth": "1990-05-15", "payer_name": "Aetna",
+            "member_id": "W123456789",
+        })
+        assert r.status_code == 200
+        assert r.json()["is_active"] is True
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_with_source_fields(self, mock_stedi, client):
+        """21.7 — phone and source fields accepted."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": True, "data": {},
+        })
+        mock_stedi.parse_eligibility_response.return_value = {"is_active": True}
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "SourcedW", "last_name": "User",
+            "date_of_birth": "1988-03-20", "payer_name": "BCBS",
+            "member_id": "BCBS777", "phone": "555-1234",
+            "source": "landing_page",
+            "source_url": "https://example.com/verify",
+        })
+        assert r.status_code == 200
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_deductible_remaining(self, mock_stedi, client):
+        """21.8 — deductible_remaining returned in widget response."""
+        mock_stedi.check_eligibility = AsyncMock(return_value={
+            "success": True, "data": {},
+        })
+        mock_stedi.parse_eligibility_response.return_value = {
+            "is_active": True, "ind_deductible_remaining": 850.50,
+        }
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "DeductW", "last_name": "Test",
+            "date_of_birth": "1992-07-04", "payer_name": "UHC",
+            "member_id": "UHC555",
+        })
+        assert r.status_code == 200
+        assert r.json()["deductible_remaining"] == 850.50
+
+    @patch("app.routes.ben.widget.stedi_service")
+    def test_widget_exception_returns_500(self, mock_stedi, client):
+        """21.9 — unexpected exception → 500."""
+        mock_stedi.check_eligibility = AsyncMock(
+            side_effect=RuntimeError("Unexpected failure")
+        )
+        r = client.post("/api/v1/ben/widget/verify", json={
+            "first_name": "CrashW", "last_name": "Test",
+            "date_of_birth": "2000-01-01", "payer_name": "X",
+            "member_id": "X1",
+        })
+        assert r.status_code == 500

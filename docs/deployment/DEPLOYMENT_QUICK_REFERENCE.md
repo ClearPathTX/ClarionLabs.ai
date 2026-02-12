@@ -1,5 +1,8 @@
 # Deployment Quick Reference Card
 
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> The script-based deployment steps below are retained for local development reference.
+
 **Status**: ✅ READY TO DEPLOY | **Date**: December 8, 2025
 
 ---

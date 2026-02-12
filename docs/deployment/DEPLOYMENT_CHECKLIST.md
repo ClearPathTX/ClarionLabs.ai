@@ -1,4 +1,10 @@
 # AWS Deployment Checklist for ClearPath ML Analytics
+
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> The EC2-specific SSH/Docker Compose steps below are for legacy reference.
+> For ECS deployment, see [AWS_ECS_MIGRATION_PLAN.md](../aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md).
+
 ## Complete Guide for New AI Analyst & Recommendations Features
 
 ## 🚨 CRITICAL FIRST STEP 🚨
@@ -8,7 +14,7 @@
 ```bash
 # THIS MUST BE DONE FIRST - NO EXCEPTIONS!
 # Connect to your AWS instance
-ssh -i your-key.pem ubuntu@your-ec2-ip
+ssh -i your-key.pem ubuntu@your-server-ip  # Legacy EC2 - now on ECS Fargate
 
 # Create timestamped backup IMMEDIATELY
 pg_dump -h your-rds-endpoint -U postgres -d clearpath_app_db > backup_$(date +%Y%m%d_%H%M%S).sql
@@ -142,18 +148,18 @@ TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
 WEBSOCKET_HOST=wss://www.clarionlabs.ai
 ```
 
-**Option B: After deploying** - SSH to server and fix:
+**Option B: After deploying** - Update ECS task environment and redeploy:
 ```bash
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+# Legacy EC2 SSH (now on ECS Fargate):
+# ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@<legacy-ec2-ip>
 
-# Edit the production .env
-nano /opt/clearpath-ml-analytics/.env
+# For ECS: Update environment variables in AWS Secrets Manager or task definition,
+# then force new deployment:
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 
-# Change these lines:
-TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
-WEBSOCKET_HOST=wss://www.clarionlabs.ai
-
-# Restart the backend to pick up changes
+# Ensure these values are set in the task definition:
+# TWILIO_WEBHOOK_BASE_URL=https://www.clarionlabs.ai
+# WEBSOCKET_HOST=wss://www.clarionlabs.ai
 cd /opt/clearpath-ml-analytics
 docker compose -f docker-compose.prod.yml restart backend
 ```
@@ -236,7 +242,7 @@ This checklist covers deployment of major new features including:
 
 ### Step 1: Connect to AWS
 ```bash
-ssh -i your-key.pem ubuntu@your-ec2-ip
+ssh -i your-key.pem ubuntu@your-server-ip  # Legacy EC2 - now on ECS Fargate
 cd /path/to/clearpath-ml-analytics
 ```
 
@@ -603,6 +609,6 @@ python -c "import sys; sys.path.append('.'); from app.routes.call_analysis_api i
 
 ---
 
-*Last Updated: November 24, 2024*
-*Version: 2.0*
-*Estimated Deployment Time: 45-60 minutes*
+*Last Updated: February 12, 2026*
+*Version: 2.1 (Updated for ECS Fargate migration)*
+*Platform: AWS ECS Fargate (cluster: clearpath-prod)*

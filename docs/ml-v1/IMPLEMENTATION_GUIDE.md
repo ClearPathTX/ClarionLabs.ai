@@ -545,11 +545,11 @@ Measure response times:
 
 ### 7.1 Production Deployment
 
-If deploying to AWS EC2:
+If deploying to production (now on **AWS ECS Fargate**, cluster: `clearpath-prod`):
 
 ```bash
-# SSH into server
-ssh user@your-server-ip
+# Legacy EC2 SSH approach - now use ECS deployment instead:
+# aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 
 # Pull latest code
 cd /opt/clearpath-ml-analytics

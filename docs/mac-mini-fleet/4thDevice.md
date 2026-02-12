@@ -64,7 +64,7 @@ Create a launchd plist at `~/Library/LaunchAgents/com.clarionlabs.reverse-tunnel
         <string>-N</string>
         <string>-R</string>
         <string>2204:localhost:22</string>
-        <string>ubuntu@18.188.30.46</string>
+        <string>ubuntu@your-ecs-bastion-host</string> <!-- Was 18.188.30.46 (legacy EC2). Update to ECS bastion/jump host IP -->
         <string>-i</string>
         <string>/Users/<USERNAME>/.ssh/aws_tunnel_key</string>
         <string>-o</string>
@@ -132,8 +132,8 @@ On the Mac Mini GUI:
 
 ### 7. Verify Tunnel from AWS
 ```bash
-# SSH to AWS
-ssh ubuntu@18.188.30.46
+# SSH to AWS (legacy EC2 - production now on ECS Fargate)
+ssh ubuntu@your-ecs-bastion-host
 
 # Check tunnel port is listening
 ss -tlnp | grep 2204
