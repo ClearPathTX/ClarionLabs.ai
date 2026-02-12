@@ -9,7 +9,7 @@ from datetime import datetime
 from unittest.mock import patch, MagicMock
 
 import pytest
-import redis
+import fakeredis
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.testclient import TestClient
 from fastapi import FastAPI
@@ -29,10 +29,9 @@ ACTIVITY_QUEUE_KEY = "activity_queue"
 
 @pytest.fixture
 def redis_client():
-    """Real Redis connection for middleware tests (uses DB 3 for isolation)."""
-    client = redis.Redis(host="redis", port=6379, db=3, decode_responses=True)
-    client.ping()
-    client.flushdb()  # Clean at start
+    """Fake Redis for middleware tests (no external dependency)."""
+    client = fakeredis.FakeRedis(decode_responses=True)
+    client.flushdb()
     yield client
     client.flushdb()
 

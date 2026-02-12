@@ -16,9 +16,24 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, BigInteger
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+
+# PostgreSQL type compatibility for SQLite
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(ARRAY, "sqlite")
+def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
 
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
@@ -31,6 +46,22 @@ from app.models.sqlalchemy_models import (
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.routes.database_explorer import router, _row_count_cache
+
+_TEST_TABLES = [
+    Organization.__table__,
+    User.__table__,
+    OrganizationMember.__table__,
+    GoogleAdsData.__table__,
+    CampaignPerformance.__table__,
+    KeywordPerformance.__table__,
+    CallLevelData.__table__,
+    CRMEnhancement.__table__,
+    SearchTermPerformance.__table__,
+    AdGroupPerformance.__table__,
+    AdsPerformance.__table__,
+    ConversionAction.__table__,
+    GoogleAdsChangeEvent.__table__,
+]
 
 
 # =============================================================================
@@ -62,9 +93,9 @@ ORG_ID = "org-db-0000-0000-000000000001"
 # =============================================================================
 @pytest.fixture(autouse=True)
 def db_tables():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
     yield
-    Base.metadata.drop_all(bind=engine)
+    Base.metadata.drop_all(bind=engine, tables=_TEST_TABLES)
 
 
 @pytest.fixture(autouse=True)

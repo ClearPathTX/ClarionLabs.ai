@@ -8,13 +8,35 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 import fakeredis
-from sqlalchemy import create_engine, event, func
+from sqlalchemy import create_engine, event, func, BigInteger
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+
+# PostgreSQL type compatibility for SQLite
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(ARRAY, "sqlite")
+def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
 
 from app.db.session import Base
 from app.models.activity_models import UserActivity, SecurityEvent
+from app.models.sqlalchemy_models import Organization, User
 
+_TEST_TABLES = [
+    Organization.__table__,
+    User.__table__,
+    UserActivity.__table__,
+    SecurityEvent.__table__,
+]
 
 # =============================================================================
 # In-memory SQLite database
@@ -65,9 +87,9 @@ def _patch_redis(redis_client):
 # =============================================================================
 @pytest.fixture(autouse=True)
 def db_tables():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
     yield
-    Base.metadata.drop_all(bind=engine)
+    Base.metadata.drop_all(bind=engine, tables=_TEST_TABLES)
 
 
 @pytest.fixture

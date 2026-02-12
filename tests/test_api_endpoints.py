@@ -8,12 +8,27 @@ from datetime import datetime, timedelta
 from unittest.mock import patch, MagicMock
 
 import pytest
-import redis
+import fakeredis
 from fastapi import FastAPI, Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, BigInteger
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.dialects.postgresql import JSONB, ARRAY
+
+# PostgreSQL type compatibility for SQLite
+@compiles(JSONB, "sqlite")
+def _compile_jsonb_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(ARRAY, "sqlite")
+def _compile_array_sqlite(type_, compiler, **kw):
+    return "TEXT"
+
+@compiles(BigInteger, "sqlite")
+def _compile_bigint_sqlite(type_, compiler, **kw):
+    return "INTEGER"
 
 from app.db.session import Base, get_db
 from app.models.activity_models import UserActivity, SecurityEvent, EventSeverity, SecurityEventType
@@ -21,6 +36,16 @@ from app.models.sqlalchemy_models import User, Organization, OrganizationMember,
 from app.core.security import get_current_user, get_current_admin_user
 from app.core.tenant import TenantContext, get_tenant_context
 from app.routes.activity_api import router
+
+_TEST_TABLES = [
+    Organization.__table__,
+    User.__table__,
+    OrganizationMember.__table__,
+    Conversation.__table__,
+    Message.__table__,
+    UserActivity.__table__,
+    SecurityEvent.__table__,
+]
 
 
 # =============================================================================
@@ -53,8 +78,7 @@ ORG_B_ID = "org-b-0000-0000-000000000002"
 # =============================================================================
 @pytest.fixture
 def redis_client():
-    client = redis.Redis(host="redis", port=6379, db=3, decode_responses=True)
-    client.ping()
+    client = fakeredis.FakeRedis(decode_responses=True)
     client.flushdb()
     yield client
     client.flushdb()
@@ -72,9 +96,9 @@ def _patch_redis(redis_client):
 # =============================================================================
 @pytest.fixture(autouse=True)
 def db_tables():
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=engine, tables=_TEST_TABLES)
     yield
-    Base.metadata.drop_all(bind=engine)
+    Base.metadata.drop_all(bind=engine, tables=_TEST_TABLES)
 
 
 @pytest.fixture
