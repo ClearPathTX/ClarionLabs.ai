@@ -16,7 +16,7 @@ import time
 # S3 Configuration
 AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-AWS_REGION = os.getenv("AWS_REGION", "us-east-1")
+AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 S3_META_ADS_BUCKET = os.getenv("S3_META_ADS_BUCKET", "clarion-meta-ads-media")
 
 # Presigned URL expiration (1 hour)
@@ -248,8 +248,18 @@ def _get_cached_url(cache_key: str) -> Optional[str]:
     return None
 
 
+MAX_CACHE_SIZE = 100
+
 def _set_cached_url(cache_key: str, url: str) -> None:
-    """Store URL in cache with TTL."""
+    """Store URL in cache with TTL. Auto-prunes expired entries when cache exceeds MAX_CACHE_SIZE."""
+    if len(_url_cache) >= MAX_CACHE_SIZE:
+        now = time.time()
+        expired_keys = [k for k, (_, expiry) in _url_cache.items() if now >= expiry]
+        for k in expired_keys:
+            del _url_cache[k]
+        if len(_url_cache) >= MAX_CACHE_SIZE:
+            oldest_key = min(_url_cache, key=lambda k: _url_cache[k][1])
+            del _url_cache[oldest_key]
     _url_cache[cache_key] = (url, time.time() + URL_CACHE_TTL)
 
 

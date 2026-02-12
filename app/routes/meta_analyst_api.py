@@ -1458,6 +1458,13 @@ async def get_cross_platform_summary(
 
         logger.info(f"Cross-platform summary request from user {current_user.id} ({current_user.user_type}): facility={facility_name}, days={days}")
 
+        # Block media_generator users from cross-platform comparison
+        if current_user.role == "media_generator":
+            raise HTTPException(
+                status_code=403,
+                detail="Your account can only access Meta Ads data. Cross-platform comparison is not available for your account type."
+            )
+
         fetcher_meta = MetaDataFetcher(marketing_db)
         matcher = FacilityMatcher(marketing_db)
 

@@ -208,16 +208,17 @@ def filter_output(response: str) -> str:
         return ""
 
     # Check for system prompt leakage patterns
+    filtered = response
     for pattern in COMPILED_OUTPUT_PATTERNS:
-        if pattern.search(response):
+        match = pattern.search(filtered)
+        if match:
             logger.warning(
-                f"Potential system prompt leakage in response | "
+                f"Potential system prompt leakage detected and redacted | "
                 f"Pattern: {pattern.pattern}"
             )
-            # Don't block the response, but log it
-            # A more aggressive approach would redact the content
+            filtered = pattern.sub("[Content redacted for security]", filtered)
 
-    return response
+    return filtered
 
 
 def get_injection_defense_prompt() -> str:

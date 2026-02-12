@@ -552,15 +552,14 @@ async def get_table_data(
         # Apply pagination
         results = query.offset(offset).limit(limit).all()
 
+        # Get column names from the model (always, even if no results)
+        inspector = inspect(model)
+        columns = [col.name for col in inspector.columns]
+
         # Convert to dictionaries
         data = []
-        columns = []
 
         if results:
-            # Get column names from the first result
-            inspector = inspect(model)
-            columns = [col.name for col in inspector.columns]
-
             for row in results:
                 row_dict = {}
                 for column in columns:
@@ -590,6 +589,8 @@ async def get_table_data(
             columns=columns
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error fetching table data: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
