@@ -3,6 +3,9 @@ from typing import Dict, Any
 from celery.schedules import crontab
 from sqlalchemy import and_
 
+import os
+import ssl
+
 from celery import Celery
 from loguru import logger
 
@@ -37,7 +40,7 @@ celery_app = Celery(
 )
 
 # Celery configuration
-celery_app.conf.update(
+celery_config = dict(
     timezone='UTC',
     enable_utc=True,
     task_serializer='json',
@@ -49,6 +52,13 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     worker_max_tasks_per_child=1000,
 )
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 
 @celery_app.task(bind=True, name='ml_analytics.example_task')
