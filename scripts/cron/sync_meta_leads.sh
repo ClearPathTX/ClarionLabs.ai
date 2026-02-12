@@ -7,6 +7,7 @@
 API_URL="https://www.clarionlabs.ai/meta-leads/sync-all"
 DAYS_BACK=3
 LOG_FILE="/home/ubuntu/clearpath/logs/meta_leads_sync.log"
+AUTH_TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwidHlwZSI6ImludGVybmFsIiwiZXhwIjoxODAyNDUzNDQ4LCJpYXQiOjE3NzA5MTc0NDgsImp0aSI6ImNhZDMwY2ZjLTA5MGItNDVjYy04M2EyLTk3NWZmNTdjMWY0OSJ9.-ecmaL_OAw3GIBe8_qXf7-EYNsRLf030XNOHlvQdw9k"
 
 # Create log directory if it doesn't exist
 mkdir -p "$(dirname "$LOG_FILE")"
@@ -17,6 +18,7 @@ echo "[$(date '+%Y-%m-%d %H:%M:%S')] Starting Meta leads sync (last $DAYS_BACK d
 # Run sync
 RESPONSE=$(curl -s -X POST "$API_URL" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $AUTH_TOKEN" \
   -d "{\"days_back\": $DAYS_BACK, \"dry_run\": false}" \
   --max-time 300)
 

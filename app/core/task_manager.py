@@ -33,7 +33,6 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.mac_mini_polling_tasks',
     ]
@@ -441,34 +440,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
         'kwargs': {'days_ahead': 30},
-        'options': {'expires': 3600}
-    },
-    # AI Outbound Calling System Tasks
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
         'options': {'expires': 3600}
     },
     # =========================================================================

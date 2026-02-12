@@ -62,15 +62,6 @@ RLS_TABLES = [
     'dialer_call_attempts',
     'rep_session_events',
     'rep_daily_stats',
-    # --- Outbound ---
-    'outbound_facilities',
-    'outbound_phone_numbers',
-    'outbound_calls',
-    'outbound_call_attempts',
-    'outbound_callbacks',
-    'outbound_daily_stats',
-    'outbound_call_configs',
-    'vapi_assistants',
     # --- B.E.N. ---
     'ben_patients',
     'ben_insurance_policies',
@@ -161,6 +152,14 @@ def upgrade() -> None:
 
     for table_name in RLS_TABLES:
         if table_name not in existing_tables:
+            continue
+
+        # Skip tables that don't have organization_id column
+        has_org_id = conn.execute(text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_name = :table AND column_name = 'organization_id'"
+        ), {"table": table_name}).scalar()
+        if not has_org_id:
             continue
 
         # Enable RLS (idempotent — re-enabling has no effect)
