@@ -219,6 +219,7 @@ export const Home = () => {
           path: '/sms-inbox',
           gradient: 'from-green-500 to-emerald-600',
           requiresAdmin: true,
+          repAdminAccessible: true,
         },
       ]
     }
@@ -233,8 +234,12 @@ export const Home = () => {
       if (isMediaGenerator) {
         return m.id === 'media-generator' || m.id === 'meta-dashboard' || m.id === 'analyst'
       }
-      // Reps and rep admins can see repAccessible modules
-      if (isRep || isRepAdmin) {
+      // Rep admins can see repAccessible modules + repAdminAccessible modules (e.g. SMS Inbox)
+      if (isRepAdmin) {
+        return ('repAccessible' in m && m.repAccessible === true) || ('repAdminAccessible' in m && m.repAdminAccessible === true)
+      }
+      // Regular reps can only see repAccessible modules
+      if (isRep) {
         return 'repAccessible' in m && m.repAccessible === true
       }
       // Clients can't see admin-only modules
