@@ -21,7 +21,6 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.meta_ml_tasks',
         'app.workers.call_notes_embedding_tasks',
@@ -130,41 +129,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.copy_learning_tasks.retrain_copy_weights',
         'schedule': crontab(day_of_week=0, hour=6, minute=0),  # Run weekly on Sunday at 6 AM
         'options': {'expires': 7200}  # 2 hour expiry
-    },
-    # =========================================================================
-    # AI OUTBOUND CALLING SYSTEM TASKS
-    # =========================================================================
-    # Poll Google Sheets for new leads every 3 minutes
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    # Process pending calls every minute
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    # Process callback queue every 5 minutes
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    # Update daily statistics every hour
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    # Reset daily phone call counts at midnight Eastern
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
-        'options': {'expires': 3600}
     },
     # =========================================================================
     # ACTIVITY MONITORING TASKS

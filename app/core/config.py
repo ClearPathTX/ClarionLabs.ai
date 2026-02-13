@@ -35,10 +35,11 @@ class Settings(BaseSettings):
                     "This application requires AWS Clarion Postgres connection.\n"
                     f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
                 )
-            if self.POSTGRES_DB != "clarion_postgres":
+            allowed_dbs = {"clarion_postgres", "clarion_postgres_staging"}
+            if self.POSTGRES_DB not in allowed_dbs:
                 raise ValueError(
-                    "❌ INVALID MARKETING DATABASE NAME.\n"
-                    "This application requires connection to 'clarion_postgres'.\n"
+                    "❌ INVALID DATABASE NAME.\n"
+                    f"Allowed databases: {allowed_dbs}\n"
                     f"Current POSTGRES_DB: {self.POSTGRES_DB}"
                 )
 
