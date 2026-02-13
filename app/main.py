@@ -123,6 +123,58 @@ app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token 
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data
 
 
+@app.on_event("startup")
+async def startup_dialer_recovery():
+    """
+    On startup, check for orphaned dialer sessions in Redis whose owner instance
+    died (lease expired). This enables session recovery after rolling deploys.
+    """
+    import asyncio
+    try:
+        from app.services.auto_dialer_service import INSTANCE_ID
+        from app.services.dialer_redis_store import get_dialer_store
+        store = get_dialer_store()
+        logger.info(f"[STARTUP] Backend instance {INSTANCE_ID[:8]} checking for orphaned dialer sessions...")
+
+        active_reps = store.get_active_rep_ids()
+        if not active_reps:
+            logger.info("[STARTUP] No active dialer sessions found in Redis")
+            return
+
+        orphaned = []
+        for rep_id in active_reps:
+            owner = store.get_session_owner(rep_id)
+            if owner is None:  # Lease expired — previous instance died
+                state = store.get_state(rep_id)
+                if state and state.status.value in ("running", "paused"):
+                    orphaned.append(rep_id)
+
+        if orphaned:
+            logger.warning(f"[STARTUP] Found {len(orphaned)} orphaned dialer sessions: {orphaned}")
+            for rep_id in orphaned:
+                meta = store.get_meta(rep_id)
+                rep_name = meta.get("rep_name", f"Rep {rep_id}")
+                logger.info(f"[STARTUP] Claiming orphaned session for rep {rep_id} ({rep_name})")
+                if store.try_claim_session(rep_id, INSTANCE_ID):
+                    logger.info(f"[STARTUP] Claimed session for rep {rep_id} — will require rep to reconnect")
+                    # NOTE: We don't auto-restart the dialing loop here.
+                    # The rep's WebSocket reconnect or next API call will resume it.
+                    # For now, we just claim ownership so webhooks are routed correctly.
+                else:
+                    logger.info(f"[STARTUP] Could not claim session for rep {rep_id} — another instance got it")
+        else:
+            logger.info(f"[STARTUP] All {len(active_reps)} active sessions have live owners")
+    except Exception as e:
+        logger.warning(f"[STARTUP] Dialer session recovery check failed (non-fatal): {e}")
+
+    # Start Redis pub/sub listener for cross-instance WebSocket broadcasting
+    try:
+        from app.routes.admin_ws_api import schedule_pubsub_listener
+        schedule_pubsub_listener()
+    except Exception as e:
+        logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
+
+
 @app.get("/")
 async def root():
     return {
