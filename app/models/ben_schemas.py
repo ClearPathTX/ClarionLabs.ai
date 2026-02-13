@@ -755,7 +755,7 @@ class CheckNoteResponse(BaseModel):
     """Note response model"""
     id: str
     check_id: str
-    user_id: Optional[str] = None
+    user_id: Optional[int] = None
     user_name: Optional[str] = None  # Populated from user relationship
     content: str
     note_type: str

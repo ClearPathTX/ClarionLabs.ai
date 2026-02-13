@@ -205,7 +205,7 @@ curl -X POST http://localhost:3002/api/tasks/fireflies/sync \
 - ✅ Services running
 - ⏳ Ready for testing
 
-### AWS (18.188.30.46):
+### AWS (ECS Fargate - cluster: clearpath-prod):
 - ⏳ Copy new Python files
 - ⏳ Update requirements.txt
 - ⏳ Rebuild backend container

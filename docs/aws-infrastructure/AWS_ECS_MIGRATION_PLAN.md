@@ -6,6 +6,7 @@
 **Updated:** 2026-02-12
 **Status:** Complete (Production live on ECS, EC2 stopped)
 **Completed:** 2026-02-12
+**Cluster ARN:** `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
 
 ---
 

@@ -10,7 +10,7 @@
 - Celery scheduling configured
 - Documentation complete
 
-🚀 **Ready to Deploy:** AWS EC2 production deployment
+🚀 **Ready to Deploy:** AWS ECS Fargate production deployment (cluster: `clearpath-prod`)
 
 ---
 
@@ -20,12 +20,11 @@
 **Purpose:** Get the system live and learning from real data
 
 **Tasks:**
-1. SSH into AWS EC2 instance
-2. Pull latest code (`git pull origin main`)
-3. Apply database schema changes (using Python script provided)
-4. Restart Docker services
-5. Run verification tests
-6. Monitor logs for 24-48 hours
+1. Push latest code to main branch
+2. Force new ECS deployment (`aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment`)
+3. Apply database schema changes via ECS exec
+4. Run verification tests
+5. Monitor CloudWatch logs for 24-48 hours
 
 **Timeline:** 2-3 days
 **Effort:** Low (follow deployment guide)
@@ -105,11 +104,10 @@
 
 ### Phase 1: Production Deployment (Days 1-3)
 
-**Step 1.1:** Prepare EC2 Environment
+**Step 1.1:** Deploy to ECS Fargate (legacy EC2 steps removed)
 ```bash
-ssh -i your-key.pem ec2-user@your-ec2-ip
-cd /opt/clearpath-ml-analytics
-git pull origin main
+# Push code to main, then force new ECS deployment
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 ```
 
 **Step 1.2:** Apply Database Schema
@@ -266,11 +264,11 @@ If you choose **Option C (Recommended):**
 
 **Today/Tomorrow:**
 - [ ] Review `ML_FEEDBACK_LOOP_DEPLOYMENT_GUIDE.md`
-- [ ] Get SSH key for EC2 instance ready
+- [ ] Ensure AWS CLI access with ECS permissions
 - [ ] Notify team about deployment
 
 **Day 1 (Deployment):**
-- [ ] SSH into EC2
+- [ ] Deploy to ECS Fargate (cluster: `clearpath-prod`)
 - [ ] Follow deployment guide step-by-step
 - [ ] Run verification tests
 
