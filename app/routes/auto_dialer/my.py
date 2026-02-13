@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, or_, and_
 
-from app.db.session import get_db, SessionLocal
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -167,6 +167,7 @@ async def get_my_dialer_status(
 @router.get("/my/leads")
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
@@ -177,67 +178,66 @@ async def get_my_assigned_leads(
 
     Shows combined view of all assigned facilities.
     """
-    with SessionLocal() as db:
-        query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id,
-            PowerDialerLead.organization_id == ctx.org_id,
-        )
+    query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.assigned_rep_id == current_user.id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    )
 
-        if status:
-            query = query.filter(PowerDialerLead.dialer_status == status)
+    if status:
+        query = query.filter(PowerDialerLead.dialer_status == status)
 
-        if facility:
-            query = query.filter(PowerDialerLead.facility_name == facility)
+    if facility:
+        query = query.filter(PowerDialerLead.facility_name == facility)
 
-        leads = query.limit(limit).all()
+    leads = query.limit(limit).all()
 
-        return [
-            {
-                "id": lead.id,
-                "phone": lead.phone,
-                "first_name": lead.first_name,
-                "last_name": lead.last_name,
-                "facility_name": lead.facility_name,
-                "dialer_status": lead.dialer_status,
-                "call_attempts": lead.attempts or 0,
-                "last_call_at": lead.last_call_at,
-                "salesforce_lead_id": lead.salesforce_lead_id,
-                "salesforce_instance_url": lead.salesforce_instance_url,
-            }
-            for lead in leads
-        ]
+    return [
+        {
+            "id": lead.id,
+            "phone": lead.phone_number,
+            "first_name": lead.full_name,
+            "last_name": None,
+            "facility_name": lead.facility_name,
+            "dialer_status": lead.dialer_status,
+            "call_attempts": lead.attempts or 0,
+            "last_call_at": lead.last_call_at,
+            "salesforce_lead_id": lead.salesforce_lead_id,
+            "salesforce_instance_url": lead.salesforce_instance_url,
+        }
+        for lead in leads
+    ]
 
 
 @router.get("/my/facilities")
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
     """
-    with SessionLocal() as db:
-        results = db.query(
-            PowerDialerLead.facility_name,
-            func.count(PowerDialerLead.id).label('total'),
-            func.sum(
-                func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
-            ).label('pending'),
-        ).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id,
-            PowerDialerLead.organization_id == ctx.org_id,
-        ).group_by(
-            PowerDialerLead.facility_name
-        ).all()
+    results = db.query(
+        PowerDialerLead.facility_name,
+        func.count(PowerDialerLead.id).label('total'),
+        func.sum(
+            func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
+        ).label('pending'),
+    ).filter(
+        PowerDialerLead.assigned_rep_id == current_user.id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).group_by(
+        PowerDialerLead.facility_name
+    ).all()
 
-        return [
-            {
-                "facility_name": row.facility_name or "Unknown",
-                "total_leads": row.total,
-                "pending_leads": row.pending or 0,
-            }
-            for row in results
-        ]
+    return [
+        {
+            "facility_name": row.facility_name or "Unknown",
+            "total_leads": row.total,
+            "pending_leads": row.pending or 0,
+        }
+        for row in results
+    ]
 
 
 # =============================================================================
@@ -502,6 +502,7 @@ async def get_my_dialer_stats(
 @router.get("/my/history")
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -513,72 +514,69 @@ async def get_my_call_history(
     """
     from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
     from app.models.power_dialer_schemas import PowerDialerLeadResponse
-    from app.db.session import SessionLocal
 
-    with SessionLocal() as db:
-        # Primary filter: leads this rep actually dialed (last_connected_rep_id is
-        # stamped at call time).  For historical leads dialed before this field was
-        # populated, fall back to the rep's assigned facilities.
-        with SessionLocal() as app_db:
-            assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
-                FacilityRepAssignmentDB.rep_id == current_user.id,
-                FacilityRepAssignmentDB.is_active == True,
-                FacilityRepAssignmentDB.organization_id == ctx.org_id,
-            ).all()
-            assigned_facilities = [a.facility_name for a in assignments]
+    # Primary filter: leads this rep actually dialed (last_connected_rep_id is
+    # stamped at call time).  For historical leads dialed before this field was
+    # populated, fall back to the rep's assigned facilities.
+    assignments = db.query(FacilityRepAssignmentDB.facility_name).filter(
+        FacilityRepAssignmentDB.rep_id == current_user.id,
+        FacilityRepAssignmentDB.is_active == True,
+        FacilityRepAssignmentDB.organization_id == ctx.org_id,
+    ).all()
+    assigned_facilities = [a.facility_name for a in assignments]
 
-        rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
-        if assigned_facilities:
-            rep_filter = or_(
-                rep_filter,
-                and_(
-                    PowerDialerLead.last_connected_rep_id.is_(None),
-                    PowerDialerLead.facility_name.in_(assigned_facilities),
-                )
-            )
-
-        query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.attempts > 0,
-            PowerDialerLead.is_duplicate == False,
-            PowerDialerLead.organization_id == ctx.org_id,
+    rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
+    if assigned_facilities:
+        rep_filter = or_(
             rep_filter,
+            and_(
+                PowerDialerLead.last_connected_rep_id.is_(None),
+                PowerDialerLead.facility_name.in_(assigned_facilities),
+            )
         )
 
-        # Optional filters
-        if outcome:
-            query = query.filter(PowerDialerLead.last_outcome == outcome)
+    query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.attempts > 0,
+        PowerDialerLead.is_duplicate == False,
+        PowerDialerLead.organization_id == ctx.org_id,
+        rep_filter,
+    )
 
-        # Get total count
-        total = query.count()
+    # Optional filters
+    if outcome:
+        query = query.filter(PowerDialerLead.last_outcome == outcome)
 
-        # Get paginated results, most recently called first
-        leads = query.order_by(
-            PowerDialerLead.last_call_at.desc().nullslast()
-        ).offset(offset).limit(limit).all()
+    # Get total count
+    total = query.count()
 
-        # Build response with dynamic max_attempts
-        now = datetime.utcnow()
-        results = []
-        for lead in leads:
-            response = PowerDialerLeadResponse.model_validate(lead)
-            # Compute dynamic max_attempts based on lead age
-            effective_created = lead.created_time or lead.created_at
-            if effective_created is None:
-                age_hours = 9999.0
-            else:
-                if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
-                    effective_created = effective_created.replace(tzinfo=None)
-                age_hours = (now - effective_created).total_seconds() / 3600
-            age_group = get_age_group_for_lead(age_hours)
-            response.max_attempts = get_max_attempts_for_age_group(age_group)
-            results.append(response)
+    # Get paginated results, most recently called first
+    leads = query.order_by(
+        PowerDialerLead.last_call_at.desc().nullslast()
+    ).offset(offset).limit(limit).all()
 
-        return {
-            "leads": results,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
+    # Build response with dynamic max_attempts
+    now = datetime.utcnow()
+    results = []
+    for lead in leads:
+        response = PowerDialerLeadResponse.model_validate(lead)
+        # Compute dynamic max_attempts based on lead age
+        effective_created = lead.created_time or lead.created_at
+        if effective_created is None:
+            age_hours = 9999.0
+        else:
+            if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+                effective_created = effective_created.replace(tzinfo=None)
+            age_hours = (now - effective_created).total_seconds() / 3600
+        age_group = get_age_group_for_lead(age_hours)
+        response.max_attempts = get_max_attempts_for_age_group(age_group)
+        results.append(response)
+
+    return {
+        "leads": results,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/my/debug")
