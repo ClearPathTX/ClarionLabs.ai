@@ -34,6 +34,8 @@ celery_app = Celery(
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
         'app.workers.activity_tasks',
+        'app.workers.meta_ml_tasks',
+        'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
     ]
@@ -398,7 +400,55 @@ celery_app.conf.beat_schedule = {
         'task': 'ml_analytics.send_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Monday 9 AM
     },
-    # Search Term Feedback Loop Tasks (Option B)
+    # =========================================================================
+    # RECOMMENDATION & ML TRAINING TASKS
+    # =========================================================================
+    'measure-recommendation-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
+        'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-manual-actions': {
+        'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4 AM
+    },
+    'retrain-ml-models': {
+        'task': 'app.workers.ml_training_tasks.retrain_ml_models',
+        'schedule': crontab(hour=2, minute=0, day_of_week=0),  # Run weekly on Sunday at 2 AM
+    },
+    'learn-from-feedback': {
+        'task': 'app.workers.ml_training_tasks.learn_from_feedback',
+        'schedule': crontab(hour=5, minute=0),  # Run daily at 5 AM
+    },
+    'link-recommendations-to-changes': {
+        'task': 'app.workers.ml_training_tasks.link_recs_to_changes',
+        'schedule': crontab(hour=3, minute=15),  # Run daily at 3:15 AM (after outcome measurement)
+    },
+    'retrain-with-feedback': {
+        'task': 'app.workers.ml_training_tasks.retrain_with_feedback',
+        'schedule': crontab(day_of_week=0, hour=5, minute=0),  # Run weekly on Sunday at 5:00 AM
+    },
+    # =========================================================================
+    # CHANGE LEARNING TASKS
+    # =========================================================================
+    'extract-change-learnings': {
+        'task': 'app.workers.change_learning_tasks.extract_change_learnings',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
+    },
+    'analyze-recommendation-success': {
+        'task': 'app.workers.change_learning_tasks.analyze_recommendation_success_rate',
+        'schedule': crontab(hour=4, minute=30),  # Run daily at 4:30 AM (after learning extraction)
+    },
+    # =========================================================================
+    # SEARCH TERM TASKS
+    # =========================================================================
+    'optimize-search-terms-weekly': {
+        'task': 'app.workers.search_term_tasks.optimize_search_terms_weekly',
+        'schedule': crontab(day_of_week=6, hour=2, minute=30),  # Run weekly on Saturday at 2:30 AM
+    },
+    'analyze-search-term-trends': {
+        'task': 'app.workers.search_term_tasks.analyze_search_term_trends',
+        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Run weekly on Sunday at 3 AM
+    },
     'measure-search-term-recommendations': {
         'task': 'app.workers.search_term_tasks.measure_search_term_recommendations',
         'schedule': crontab(hour=6, minute=0),  # Run daily at 6 AM UTC
@@ -412,6 +462,13 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
         'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM UTC (after learning extraction)
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # FIREFLIES SYNC
+    # =========================================================================
+    'sync-fireflies-daily': {
+        'task': 'app.workers.fireflies_tasks.sync_fireflies_for_all_users',
+        'schedule': crontab(hour=18, minute=0),  # Run daily at 6 PM
     },
     # Visual Analysis & Ad Grading Tasks
     'daily-visual-analysis-and-grading': {
@@ -492,6 +549,31 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.mac_mini_polling_tasks.cleanup_old_health_logs',
         'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
         'kwargs': {'days_to_keep': 7},
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META ADS ML TASKS
+    # =========================================================================
+    # Retrain all Meta ML models weekly on Sunday at 1:30 AM
+    'retrain-meta-ml-models-weekly': {
+        'task': 'retrain_all_meta_models',
+        'schedule': crontab(day_of_week=0, hour=1, minute=30),  # Weekly Sunday 1:30 AM
+        'kwargs': {'lookback_days': 120},
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # Daily anomaly check for all Meta Ads accounts at 10 AM
+    'meta-daily-anomaly-check': {
+        'task': 'check_meta_anomalies_daily',
+        'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # CALL NOTES RAG/EMBEDDING TASKS
+    # =========================================================================
+    # Daily embedding of new call notes at 7 AM
+    'embed-new-call-notes-daily': {
+        'task': 'app.workers.call_notes_embedding_tasks.embed_new_call_notes_daily',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM
         'options': {'expires': 3600}  # 1 hour expiry
     },
     # =========================================================================
