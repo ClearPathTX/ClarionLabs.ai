@@ -35,6 +35,7 @@ celery_app = Celery(
         'app.workers.copy_learning_tasks',
         'app.workers.activity_tasks',
         'app.workers.mac_mini_polling_tasks',
+        'app.workers.meta_leads_sync_tasks',
     ]
 )
 
@@ -492,5 +493,15 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
         'kwargs': {'days_to_keep': 7},
         'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META LEAD ADS SYNC (replaces EC2 cron job)
+    # =========================================================================
+    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    'meta-leads-sync': {
+        'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
+        'schedule': 60.0,  # Every 1 minute
+        'kwargs': {'days_back': 3},
+        'options': {'expires': 50}  # Expire before next run
     },
 }
