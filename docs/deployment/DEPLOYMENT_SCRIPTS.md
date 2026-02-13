@@ -1,6 +1,11 @@
 # ClearPath ML Analytics - Deployment Scripts Guide
 
-Complete guide to the deployment scripts for ClearPath ML Analytics.
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> The EC2-based deployment scripts below are **legacy** and no longer used for production.
+> For ECS deployment, use `aws ecs update-service --cluster clearpath-prod --service <service-name> --force-new-deployment`.
+
+Complete guide to the deployment scripts for ClearPath ML Analytics (legacy EC2 scripts).
 
 ---
 
@@ -30,7 +35,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 | Parameter | Default | Example | Description |
 |-----------|---------|---------|-------------|
-| `aws-host` | **Required** | `18.188.30.46` or `clarionlabs.ai` | AWS server IP or domain |
+| `aws-host` | **Required** | `your-server-ip` or `clarionlabs.ai` | AWS server IP or domain |
 | `aws-user` | `ubuntu` | `ec2-user` | SSH user on EC2 instance |
 | `ssh-key` | `~/Documents/clearpath-prod-key.pem` | `~/.ssh/custom-key.pem` | Path to SSH private key |
 | `remote-dir` | `/opt/clearpath-ml-analytics` | `/home/ubuntu/app` | Application directory on server |
@@ -39,17 +44,17 @@ There are 3 main deployment scripts for managing your production deployment:
 
 **Simple (using defaults):**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip
 ```
 
 **With custom SSH key:**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46 ubuntu ~/.ssh/my-key.pem
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip ubuntu ~/.ssh/my-key.pem
 ```
 
 **Full custom configuration:**
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46 ubuntu ~/.ssh/key.pem /opt/myapp
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip ubuntu ~/.ssh/key.pem /opt/myapp
 ```
 
 **With domain name:**
@@ -69,7 +74,7 @@ There are 3 main deployment scripts for managing your production deployment:
 
 ```
 🚀 Complete Deployment to AWS Production Server
-Server: 18.188.30.46
+Server: your-server-ip
 User: ubuntu
 Remote Dir: /opt/clearpath-ml-analytics
 SSH Key: /Users/bencastro/.ssh/clearpath-prod-key.pem
@@ -108,13 +113,13 @@ chmod 400 ~/Documents/clearpath-prod-key.pem
 
 **Cannot connect to server:**
 ```bash
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 ```
 
 **Docker build fails:**
 ```bash
 # SSH to server and check Docker
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 cd /opt/clearpath-ml-analytics
 docker-compose logs backend
 ```
@@ -231,7 +236,7 @@ Same as `deploy-to-aws-complete.sh`:
 
 | Parameter | Default | Example |
 |-----------|---------|---------|
-| `aws-host` | **Required** | `18.188.30.46` |
+| `aws-host` | **Required** | `your-server-ip` |
 | `aws-user` | `ubuntu` | `ec2-user` |
 | `ssh-key` | `~/Documents/clearpath-prod-key.pem` | Custom path |
 | `remote-dir` | `/opt/clearpath-ml-analytics` | Custom path |
@@ -240,10 +245,10 @@ Same as `deploy-to-aws-complete.sh`:
 
 ```bash
 # Simple usage
-./scripts/deployment/deploy-nginx.sh 18.188.30.46
+./scripts/deployment/deploy-nginx.sh your-server-ip
 
 # With custom SSH key
-./scripts/deployment/deploy-nginx.sh 18.188.30.46 ubuntu ~/.ssh/my-key.pem
+./scripts/deployment/deploy-nginx.sh your-server-ip ubuntu ~/.ssh/my-key.pem
 ```
 
 ### What It Does
@@ -266,7 +271,7 @@ Same as `deploy-to-aws-complete.sh`:
 
 ```
 🚀 Deploying nginx configuration to production...
-Server: 18.188.30.46
+Server: your-server-ip
 Nginx config: /Users/bencastro/Documents/ClearPath/clearpath-ml-analytics/nginx/nginx.conf
 
 📁 Copying nginx config...
@@ -290,13 +295,13 @@ HTTP/1.1 200 OK
 
 ```bash
 # 1. Full application deployment
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip
 
 # 2. Verify everything works
 ./scripts/deployment/verify_deployment.sh
 
 # 3. Monitor logs
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 cd /opt/clearpath-ml-analytics
 docker-compose logs -f
 ```
@@ -305,7 +310,7 @@ docker-compose logs -f
 
 ```bash
 # Just update Nginx config
-./scripts/deployment/deploy-nginx.sh 18.188.30.46
+./scripts/deployment/deploy-nginx.sh your-server-ip
 
 # Verify Nginx restarted successfully
 ./scripts/deployment/verify_deployment.sh
@@ -351,7 +356,7 @@ Permission denied (publickey)
 **Solution:**
 ```bash
 # Test SSH connection directly
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 
 # If fails, check:
 # 1. EC2 security group allows SSH (port 22)
@@ -369,7 +374,7 @@ failed to solve with frontend dockerfile.v0
 **Solution:**
 ```bash
 # SSH to server and check Docker
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 
 # Check disk space
 df -h
@@ -381,7 +386,7 @@ docker ps
 sudo systemctl restart docker
 
 # Try deploy again
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip
 ```
 
 ### Issue: "Frontend build fails locally"
@@ -447,16 +452,16 @@ The scripts use these environment variables:
 ./scripts/deployment/deploy-to-aws-complete.sh
 
 # Full deployment
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46
+./scripts/deployment/deploy-to-aws-complete.sh your-server-ip
 
 # Check deployment health
 ./scripts/deployment/verify_deployment.sh
 
 # Update Nginx only
-./scripts/deployment/deploy-nginx.sh 18.188.30.46
+./scripts/deployment/deploy-nginx.sh your-server-ip
 
 # SSH to server
-ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@18.188.30.46
+ssh -i ~/Documents/clearpath-prod-key.pem ubuntu@your-server-ip
 
 # View logs on server
 docker-compose logs -f
@@ -470,7 +475,7 @@ docker-compose ps
 
 ---
 
-**Last Updated:** December 8, 2025
-**Status:** Production Ready
-**Version:** 1.0
+**Last Updated:** February 12, 2026
+**Status:** Legacy (production moved to ECS Fargate cluster `clearpath-prod`)
+**Version:** 1.1
 

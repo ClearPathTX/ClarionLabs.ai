@@ -1,13 +1,17 @@
 # ML Feedback Loop - Complete Deployment Guide (Stages 1-4)
 
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> The EC2/Docker Compose deployment steps below are retained for local development reference.
+
 ## Overview
 
-This guide covers deploying the **complete ML Feedback Loop (all 4 stages)** to your AWS EC2 instance using Docker Compose.
+This guide covers deploying the **complete ML Feedback Loop (all 4 stages)** to production.
 
 **Status:** ✅ Ready for Production
 **Tested:** ✅ Locally verified with docker-compose stack
-**Target Environment:** AWS EC2 with RDS PostgreSQL
-**Deployment Method:** Docker Compose
+**Target Environment:** AWS ECS Fargate (cluster: `clearpath-prod`)
+**Deployment Method:** ECS service update (local dev uses Docker Compose)
 
 ---
 
@@ -53,25 +57,24 @@ STAGE 4: Monitor & Deploy Improvements (✅ Continuous with models)
 
 ## Pre-Deployment Checklist
 
-- [ ] AWS EC2 instance with Docker & Docker Compose running
-- [ ] PostgreSQL RDS accessible from EC2
+- [ ] AWS ECS Fargate cluster `clearpath-prod` running
+- [ ] PostgreSQL RDS accessible from ECS tasks
   - Marketing database: clarion_postgres
   - App database: clearpath_app_db
-- [ ] Redis configured for Celery
+- [ ] ElastiCache Redis configured for Celery
 - [ ] Git repository access
-- [ ] SSH access to EC2 instance
-- [ ] Sufficient disk space for models (at least 2-5 GB)
+- [ ] AWS CLI access with ECS permissions
+- [ ] EFS mounted for ML model storage
 
 ---
 
 ## Step 1: Pull Latest Code
 
-SSH into your EC2 instance:
+Deploy latest code to ECS (legacy EC2 SSH steps retained for reference):
 
 ```bash
-ssh -i your-key.pem ec2-user@your-ec2-ip
-cd /opt/clearpath-ml-analytics
-git pull origin main
+# Push to main branch to trigger CI/CD, then force new ECS deployment:
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 ```
 
 Verify new files exist:

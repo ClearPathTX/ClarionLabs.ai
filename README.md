@@ -125,11 +125,13 @@ Automated data quality checks with A-F grading.
 - **Vite** - Build tool and dev server
 
 ### Infrastructure
+- **AWS ECS Fargate** - Container orchestration (cluster: `clearpath-prod`)
 - **PostgreSQL** 14+ (AWS RDS)
-- **Redis** 7+ - Caching and task queue
-- **Docker** & **Docker Compose**
-- **Nginx** - Reverse proxy
+- **Redis** 7+ - Caching and task queue (AWS ElastiCache)
+- **Docker** & **Docker Compose** (local dev) / **ECS Fargate** (production)
+- **Nginx** - Reverse proxy (ALB + nginx sidecar in ECS)
 - **Celery** 5.3+ - Distributed task queue
+- **AWS ALB** - Application Load Balancer with ACM SSL
 
 ---
 
@@ -329,12 +331,15 @@ docker-compose up -d
 docker-compose -f docker-compose.prod.yml up -d
 ```
 
-### AWS Deployment
+### AWS ECS Deployment (Production)
 
-See [docs/deployment/](docs/deployment/) for detailed instructions.
+Production runs on **AWS ECS Fargate** cluster `clearpath-prod` (`arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`).
+
+See [docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md](docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) for full architecture.
 
 ```bash
-./scripts/deployment/deploy-to-aws-complete.sh <aws-ip>
+# Force new deployment of a service
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 ```
 
 ---
@@ -425,8 +430,8 @@ When multiple developers deploy directly from their feature branches to AWS, cha
 
 ```
 ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Work on        │     │  Push & Create  │     │  Merge PR       │     │  Deploy from    │
-│  feature branch │ ──▶ │  Pull Request   │ ──▶ │  to main        │ ──▶ │  main branch    │
+│  Work on        │     │  Push & Create  │     │  Merge PR       │     │  Deploy to      │
+│  feature branch │ ──▶ │  Pull Request   │ ──▶ │  to main        │ ──▶ │  ECS Fargate    │
 └─────────────────┘     └─────────────────┘     └─────────────────┘     └─────────────────┘
 ```
 
@@ -454,12 +459,13 @@ git push origin feature/your-feature-name
 - Click "Merge pull request"
 - Delete the feature branch (optional)
 
-**4. Deploy from main:**
+**4. Deploy from main (ECS Fargate):**
 ```bash
 git checkout main
 git pull origin main
-# Now deploy to AWS
-./scripts/deployment/deploy-to-aws-complete.sh 18.188.30.46
+# Build and push images to ECR, then update ECS services
+# See docs/aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md for details
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 ```
 
 ### Before Every Deployment
@@ -475,8 +481,8 @@ git pull origin main
 # 3. Check for any uncommitted changes
 git status  # Should be clean
 
-# 4. Now deploy
-./scripts/deployment/deploy-to-aws-complete.sh <aws-ip>
+# 4. Deploy to ECS
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 ```
 
 ### Common Mistakes to Avoid
@@ -547,6 +553,6 @@ python scripts/validation/test_analyst_query.py
 
 ---
 
-**Last Updated:** 2026-01-08
-**Version:** 1.3
-**Status:** Production-Ready ✅
+**Last Updated:** 2026-02-12
+**Version:** 1.4
+**Status:** Production on AWS ECS Fargate (cluster: `clearpath-prod`)

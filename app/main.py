@@ -17,6 +17,7 @@ from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_a
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
+from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
@@ -106,6 +107,7 @@ app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern ana
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
+app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
 app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads

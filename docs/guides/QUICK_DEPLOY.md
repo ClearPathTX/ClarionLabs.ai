@@ -1,13 +1,17 @@
 # Quick Deploy Cheat Sheet
 
-**Get ClearPath to production in 30 minutes.**
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> This guide is retained for local Docker development reference.
+
+**Get ClearPath to production in 30 minutes (legacy - now on ECS Fargate).**
 
 ---
 
 ## Pre-Flight Checklist
 
 ```bash
-□ Server ready (AWS EC2 or DigitalOcean)
+□ Server ready (AWS ECS Fargate - cluster: clearpath-prod)
 □ Domain purchased and DNS configured
 □ .env file configured with production values
 □ Docker installed on server

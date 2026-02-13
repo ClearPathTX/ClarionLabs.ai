@@ -1,5 +1,8 @@
 # GitHub Secrets Setup for CI/CD
 
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> SSH-based deployment secrets below are **legacy**. For ECS, use ECR image push + ECS service update.
+
 This guide shows how to configure GitHub secrets for the CI/CD pipeline.
 
 ---
@@ -59,7 +62,7 @@ Your production server IP address or domain.
 
 SSH user for connecting to server.
 
-**Value**: `ubuntu` (for AWS EC2) or `clearpath` (for DigitalOcean)
+**Value**: `ubuntu` (legacy EC2) - production now uses ECS Fargate
 
 ---
 

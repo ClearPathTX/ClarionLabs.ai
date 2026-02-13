@@ -102,8 +102,6 @@ async def widget_verify_eligibility(
                 last_name=request.last_name.strip().title(),
                 date_of_birth=dob,
                 phone=request.phone,
-                source=request.source or "widget",
-                source_url=request.source_url,
             )
             db.add(patient)
             db.flush()

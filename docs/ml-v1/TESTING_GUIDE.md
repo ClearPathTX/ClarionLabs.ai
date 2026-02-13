@@ -178,25 +178,21 @@ WHERE measurement_date IS NOT NULL;
 
 ### 🚀 Next: Cloud Deployment
 
-Once local testing passes, deploy to cloud:
+Once local testing passes, deploy to cloud (production now runs on **AWS ECS Fargate**, cluster: `clearpath-prod`):
 
 ```bash
-# 1. Deploy code
-./deploy-to-aws-complete.sh
+# 1. Push code to main branch (triggers CI/CD)
+git push origin main
 
-# 2. SSH to cloud
-ssh ubuntu@18.188.30.46
+# 2. Force new ECS deployment
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 
-# 3. Run migration
-cd clearpath-ml-analytics
-docker exec clearpath-backend alembic upgrade head
+# 3. Run migration via ECS exec
+aws ecs execute-command --cluster clearpath-prod --task <task-id> --container backend --interactive --command "alembic upgrade head"
 
-# 4. Restart services
-docker-compose restart backend celery
-
-# 5. Test on cloud
-# http://18.188.30.46/recommendations
-# http://18.188.30.46/outcomes
+# 4. Test on cloud
+# https://www.clarionlabs.ai/recommendations
+# https://www.clarionlabs.ai/outcomes
 ```
 
 ---

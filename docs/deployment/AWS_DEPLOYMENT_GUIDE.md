@@ -1,6 +1,10 @@
 # ClearPath ML Analytics - AWS Deployment Guide
 
-Complete guide for deploying ClearPath ML Analytics to AWS using Docker and EC2.
+> **NOTE:** Production has been migrated from EC2 to **AWS ECS Fargate**.
+> See [AWS_ECS_MIGRATION_PLAN.md](../aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) for the current architecture.
+> This guide is retained for historical reference and local Docker development.
+
+**Cluster ARN:** `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
 
 ---
 
@@ -8,19 +12,16 @@ Complete guide for deploying ClearPath ML Analytics to AWS using Docker and EC2.
 
 1. [AWS Infrastructure Overview](#aws-infrastructure-overview)
 2. [Prerequisites](#prerequisites)
-3. [AWS Setup](#aws-setup)
-4. [Server Setup](#server-setup)
-5. [Application Deployment](#application-deployment)
-6. [CI/CD with GitHub Actions](#cicd-with-github-actions)
-7. [Monitoring & Maintenance](#monitoring--maintenance)
-8. [Cost Optimization](#cost-optimization)
-9. [Troubleshooting](#troubleshooting)
+3. [ECS Deployment (Current)](#ecs-deployment-current)
+4. [Monitoring & Maintenance](#monitoring--maintenance)
+5. [Cost Optimization](#cost-optimization)
+6. [Troubleshooting](#troubleshooting)
 
 ---
 
 ## AWS Infrastructure Overview
 
-### Architecture
+### Architecture (Current - ECS Fargate)
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -28,52 +29,46 @@ Complete guide for deploying ClearPath ML Analytics to AWS using Docker and EC2.
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
 │  ┌──────────────────┐         ┌──────────────────┐             │
-│  │  Route 53        │────────▶│   ALB/CloudFront │             │
-│  │  DNS             │         │   Load Balancer  │             │
+│  │  Route 53        │────────▶│       ALB        │             │
+│  │  clarionlabs.ai  │         │  (ACM SSL Cert)  │             │
 │  └──────────────────┘         └─────────┬────────┘             │
 │                                          │                       │
-│                    ┌────────────────────┴────────────────┐     │
-│                    │                                      │     │
-│         ┌──────────▼──────────┐              ┌──────────▼──────┐
-│         │   EC2 Instance       │              │   RDS PostgreSQL│
-│         │   t3.medium/large    │─────────────▶│   (Existing)    │
-│         │   Docker Compose     │              │                 │
-│         │   - Backend (FastAPI)│              │  - clarion_     │
-│         │   - Frontend (React) │              │    postgres     │
-│         │   - Celery Workers   │              │  - clearpath_   │
-│         │   - Redis            │              │    app_db       │
-│         │   - Nginx            │              │                 │
-│         └─────────────────────┘              └─────────────────┘
-│                    │                                      │     │
-│         ┌──────────▼──────────┐              ┌──────────▼──────┐
-│         │  Security Group      │              │  Security Group  │
-│         │  - 22 (SSH)          │              │  - 5432 (PG)     │
-│         │  - 80 (HTTP)         │              │                  │
-│         │  - 443 (HTTPS)       │              │                  │
-│         └─────────────────────┘              └─────────────────┘
+│  ┌──────────────────────────────────────┴──────────────────┐   │
+│  │         ECS Fargate Cluster: clearpath-prod              │   │
+│  │  ┌─────────────┐ ┌─────────────┐ ┌─────────────┐       │   │
+│  │  │ Backend     │ │ Celery x2   │ │ Frontend    │       │   │
+│  │  │ (nginx +   │ │ Workers     │ │ (React SPA) │       │   │
+│  │  │  FastAPI)   │ │ + Beat      │ │             │       │   │
+│  │  └──────┬──────┘ └──────┬──────┘ └─────────────┘       │   │
+│  └─────────┼───────────────┼───────────────────────────────┘   │
+│            │               │                                     │
+│  ┌─────────▼───────┐ ┌────▼────────┐ ┌──────────────────┐     │
+│  │ RDS PostgreSQL  │ │ ElastiCache │ │  EFS (ML Models) │     │
+│  │ clarion_postgres│ │ Redis       │ │                  │     │
+│  │ clearpath_app_db│ │             │ │                  │     │
+│  └─────────────────┘ └─────────────┘ └──────────────────┘     │
 │                                                                  │
-│  ┌──────────────────┐         ┌──────────────────┐             │
-│  │  CloudWatch      │         │  S3 Bucket       │             │
-│  │  Logs & Metrics  │         │  Backups         │             │
-│  └──────────────────┘         └──────────────────┘             │
+│  ┌──────────────────┐  ┌──────────────┐  ┌────────────────┐   │
+│  │  CloudWatch Logs │  │  ECR         │  │ Secrets Manager│   │
+│  └──────────────────┘  └──────────────┘  └────────────────┘   │
 │                                                                  │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
 ### Current AWS Resources
 
-✅ **Already Configured:**
+✅ **Live on ECS Fargate:**
+- **ECS Cluster**: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+- **ALB**: Application Load Balancer with ACM SSL certificate
 - **RDS PostgreSQL**: `clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com`
   - Database 1: `clarion_postgres` (Google Ads marketing data)
   - Database 2: `clearpath_app_db` (Application data)
+- **ElastiCache**: Managed Redis
+- **EFS**: Persistent ML model storage
+- **ECR**: Container image registry
+- **CloudWatch**: Centralized logging
+- **Secrets Manager**: Sensitive environment variables
 - **Region**: `us-east-2` (Ohio)
-
-🔨 **To Be Created:**
-- EC2 instance for application
-- Security Groups
-- Application Load Balancer (optional)
-- Route 53 DNS configuration
-- CloudWatch monitoring
 
 ---
 
@@ -810,6 +805,6 @@ docker stats
 
 ---
 
-**Status**: Ready for AWS deployment
-**Last Updated**: January 2025
-**Support**: Check logs and troubleshooting section above
+**Status**: Live on AWS ECS Fargate (cluster: `clearpath-prod`)
+**Last Updated**: February 2026
+**Support**: Check CloudWatch logs and ECS console for troubleshooting

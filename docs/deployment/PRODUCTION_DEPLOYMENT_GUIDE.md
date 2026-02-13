@@ -1,19 +1,23 @@
 # ClearPath ML Analytics - Production Deployment Guide
 
-Complete guide for deploying ClearPath to production on AWS EC2 or DigitalOcean.
+> **NOTE:** Production has been migrated to **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> See [AWS_ECS_MIGRATION_PLAN.md](../aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) for ECS architecture details.
+> The EC2/DigitalOcean sections below are retained for historical reference.
 
 ---
 
 ## Table of Contents
 
 1. [Prerequisites](#prerequisites)
-2. [AWS EC2 Deployment](#aws-ec2-deployment)
-3. [DigitalOcean Deployment](#digitalocean-deployment)
-4. [Domain & SSL Setup](#domain--ssl-setup)
-5. [Environment Configuration](#environment-configuration)
-6. [Deployment Steps](#deployment-steps)
-7. [Monitoring & Maintenance](#monitoring--maintenance)
-8. [Troubleshooting](#troubleshooting)
+2. [ECS Fargate Deployment (Current)](#ecs-fargate-deployment-current)
+3. [AWS EC2 Deployment (Legacy)](#aws-ec2-deployment-legacy)
+4. [DigitalOcean Deployment (Legacy)](#digitalocean-deployment-legacy)
+5. [Domain & SSL Setup](#domain--ssl-setup)
+6. [Environment Configuration](#environment-configuration)
+7. [Deployment Steps](#deployment-steps)
+8. [Monitoring & Maintenance](#monitoring--maintenance)
+9. [Troubleshooting](#troubleshooting)
 
 ---
 

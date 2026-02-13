@@ -234,20 +234,21 @@ curl http://localhost:8000/recommendations/feedback
 ```
 
 ### Cloud Deployment
+
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+
 ```bash
-# 1. Deploy code
-./deploy-to-aws-complete.sh
+# 1. Push code to main branch (triggers CI/CD)
+git push origin main
 
-# 2. Run migration on cloud
-ssh ubuntu@18.188.30.46
-cd clearpath-ml-analytics
-docker exec clearpath-backend python3 -m alembic upgrade head
+# 2. Force new ECS deployment
+aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
 
-# 3. Start Celery worker
-docker-compose restart celery
+# 3. Run migration via ECS exec
+aws ecs execute-command --cluster clearpath-prod --task <task-id> --container backend --interactive --command "python3 -m alembic upgrade head"
 
-# 4. Verify Celery beat schedule
-docker exec clearpath-celery celery -A app.workers.celery_app inspect scheduled
+# 4. Verify Celery beat schedule via CloudWatch logs
+aws logs tail /ecs/clearpath-celery --filter-pattern "scheduled"
 ```
 
 ## ✅ What's Working Now
