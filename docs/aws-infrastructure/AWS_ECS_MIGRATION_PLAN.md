@@ -1471,6 +1471,7 @@ After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test
 - [x] Stop EC2 instance — `i-06a9e44306bdcfe66` stopped 2026-02-12
 - [ ] Wait 1 week — then terminate
 - [ ] Terminate EC2 instance
+- [x] Clean up: deleted 30 obsolete EC2-era files (2 old workflows, 18 deployment docs, 9 deployment scripts, `docker-compose.prod.yml`)
 - [ ] Clean up: old `clarionlabs-tg` target group, unused EBS volumes, old SSL cert files from repo
 
 ---
@@ -1481,12 +1482,12 @@ These are separate projects to pursue after the migration is stable:
 
 | Priority | Project | Status | Benefit |
 |----------|---------|--------|---------|
-| **Critical** | **CloudWatch alarms and dashboard** | **Ready to deploy** | Script at `scripts/setup-cloudwatch-alarms.sh`. Creates SNS topic, 19 alarms (ALB, ECS, RDS, Redis), and dashboard. Run and confirm SNS email subscription. |
+| ~~**Critical**~~ | ~~**CloudWatch alarms and dashboard**~~ | **Complete** (2026-02-12) | 19 alarms (ALB, ECS, RDS, Redis) + dashboard deployed via `scripts/setup-cloudwatch-alarms.sh`. SNS topic active. |
+| ~~High~~ | ~~Staging environment~~ | **Complete** (2026-02-12) | All 4 staging services running on ECS. DB: `clarion_postgres_staging`. URL: `https://staging.clarionlabs.ai`. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
+| ~~Medium~~ | ~~CI/CD pipeline~~ | **Complete** (2026-02-12) | GitHub Actions workflow (`.github/workflows/deploy-ecs.yml`) with manual trigger, env selection, service selection. Local fallback: `scripts/deploy-ecs.sh`. IAM user + GitHub secrets configured. |
 | High | Migrate auto-dialer state to Redis | Not started | Enables horizontal backend scaling (desiredCount > 1) and safe rolling deploys with no session loss |
-| High | Staging environment | **Ready to deploy** | Setup script + task defs + parameterized nginx created. Run `scripts/setup-staging-environment.sh`. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
 | Medium | Tenant onboarding automation | Not started | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. **Prerequisite:** finalize multi-tenant `organizations` table |
 | Medium | Move frontend to S3 + CloudFront | Not started | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
-| Medium | Set up CI/CD pipeline | Not started | Push to ECR triggers automatic ECS rolling deploy |
 | Low | Replace AWS access keys with IAM task role | Not started | More secure, no key rotation needed |
 
 ---
@@ -1502,7 +1503,8 @@ These are separate projects to pursue after the migration is stable:
 - **FARGATE_SPOT:** Use for celery workers (tolerant of interruption with `stopTimeout: 120` and `acks_late=True`). Do NOT use for backend or celery beat.
 - **NAT Gateway:** All ECS tasks run in private subnets without public IPs. The NAT Gateway provides outbound internet access for ECR image pulls, external API calls, etc. This is a security best practice for production workloads.
 - **Connection Pools:** SQLAlchemy pools must be explicitly sized to prevent exhausting RDS `max_connections` as Celery workers auto-scale. Monitor via Performance Insights.
-- **Staging Environment:** The ECS architecture makes staging trivial -- duplicate services with `-staging` suffix, separate Secrets Manager key (`clearpath/staging/env`), separate RDS database, same ALB with a second listener rule for `staging.clarionlabs.ai`. The ACM wildcard cert (`*.clarionlabs.ai`) already covers it.
+- **Staging Environment:** Fully operational as of 2026-02-12. Four services (`clearpath-backend-staging`, `clearpath-celery-staging`, `clearpath-celery-beat-staging`, `clearpath-frontend-staging`) running on `clearpath-prod` cluster. Uses `clarion_postgres_staging` DB (copied from prod), Redis DB 1 (prod uses DB 0), and separate Secrets Manager key (`clearpath/staging/env`). Accessible at `https://staging.clarionlabs.ai` via `clearpath-alb`.
+- **CI/CD Pipeline:** GitHub Actions workflow at `.github/workflows/deploy-ecs.yml` with `workflow_dispatch` trigger. Supports environment selection (staging/production), service selection (all/backend/celery/frontend), and skip-build option. IAM user `github-actions-deployer` with minimum-privilege ECR + ECS permissions. Secrets stored as GitHub repository secrets. Local fallback script at `scripts/deploy-ecs.sh` for emergency deploys. GitHub runners include disk cleanup step to prevent space exhaustion during multi-image builds.
 - **Tenant Onboarding Compatibility:** The onboarding automation plan (`TENANT_ONBOARDING_AUTOMATION.md`) is fully compatible with this ECS architecture. Celery worker auto-scaling handles bulk historical syncs, ElastiCache Redis supports API rate limiting, and new OAuth secrets go into the existing Secrets Manager JSON. Key prerequisite: the `organizations` table must exist before implementing onboarding. **RDS must be scaled** to handle multi-tenant data volume — see [RDS Database Scaling Plan](#rds-database-scaling-plan) for instance sizing by tenant count.
 - **RDS is the shared bottleneck:** The database is the one resource shared by all compute services (backend, celery workers, CPTS backend). Scaling ECS without scaling RDS moves the bottleneck, it doesn't remove it. Always upgrade RDS ahead of adding tenants or scaling workers.
 
@@ -1537,7 +1539,14 @@ These are separate projects to pursue after the migration is stable:
 | **Secrets** | `arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp` |
 | **Service Discovery** | `srv-zftd5wdkr6dd7dll` (`frontend.clearpath.local`) |
 | **EC2 (stopped)** | `i-06a9e44306bdcfe66` |
-| **Task Defs** | `clearpath-backend:2`, `clearpath-celery:1`, `clearpath-celery-beat:1`, `clearpath-frontend:1` |
+| **Task Defs (prod)** | `clearpath-backend:2`, `clearpath-celery:1`, `clearpath-celery-beat:1`, `clearpath-frontend:1` |
+| **Task Defs (staging)** | `clearpath-backend-staging:1`, `clearpath-celery-staging:1`, `clearpath-celery-beat-staging:1`, `clearpath-frontend-staging:1` |
+| **Staging DB** | `clarion_postgres_staging` (same RDS instance) |
+| **Staging Secrets** | `clearpath/staging/env` |
+| **Staging Service Discovery** | `frontend-staging.clearpath.local` |
+| **GitHub Actions IAM User** | `github-actions-deployer` (ECR push + ECS deploy permissions) |
+| **GitHub Actions Workflow** | `.github/workflows/deploy-ecs.yml` (manual trigger) |
+| **Local Deploy Script** | `scripts/deploy-ecs.sh` (emergency/local fallback) |
 | **DB Migration Head** | `045_merge_043_and_044` |
 
 ---
