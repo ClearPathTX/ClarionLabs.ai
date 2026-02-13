@@ -414,12 +414,15 @@ def send_welcome_message(
         in_business_hours = 10 <= hour < 18
 
         # Build personalized welcome message
-        # Normalize name to proper case (Meta forms may submit ALL CAPS or lowercase)
-        display_name = full_name.title() if full_name else "there"
-        if in_business_hours:
-            message = f"Hi {display_name}, welcome to {facility_name}! You should be receiving a call shortly."
-        else:
-            message = f"Hi {display_name}, welcome to {facility_name}! You should be receiving a call once our offices open."
+        message = (
+            f"Hey this is James, thank you for reaching out to {facility_name} "
+            f"and taking the first step toward your recovery. That takes real courage, "
+            f"and we're honored you contacted us.\n\n"
+            f"Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
+            f"specialists will try calling soon. Is there a best time to reach you?\n\n"
+            f"You can reply to this message anytime, and someone will follow up shortly. "
+            f"We're here to help."
+        )
 
         logger.info(
             f"Sending welcome message to lead {lead_id}: "

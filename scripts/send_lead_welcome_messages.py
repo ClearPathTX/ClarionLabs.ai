@@ -68,11 +68,16 @@ async def send_message_to_lead(lead_id: int, db) -> bool:
             print(f"⚠️  Lead {lead_id} already received welcome message at {lead.welcome_message_sent_at}")
             return False
 
-        # Build welcome message based on business hours
-        if is_business_hours():
-            message = f"Hi {lead.full_name}, welcome to {lead.facility_name}! You should be receiving a call shortly."
-        else:
-            message = f"Hi {lead.full_name}, welcome to {lead.facility_name}! You should be receiving a call once our offices open."
+        # Build welcome message
+        message = (
+            f"Hey this is James, thank you for reaching out to {lead.facility_name} "
+            f"and taking the first step toward your recovery. That takes real courage, "
+            f"and we're honored you contacted us.\n\n"
+            f"Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
+            f"specialists will try calling soon. Is there a best time to reach you?\n\n"
+            f"You can reply to this message anytime, and someone will follow up shortly. "
+            f"We're here to help."
+        )
 
         # Send message via Mac Mini fleet
         fleet_manager = get_mac_mini_fleet_manager()
