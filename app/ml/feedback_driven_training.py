@@ -3,8 +3,11 @@ Feedback-Driven Model Training - Stage 3 of ML Feedback Loop
 
 Uses learnings extracted from successful Google Ads changes (Stage 2)
 to improve model training via sample weighting and feature importance.
+
+Supports three learning tiers: account (50%), industry (30%), global (20%).
 """
 
+import json
 import numpy as np
 from datetime import datetime, timedelta
 from typing import Dict, Tuple, Optional, List
@@ -19,77 +22,147 @@ from app.ml.model_versioning import (
 )
 
 
+# ---------------------------------------------------------------------------
+# Tier weights — must match search_term_optimizer.py
+# ---------------------------------------------------------------------------
+LEARNING_TIER_WEIGHTS = {
+    'account': 0.50,
+    'industry': 0.30,
+    'global': 0.20,
+}
+
+
 def get_db_session(db_type: str = "marketing"):
     """Create a database session - consolidated to single DB"""
     return SessionLocal()
 
 
-def calculate_sample_weights(df, learnings_db, model_type: str) -> np.ndarray:
+def _fetch_tiered_learnings(db, organization_id: Optional[str], industry: Optional[str],
+                            min_confidence: int = 60):
     """
-    Calculate sample weights based on learned patterns from Stage 2
+    Fetch learnings from ml_change_learnings across applicable tiers and
+    return a dict keyed by tier → list of row-dicts.
+
+    Tiers included:
+    - 'global' always
+    - 'industry' when *industry* is provided
+    - 'account' when *organization_id* is provided
+    """
+    clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
+    params: dict = {"min_confidence": min_confidence}
+
+    if industry:
+        clauses.append("(learning_tier = 'industry' AND industry = :industry)")
+        params["industry"] = industry
+    if organization_id:
+        clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
+        params["org_id"] = str(organization_id)
+
+    where_tiers = " OR ".join(clauses)
+
+    rows = db.execute(text(f"""
+        SELECT pattern, success_count, avg_impact_score, confidence, learning_tier
+        FROM ml_change_learnings
+        WHERE confidence >= :min_confidence
+          AND ({where_tiers})
+        ORDER BY learning_tier, avg_impact_score DESC
+    """), params).fetchall()
+
+    by_tier: Dict[str, list] = {}
+    for pattern, success_count, avg_impact, confidence, tier in rows:
+        by_tier.setdefault(tier, []).append({
+            "pattern": pattern,
+            "success_count": success_count,
+            "avg_impact_score": avg_impact,
+            "confidence": confidence,
+        })
+    return by_tier
+
+
+def calculate_sample_weights(df, learnings_db, model_type: str,
+                             organization_id: Optional[str] = None,
+                             industry: Optional[str] = None) -> np.ndarray:
+    """
+    Calculate sample weights based on learned patterns from Stage 2.
+
+    Fetches learnings across all applicable tiers and blends weights using
+    the standard 50/30/20 (account/industry/global) proportional weighting.
 
     Args:
         df: Training dataframe with keyword/ad_group features
         learnings_db: Database session with ml_change_learnings
         model_type: "call_prediction" or "lead_prediction"
+        organization_id: Org UUID for account-tier learnings (None → skip account)
+        industry: Industry string for industry-tier learnings (None → skip industry)
 
     Returns:
         Weight array (one per sample) for training
     """
     weights = np.ones(len(df))
 
-    # Get learnings from database
-    query = """
-        SELECT pattern, success_count, avg_impact_score, confidence
-        FROM ml_change_learnings
-        WHERE confidence >= 60
-        ORDER BY avg_impact_score DESC
-    """
-    learnings = learnings_db.execute(text(query)).fetchall()
+    # Fetch tier-aware learnings
+    by_tier = _fetch_tiered_learnings(learnings_db, organization_id, industry, min_confidence=60)
 
-    if not learnings:
+    if not by_tier:
         logger.info("No high-confidence learnings found, using uniform weights")
         return weights
 
-    logger.info(f"Found {len(learnings)} high-confidence patterns for weighting")
+    total_rows = sum(len(v) for v in by_tier.values())
+    logger.info(f"Found {total_rows} high-confidence patterns across tiers {list(by_tier.keys())} for weighting")
 
-    # Create a mapping of patterns to their weights
-    pattern_weights = {}
-    for pattern, success_count, avg_impact, confidence in learnings:
-        # Weight = impact_score * (confidence/100) * (1 + log(success_count))
-        weight = avg_impact * (confidence / 100) * (1 + np.log1p(success_count))
-        pattern_weights[pattern] = weight
+    # Build pattern→weight per tier
+    tier_pattern_weights: Dict[str, Dict[str, float]] = {}
+    for tier, rows in by_tier.items():
+        pw: Dict[str, float] = {}
+        for r in rows:
+            w = r["avg_impact_score"] * (r["confidence"] / 100) * (1 + np.log1p(r["success_count"]))
+            pw[r["pattern"]] = w
+        tier_pattern_weights[tier] = pw
 
-    # Match samples to patterns and apply weights
+    # Determine available tier weights and normalize
+    available_weight = sum(LEARNING_TIER_WEIGHTS.get(t, 0) for t in tier_pattern_weights)
+    if available_weight <= 0:
+        return weights
+
+    normalized: Dict[str, float] = {
+        t: LEARNING_TIER_WEIGHTS[t] / available_weight for t in tier_pattern_weights
+    }
+
+    # Match samples to patterns and apply blended weights
     for idx, row in df.iterrows():
-        # Extract features that would match a pattern
-        # For call prediction: recommendation would be based on keyword features
-        # For lead prediction: recommendation would be based on ad_group features
+        best_per_tier: Dict[str, float] = {}
 
-        best_weight = 1.0
+        for tier, pw in tier_pattern_weights.items():
+            best = 1.0
 
-        if model_type == "call_prediction":
-            # Look for call-related patterns
-            keyword_text = row.get("keyword_text", "").lower() if "keyword_text" in row else ""
+            if model_type == "call_prediction":
+                keyword_text = row.get("keyword_text", "").lower() if "keyword_text" in row else ""
+                for pattern, w in pw.items():
+                    if "bid_adjustment" in pattern and ("bid" in keyword_text or "cpc" in keyword_text):
+                        best = max(best, w)
+                    elif "keyword_pause" in pattern and row.get("status") == "PAUSED":
+                        best = max(best, w)
+                    elif "keyword_add" in pattern and row.get("days_active", 1) <= 7:
+                        best = max(best, w)
 
-            # Match against known successful patterns
-            for pattern, weight in pattern_weights.items():
-                if "bid_adjustment" in pattern and ("bid" in keyword_text or "cpc" in keyword_text):
-                    best_weight = max(best_weight, weight)
-                elif "keyword_pause" in pattern and row.get("status") == "PAUSED":
-                    best_weight = max(best_weight, weight)
-                elif "keyword_add" in pattern and row.get("days_active", 1) <= 7:
-                    best_weight = max(best_weight, weight)
+            elif model_type == "lead_prediction":
+                for pattern, w in pw.items():
+                    if "campaign_optimization" in pattern and row.get("quality_score", 5) >= 7:
+                        best = max(best, w)
+                    elif "budget_shift" in pattern and row.get("impression_share", 0) > 0.8:
+                        best = max(best, w)
 
-        elif model_type == "lead_prediction":
-            # Look for ad_group level patterns
-            for pattern, weight in pattern_weights.items():
-                if "campaign_optimization" in pattern and row.get("quality_score", 5) >= 7:
-                    best_weight = max(best_weight, weight)
-                elif "budget_shift" in pattern and row.get("impression_share", 0) > 0.8:
-                    best_weight = max(best_weight, weight)
+            if best > 1.0:
+                best_per_tier[tier] = best
 
-        weights[idx] = best_weight
+        # Blend across tiers
+        if best_per_tier:
+            blended = sum(best_per_tier[t] * normalized[t] for t in best_per_tier)
+            # Fill missing-match tiers with 1.0 (neutral)
+            remaining = sum(normalized[t] for t in normalized if t not in best_per_tier)
+            blended += remaining * 1.0
+            weights[idx] = blended
+        # else: stays 1.0
 
     # Normalize weights to not overwhelm training
     weights = weights / weights.mean()  # Mean = 1.0
@@ -101,43 +174,70 @@ def calculate_sample_weights(df, learnings_db, model_type: str) -> np.ndarray:
     return weights
 
 
-def boost_feature_importance(model_trained, learnings_db) -> Dict[str, float]:
+def boost_feature_importance(model_trained, learnings_db,
+                             organization_id: Optional[str] = None,
+                             industry: Optional[str] = None) -> Dict[str, float]:
     """
-    Boost feature importance for features that appear in successful patterns
+    Boost feature importance for features that appear in successful patterns.
+
+    Queries across all applicable tiers and weights field frequency by tier.
 
     Args:
         model_trained: Trained model with feature_importances_
         learnings_db: Database session with ml_change_learnings
+        organization_id: Org UUID for account-tier (None → skip)
+        industry: Industry string for industry-tier (None → skip)
 
     Returns:
         Dict of boosted feature importances
     """
-    query = """
-        SELECT learning_data
+    # Build tier-aware WHERE clause
+    clauses = ["(learning_tier = 'global' AND organization_id = '__global__')"]
+    params: dict = {"min_confidence": 75, "limit": 10}
+
+    if industry:
+        clauses.append("(learning_tier = 'industry' AND industry = :industry)")
+        params["industry"] = industry
+    if organization_id:
+        clauses.append("(learning_tier = 'account' AND organization_id = :org_id)")
+        params["org_id"] = str(organization_id)
+
+    where_tiers = " OR ".join(clauses)
+
+    learnings = learnings_db.execute(text(f"""
+        SELECT learning_data, learning_tier
         FROM ml_change_learnings
-        WHERE confidence >= 75
+        WHERE confidence >= :min_confidence
+          AND ({where_tiers})
         ORDER BY avg_impact_score DESC
-        LIMIT 10
-    """
-    learnings = learnings_db.execute(text(query)).fetchall()
+        LIMIT :limit
+    """), params).fetchall()
 
     if not learnings:
         logger.info("No high-confidence learnings found, using model importances")
         return {}
 
-    # Extract fields from successful patterns
-    important_fields = {}
-    for (learning_data_str,) in learnings:
+    # Determine available tier weights for normalization
+    present_tiers = {row[1] for row in learnings}
+    available_weight = sum(LEARNING_TIER_WEIGHTS.get(t, 0) for t in present_tiers)
+    normalized = {
+        t: (LEARNING_TIER_WEIGHTS[t] / available_weight if available_weight > 0 else 0)
+        for t in present_tiers
+    }
+
+    # Extract fields from successful patterns, weighted by tier
+    important_fields: Dict[str, float] = {}
+    for learning_data_str, tier in learnings:
         try:
-            import json
             learning_data = json.loads(learning_data_str) if isinstance(learning_data_str, str) else learning_data_str
+            tier_weight = normalized.get(tier, 0.2)
             if "changed_fields" in learning_data:
                 for field in learning_data["changed_fields"]:
-                    important_fields[field] = important_fields.get(field, 0) + 1
-        except:
+                    important_fields[field] = important_fields.get(field, 0) + tier_weight
+        except Exception:
             continue
 
-    logger.info(f"Identified important fields: {important_fields}")
+    logger.info(f"Identified important fields (tier-weighted): {important_fields}")
     return important_fields
 
 
@@ -180,10 +280,15 @@ def retrain_call_prediction_with_feedback(days: int = 120, apply_feedback: bool 
         logger.info(f"Created training dataset with {len(df)} samples")
 
         # Calculate sample weights if feedback available
+        # Note: retraining is cross-org by design; pass org_id=None for global-only.
+        # Future: pass org context here for per-org model variants.
         sample_weights = None
         if apply_feedback:
             try:
-                sample_weights = calculate_sample_weights(df, marketing_db, "call_prediction")
+                sample_weights = calculate_sample_weights(
+                    df, marketing_db, "call_prediction",
+                    organization_id=None, industry=None,
+                )
                 logger.info(f"Applied feedback-driven sample weighting")
             except Exception as e:
                 logger.warning(f"Could not apply feedback weights: {e}, using uniform weights")
@@ -293,10 +398,14 @@ def retrain_lead_prediction_with_feedback(days: int = 180, apply_feedback: bool 
         logger.info(f"Created training dataset with {len(df)} samples")
 
         # Calculate sample weights if feedback available
+        # Note: retraining is cross-org by design; pass org_id=None for global-only.
         sample_weights = None
         if apply_feedback:
             try:
-                sample_weights = calculate_sample_weights(df, marketing_db, "lead_prediction")
+                sample_weights = calculate_sample_weights(
+                    df, marketing_db, "lead_prediction",
+                    organization_id=None, industry=None,
+                )
                 logger.info(f"Applied feedback-driven sample weighting")
             except Exception as e:
                 logger.warning(f"Could not apply feedback weights: {e}, using uniform weights")
