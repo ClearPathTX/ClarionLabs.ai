@@ -27,7 +27,8 @@ from app.models.sqlalchemy_models import (
     AdsPerformance,
     ConversionAction,
     SearchTermKeywordRecommendation,
-    SearchTermNegativeKeywordRecommendation
+    SearchTermNegativeKeywordRecommendation,
+    GoogleAdsChangeEvent
 )
 
 
@@ -147,6 +148,11 @@ class EnhancedDataFetcher:
         if 'conversion_actions' in tables_needed:
             result['conversion_actions'] = await self.fetch_conversion_actions(
                 campaign_ids, start_date, end_date
+            )
+
+        if 'change_events' in tables_needed:
+            result['change_events'] = await self.fetch_change_events(
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
         if 'call_data' in tables_needed:
@@ -337,6 +343,7 @@ class EnhancedDataFetcher:
             'calls': ['call_data'],
             'leads': ['crm_data'],
             'admissions': ['crm_data'],
+            'changes': ['change_events'],
         }
 
         for metric in metrics_focus:
@@ -1580,6 +1587,65 @@ class EnhancedDataFetcher:
         except Exception as e:
             logger.error(f"Error fetching conversion actions: {str(e)}")
             self.db.rollback()  # Rollback failed transaction
+            return []
+
+    async def fetch_change_events(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
+        limit: int = 200
+    ) -> List[Dict]:
+        """Fetch Google Ads change history events."""
+        try:
+            logger.info("=" * 80)
+            logger.info("FETCHING GOOGLE_ADS_CHANGE_EVENTS")
+            logger.info(f"  Campaign IDs: {campaign_ids}")
+            logger.info(f"  Customer IDs: {customer_ids}")
+            logger.info(f"  Date Range: {start_date} to {end_date}")
+
+            query = self.db.query(GoogleAdsChangeEvent).filter(
+                GoogleAdsChangeEvent.change_date_time >= start_date,
+                GoogleAdsChangeEvent.change_date_time <= end_date
+            )
+
+            if campaign_ids:
+                query = query.filter(GoogleAdsChangeEvent.campaign_id.in_(campaign_ids))
+
+            if customer_ids:
+                query = query.filter(GoogleAdsChangeEvent.customer_id.in_(customer_ids))
+
+            query = query.order_by(GoogleAdsChangeEvent.change_date_time.desc()).limit(limit)
+
+            events = query.all()
+
+            logger.info(f"  ✅ Retrieved {len(events)} change events")
+            logger.info("=" * 80)
+
+            return [
+                {
+                    'change_date_time': e.change_date_time.isoformat() if e.change_date_time else None,
+                    'change_resource_type': e.change_resource_type,
+                    'resource_change_operation': e.resource_change_operation,
+                    'user_email': e.user_email,
+                    'client_type': e.client_type,
+                    'campaign_id': e.campaign_id,
+                    'campaign_name': e.campaign_name,
+                    'ad_group_id': e.ad_group_id,
+                    'ad_group_name': e.ad_group_name,
+                    'asset_id': e.asset_id,
+                    'asset_name': e.asset_name,
+                    'changed_fields': e.changed_fields,
+                    'old_resource': e.old_resource_json,
+                    'new_resource': e.new_resource_json,
+                }
+                for e in events
+            ]
+
+        except Exception as e:
+            logger.error(f"Error fetching change events: {str(e)}")
+            self.db.rollback()
             return []
 
     async def fetch_day_of_week_performance(

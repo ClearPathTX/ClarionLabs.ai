@@ -59,6 +59,9 @@ jobs:
     - name: Login to Amazon ECR
       uses: aws-actions/amazon-ecr-login@v2
 
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
     - name: Set environment-specific variables
       id: env-vars
       run: |
@@ -74,41 +77,54 @@ jobs:
 
     - name: Build and push backend image
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
-      run: |
-        docker build \
-          -t ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }} \
-          -f Dockerfile .
-        docker push ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
-        docker image prune -af
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        cache-from: type=gha,scope=backend
+        cache-to: type=gha,mode=max,scope=backend
 
     - name: Build and push nginx sidecar image
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
-      run: |
-        docker build \
-          --build-arg FRONTEND_HOST=${{ steps.env-vars.outputs.FRONTEND_HOST }} \
-          -t ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }} \
-          -f Dockerfile.nginx .
-        docker push ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
-        docker image prune -af
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile.nginx
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        build-args: FRONTEND_HOST=${{ steps.env-vars.outputs.FRONTEND_HOST }}
+        cache-from: type=gha,scope=nginx
+        cache-to: type=gha,mode=max,scope=nginx
 
     - name: Build and push celery image
       if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
-      run: |
-        docker build \
-          -t ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }} \
-          -f Dockerfile.celery .
-        docker push ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
-        docker image prune -af
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile.celery
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        cache-from: type=gha,scope=celery
+        cache-to: type=gha,mode=max,scope=celery
 
     - name: Build and push frontend image
       if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}
       run: |
         cd Front_End_UI/clearpath-ui
         cp ../../nginx/frontend-ecs.conf nginx.conf
-        docker build \
-          --build-arg VITE_API_URL=${{ steps.env-vars.outputs.VITE_API_URL }} \
-          -t ${{ env.ECR_REGISTRY }}/clearpath/frontend:${{ steps.env-vars.outputs.IMAGE_TAG }} .
-        docker push ${{ env.ECR_REGISTRY }}/clearpath/frontend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+
+    - name: Build and push frontend image (buildx)
+      if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}
+      uses: docker/build-push-action@v6
+      with:
+        context: Front_End_UI/clearpath-ui
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/frontend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        build-args: VITE_API_URL=${{ steps.env-vars.outputs.VITE_API_URL }}
+        cache-from: type=gha,scope=frontend
+        cache-to: type=gha,mode=max,scope=frontend
 
   deploy:
     name: Deploy to ECS
