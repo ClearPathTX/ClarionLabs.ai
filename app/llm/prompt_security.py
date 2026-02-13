@@ -214,8 +214,7 @@ def filter_output(response: str) -> str:
                 f"Potential system prompt leakage in response | "
                 f"Pattern: {pattern.pattern}"
             )
-            # Don't block the response, but log it
-            # A more aggressive approach would redact the content
+            return "Content redacted for security. I can only provide marketing analytics insights."
 
     return response
 

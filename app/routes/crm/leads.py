@@ -438,52 +438,6 @@ async def bulk_update_leads(
         raise HTTPException(status_code=500, detail=f"Error in bulk update: {str(e)}")
 
 
-@router.delete("/leads/{lead_id}")
-async def delete_lead(
-    request: Request,
-    lead_id: int = Path(..., description="Lead database ID"),
-    db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_user_or_api_key)
-):
-    """
-    Soft delete a lead (Feature 1.3).
-    The lead is marked as deleted but not permanently removed.
-    """
-    try:
-        org_id = get_org_id_for_user(user, db)
-
-        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
-        if org_id:
-            query = query.filter(CRMEnhancement.organization_id == org_id)
-        lead = query.first()
-
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead not found")
-
-        if lead.is_deleted:
-            raise HTTPException(status_code=400, detail="Lead is already deleted")
-
-        lead.is_deleted = True
-        lead.deleted_at = datetime.now()
-        lead.deleted_by_user_id = user.id if user else None
-        lead.updated_at = datetime.now()
-
-        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement",
-                  resource_id=str(lead_id), ip_address=get_client_ip(request))
-        db.commit()
-
-        logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
-
-        return {"message": "Lead deleted successfully", "lead_id": lead_id}
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error deleting lead {lead_id}: {str(e)}")
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error deleting lead: {str(e)}")
-
-
 @router.delete("/leads/bulk", response_model=BulkUpdateResponse)
 async def bulk_delete_leads(
     bulk_data: BulkDeleteRequest,
@@ -494,6 +448,7 @@ async def bulk_delete_leads(
     """
     Bulk soft delete multiple leads (Feature 1.3).
     Maximum 100 leads per request.
+    Must be defined before /leads/{lead_id} to avoid route conflict.
     """
     try:
         org_id = get_org_id_for_user(user, db)
@@ -550,6 +505,52 @@ async def bulk_delete_leads(
         logger.error(f"Error in bulk delete: {str(e)}")
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Error in bulk delete: {str(e)}")
+
+
+@router.delete("/leads/{lead_id}")
+async def delete_lead(
+    request: Request,
+    lead_id: int = Path(..., description="Lead database ID"),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_user_or_api_key)
+):
+    """
+    Soft delete a lead (Feature 1.3).
+    The lead is marked as deleted but not permanently removed.
+    """
+    try:
+        org_id = get_org_id_for_user(user, db)
+
+        query = db.query(CRMEnhancement).filter(CRMEnhancement.id == lead_id)
+        if org_id:
+            query = query.filter(CRMEnhancement.organization_id == org_id)
+        lead = query.first()
+
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+
+        if lead.is_deleted:
+            raise HTTPException(status_code=400, detail="Lead is already deleted")
+
+        lead.is_deleted = True
+        lead.deleted_at = datetime.now()
+        lead.deleted_by_user_id = user.id if user else None
+        lead.updated_at = datetime.now()
+
+        log_audit(db, org_id, user.id if user else None, ACTION_DELETE, "CRMEnhancement",
+                  resource_id=str(lead_id), ip_address=get_client_ip(request))
+        db.commit()
+
+        logger.info(f"Soft deleted lead {lead_id} by user {user.id if user else 'API'}")
+
+        return {"message": "Lead deleted successfully", "lead_id": lead_id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting lead {lead_id}: {str(e)}")
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error deleting lead: {str(e)}")
 
 
 @router.post("/leads/{lead_id}/restore", response_model=LeadDetail)
@@ -670,6 +671,22 @@ async def update_lead_status(
             existing_custom = lead.custom_fields or {}
             existing_custom.update(update_data.custom_fields)
             lead.custom_fields = existing_custom
+
+        # Update all remaining fields from LeadUpdateRequest dynamically.
+        # Fields already handled above (status, vob_verified, admitted, etc.)
+        # are skipped via the _handled set to avoid double-setting.
+        _handled = {
+            'status', 'vob_verified', 'admitted', 'vob_status', 'rate', 'notes',
+            'contact_name', 'contact_phone', 'contact_email', 'contact_address',
+            'contact_city', 'contact_state', 'contact_zip',
+            'assigned_to_user_id', 'next_follow_up_at', 'follow_up_notes',
+            'custom_fields',
+        }
+        for field_name, value in update_data.model_dump(exclude_unset=True).items():
+            if field_name in _handled:
+                continue
+            if value is not None and hasattr(lead, field_name):
+                setattr(lead, field_name, value)
 
         # Update timestamp
         lead.updated_at = datetime.now()

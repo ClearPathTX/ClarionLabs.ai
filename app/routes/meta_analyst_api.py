@@ -1229,7 +1229,7 @@ async def get_creative_info(
         # Get latest performance
         latest_insight = marketing_db.query(MetaAdsInsightsDaily).filter(
             MetaAdsInsightsDaily.ad_id == ad_id
-        ).order_by(MetaAdsInsightsDaily.date_start.desc()).first()
+        ).order_by(MetaAdsInsightsDaily.date.desc()).first()
 
         # Build response
         result = {
@@ -1277,7 +1277,7 @@ async def get_creative_info(
             cpl = (spend / leads) if leads > 0 else None
 
             result["performance"] = {
-                "date": latest_insight.date_start.isoformat() if latest_insight.date_start else None,
+                "date": latest_insight.date.isoformat() if latest_insight.date else None,
                 "impressions": impressions,
                 "clicks": clicks,
                 "spend": spend,

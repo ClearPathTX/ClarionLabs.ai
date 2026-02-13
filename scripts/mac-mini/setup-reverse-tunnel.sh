@@ -10,9 +10,10 @@
 #   ./setup-reverse-tunnel.sh <DEVICE_NUMBER> <TUNNEL_PORT> <AWS_HOST> <SSH_USER_ON_MAC>
 #
 # Examples:
-#   ./setup-reverse-tunnel.sh 1 2201 18.188.30.46 johnsmith   # IL Mac Mini
-#   ./setup-reverse-tunnel.sh 2 2202 18.188.30.46 jimsmith    # CA Mac Mini
-#   ./setup-reverse-tunnel.sh 3 2203 18.188.30.46 bobsmith    # FL Mac Mini
+#   ./setup-reverse-tunnel.sh 1 2201 <aws-host-ip> johnsmith   # IL Mac Mini
+#   ./setup-reverse-tunnel.sh 2 2202 <aws-host-ip> jimsmith    # CA Mac Mini
+#   ./setup-reverse-tunnel.sh 3 2203 <aws-host-ip> bobsmith    # FL Mac Mini
+# NOTE: Production moved from EC2 (18.188.30.46) to ECS Fargate. Update AWS_HOST accordingly.
 # ============================================================================
 
 set -e

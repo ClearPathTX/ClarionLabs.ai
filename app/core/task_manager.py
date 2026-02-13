@@ -3,6 +3,9 @@ from typing import Dict, Any
 from celery.schedules import crontab
 from sqlalchemy import and_
 
+import os
+import ssl
+
 from celery import Celery
 from loguru import logger
 
@@ -30,14 +33,13 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.mac_mini_polling_tasks',
     ]
 )
 
 # Celery configuration
-celery_app.conf.update(
+celery_config = dict(
     timezone='UTC',
     enable_utc=True,
     task_serializer='json',
@@ -49,6 +51,13 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     worker_max_tasks_per_child=1000,
 )
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 
 @celery_app.task(bind=True, name='ml_analytics.example_task')
@@ -431,34 +440,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
         'kwargs': {'days_ahead': 30},
-        'options': {'expires': 3600}
-    },
-    # AI Outbound Calling System Tasks
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
         'options': {'expires': 3600}
     },
     # =========================================================================

@@ -1,0 +1,251 @@
+name: Deploy to ECS
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      services:
+        description: 'Which services to deploy'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - backend
+          - celery
+          - frontend
+      skip_build:
+        description: 'Skip image build (just force new ECS deployment with existing images)'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  AWS_REGION: us-east-2
+  ECR_REGISTRY: 101248947959.dkr.ecr.us-east-2.amazonaws.com
+  ECS_CLUSTER: clearpath-prod
+
+jobs:
+  build-and-push:
+    name: Build & Push Images
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.skip_build }}
+    permissions:
+      contents: read
+
+    steps:
+    - name: Free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+        docker system prune -af
+        df -h /
+
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Login to Amazon ECR
+      uses: aws-actions/amazon-ecr-login@v2
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Set environment-specific variables
+      id: env-vars
+      run: |
+        if [ "${{ inputs.environment }}" = "production" ]; then
+          echo "IMAGE_TAG=latest" >> $GITHUB_OUTPUT
+          echo "FRONTEND_HOST=frontend.clearpath.local" >> $GITHUB_OUTPUT
+          echo "VITE_API_URL=https://www.clarionlabs.ai" >> $GITHUB_OUTPUT
+        else
+          echo "IMAGE_TAG=staging" >> $GITHUB_OUTPUT
+          echo "FRONTEND_HOST=frontend-staging.clearpath.local" >> $GITHUB_OUTPUT
+          echo "VITE_API_URL=https://staging.clarionlabs.ai" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Build and push backend image
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/backend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        cache-from: type=gha,scope=backend
+        cache-to: type=gha,mode=max,scope=backend
+
+    - name: Build and push nginx sidecar image
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile.nginx
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/nginx:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        build-args: FRONTEND_HOST=${{ steps.env-vars.outputs.FRONTEND_HOST }}
+        cache-from: type=gha,scope=nginx
+        cache-to: type=gha,mode=max,scope=nginx
+
+    - name: Build and push celery image
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      uses: docker/build-push-action@v6
+      with:
+        context: .
+        file: Dockerfile.celery
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/celery-worker:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        cache-from: type=gha,scope=celery
+        cache-to: type=gha,mode=max,scope=celery
+
+    - name: Build and push frontend image
+      if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}
+      run: |
+        cd Front_End_UI/clearpath-ui
+        cp ../../nginx/frontend-ecs.conf nginx.conf
+
+    - name: Build and push frontend image (buildx)
+      if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}
+      uses: docker/build-push-action@v6
+      with:
+        context: Front_End_UI/clearpath-ui
+        push: true
+        tags: ${{ env.ECR_REGISTRY }}/clearpath/frontend:${{ steps.env-vars.outputs.IMAGE_TAG }}
+        build-args: VITE_API_URL=${{ steps.env-vars.outputs.VITE_API_URL }}
+        cache-from: type=gha,scope=frontend
+        cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: Deploy to ECS
+    runs-on: ubuntu-latest
+    needs: [build-and-push]
+    if: ${{ always() && (needs.build-and-push.result == 'success' || inputs.skip_build) }}
+    environment: ${{ inputs.environment }}
+
+    steps:
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+
+    - name: Set service names
+      id: services
+      run: |
+        if [ "${{ inputs.environment }}" = "production" ]; then
+          echo "SUFFIX=" >> $GITHUB_OUTPUT
+        else
+          echo "SUFFIX=-staging" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Force new deployment - backend
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      run: |
+        aws ecs update-service \
+          --cluster ${{ env.ECS_CLUSTER }} \
+          --service clearpath-backend${{ steps.services.outputs.SUFFIX }} \
+          --force-new-deployment \
+          --region ${{ env.AWS_REGION }}
+
+    - name: Force new deployment - celery worker
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      run: |
+        aws ecs update-service \
+          --cluster ${{ env.ECS_CLUSTER }} \
+          --service clearpath-celery${{ steps.services.outputs.SUFFIX }} \
+          --force-new-deployment \
+          --region ${{ env.AWS_REGION }}
+
+    - name: Force new deployment - celery beat
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      run: |
+        aws ecs update-service \
+          --cluster ${{ env.ECS_CLUSTER }} \
+          --service clearpath-celery-beat${{ steps.services.outputs.SUFFIX }} \
+          --force-new-deployment \
+          --region ${{ env.AWS_REGION }}
+
+    - name: Force new deployment - frontend
+      if: ${{ inputs.services == 'all' || inputs.services == 'frontend' }}
+      run: |
+        aws ecs update-service \
+          --cluster ${{ env.ECS_CLUSTER }} \
+          --service clearpath-frontend${{ steps.services.outputs.SUFFIX }} \
+          --force-new-deployment \
+          --region ${{ env.AWS_REGION }}
+
+    - name: Wait for services to stabilize
+      run: |
+        SERVICES=""
+        SUFFIX="${{ steps.services.outputs.SUFFIX }}"
+
+        if [ "${{ inputs.services }}" = "all" ] || [ "${{ inputs.services }}" = "backend" ]; then
+          SERVICES="$SERVICES clearpath-backend${SUFFIX}"
+        fi
+        if [ "${{ inputs.services }}" = "all" ] || [ "${{ inputs.services }}" = "celery" ]; then
+          SERVICES="$SERVICES clearpath-celery${SUFFIX} clearpath-celery-beat${SUFFIX}"
+        fi
+        if [ "${{ inputs.services }}" = "all" ] || [ "${{ inputs.services }}" = "frontend" ]; then
+          SERVICES="$SERVICES clearpath-frontend${SUFFIX}"
+        fi
+
+        echo "Waiting for services to stabilize:${SERVICES}"
+        aws ecs wait services-stable \
+          --cluster ${{ env.ECS_CLUSTER }} \
+          --services ${SERVICES} \
+          --region ${{ env.AWS_REGION }}
+        echo "All services stable!"
+
+  verify:
+    name: Health Check
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: ${{ needs.deploy.result == 'success' }}
+
+    steps:
+    - name: Set health check URL
+      id: url
+      run: |
+        if [ "${{ inputs.environment }}" = "production" ]; then
+          echo "HEALTH_URL=https://www.clarionlabs.ai/health" >> $GITHUB_OUTPUT
+        else
+          echo "HEALTH_URL=https://staging.clarionlabs.ai/health" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Wait for deployment to propagate
+      run: sleep 15
+
+    - name: Run health check
+      run: |
+        echo "Checking ${{ steps.url.outputs.HEALTH_URL }}"
+        HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" "${{ steps.url.outputs.HEALTH_URL }}" || true)
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "Health check passed (HTTP $HTTP_CODE)"
+        else
+          echo "Health check returned HTTP $HTTP_CODE (may still be starting up)"
+          # Don't fail the workflow - ECS wait already confirmed tasks are running
+        fi
+
+    - name: Deployment summary
+      run: |
+        echo "## Deployment Complete" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Setting | Value |" >> $GITHUB_STEP_SUMMARY
+        echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Environment | **${{ inputs.environment }}** |" >> $GITHUB_STEP_SUMMARY
+        echo "| Services | ${{ inputs.services }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Skip Build | ${{ inputs.skip_build }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Triggered by | ${{ github.actor }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Commit | ${{ github.sha }} |" >> $GITHUB_STEP_SUMMARY

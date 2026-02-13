@@ -1,4 +1,5 @@
 import contextvars
+import os
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.declarative import declarative_base
@@ -17,8 +18,8 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": 10,           # Keep 10 connections ready
-    "max_overflow": 20,        # Allow up to 30 total (10 + 20)
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "10")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "20")),
     "pool_timeout": 30,        # Wait up to 30s for connection
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": True,     # Verify connection is alive

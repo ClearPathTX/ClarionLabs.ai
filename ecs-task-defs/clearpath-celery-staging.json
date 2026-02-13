@@ -1,0 +1,47 @@
+{
+  "family": "clearpath-celery-staging",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
+  "runtimePlatform": {"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
+  "volumes": [{"name": "models", "efsVolumeConfiguration": {"fileSystemId": "fs-0ec76e6e345b8fbd8", "rootDirectory": "/", "transitEncryption": "ENABLED"}}],
+  "containerDefinitions": [
+    {
+      "name": "celery-worker",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:staging",
+      "essential": true,
+      "stopTimeout": 120,
+      "mountPoints": [{"sourceVolume": "models", "containerPath": "/app/models"}],
+      "environment": [
+        {"name": "ENVIRONMENT", "value": "staging"},
+        {"name": "DB_POOL_SIZE", "value": "2"},
+        {"name": "DB_MAX_OVERFLOW", "value": "3"},
+        {"name": "REDIS_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
+        {"name": "CELERY_BROKER_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
+        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"}
+      ],
+      "secrets": [
+        {"name": "POSTGRES_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_SERVER::"},
+        {"name": "POSTGRES_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_USER::"},
+        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PASSWORD::"},
+        {"name": "POSTGRES_DB", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_DB::"},
+        {"name": "POSTGRES_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PORT::"},
+        {"name": "APP_DB_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_SERVER::"},
+        {"name": "APP_DB_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_USER::"},
+        {"name": "APP_DB_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PASSWORD::"},
+        {"name": "APP_DB_NAME", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_NAME::"},
+        {"name": "APP_DB_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PORT::"},
+        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SECRET_KEY::"},
+        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_KEY::"},
+        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:ANTHROPIC_API_KEY::"},
+        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_ACCOUNT_SID::"},
+        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_AUTH_TOKEN::"},
+        {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"}
+      ],
+      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-celery-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+    }
+  ]
+}
