@@ -1,45 +1,553 @@
 {
   "family": "clearpath-celery-beat",
   "networkMode": "awsvpc",
-  "requiresCompatibilities": ["FARGATE"],
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
   "cpu": "256",
   "memory": "512",
   "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
   "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
-  "runtimePlatform": {"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
   "containerDefinitions": [
     {
       "name": "celery-beat",
       "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest",
       "essential": true,
-      "command": ["celery", "-A", "app.worker", "beat", "--loglevel=info"],
+      "command": [
+        "celery",
+        "-A",
+        "app.worker",
+        "beat",
+        "--loglevel=info"
+      ],
       "environment": [
-        {"name": "ENVIRONMENT", "value": "production"},
-        {"name": "DB_POOL_SIZE", "value": "3"},
-        {"name": "DB_MAX_OVERFLOW", "value": "5"},
-        {"name": "REDIS_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
-        {"name": "CELERY_BROKER_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
-        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"}
+        {
+          "name": "ENVIRONMENT",
+          "value": "production"
+        },
+        {
+          "name": "DB_POOL_SIZE",
+          "value": "3"
+        },
+        {
+          "name": "DB_MAX_OVERFLOW",
+          "value": "5"
+        },
+        {
+          "name": "REDIS_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"
+        },
+        {
+          "name": "CELERY_BROKER_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"
+        },
+        {
+          "name": "CELERY_RESULT_BACKEND",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"
+        }
       ],
       "secrets": [
-        {"name": "POSTGRES_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_SERVER::"},
-        {"name": "POSTGRES_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_USER::"},
-        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_PASSWORD::"},
-        {"name": "POSTGRES_DB", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_DB::"},
-        {"name": "POSTGRES_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_PORT::"},
-        {"name": "APP_DB_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_SERVER::"},
-        {"name": "APP_DB_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_USER::"},
-        {"name": "APP_DB_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_PASSWORD::"},
-        {"name": "APP_DB_NAME", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_NAME::"},
-        {"name": "APP_DB_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_PORT::"},
-        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SECRET_KEY::"},
-        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_KEY::"},
-        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ANTHROPIC_API_KEY::"},
-        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_ACCOUNT_SID::"},
-        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_AUTH_TOKEN::"},
-        {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:OPENAI_API_KEY::"}
+        {
+          "name": "POSTGRES_SERVER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_SERVER::"
+        },
+        {
+          "name": "POSTGRES_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_USER::"
+        },
+        {
+          "name": "POSTGRES_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_PASSWORD::"
+        },
+        {
+          "name": "POSTGRES_DB",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_DB::"
+        },
+        {
+          "name": "POSTGRES_PORT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_PORT::"
+        },
+        {
+          "name": "APP_DB_SERVER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_SERVER::"
+        },
+        {
+          "name": "APP_DB_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_USER::"
+        },
+        {
+          "name": "APP_DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_PASSWORD::"
+        },
+        {
+          "name": "APP_DB_NAME",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_NAME::"
+        },
+        {
+          "name": "APP_DB_PORT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_DB_PORT::"
+        },
+        {
+          "name": "SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SECRET_KEY::"
+        },
+        {
+          "name": "API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_KEY::"
+        },
+        {
+          "name": "ACCESS_TOKEN_EXPIRE_MINUTES",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ACCESS_TOKEN_EXPIRE_MINUTES::"
+        },
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ANTHROPIC_API_KEY::"
+        },
+        {
+          "name": "ANTHROPIC_MODEL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ANTHROPIC_MODEL::"
+        },
+        {
+          "name": "ANTHROPIC_MAX_TOKENS",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ANTHROPIC_MAX_TOKENS::"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:OPENAI_API_KEY::"
+        },
+        {
+          "name": "RUNWAY_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:RUNWAY_API_KEY::"
+        },
+        {
+          "name": "TWILIO_ACCOUNT_SID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_ACCOUNT_SID::"
+        },
+        {
+          "name": "TWILIO_AUTH_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_AUTH_TOKEN::"
+        },
+        {
+          "name": "TWILIO_WEBHOOK_BASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_WEBHOOK_BASE_URL::"
+        },
+        {
+          "name": "WEBSOCKET_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:WEBSOCKET_HOST::"
+        },
+        {
+          "name": "ELEVENLABS_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ELEVENLABS_API_KEY::"
+        },
+        {
+          "name": "FIREFLIES_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FIREFLIES_API_KEY::"
+        },
+        {
+          "name": "GOOGLE_ADS_CLIENT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CLIENT_ID::"
+        },
+        {
+          "name": "GOOGLE_ADS_CLIENT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CLIENT_SECRET::"
+        },
+        {
+          "name": "GOOGLE_ADS_CUSTOMER_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CUSTOMER_ID::"
+        },
+        {
+          "name": "GOOGLE_ADS_DEVELOPER_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_DEVELOPER_TOKEN::"
+        },
+        {
+          "name": "GOOGLE_ADS_LOGIN_CUSTOMER_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_LOGIN_CUSTOMER_ID::"
+        },
+        {
+          "name": "GOOGLE_ADS_REFRESH_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_REFRESH_TOKEN::"
+        },
+        {
+          "name": "GOOGLE_PLACES_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_PLACES_API_KEY::"
+        },
+        {
+          "name": "GOOGLE_SHEETS_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_SHEETS_API_KEY::"
+        },
+        {
+          "name": "CALL_TRACKING_METRICS_ACCOUNT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:CALL_TRACKING_METRICS_ACCOUNT_ID::"
+        },
+        {
+          "name": "CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:CALL_TRACKING_METRICS_BASIC_AUTH_TOKEN::"
+        },
+        {
+          "name": "CTM_ACCESS_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:CTM_ACCESS_KEY::"
+        },
+        {
+          "name": "CTM_SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:CTM_SECRET_KEY::"
+        },
+        {
+          "name": "CTM_WEBHOOK_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:CTM_WEBHOOK_SECRET::"
+        },
+        {
+          "name": "STEDI_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:STEDI_API_KEY::"
+        },
+        {
+          "name": "AWS_ACCESS_KEY_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:AWS_ACCESS_KEY_ID::"
+        },
+        {
+          "name": "AWS_SECRET_ACCESS_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:AWS_SECRET_ACCESS_KEY::"
+        },
+        {
+          "name": "AWS_REGION",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:AWS_REGION::"
+        },
+        {
+          "name": "S3_META_ADS_BUCKET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:S3_META_ADS_BUCKET::"
+        },
+        {
+          "name": "APP_VERSION",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:APP_VERSION::"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:LOG_LEVEL::"
+        },
+        {
+          "name": "ZAPIER_WEBHOOK_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ZAPIER_WEBHOOK_SECRET::"
+        },
+        {
+          "name": "SALESFORCE_WEBHOOK_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_WEBHOOK_SECRET::"
+        },
+        {
+          "name": "SALESFORCE_DNC_STATUSES",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_DNC_STATUSES::"
+        },
+        {
+          "name": "SALESFORCE_DIALABLE_STATUSES",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_DIALABLE_STATUSES::"
+        },
+        {
+          "name": "SALESFORCE_CLIENT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_CLIENT_ID::"
+        },
+        {
+          "name": "SALESFORCE_CLIENT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_CLIENT_SECRET::"
+        },
+        {
+          "name": "SALESFORCE_OAUTH_REDIRECT_URI",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_OAUTH_REDIRECT_URI::"
+        },
+        {
+          "name": "SALESFORCE_LOGIN_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_LOGIN_URL::"
+        },
+        {
+          "name": "SALESFORCE_CONSUMER_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_CONSUMER_KEY::"
+        },
+        {
+          "name": "SALESFORCE_USERNAME",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_USERNAME::"
+        },
+        {
+          "name": "SALESFORCE_PRIVATE_KEY_CONTENT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SALESFORCE_PRIVATE_KEY_CONTENT::"
+        },
+        {
+          "name": "SMTP_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMTP_HOST::"
+        },
+        {
+          "name": "SMTP_PORT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMTP_PORT::"
+        },
+        {
+          "name": "SMTP_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMTP_USER::"
+        },
+        {
+          "name": "SMTP_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMTP_PASSWORD::"
+        },
+        {
+          "name": "FROM_EMAIL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FROM_EMAIL::"
+        },
+        {
+          "name": "FROM_NAME",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FROM_NAME::"
+        },
+        {
+          "name": "FRONTEND_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FRONTEND_URL::"
+        },
+        {
+          "name": "META_ACCESS_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_ACCESS_TOKEN::"
+        },
+        {
+          "name": "META_APP_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_APP_ID::"
+        },
+        {
+          "name": "META_APP_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_APP_SECRET::"
+        },
+        {
+          "name": "META_OAUTH_REDIRECT_URI",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_OAUTH_REDIRECT_URI::"
+        },
+        {
+          "name": "META_AD_ACCOUNT_ID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_AD_ACCOUNT_ID::"
+        },
+        {
+          "name": "META_WEBHOOK_VERIFY_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:META_WEBHOOK_VERIFY_TOKEN::"
+        },
+        {
+          "name": "FREEPIK_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FREEPIK_API_KEY::"
+        },
+        {
+          "name": "GITHUB_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GITHUB_TOKEN::"
+        },
+        {
+          "name": "VERCEL_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:VERCEL_TOKEN::"
+        },
+        {
+          "name": "UNSPLASH_ACCESS_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:UNSPLASH_ACCESS_KEY::"
+        },
+        {
+          "name": "DEFAULT_FACILITY_NPI",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DEFAULT_FACILITY_NPI::"
+        },
+        {
+          "name": "DEFAULT_FACILITY_NAME",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DEFAULT_FACILITY_NAME::"
+        },
+        {
+          "name": "DEFAULT_FACILITY_TAXONOMY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DEFAULT_FACILITY_TAXONOMY::"
+        },
+        {
+          "name": "DEFAULT_FACILITY_EIN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:DEFAULT_FACILITY_EIN::"
+        },
+        {
+          "name": "SENDBLUE_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SENDBLUE_API_KEY::"
+        },
+        {
+          "name": "SENDBLUE_SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SENDBLUE_SECRET_KEY::"
+        },
+        {
+          "name": "REDIS_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:REDIS_PASSWORD::"
+        },
+        {
+          "name": "MAC_MINI_ENABLED",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_ENABLED::"
+        },
+        {
+          "name": "MAC_MINI_POLL_INTERVAL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_POLL_INTERVAL::"
+        },
+        {
+          "name": "MAC_MINI_POLL_LOOKBACK",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_POLL_LOOKBACK::"
+        },
+        {
+          "name": "MAC_MINI_SSH_KEY_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_SSH_KEY_PATH::"
+        },
+        {
+          "name": "MAC_MINI_SSH_TIMEOUT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_SSH_TIMEOUT::"
+        },
+        {
+          "name": "MAC_MINI_MAX_RETRY_ATTEMPTS",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_MAX_RETRY_ATTEMPTS::"
+        },
+        {
+          "name": "MAC_MINI_USE_GEOGRAPHIC_ROUTING",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_USE_GEOGRAPHIC_ROUTING::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_1_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_2_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_3_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_LON::"
+        }
       ],
-      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-celery-beat", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-celery-beat",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
     }
   ]
 }

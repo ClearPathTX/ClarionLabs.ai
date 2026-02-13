@@ -11,7 +11,7 @@ Authentication: X-Device-Key header with shared secret.
 import logging
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -388,7 +388,7 @@ def report_send_result(
 
         if payload.success:
             msg.status = "sent"
-            msg.sent_at = datetime.utcnow()
+            msg.sent_at = datetime.now(timezone.utc)
             if payload.provider_id:
                 msg.message_provider_id = payload.provider_id
             logger.info(f"Message {payload.message_id} sent successfully by device {msg.mac_mini_device_id}")
@@ -432,8 +432,8 @@ def device_heartbeat(
 
         if device:
             device.is_healthy = payload.messages_app_running
-            device.last_health_check = datetime.utcnow()
-            device.updated_at = datetime.utcnow()
+            device.last_health_check = datetime.now(timezone.utc)
+            device.updated_at = datetime.now(timezone.utc)
 
         # Log heartbeat
         health_log = MacMiniHealthLog(
@@ -441,7 +441,7 @@ def device_heartbeat(
             check_type="heartbeat",
             status="success" if payload.messages_app_running else "degraded",
             response_time_ms=0,
-            checked_at=datetime.utcnow(),
+            checked_at=datetime.now(timezone.utc),
         )
         db.add(health_log)
         db.commit()
@@ -453,7 +453,7 @@ def device_heartbeat(
             mem_device = fleet._devices.get(payload.device_id)
             if mem_device:
                 mem_device.is_healthy = payload.messages_app_running
-                mem_device.last_health_check = datetime.utcnow()
+                mem_device.last_health_check = datetime.now(timezone.utc)
         except Exception:
             pass  # Fleet manager may not be initialized in all contexts
 

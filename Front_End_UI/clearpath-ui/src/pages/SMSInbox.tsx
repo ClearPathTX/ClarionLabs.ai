@@ -160,33 +160,32 @@ export const SMSInbox = () => {
   const [showLeadInfoModal, setShowLeadInfoModal] = useState(false)
   const [leadInfoModalData, setLeadInfoModalData] = useState<Lead | null>(null)
 
-  // Load conversations
+  // Ref to track selectedLead for polling interval (avoids stale closure)
+  const selectedLeadRef = useRef<LeadConversation | null>(null)
+  useEffect(() => { selectedLeadRef.current = selectedLead }, [selectedLead])
+
+  // Load conversations and set up polling - recreates interval when search/filter change
   useEffect(() => {
+    setSkip(0)
+    setHasMore(true)
     loadConversations()
     loadStats()
 
     const interval = setInterval(() => {
       loadConversations()
       loadStats()
-      if (selectedLead) {
-        loadMessages(selectedLead.lead.id)
+      if (selectedLeadRef.current) {
+        loadMessages(selectedLeadRef.current.lead.id)
       }
     }, 10000)
 
     return () => clearInterval(interval)
-  }, [])
+  }, [searchTerm, statusFilter])
 
   // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
-
-  // Reload when filters change (reset pagination)
-  useEffect(() => {
-    setSkip(0)
-    setHasMore(true)
-    loadConversations(false)
-  }, [searchTerm, statusFilter])
 
   const getAuthHeaders = () => {
     const token = authApi.getToken()

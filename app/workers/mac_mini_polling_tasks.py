@@ -10,7 +10,7 @@ Celery tasks for Mac mini iMessage fleet:
 import asyncio
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -222,7 +222,7 @@ def health_check_fleet():
     try:
         results = []
         healthy_count = 0
-        heartbeat_threshold = datetime.utcnow() - timedelta(seconds=90)
+        heartbeat_threshold = datetime.now(timezone.utc) - timedelta(seconds=90)
 
         for device in fleet._devices.values():
             # Check last heartbeat from DB
@@ -245,7 +245,7 @@ def health_check_fleet():
 
             # Update in-memory device health
             device.is_healthy = is_healthy
-            device.last_health_check = datetime.utcnow()
+            device.last_health_check = datetime.now(timezone.utc)
 
             if is_healthy:
                 healthy_count += 1
@@ -257,7 +257,7 @@ def health_check_fleet():
                 status="success" if is_healthy else "failed",
                 response_time_ms=0,
                 error_message=None if is_healthy else "No heartbeat received within 90s",
-                checked_at=datetime.utcnow(),
+                checked_at=datetime.now(timezone.utc),
             )
             app_db.add(health_log)
 
@@ -324,7 +324,7 @@ def cleanup_old_health_logs(days_to_keep: int = 7):
     app_db = get_unscoped_session()
 
     try:
-        cutoff_date = datetime.utcnow() - timedelta(days=days_to_keep)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days_to_keep)
 
         deleted_count = (
             app_db.query(MacMiniHealthLog)
