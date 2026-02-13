@@ -3,9 +3,10 @@
 > **Goal:** Create an isolated staging environment so changes can be validated before deploying to production.
 
 **Created:** 2026-02-12
-**Status:** Not Started
-**Estimated Time:** 2-3 hours
-**Estimated Added Cost:** ~$60-70/month
+**Updated:** 2026-02-12
+**Status:** Ready to deploy
+**Estimated Added Cost:** ~$56/month (or $0 when scaled to 0)
+**Setup Script:** `scripts/setup-staging-environment.sh`
 
 ---
 
@@ -15,232 +16,173 @@
 |----------|--------|---------|
 | DNS | Done | `staging.clarionlabs.ai` CNAME → `clearpath-alb` |
 | ALB | Done | `clearpath-alb` with HTTPS listener + ACM wildcard cert (`*.clarionlabs.ai`) |
-| Target Group | Done | `clearpath-backend-tg` (currently pointing to prod services) |
+| Target Group | Done | `clearpath-backend-tg` (ARN: `...targetgroup/clearpath-backend-tg/07b076e45f5aa828`) |
 | VPC / Subnets | Done | Same private subnets as production |
 | Security Groups | Done | Same ECS SG as production |
-| ECR Repos | Done | Can hold `:staging` tagged images alongside `:latest` |
-| Secrets Manager | Partial | `clearpath/prod/env` exists; need a staging copy |
+| ECR Repos | Done | Hold `:staging` tagged images alongside `:latest` |
+| EFS (ML Models) | Done | Shared with production (read-only models) |
+| Task Definitions | Done | 4 JSON files in `ecs-task-defs/` |
+| Dockerfile.nginx | Done | Parameterized with `FRONTEND_HOST` build arg |
 
 ---
 
-## What Needs To Be Created
+## Architecture: Staging vs Production Isolation
 
-### 1. Staging Database
-
-Create a separate database on the same RDS instance (no extra cost):
-
-```bash
-# Connect to RDS via ECS Exec or psql
-psql -h clarion-postgres.cnqa0yi2ao9u.us-east-2.rds.amazonaws.com -U postgres
-
-CREATE DATABASE clearpath_app_db_staging OWNER postgres;
+```
+Production                          Staging
+──────────                          ───────
+clarionlabs.ai                      staging.clarionlabs.ai
+  → Old ALB (retargeted)              → clearpath-alb
+    → clearpath-prod-tg                  → clearpath-backend-tg
+      → ECS backend (nginx+backend)       → ECS backend-staging (nginx+backend)
+        → frontend.clearpath.local          → frontend-staging.clearpath.local
+        → clarion_postgres                   → clarion_postgres_staging
+        → Redis DB 0                        → Redis DB 1
+        → /ecs/clearpath-backend            → /ecs/clearpath-backend-staging
 ```
 
-Then run migrations against it:
-```bash
-aws ecs run-task \
-  --cluster clearpath-prod \
-  --task-definition clearpath-backend-staging \
-  --overrides '{"containerOverrides":[{"name":"backend","command":["alembic","upgrade","head"]},{"name":"nginx","command":["echo","skip"]}]}' \
-  --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
-```
+**Shared resources** (no extra cost): RDS instance, ElastiCache Redis, EFS, ECR repos, VPC/subnets/SGs, IAM roles.
 
-> **Note:** The marketing database (`clarion_postgres`) can be shared between prod and staging since it's read-only from the app's perspective.
+**Isolated per environment:** Database name, Redis DB number, CloudWatch log groups, Cloud Map service discovery, ECS services, Secrets Manager secret.
 
 ---
 
-### 2. Staging Secrets
+## Key Differences from Production
 
-Create a copy of the production secret with staging-specific values:
-
-```bash
-# Export current prod secret (redact/modify as needed)
-aws secretsmanager get-secret-value \
-  --secret-id clearpath/prod/env \
-  --query SecretString --output text | python3 -c "
-import json, sys
-s = json.load(sys.stdin)
-# Override DB to staging
-s['APP_DB_NAME'] = 'clearpath_app_db_staging'
-print(json.dumps(s))
-" > /tmp/staging-secrets.json
-
-# Create staging secret
-aws secretsmanager create-secret \
-  --name clearpath/staging/env \
-  --secret-string file:///tmp/staging-secrets.json \
-  --region us-east-2
-
-# Clean up
-rm /tmp/staging-secrets.json
-```
+| Setting | Production | Staging |
+|---------|-----------|---------|
+| Image tags | `:latest` | `:staging` |
+| `ENVIRONMENT` | `production` | `staging` |
+| `POSTGRES_DB` / `APP_DB_NAME` | `clarion_postgres` | `clarion_postgres_staging` |
+| Redis DB | `/0` | `/1` |
+| `ALLOWED_ORIGINS` | `clarionlabs.ai,www.clarionlabs.ai,staging.clarionlabs.ai` | `staging.clarionlabs.ai` |
+| `FRONTEND_URL` | `https://www.clarionlabs.ai` | `https://staging.clarionlabs.ai` |
+| `TWILIO_WEBHOOK_BASE_URL` | `https://www.clarionlabs.ai/api/v1/outbound-calling` | `https://staging.clarionlabs.ai/api/v1/outbound-calling` |
+| Secrets | `clearpath/prod/env` | `clearpath/staging/env` |
+| Backend CPU/Memory | 1 vCPU / 2 GB | 0.5 vCPU / 1 GB |
+| `DB_POOL_SIZE` | 5 | 3 (backend) / 2 (celery) |
+| Log groups | `/ecs/clearpath-*` | `/ecs/clearpath-*-staging` |
+| Service discovery | `frontend.clearpath.local` | `frontend-staging.clearpath.local` |
+| Nginx sidecar | `FRONTEND_HOST=frontend.clearpath.local` | `FRONTEND_HOST=frontend-staging.clearpath.local` |
 
 ---
 
-### 3. Staging Task Definitions
+## Setup Script
 
-Create 4 staging task definitions. They mirror production but with:
-- Image tags: `:staging` instead of `:latest`
-- Secrets: `clearpath/staging/env` instead of `clearpath/prod/env`
-- Smaller resource allocation (cost savings)
-- `ALLOWED_ORIGINS` includes `https://staging.clarionlabs.ai`
+The setup script handles all 10 steps automatically:
 
-**Files to create in `ecs-task-defs/`:**
-
-| File | Family | CPU | Memory | Notes |
-|------|--------|-----|--------|-------|
-| `clearpath-backend-staging.json` | `clearpath-backend-staging` | 512 | 1024 | Backend + nginx sidecar, `:staging` images |
-| `clearpath-celery-staging.json` | `clearpath-celery-staging` | 512 | 1024 | FARGATE (not SPOT for reliability) |
-| `clearpath-celery-beat-staging.json` | `clearpath-celery-beat-staging` | 256 | 512 | Exactly 1 task |
-| `clearpath-frontend-staging.json` | `clearpath-frontend-staging` | 256 | 512 | `:staging` image |
-
-Key differences from production task definitions:
+```bash
+chmod +x scripts/setup-staging-environment.sh
+./scripts/setup-staging-environment.sh
 ```
-Image tags:       :staging (not :latest)
-Secrets ARN:      clearpath/staging/env (not clearpath/prod/env)
-ALLOWED_ORIGINS:  https://staging.clarionlabs.ai
-ENVIRONMENT:      staging
-DB_POOL_SIZE:     3 (smaller)
-DB_MAX_OVERFLOW:  5 (smaller)
-```
+
+**What the script does:**
+
+| Step | Action | Notes |
+|------|--------|-------|
+| 1 | Create staging database | Prompts you to run `CREATE DATABASE` via ECS Exec or psql |
+| 2 | Create staging secrets | Clones prod secret, overrides `APP_DB_NAME` |
+| 3 | Create CloudWatch log groups | 5 groups with 14-day retention |
+| 4 | Create Cloud Map service discovery | `frontend-staging.clearpath.local` |
+| 5 | Build and push `:staging` images | All 4 images (backend, nginx, celery, frontend) |
+| 6 | Register task definitions | Injects actual secret ARN into task defs |
+| 7 | Clean staging target group | Verifies staging TG is ready |
+| 8 | Create ECS services | 4 services with ECS Exec enabled |
+| 9 | Run Alembic migrations | One-off task against staging DB |
+| 10 | Verify | Checks service health + endpoint |
+
+**Prerequisites:**
+- AWS CLI v2 configured with appropriate permissions
+- Docker running locally
+- `jq` installed (`brew install jq`)
+- Staging database created (step 1 prompts for this)
 
 ---
 
-### 4. Staging ECS Services
+## Task Definitions
 
-Create 4 services in the same `clearpath-prod` cluster:
+4 staging task definitions in `ecs-task-defs/`:
 
-```bash
-# Backend (register with staging target group)
-aws ecs create-service \
-  --cluster clearpath-prod \
-  --service-name clearpath-backend-staging \
-  --task-definition clearpath-backend-staging \
-  --desired-count 1 \
-  --launch-type FARGATE \
-  --enable-execute-command \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}" \
-  --load-balancers "targetGroupArn=arn:aws:elasticloadbalancing:us-east-2:101248947959:targetgroup/clearpath-backend-tg/07b076e45f5aa828,containerName=nginx,containerPort=80" \
-  --deployment-configuration "maximumPercent=200,minimumHealthyPercent=100"
-
-# Celery worker (1 task, no auto-scaling)
-aws ecs create-service \
-  --cluster clearpath-prod \
-  --service-name clearpath-celery-staging \
-  --task-definition clearpath-celery-staging \
-  --desired-count 1 \
-  --launch-type FARGATE \
-  --enable-execute-command \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
-
-# Celery beat (exactly 1)
-aws ecs create-service \
-  --cluster clearpath-prod \
-  --service-name clearpath-celery-beat-staging \
-  --task-definition clearpath-celery-beat-staging \
-  --desired-count 1 \
-  --launch-type FARGATE \
-  --enable-execute-command \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
-
-# Frontend (with service discovery - needs separate registration)
-aws ecs create-service \
-  --cluster clearpath-prod \
-  --service-name clearpath-frontend-staging \
-  --task-definition clearpath-frontend-staging \
-  --desired-count 1 \
-  --launch-type FARGATE \
-  --enable-execute-command \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}" \
-  --service-registries "registryArn=<staging-service-discovery-arn>"
-```
-
-> **Note:** The staging frontend needs its own Cloud Map service discovery registration (e.g., `frontend-staging.clearpath.local`) so the staging nginx sidecar routes to the staging frontend, not production.
+| File | Family | CPU | Memory | Key Config |
+|------|--------|-----|--------|------------|
+| `clearpath-backend-staging.json` | `clearpath-backend-staging` | 0.5 vCPU | 1 GB | Backend + nginx sidecar, EFS mount, staging secrets |
+| `clearpath-celery-staging.json` | `clearpath-celery-staging` | 0.5 vCPU | 1 GB | FARGATE (not SPOT), `stopTimeout: 120` |
+| `clearpath-celery-beat-staging.json` | `clearpath-celery-beat-staging` | 0.25 vCPU | 0.5 GB | Beat command override, exactly 1 task |
+| `clearpath-frontend-staging.json` | `clearpath-frontend-staging` | 0.25 vCPU | 0.5 GB | Built with `VITE_API_URL=https://staging.clarionlabs.ai` |
 
 ---
 
-### 5. Retarget Staging ALB
+## Nginx Sidecar: FRONTEND_HOST Build Arg
 
-Currently the staging target group (`clearpath-backend-tg`) is registered with production backend tasks. After creating the staging backend service (step 4), **deregister production** from the staging TG and let the staging service register itself.
-
-Update the production backend service to remove the staging TG:
-```bash
-aws ecs update-service \
-  --cluster clearpath-prod \
-  --service clearpath-backend \
-  --load-balancers "[{\"targetGroupArn\":\"arn:aws:elasticloadbalancing:us-east-2:101248947959:targetgroup/clearpath-prod-tg/d9251a33a3293b2a\",\"containerName\":\"nginx\",\"containerPort\":80}]"
-```
-
----
-
-### 6. Staging Service Discovery
-
-Create a separate service discovery entry for the staging frontend:
+The `Dockerfile.nginx` accepts a build arg to control which frontend service to proxy to:
 
 ```bash
-aws servicediscovery create-service \
-  --name frontend-staging \
-  --namespace-id <clearpath.local-namespace-id> \
-  --dns-config "NamespaceId=<ns-id>,DnsRecords=[{Type=A,TTL=10}]" \
-  --health-check-custom-config FailureThreshold=1
+# Production (default)
+docker build -f Dockerfile.nginx .
+
+# Staging
+docker build --build-arg FRONTEND_HOST=frontend-staging.clearpath.local -f Dockerfile.nginx .
 ```
 
-The staging nginx sidecar Dockerfile needs to point to `frontend-staging.clearpath.local` instead of `frontend.clearpath.local`.
+This ensures the staging nginx sidecar routes to `frontend-staging.clearpath.local` instead of `frontend.clearpath.local`, so staging traffic never hits the production frontend.
 
 ---
 
 ## Deploy Workflow
 
-Once staging is set up, the deploy-before-production workflow is:
+### Option A: GitHub Actions (Recommended)
 
-```
-1. Build images with changes
-2. Tag as :staging, push to ECR
-3. Update staging task definitions → ECS rolls out new tasks
-4. Test at staging.clarionlabs.ai
-5. If good: re-tag :staging as :latest, push to ECR
-6. Update production task definitions → ECS rolls out new tasks
-```
+Go to **Actions > Deploy to ECS** in GitHub and click **Run workflow**:
 
-### Quick Deploy Commands
+| Input | Staging | Production |
+|-------|---------|------------|
+| Environment | `staging` | `production` |
+| Services | `all` (or `backend`, `celery`, `frontend`) | `all` |
+| Skip build | `false` (builds new images) | `false` |
+
+The workflow builds images, pushes to ECR with the correct tag (`:staging` or `:latest`), forces new ECS deployments, waits for stabilization, and runs a health check.
+
+### Option B: Local Deploy Script
+
+For emergencies or debugging when GitHub Actions is unavailable:
 
 ```bash
-# --- Deploy to Staging ---
-# Build
-docker build -t 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:staging -f Dockerfile .
-docker build -t 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:staging -f Dockerfile.nginx .
-docker build -t 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:staging -f Dockerfile.celery .
-# Frontend built separately (see deploy.sh)
+# Deploy all services to staging
+./scripts/deploy-ecs.sh --env staging
 
-# Push
-docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:staging
-docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:staging
-docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:staging
+# Deploy only backend to staging, then wait for stabilization
+./scripts/deploy-ecs.sh --env staging --service backend --wait
 
-# Force new deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-backend-staging --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-celery-staging --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-celery-beat-staging --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-frontend-staging --force-new-deployment
+# Deploy to production
+./scripts/deploy-ecs.sh --env production
 
-# --- Promote to Production ---
-# Re-tag staging images as latest
-docker pull 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:staging
-docker tag 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:staging 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
-docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
-# Repeat for nginx, celery-worker, frontend
+# Skip build (just force new deployment with existing images)
+./scripts/deploy-ecs.sh --env staging --skip-build
+```
 
-# Force new deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-backend --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-celery --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-celery-beat --force-new-deployment
-aws ecs update-service --cluster clearpath-prod --service clearpath-frontend --force-new-deployment
+> **Note:** The frontend and nginx images bake in environment-specific URLs at build time (`VITE_API_URL` and `FRONTEND_HOST`), so each environment gets its own build. Backend and celery images use runtime environment variables.
+
+---
+
+## Cost Savings: Scale to Zero
+
+Scale staging services to 0 when not in use (reduces cost to $0):
+
+```bash
+# Scale down (saves ~$56/month)
+for svc in clearpath-backend-staging clearpath-celery-staging clearpath-celery-beat-staging clearpath-frontend-staging; do
+  aws ecs update-service --cluster clearpath-prod --service $svc --desired-count 0 --region us-east-2
+done
+
+# Scale back up
+for svc in clearpath-backend-staging clearpath-celery-staging clearpath-celery-beat-staging clearpath-frontend-staging; do
+  aws ecs update-service --cluster clearpath-prod --service $svc --desired-count 1 --region us-east-2
+done
 ```
 
 ---
 
-## Cost Breakdown (Staging Addition)
+## Cost Breakdown
 
 | Service | Specs | Monthly Cost |
 |---------|-------|-------------|
@@ -249,27 +191,26 @@ aws ecs update-service --cluster clearpath-prod --service clearpath-frontend --f
 | Celery Beat (staging) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
 | Frontend (staging) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
 | Database | Same RDS, separate DB | $0 |
-| Redis | Shared ElastiCache | $0 |
-| **Total** | | **~$56/month** |
-
-> **Cost optimization:** Scale staging services to 0 when not in use (`aws ecs update-service --desired-count 0`). Only spin up when deploying/testing changes.
+| Redis | Shared ElastiCache, DB 1 | $0 |
+| CloudWatch Logs | 14-day retention | ~$1 |
+| **Total (always on)** | | **~$57/month** |
+| **Total (scaled to 0)** | | **~$0/month** |
 
 ---
 
 ## Checklist
 
-- [ ] Create `clearpath_app_db_staging` database on RDS
+- [x] Create `clarion_postgres_staging` database on RDS
+- [x] Copy production data to staging (`pg_dump | psql`)
 - [ ] Create `clearpath/staging/env` secret in Secrets Manager
-- [ ] Create staging service discovery entry (`frontend-staging.clearpath.local`)
-- [ ] Create staging nginx Dockerfile variant (points to `frontend-staging.clearpath.local`)
+- [ ] Create CloudWatch log groups (5 staging groups, 14-day retention)
+- [ ] Create staging Cloud Map entry (`frontend-staging.clearpath.local`)
 - [ ] Build and push `:staging` tagged images (backend, nginx, celery-worker, frontend)
-- [ ] Create 4 staging task definitions (in `ecs-task-defs/`)
-- [ ] Register staging task definitions
-- [ ] Deregister production from staging target group
+- [ ] Register 4 staging task definitions
 - [ ] Create 4 staging ECS services
 - [ ] Run Alembic migrations against staging DB
 - [ ] Verify `staging.clarionlabs.ai` loads correctly
-- [ ] Test full deploy workflow (staging → production promotion)
+- [ ] Test deploy workflow (staging → production promotion)
 
 ---
 
@@ -284,5 +225,9 @@ aws ecs update-service --cluster clearpath-prod --service clearpath-frontend --f
 | Private Subnets | `subnet-089b98fccbc590247`, `subnet-08d4c54a342129324` |
 | ECS SG | `sg-093af133e442f1a78` |
 | Secrets (prod) | `clearpath/prod/env-Sw2Iqp` |
-| Secrets (staging) | `clearpath/staging/env` (to be created) |
+| Secrets (staging) | `clearpath/staging/env` (created by setup script) |
 | Service Discovery NS | `clearpath.local` |
+| Service Discovery (prod) | `frontend.clearpath.local` |
+| Service Discovery (staging) | `frontend-staging.clearpath.local` (created by setup script) |
+| Redis (prod) | `rediss://master.clearpath-redis....:6379/0` |
+| Redis (staging) | `rediss://master.clearpath-redis....:6379/1` |

@@ -1480,9 +1480,9 @@ These are separate projects to pursue after the migration is stable:
 
 | Priority | Project | Status | Benefit |
 |----------|---------|--------|---------|
-| **Critical** | **CloudWatch alarms and dashboard** | **Not started** | **Add within first week.** Minimum: ALB 5xx rate, unhealthy target count, ECS task failure count, RDS CPU/memory/connections. Without this, failures are silent. |
+| **Critical** | **CloudWatch alarms and dashboard** | **Ready to deploy** | Script at `scripts/setup-cloudwatch-alarms.sh`. Creates SNS topic, 19 alarms (ALB, ECS, RDS, Redis), and dashboard. Run and confirm SNS email subscription. |
 | High | Migrate auto-dialer state to Redis | Not started | Enables horizontal backend scaling (desiredCount > 1) and safe rolling deploys with no session loss |
-| High | Staging environment | Planned | Infrastructure ready (ALB, DNS, cert). Needs separate services/DB/secrets. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
+| High | Staging environment | **Ready to deploy** | Setup script + task defs + parameterized nginx created. Run `scripts/setup-staging-environment.sh`. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
 | Medium | Tenant onboarding automation | Not started | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. **Prerequisite:** finalize multi-tenant `organizations` table |
 | Medium | Move frontend to S3 + CloudFront | Not started | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
 | Medium | Set up CI/CD pipeline | Not started | Push to ECR triggers automatic ECS rolling deploy |
