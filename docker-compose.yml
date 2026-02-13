@@ -47,7 +47,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
       - ANTHROPIC_MAX_TOKENS=${ANTHROPIC_MAX_TOKENS:-4096}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
@@ -194,7 +194,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - RUNWAY_API_KEY=${RUNWAY_API_KEY}
 
@@ -302,7 +302,7 @@ services:
 
       # AI/ML
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-3-5-sonnet-20241022}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-4-5-20250929}
 
       # Stedi API (for B.E.N. Insurance Eligibility)
       - STEDI_API_KEY=${STEDI_API_KEY}
