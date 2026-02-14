@@ -93,7 +93,7 @@ class MacMiniFleetManager:
             logger.warning("Mac mini fleet disabled: missing device configuration")
             return
 
-        for device_id in range(1, 5):
+        for device_id in range(1, 6):
             config = devices_config.get(device_id)
             if not config:
                 logger.warning(f"Device {device_id} not configured, skipping")

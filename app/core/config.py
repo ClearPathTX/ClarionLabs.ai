@@ -328,6 +328,18 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_4_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_4_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_4_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_4_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
 
+    # Device 5: Florida (West Palm Beach) - second FL device
+    MAC_MINI_DEVICE_5_HOST: str = os.getenv("MAC_MINI_DEVICE_5_HOST", "")
+    MAC_MINI_DEVICE_5_PHONE: str = os.getenv("MAC_MINI_DEVICE_5_PHONE", "")
+    MAC_MINI_DEVICE_5_STATE: str = os.getenv("MAC_MINI_DEVICE_5_STATE", "FL")
+    MAC_MINI_DEVICE_5_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_5_AREA_CODE", "561")
+    MAC_MINI_DEVICE_5_LAT: float = float(os.getenv("MAC_MINI_DEVICE_5_LAT", "26.7153"))
+    MAC_MINI_DEVICE_5_LON: float = float(os.getenv("MAC_MINI_DEVICE_5_LON", "-80.0534"))
+    MAC_MINI_DEVICE_5_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_5_SSH_USER", "smith")
+    MAC_MINI_DEVICE_5_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_5_SSH_PORT", "22")
+    MAC_MINI_DEVICE_5_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_5_SCRIPT_PATH", "/Users/smith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_5_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_5_DB_PATH", "/Users/smith/Library/Messages/chat.db")
+
     # Geographic Routing Toggle
     MAC_MINI_USE_GEOGRAPHIC_ROUTING: bool = os.getenv("MAC_MINI_USE_GEOGRAPHIC_ROUTING", "true").lower() == "true"
 
@@ -407,6 +419,18 @@ class Settings(BaseSettings):
                 "ssh_port": int(self.MAC_MINI_DEVICE_4_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_4_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_4_DB_PATH,
+            },
+            5: {
+                "host": self.MAC_MINI_DEVICE_5_HOST,
+                "phone": self.MAC_MINI_DEVICE_5_PHONE,
+                "state": self.MAC_MINI_DEVICE_5_STATE,
+                "area_code": self.MAC_MINI_DEVICE_5_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_5_LAT,
+                "lon": self.MAC_MINI_DEVICE_5_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_5_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_5_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_5_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_5_DB_PATH,
             },
         }
 
