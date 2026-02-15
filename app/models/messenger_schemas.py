@@ -94,12 +94,10 @@ class ConversationListResponse(BaseModel):
 # Stats schemas
 class MessengerStats(BaseModel):
     """Statistics for the messenger dashboard"""
-    total_messages_sent: int = 0
-    total_messages_received: int = 0
-    total_conversations: int = 0
-    unread_conversations: int = 0
-    pending_messages: int = 0
-    failed_messages: int = 0
+    messages_sent_today: int = 0
+    replies_received_today: int = 0
+    active_conversations: int = 0
+    pending_replies: int = 0
 
 
 # Send message response
