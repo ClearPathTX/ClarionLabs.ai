@@ -1,6 +1,8 @@
 """
 Celery application configuration
 """
+import ssl
+
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
@@ -30,16 +32,23 @@ celery_app = Celery(
 )
 
 # Celery configuration
-celery_app.conf.update(
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
-    timezone='UTC',
-    enable_utc=True,
-    task_track_started=True,
-    task_time_limit=30 * 60,  # 30 minutes max
-    task_soft_time_limit=25 * 60,  # 25 minutes soft limit
-)
+celery_config = {
+    'task_serializer': 'json',
+    'accept_content': ['json'],
+    'result_serializer': 'json',
+    'timezone': 'UTC',
+    'enable_utc': True,
+    'task_track_started': True,
+    'task_time_limit': 30 * 60,  # 30 minutes max
+    'task_soft_time_limit': 25 * 60,  # 25 minutes soft limit
+}
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 # Scheduled tasks
 celery_app.conf.beat_schedule = {

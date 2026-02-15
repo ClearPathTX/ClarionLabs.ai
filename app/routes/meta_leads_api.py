@@ -841,8 +841,8 @@ async def bulk_sync_all_leads(
                             facility_name=new_lead.facility_name,
                             organization_id=ctx.org_id,
                         )
-                    except Exception:
-                        pass  # Lead sync failure should never block the sync-all flow
+                    except Exception as e:
+                        logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
 
             # Record form result
             form_results.append(FormSyncResult(
