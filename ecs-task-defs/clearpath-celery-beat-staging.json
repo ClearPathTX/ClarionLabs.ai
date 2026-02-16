@@ -37,7 +37,8 @@
         {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:ANTHROPIC_API_KEY::"},
         {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_ACCOUNT_SID::"},
         {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_AUTH_TOKEN::"},
-        {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"}
+        {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"},
+        {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_BASE_URL::"}
       ],
       "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-celery-beat-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
     }

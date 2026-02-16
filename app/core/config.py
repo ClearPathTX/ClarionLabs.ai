@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
+    # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
+    API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
+
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
@@ -182,7 +185,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -201,7 +204,7 @@ class Settings(BaseSettings):
     SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
     SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
         "SALESFORCE_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+        "https://api.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
     )
 
     # Salesforce Integration Features
@@ -238,14 +241,14 @@ class Settings(BaseSettings):
     # Base URL for Twilio webhooks (must be publicly accessible)
     TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
         "TWILIO_WEBHOOK_BASE_URL",
-        "https://www.clarionlabs.ai/api/v1/outbound-calling"
+        "https://api.clarionlabs.ai"
     )
 
     # WebSocket host for OpenAI Real-Time API bridge
     # Must support wss:// connections
     WEBSOCKET_HOST: str = os.getenv(
         "WEBSOCKET_HOST",
-        "wss://www.clarionlabs.ai/api/v1/outbound-calling"
+        "wss://api.clarionlabs.ai"
     )
 
     # OpenAI API for Real-Time Voice API
