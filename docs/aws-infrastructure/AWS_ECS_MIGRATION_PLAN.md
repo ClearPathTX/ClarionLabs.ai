@@ -3,8 +3,8 @@
 > **Goal:** Migrate from single EC2 instance to scalable ECS Fargate architecture to eliminate disk space issues and enable auto-scaling.
 
 **Created:** 2026-01-23
-**Updated:** 2026-02-12
-**Status:** Complete (Production live on ECS, EC2 stopped)
+**Updated:** 2026-02-16
+**Status:** Complete (Production live on ECS, EC2 terminated, all cleanup done)
 **Completed:** 2026-02-12
 **Cluster ARN:** `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
 
@@ -158,7 +158,7 @@ All three systems use **separate Redis brokers** and **separate codebases**, so 
 | Managed SSL | ACM auto-renewing certificates on ALB (no more manual cert files) |
 | Persistent ML models | EFS mount shared across all tasks, survives restarts |
 
-> **Note on auto-scaling:** Backend auto-scaling is **deferred** until the in-memory dialer state is migrated to Redis (see Critical Issue #1). Backend starts at `desiredCount=1`. Celery workers can scale independently.
+> **Note on auto-scaling:** ~~Backend auto-scaling was deferred until dialer state migration to Redis.~~ **Dialer state migrated to Redis (2026-02-13).** Backend can now scale horizontally (`desiredCount > 1`). Celery workers scale independently via CPU-based auto-scaling.
 
 ---
 
@@ -166,26 +166,20 @@ All three systems use **separate Redis brokers** and **separate codebases**, so 
 
 These issues were identified through codebase analysis and **must be addressed** for a successful migration.
 
-### Issue 1: In-Memory Auto-Dialer State (BLOCKER for horizontal scaling)
+### Issue 1: In-Memory Auto-Dialer State — RESOLVED (2026-02-13)
 
-**File:** `app/services/auto_dialer_service.py` (line ~4001)
+**File:** `app/services/auto_dialer_service.py`, `app/services/dialer_redis_store.py`
 
-The `RepDialerSessionManager` is a per-process singleton holding a `Dict[int, AutoDialerService]` of all active rep dialer sessions **entirely in memory**. Each `AutoDialerService` instance holds:
+The `RepDialerSessionManager` previously held all active rep dialer sessions **entirely in memory**. Each `AutoDialerService` instance held lead queues, active calls, call history, config, and more.
 
-- `_lead_queue` -- deque of leads to call
-- `_active_calls` -- Dict of call_sid to DialerCall
-- `_call_history` -- list of recent calls
-- `_pending_decision_lead_id` -- lead awaiting claim/keep
-- `_scheduled_leads` -- leads waiting for retry
-- `_blocked_numbers` -- DNC list
-- `_dialing_task` -- asyncio background loop
-- Per-rep config, facility assignments, round-robin tracking
+**Why this broke with multiple tasks:** Twilio webhooks routed to a different ECS task than the one holding the session would lose the call event.
 
-**Why this breaks with multiple tasks:** Twilio webhooks (`POST /auto-dialer/webhook/call-status?call_sid=XXX`) need to find the rep session that owns a call_sid. If ALB routes the webhook to a different ECS task than the one holding the session, the call event is **lost**. Admin WebSocket dashboard also reads from this in-memory state.
+**Resolution (applied 2026-02-13, commit `de20649`):** All dialer state migrated to Redis via `dialer_redis_store.py`. Webhook handlers in `webhooks.py` perform Redis O(1) lookup (`get_call_from_redis`) for cross-instance call routing. When a webhook arrives at an instance that doesn't own the call in memory, it falls back to Redis-only handlers (`_handle_answered_via_redis`, `_handle_status_via_redis`, `_handle_dial_status_via_redis`) that read/write state directly.
 
-**Resolution: Run backend at `desiredCount=1` initially.** This matches current behavior (single uvicorn worker). You still get all other ECS benefits: no disk issues, CloudWatch logs, managed infra. Migrate state to Redis as a follow-up project to unlock horizontal scaling.
-
-> **Deploy-Time Impact:** Even with `desiredCount=1`, rolling deploys (`maximumPercent=200, minimumHealthyPercent=100`) briefly run **two** backend tasks. The old task — holding all active dialer sessions — is drained and killed once the new task is healthy. Any active auto-dialer sessions are **lost** during deployment. **Mitigation:** Deploy only during off-hours when no dialer sessions are active, or use `minimumHealthyPercent=0` (accepts brief downtime, but avoids two instances running simultaneously). Document this as a known constraint until dialer state is migrated to Redis.
+**This unblocks:**
+- Horizontal backend scaling (`desiredCount > 1`)
+- Safe rolling deploys with no session loss
+- ALB can route webhooks to any instance
 
 ---
 
@@ -312,16 +306,19 @@ FARGATE_SPOT can terminate tasks with a **2-minute warning** (SIGTERM). If a Cel
 
 ---
 
-### Issue 12: SQLAlchemy Connection Pool Configuration
+### Issue 12: SQLAlchemy Connection Pool Configuration — RESOLVED (2026-02-13)
 
 The RDS scaling plan covers `max_connections` at the instance level but doesn't address SQLAlchemy pool settings in the application. Each Celery worker runs `--concurrency=4` (prefork), creating 4 child processes, each with its own connection pool (default: `pool_size=5`, `max_overflow=10` = up to 15 connections per process).
 
 **Math:** 2 Celery workers x 4 processes x 15 max connections = **120 connections** from Celery alone, plus the backend's pool. With auto-scaling to 5 workers, that's **300+ connections** — approaching the `db.t3.medium` limit of 342.
 
-**Resolution:**
-- Configure `pool_size=3, max_overflow=5` in SQLAlchemy engine creation for Celery workers
-- Configure `pool_size=5, max_overflow=10` for the backend
-- Add `pool_pre_ping=True` to handle stale connections after network hiccups
+**Resolution (applied 2026-02-13):**
+- Pool settings in `app/db/session.py` updated to `pool_size=20, max_overflow=30` (env-configurable via `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`)
+- `pool_timeout=10` (fail-fast instead of 30s default — prevents cascading failures)
+- `pool_pre_ping=True` to handle stale connections after network hiccups
+- Added pool monitoring via SQLAlchemy `checkout`/`checkin` event listeners — logs warnings when overflow is active
+- Health check endpoint (`/health`) made resilient to pool exhaustion — returns 200 with `"database": "degraded"` instead of 503
+- **Root cause fix:** Refactored endpoints that held DB connections during slow external HTTP calls (Salesforce, Meta API). Key pattern: expunge ORM objects, release connection, make HTTP calls, use short-lived `SessionLocal()` for updates
 - Monitor connection count via RDS Performance Insights
 - Consider RDS Proxy or PgBouncer sidecar if connection count becomes a bottleneck at scale
 
@@ -757,15 +754,19 @@ result_backend_transport_options = {'ssl_cert_reqs': ssl.CERT_REQUIRED}
 ```
 Update all Redis connection strings to use `rediss://` (double-s for TLS). Test connectivity from a container in the same VPC before deploying.
 
-**Configure SQLAlchemy connection pools:**
-In database session configuration (`app/database.py` or equivalent):
+**Configure SQLAlchemy connection pools (DONE 2026-02-13):**
+In `app/db/session.py`:
 ```python
-# Backend
-engine = create_engine(DATABASE_URL, pool_size=5, max_overflow=10, pool_pre_ping=True)
-
-# Celery workers (more conservative — each prefork child gets its own pool)
-engine = create_engine(DATABASE_URL, pool_size=3, max_overflow=5, pool_pre_ping=True)
+POOL_SETTINGS = {
+    "poolclass": QueuePool,
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "20")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+    "pool_timeout": 10,        # Fail fast instead of blocking 30s
+    "pool_recycle": 1800,
+    "pool_pre_ping": True,
+}
 ```
+Pool monitoring events log warnings when overflow connections are active. Health check (`/health`) returns 200 with degraded DB status instead of 503 when pool is exhausted.
 
 **Add CORS flexibility for pre-cutover testing:**
 Ensure `ALLOWED_ORIGINS` is read from an environment variable (not hardcoded). During testing, temporarily include `https://ecs-test.clarionlabs.ai`. Remove after DNS cutover.
@@ -1371,18 +1372,41 @@ Compare to current EC2 (t3.medium + EBS) + current RDS: ~$90-110/month
 
 **Actual:** Started with `desiredCount=1` with auto-scaling (1→4 tasks, 70% CPU target). FARGATE_SPOT capacity provider.
 
+### Connection Pool Exhaustion Fix (2026-02-13)
+
+**Problem:** With a single user, `submit_lead_decision` caused a complete 504 outage (`QueuePool limit of size 5 overflow 10 reached`). The endpoint held a DB connection for ~50 seconds while making 5 sequential Salesforce HTTP calls. Combined with aggressive frontend polling (3 requests every 2s), the pool was exhausted instantly.
+
+**Fixes applied (commit `d2d9470`):**
+
+1. **Backend — Release DB before external HTTP calls:**
+   - `app/routes/auto_dialer/my.py`: `submit_lead_decision` now expunges ORM objects and uses short-lived `SessionLocal()` for post-HTTP updates
+   - `app/services/salesforce_service.py`: `find_or_query_salesforce_lead_id()` no longer accepts a DB session — callers handle caching
+   - `app/routes/saas_meta_api.py`: Removed unused `db: Session = Depends(get_db)` from 4 Meta API endpoints
+
+2. **Backend — Pool capacity and monitoring:**
+   - `app/db/session.py`: `pool_size=20, max_overflow=30, pool_timeout=10` (env-configurable)
+   - Added `checkout`/`checkin` event listeners that log warnings when overflow is active
+
+3. **Backend — Resilient health check:**
+   - `app/main.py`: `/health` no longer uses `Depends(get_db)` — manually creates a session with try/except, returns 200 with `"database": "degraded"` on pool exhaustion (prevents ALB killing containers)
+
+4. **Frontend — Reduce polling aggression:**
+   - `AutoDialer.tsx`: Poll interval increased from 2s to 5s
+   - Added `visibilitychange` listener — all polling pauses when browser tab is hidden
+   - WebSocket reconnection uses exponential backoff (3s→6s→12s→...→60s max)
+
 ---
 
 ## Rollback Plan
 
-> **Post-migration note:** EC2 `i-06a9e44306bdcfe66` is **stopped** as of 2026-02-12. It can be started again if needed, but the old Redis data on the EC2 instance is stale (ECS uses ElastiCache now). The database is shared, so no data migration is needed for rollback.
+> **Post-migration note:** EC2 `i-06a9e44306bdcfe66` was **terminated** on 2026-02-16. The old EC2 target group (`clarionlabs-tg`) and security group (`clearpath-sg-prod`) have also been deleted. EC2 rollback is no longer possible. ECS is the sole production environment.
 
-If critical issues occur:
+**Current rollback strategy (ECS-only):**
 
-1. **ALB Rollback:** Retarget old ALB's HTTPS listener back to the old EC2 target group (`clarionlabs-tg`)
-2. **Start EC2:** `aws ec2 start-instances --instance-ids i-06a9e44306bdcfe66`, then restart Docker Compose
-3. **Data is safe:** RDS is external, same database used by both EC2 and ECS
-4. **Redis:** EC2's local Redis will have stale data; Celery tasks in ElastiCache will be lost on rollback
+1. **Service rollback:** Update ECS service to previous task definition revision (`aws ecs update-service --force-new-deployment --task-definition clearpath-backend:N`)
+2. **Image rollback:** ECR retains previous image tags — redeploy the last known-good tag
+3. **Data is safe:** RDS is external and not affected by ECS rollbacks
+4. **Database rollback:** Run `alembic downgrade -1` as a one-off ECS task if a migration causes issues
 
 ---
 
@@ -1422,7 +1446,7 @@ After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test
 - [x] Enable Performance Insights (free, 7-day retention)
 - [x] Upgrade RDS instance to at least `db.t3.medium` (4 GB RAM)
 - [x] Verify application reconnects after upgrade (test all endpoints)
-- [ ] Review top queries in Performance Insights, add missing indexes if needed
+- [x] Review top queries in Performance Insights, add missing indexes if needed — Added 7 composite indexes in migration `046_add_analytics_composite_indexes` (2026-02-16). Refactored N+1 trend loop in `analytics_api.py` (42 queries → 2 batch queries).
 
 ### Phase 2: Infrastructure
 - [x] Create ECR repositories (4: backend, nginx, celery-worker, frontend)
@@ -1445,7 +1469,7 @@ After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test
 ### Phase 3: Deploy
 - [x] Remove `logger.add("logs/...")` from `call_note_analysis_tasks.py`
 - [x] Configure Redis TLS (`rediss://` URLs + Celery `broker_use_ssl` settings)
-- [x] Configure SQLAlchemy connection pools (`pool_size`, `max_overflow`, `pool_pre_ping`) — backend: 5+10, celery: 3+5
+- [x] Configure SQLAlchemy connection pools (`pool_size=20`, `max_overflow=30`, `pool_timeout=10`, `pool_pre_ping=True`) — env-configurable, pool monitoring events added (2026-02-13)
 - [x] Ensure `ALLOWED_ORIGINS` reads from env var (include test subdomain for testing)
 - [x] Create `Dockerfile.nginx` with baked-in config — rewrote with variable-based `proxy_pass` for lazy DNS resolution
 - [x] Update nginx.conf for ECS (backend = localhost, frontend = service discovery, add `resolver` directive for low TTL)
@@ -1466,13 +1490,13 @@ After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test
 - [x] Rebuild frontend image with production API URL
 - [x] Update `ALLOWED_ORIGINS` to remove test subdomain — staging kept in ALLOWED_ORIGINS
 - [x] ~~Update DNS to ALB (Route 53)~~ — **Deviation:** Retargeted old ALB listener instead (see notes)
-- [ ] Update Twilio production webhook URLs to production domain — **verify these are hitting ECS correctly**
+- [x] Update Twilio production webhook URLs to production domain — verified hitting ECS correctly (2026-02-13)
 - [x] Monitor for 24-48 hours
 - [x] Stop EC2 instance — `i-06a9e44306bdcfe66` stopped 2026-02-12
-- [ ] Wait 1 week — then terminate
-- [ ] Terminate EC2 instance
+- [x] Wait 1 week — then terminate
+- [x] Terminate EC2 instance — terminated 2026-02-16
 - [x] Clean up: deleted 30 obsolete EC2-era files (2 old workflows, 18 deployment docs, 9 deployment scripts, `docker-compose.prod.yml`)
-- [ ] Clean up: old `clarionlabs-tg` target group, unused EBS volumes, old SSL cert files from repo
+- [x] Clean up (2026-02-16): Deleted `clarionlabs-tg` target group (orphaned, 0 targets, no ALB) and `clearpath-sg-prod` SG (`sg-06aa58cab4919da34`, orphaned, 0 ENIs). No unused EBS volumes found. SSL cert files already removed from repo. Both ACM certs in use (one per ALB). All other SGs in active use.
 
 ---
 
@@ -1485,10 +1509,10 @@ These are separate projects to pursue after the migration is stable:
 | ~~**Critical**~~ | ~~**CloudWatch alarms and dashboard**~~ | **Complete** (2026-02-12) | 19 alarms (ALB, ECS, RDS, Redis) + dashboard deployed via `scripts/setup-cloudwatch-alarms.sh`. SNS topic active. |
 | ~~High~~ | ~~Staging environment~~ | **Complete** (2026-02-12) | All 4 staging services running on ECS. DB: `clarion_postgres_staging`. URL: `https://staging.clarionlabs.ai`. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
 | ~~Medium~~ | ~~CI/CD pipeline~~ | **Complete** (2026-02-12) | GitHub Actions workflow (`.github/workflows/deploy-ecs.yml`) with manual trigger, env selection, service selection. Local fallback: `scripts/deploy-ecs.sh`. IAM user + GitHub secrets configured. |
-| High | Migrate auto-dialer state to Redis | Not started | Enables horizontal backend scaling (desiredCount > 1) and safe rolling deploys with no session loss |
+| ~~High~~ | ~~Migrate auto-dialer state to Redis~~ | **Complete** (2026-02-13, commit `de20649`) | Dialer state (active calls, config, counters, lead queues) stored in Redis via `dialer_redis_store.py`. Webhook handlers (`webhooks.py`) do Redis O(1) lookup for cross-instance call routing. Enables horizontal backend scaling (`desiredCount > 1`) and safe rolling deploys with no session loss. |
 | Medium | Tenant onboarding automation | Not started | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. **Prerequisite:** finalize multi-tenant `organizations` table |
-| Medium | Move frontend to S3 + CloudFront | Not started | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
-| Low | Replace AWS access keys with IAM task role | Not started | More secure, no key rotation needed |
+| ~~Medium~~ | ~~Move frontend to S3 + CloudFront~~ | **Complete** (2026-02-16) | Subdomain split: `www` → CloudFront → S3, `api` → ALB. S3 buckets (`clearpath-frontend-prod`, `clarionlabs-frontend-staging`), CloudFront (`E1LWSDOK3PHD72` prod, `E2UMW7QS1UDH23` staging), OAC, ACM cert (us-east-1), CI/CD updated, DNS live at GoDaddy. Deploy: `scripts/deploy-frontend.sh`. |
+| ~~Low~~ | ~~Replace AWS access keys with IAM task role~~ | **Complete** (2026-02-16) | Task role updated with `clarion-meta-ads-media` bucket. `s3_meta_media.py` uses default credential chain. `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` removed from all ECS task defs. |
 
 ---
 
@@ -1498,11 +1522,11 @@ These are separate projects to pursue after the migration is stable:
 - **Celery Beat:** Only run 1 instance. Use a separate task definition/service with `desired-count=1` and **never auto-scale**.
 - **Database Migrations:** Run Alembic migrations as a one-off ECS task before deploying new versions.
 - **Secrets Rotation:** Consider setting up automatic rotation for sensitive credentials in Secrets Manager.
-- **In-Memory State:** Backend must run as single task until `RepDialerSessionManager` state is migrated to Redis. This is the primary blocker for horizontal scaling. **Rolling deploys also disrupt active dialer sessions** — always deploy during off-hours with no active sessions.
+- **Dialer State in Redis (2026-02-13):** Auto-dialer state fully migrated to Redis (`dialer_redis_store.py`). Backend can now scale horizontally (`desiredCount > 1`). Twilio webhooks use Redis O(1) lookup for cross-instance routing. Rolling deploys no longer disrupt active dialer sessions.
 - **EFS Performance:** General Purpose mode with bursting throughput is sufficient for ML model loading. Models are read-heavy, write-infrequent.
 - **FARGATE_SPOT:** Use for celery workers (tolerant of interruption with `stopTimeout: 120` and `acks_late=True`). Do NOT use for backend or celery beat.
 - **NAT Gateway:** All ECS tasks run in private subnets without public IPs. The NAT Gateway provides outbound internet access for ECR image pulls, external API calls, etc. This is a security best practice for production workloads.
-- **Connection Pools:** SQLAlchemy pools must be explicitly sized to prevent exhausting RDS `max_connections` as Celery workers auto-scale. Monitor via Performance Insights.
+- **Connection Pools:** SQLAlchemy pools set to `pool_size=20, max_overflow=30` with `pool_timeout=10` (fail-fast). Pool monitoring events log warnings when overflow is active. Endpoints that make slow external HTTP calls (Salesforce, Meta API, Claude Vision) release DB connections before the HTTP call and use short-lived sessions for updates. Health check is resilient to pool exhaustion. Monitor via Performance Insights and `[POOL]` log messages in CloudWatch.
 - **Staging Environment:** Fully operational as of 2026-02-12. Four services (`clearpath-backend-staging`, `clearpath-celery-staging`, `clearpath-celery-beat-staging`, `clearpath-frontend-staging`) running on `clearpath-prod` cluster. Uses `clarion_postgres_staging` DB (copied from prod), Redis DB 1 (prod uses DB 0), and separate Secrets Manager key (`clearpath/staging/env`). Accessible at `https://staging.clarionlabs.ai` via `clearpath-alb`.
 - **CI/CD Pipeline:** GitHub Actions workflow at `.github/workflows/deploy-ecs.yml` with `workflow_dispatch` trigger. Supports environment selection (staging/production), service selection (all/backend/celery/frontend), and skip-build option. IAM user `github-actions-deployer` with minimum-privilege ECR + ECS permissions. Secrets stored as GitHub repository secrets. Local fallback script at `scripts/deploy-ecs.sh` for emergency deploys. GitHub runners include disk cleanup step to prevent space exhaustion during multi-image builds.
 - **Tenant Onboarding Compatibility:** The onboarding automation plan (`TENANT_ONBOARDING_AUTOMATION.md`) is fully compatible with this ECS architecture. Celery worker auto-scaling handles bulk historical syncs, ElastiCache Redis supports API rate limiting, and new OAuth secrets go into the existing Secrets Manager JSON. Key prerequisite: the `organizations` table must exist before implementing onboarding. **RDS must be scaled** to handle multi-tenant data volume — see [RDS Database Scaling Plan](#rds-database-scaling-plan) for instance sizing by tenant count.
@@ -1525,7 +1549,7 @@ These are separate projects to pursue after the migration is stable:
 | **Staging ALB** | `clearpath-alb` |
 | **Prod TG** | `clearpath-prod-tg` (`arn:...targetgroup/clearpath-prod-tg/d9251a33a3293b2a`) |
 | **Staging TG** | `clearpath-backend-tg` (`arn:...targetgroup/clearpath-backend-tg/07b076e45f5aa828`) |
-| **Old EC2 TG** | `clarionlabs-tg` (unused, can be deleted) |
+| **Old EC2 TG** | `clarionlabs-tg` — **DELETED** 2026-02-16 |
 | **ALB SG (prod/old)** | `sg-0418310652d34f87f` |
 | **ALB SG (staging/new)** | `sg-01158472f94cd29dd` |
 | **ECS SG** | `sg-093af133e442f1a78` |
@@ -1538,16 +1562,23 @@ These are separate projects to pursue after the migration is stable:
 | **Task Role** | `arn:aws:iam::101248947959:role/clearpath-ecs-task-role` |
 | **Secrets** | `arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp` |
 | **Service Discovery** | `srv-zftd5wdkr6dd7dll` (`frontend.clearpath.local`) |
-| **EC2 (stopped)** | `i-06a9e44306bdcfe66` |
-| **Task Defs (prod)** | `clearpath-backend:2`, `clearpath-celery:1`, `clearpath-celery-beat:1`, `clearpath-frontend:1` |
+| **EC2 (terminated)** | `i-06a9e44306bdcfe66` — terminated 2026-02-16 |
+| **Task Defs (prod)** | `clearpath-backend:3`, `clearpath-celery:4`, `clearpath-celery-beat:4`, `clearpath-frontend:1` |
 | **Task Defs (staging)** | `clearpath-backend-staging:1`, `clearpath-celery-staging:1`, `clearpath-celery-beat-staging:1`, `clearpath-frontend-staging:1` |
 | **Staging DB** | `clarion_postgres_staging` (same RDS instance) |
 | **Staging Secrets** | `clearpath/staging/env` |
 | **Staging Service Discovery** | `frontend-staging.clearpath.local` |
-| **GitHub Actions IAM User** | `github-actions-deployer` (ECR push + ECS deploy permissions) |
+| **S3 Frontend (prod)** | `clearpath-frontend-prod` (us-east-1) |
+| **S3 Frontend (staging)** | `clarionlabs-frontend-staging` (us-east-1) |
+| **CloudFront (prod)** | `E1LWSDOK3PHD72` → `dyini7ajcuyv4.cloudfront.net` (www.clarionlabs.ai) |
+| **CloudFront (staging)** | `E2UMW7QS1UDH23` → `d1rvgrpthmjov.cloudfront.net` (staging.clarionlabs.ai) |
+| **CloudFront OAC** | `E3VB5K4EDZUJEW` |
+| **ACM Cert (us-east-1)** | `arn:aws:acm:us-east-1:101248947959:certificate/fd81fd28-e3b0-4587-ada4-05e869cb0d0c` |
+| **GitHub Actions IAM User** | `github-actions-deployer` (ECR push + ECS deploy + S3 sync + CF invalidation) |
 | **GitHub Actions Workflow** | `.github/workflows/deploy-ecs.yml` (manual trigger) |
 | **Local Deploy Script** | `scripts/deploy-ecs.sh` (emergency/local fallback) |
-| **DB Migration Head** | `045_merge_043_and_044` |
+| **Frontend Deploy Script** | `scripts/deploy-frontend.sh` (S3 sync + CloudFront invalidation) |
+| **DB Migration Head** | `046_add_analytics_composite_indexes` |
 
 ---
 
