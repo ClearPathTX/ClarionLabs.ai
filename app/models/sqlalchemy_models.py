@@ -401,6 +401,8 @@ class CRMEnhancement(Base):
         Index('ix_crm_contact_email', 'contact_email'),
         Index('ix_crm_lead_created_at', 'lead_created_at'),  # Performance: analytics queries
         Index('ix_crm_embedding_generated', 'embedding_generated_at'),  # Track embedding freshness
+        Index('ix_crm_org_lead_created', 'organization_id', 'lead_created_at'),  # KPI trend queries
+        Index('ix_crm_org_campaign_lead_created', 'organization_id', 'campaign_id', 'lead_created_at'),  # Campaign-filtered KPIs
     )
 
 
@@ -432,6 +434,11 @@ class GoogleAdsData(Base):
     absolute_top_impression_percentage = Column(Double)
     date = Column(DateTime)
 
+    __table_args__ = (
+        Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
+        Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
+    )
+
 
 class CallLevelData(Base):
     __tablename__ = "call_level_data"
@@ -453,6 +460,11 @@ class CallLevelData(Base):
     ad_group_id = Column(BigInteger, index=True)
     keyword = Column(String)
     landing_page_url = Column(String)
+
+    __table_args__ = (
+        Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
+        Index('ix_call_org_state', 'organization_id', 'state'),  # Geographic aggregations
+    )
 
 
 class ConversionAction(Base):
