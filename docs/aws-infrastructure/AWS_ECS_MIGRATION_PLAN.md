@@ -1300,7 +1300,7 @@ Before scaling the instance, investigate these likely memory hogs:
 | ECS Fargate (Backend + Nginx) | 1 task, 1 vCPU, 2GB | ~$35 |
 | ECS Fargate (Celery Workers) | 2 tasks, 1 vCPU, 2GB each (SPOT) | ~$50 |
 | ECS Fargate (Celery Beat) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
-| ECS Fargate (Frontend) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
+| S3 + CloudFront (Frontend) | Static SPA, CDN edge caching | ~$1 |
 | ElastiCache Redis | cache.t3.micro | ~$12 |
 | ALB | Per hour + LCU | ~$20 |
 | EFS | ~1GB storage | ~$1 |
@@ -1309,13 +1309,13 @@ Before scaling the instance, investigate these likely memory hogs:
 | ACM | SSL certificate | Free |
 | NAT Gateway | Per hour + data transfer | ~$32 |
 | **RDS Upgrade** | **db.t3.medium → db.t3.large** | **+~$50** |
-| **Total** | | **~$226/month** |
+| **Total** | | **~$217/month** |
 
 Compare to current EC2 (t3.medium + EBS) + current RDS: ~$90-110/month
 
 **Net increase:** ~$115-135/month for managed ECS infra + ~$50/month for RDS scaling. Total investment provides: private network security, CloudWatch observability, no disk space management, and a database that won't OOM under multi-tenant load.
 
-> **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Further savings possible by moving frontend to S3+CloudFront (~$1/month vs $10).
+> **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Frontend moved to S3+CloudFront (~$1/month vs $10 on ECS, completed 2026-02-16).
 
 > **RDS cost scales with tenants:** At 3-5 tenants, expect to move to `db.r6g.large` (~$165/mo). At 5-10 tenants, `db.r6g.xlarge` (~$330/mo). See [RDS Database Scaling Plan](#rds-database-scaling-plan) for the full roadmap.
 
@@ -1497,6 +1497,7 @@ After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test
 - [x] Terminate EC2 instance — terminated 2026-02-16
 - [x] Clean up: deleted 30 obsolete EC2-era files (2 old workflows, 18 deployment docs, 9 deployment scripts, `docker-compose.prod.yml`)
 - [x] Clean up (2026-02-16): Deleted `clarionlabs-tg` target group (orphaned, 0 targets, no ALB) and `clearpath-sg-prod` SG (`sg-06aa58cab4919da34`, orphaned, 0 ENIs). No unused EBS volumes found. SSL cert files already removed from repo. Both ACM certs in use (one per ALB). All other SGs in active use.
+- [x] Clean up (2026-02-16): Deleted frontend ECS services (`clearpath-frontend`, `clearpath-frontend-staging`), Cloud Map services (`frontend.clearpath.local`, `frontend-staging.clearpath.local`), and ECR repo (`clearpath/frontend`). Frontend now on S3+CloudFront.
 
 ---
 
@@ -1527,7 +1528,7 @@ These are separate projects to pursue after the migration is stable:
 - **FARGATE_SPOT:** Use for celery workers (tolerant of interruption with `stopTimeout: 120` and `acks_late=True`). Do NOT use for backend or celery beat.
 - **NAT Gateway:** All ECS tasks run in private subnets without public IPs. The NAT Gateway provides outbound internet access for ECR image pulls, external API calls, etc. This is a security best practice for production workloads.
 - **Connection Pools:** SQLAlchemy pools set to `pool_size=20, max_overflow=30` with `pool_timeout=10` (fail-fast). Pool monitoring events log warnings when overflow is active. Endpoints that make slow external HTTP calls (Salesforce, Meta API, Claude Vision) release DB connections before the HTTP call and use short-lived sessions for updates. Health check is resilient to pool exhaustion. Monitor via Performance Insights and `[POOL]` log messages in CloudWatch.
-- **Staging Environment:** Fully operational as of 2026-02-12. Four services (`clearpath-backend-staging`, `clearpath-celery-staging`, `clearpath-celery-beat-staging`, `clearpath-frontend-staging`) running on `clearpath-prod` cluster. Uses `clarion_postgres_staging` DB (copied from prod), Redis DB 1 (prod uses DB 0), and separate Secrets Manager key (`clearpath/staging/env`). Accessible at `https://staging.clarionlabs.ai` via `clearpath-alb`.
+- **Staging Environment:** Fully operational as of 2026-02-12. Three ECS services (`clearpath-backend-staging`, `clearpath-celery-staging`, `clearpath-celery-beat-staging`) running on `clearpath-prod` cluster. Frontend served via S3+CloudFront (`clarionlabs-frontend-staging` → `staging.clarionlabs.ai`). Uses `clarion_postgres_staging` DB (copied from prod), Redis DB 1 (prod uses DB 0), and separate Secrets Manager key (`clearpath/staging/env`). Frontend ECS service and Cloud Map entry deleted 2026-02-16.
 - **CI/CD Pipeline:** GitHub Actions workflow at `.github/workflows/deploy-ecs.yml` with `workflow_dispatch` trigger. Supports environment selection (staging/production), service selection (all/backend/celery/frontend), and skip-build option. IAM user `github-actions-deployer` with minimum-privilege ECR + ECS permissions. Secrets stored as GitHub repository secrets. Local fallback script at `scripts/deploy-ecs.sh` for emergency deploys. GitHub runners include disk cleanup step to prevent space exhaustion during multi-image builds.
 - **Tenant Onboarding Compatibility:** The onboarding automation plan (`TENANT_ONBOARDING_AUTOMATION.md`) is fully compatible with this ECS architecture. Celery worker auto-scaling handles bulk historical syncs, ElastiCache Redis supports API rate limiting, and new OAuth secrets go into the existing Secrets Manager JSON. Key prerequisite: the `organizations` table must exist before implementing onboarding. **RDS must be scaled** to handle multi-tenant data volume — see [RDS Database Scaling Plan](#rds-database-scaling-plan) for instance sizing by tenant count.
 - **RDS is the shared bottleneck:** The database is the one resource shared by all compute services (backend, celery workers, CPTS backend). Scaling ECS without scaling RDS moves the bottleneck, it doesn't remove it. Always upgrade RDS ahead of adding tenants or scaling workers.
@@ -1561,13 +1562,12 @@ These are separate projects to pursue after the migration is stable:
 | **Execution Role** | `arn:aws:iam::101248947959:role/clearpath-ecs-execution-role` |
 | **Task Role** | `arn:aws:iam::101248947959:role/clearpath-ecs-task-role` |
 | **Secrets** | `arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp` |
-| **Service Discovery** | `srv-zftd5wdkr6dd7dll` (`frontend.clearpath.local`) |
+| **Service Discovery** | `clearpath.local` namespace (Cloud Map). Frontend entries **deleted** 2026-02-16. |
 | **EC2 (terminated)** | `i-06a9e44306bdcfe66` — terminated 2026-02-16 |
-| **Task Defs (prod)** | `clearpath-backend:3`, `clearpath-celery:4`, `clearpath-celery-beat:4`, `clearpath-frontend:1` |
-| **Task Defs (staging)** | `clearpath-backend-staging:1`, `clearpath-celery-staging:1`, `clearpath-celery-beat-staging:1`, `clearpath-frontend-staging:1` |
+| **Task Defs (prod)** | `clearpath-backend:3`, `clearpath-celery:5`, `clearpath-celery-beat:5` |
+| **Task Defs (staging)** | `clearpath-backend-staging:1`, `clearpath-celery-staging:1`, `clearpath-celery-beat-staging:1` |
 | **Staging DB** | `clarion_postgres_staging` (same RDS instance) |
 | **Staging Secrets** | `clearpath/staging/env` |
-| **Staging Service Discovery** | `frontend-staging.clearpath.local` |
 | **S3 Frontend (prod)** | `clearpath-frontend-prod` (us-east-1) |
 | **S3 Frontend (staging)** | `clarionlabs-frontend-staging` (us-east-1) |
 | **CloudFront (prod)** | `E1LWSDOK3PHD72` → `dyini7ajcuyv4.cloudfront.net` (www.clarionlabs.ai) |

@@ -12,7 +12,7 @@ Main loop (every POLL_INTERVAL seconds):
   4. Report health → POST /device/heartbeat
 
 Configuration (environment variables or config file):
-  CLARION_API_URL       - Backend URL (default: https://www.clarionlabs.ai)
+  CLARION_API_URL       - Backend URL (default: https://api.clarionlabs.ai)
   CLARION_DEVICE_KEY    - Shared API key for authentication
   CLARION_DEVICE_ID     - This device's ID (1-4)
   POLL_INTERVAL         - Seconds between cycles (default: 15)
@@ -60,7 +60,7 @@ def load_config():
 
     # Environment variables override config file
     return {
-        "api_url": os.environ.get("CLARION_API_URL", config.get("api_url", "https://www.clarionlabs.ai")),
+        "api_url": os.environ.get("CLARION_API_URL", config.get("api_url", "https://api.clarionlabs.ai")),
         "device_key": os.environ.get("CLARION_DEVICE_KEY", config.get("device_key", "")),
         "device_id": int(os.environ.get("CLARION_DEVICE_ID", config.get("device_id", "1"))),
         "poll_interval": int(os.environ.get("POLL_INTERVAL", config.get("poll_interval", "15"))),
