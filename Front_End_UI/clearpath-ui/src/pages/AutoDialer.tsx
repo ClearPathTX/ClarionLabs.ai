@@ -565,6 +565,8 @@ export const AutoDialer = () => {
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null)
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
+  const wsReconnectAttempts = useRef(0)
+  const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
   const [activeTab, setActiveTab] = useState<AutoDialerTabType>('dialer')
@@ -732,8 +734,10 @@ export const AutoDialer = () => {
   // Separate ref for leads fetching to allow independent polling
   const isFetchingLeadsRef = useRef(false)
 
-  // Fast poll: status + calls (every 2 seconds)
+  // Fast poll: status + calls (every 5 seconds)
   const fetchStatus = useCallback(async () => {
+    // Skip polling when tab is hidden — no point updating invisible UI
+    if (!isTabVisibleRef.current) return
     // Prevent overlapping requests (causes ERR_INSUFFICIENT_RESOURCES)
     if (isFetchingRef.current) return
     isFetchingRef.current = true
@@ -848,15 +852,16 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    // Poll every 2 seconds - balances real-time feel with resource efficiency
-    // 1 second was too aggressive and could cause ERR_INSUFFICIENT_RESOURCES
-    const interval = setInterval(fetchStatus, 2000)
+    // Poll every 5 seconds — WebSocket handles real-time call events anyway.
+    // 2 seconds was too aggressive and exhausted the backend connection pool.
+    const interval = setInterval(fetchStatus, 5000)
     return () => clearInterval(interval)
   }, [fetchStatus])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
   const fetchLeads = useCallback(async () => {
+    if (!isTabVisibleRef.current) return
     if (isFetchingLeadsRef.current) return
     isFetchingLeadsRef.current = true
 
@@ -1198,7 +1203,8 @@ export const AutoDialer = () => {
   // Age Group Selection Functions (Phase 5)
   // =========================================================================
 
-  const fetchAgeGroupStats = async () => {
+  const fetchAgeGroupStats = async (force = false) => {
+    if (!force && !isTabVisibleRef.current) return
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
         headers: getAuthHeaders()
@@ -1661,6 +1667,7 @@ export const AutoDialer = () => {
 
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
+        wsReconnectAttempts.current = 0
       }
 
       ws.onmessage = (event) => {
@@ -1720,9 +1727,12 @@ export const AutoDialer = () => {
       ws.onclose = () => {
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect after 3 seconds if dialer is still running
+        // Reconnect with exponential backoff if dialer is still running
         if (dialerState?.status === 'running') {
-          setTimeout(connectRepWebSocket, 3000)
+          const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
+          wsReconnectAttempts.current += 1
+          console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
+          setTimeout(connectRepWebSocket, delay)
         }
       }
 
@@ -1762,6 +1772,19 @@ export const AutoDialer = () => {
   useEffect(() => {
     fetchCurrentUser()
   }, [])
+
+  // Pause polling when tab is hidden to reduce backend load
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      isTabVisibleRef.current = !document.hidden
+      if (!document.hidden) {
+        // Tab became visible — fetch fresh data immediately
+        fetchStatus()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [fetchStatus])
 
   // Fetch age group stats on mount and periodically (Phase 5)
   useEffect(() => {

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_api_key
-from app.db.session import Base, engine, get_db
+from app.db.session import Base, engine, get_db, SessionLocal
 from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
@@ -187,46 +187,36 @@ async def root():
 
 
 @app.get("/health")
-async def health_check(db: Session = Depends(get_db)):
+async def health_check():
     """
-    Health check endpoint
+    Health check endpoint.
+
+    IMPORTANT: Does NOT use Depends(get_db) — manages its own short-lived session.
+    If the connection pool is exhausted, returns 200 with database="degraded"
+    instead of failing. This prevents the ALB from killing the container during
+    transient pool exhaustion, which would cause cascading failures.
     """
     health_status = {
         "status": "healthy",
         "timestamp": datetime.now().isoformat(),
         "service": "ml-analytics-api",
         "version": "0.1.0",
-        "checks": {}
+        "checks": {"application": "ready"}
     }
 
     try:
-        # Database check
+        db = SessionLocal()
         try:
             result = db.execute(text("SELECT 1 as health_check"))
             row = result.fetchone()
-            if row and row[0] == 1:
-                health_status["checks"]["database"] = "healthy"
-            else:
-                health_status["checks"]["database"] = "unhealthy"
-                health_status["status"] = "unhealthy"
-        except Exception as e:
-            health_status["checks"]["database"] = f"unhealthy: {str(e)}"
-            health_status["status"] = "unhealthy"
+            health_status["checks"]["database"] = "healthy" if (row and row[0] == 1) else "degraded"
+        finally:
+            db.close()
+    except Exception:
+        # Pool exhausted or DB unreachable — report degraded but don't fail the health check
+        health_status["checks"]["database"] = "degraded"
 
-        # Application readiness
-        health_status["checks"]["application"] = "ready"
-
-        if health_status["status"] == "unhealthy":
-            raise HTTPException(status_code=503, detail=health_status)
-
-        return health_status
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        health_status["status"] = "unhealthy"
-        health_status["error"] = str(e)
-        raise HTTPException(status_code=503, detail=health_status)
+    return health_status
 
 
 if __name__ == "__main__":

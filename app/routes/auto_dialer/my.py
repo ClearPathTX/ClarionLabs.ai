@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func, Integer, or_, and_
 
-from app.db.session import get_db
+from app.db.session import get_db, SessionLocal
 from app.models.sqlalchemy_models import (
     User,
     PowerDialerLead,
@@ -834,7 +834,21 @@ async def submit_lead_decision(
     marketing_db.commit()
 
     # ==========================================================================
+    # Extract lead data needed for Salesforce, then RELEASE the DB connection.
+    # SF HTTP calls are slow (10s+ each) and we must not hold a pool connection.
+    # ==========================================================================
+    lead_id = lead.id
+    lead_meta_lead_id = lead.meta_lead_id
+    lead_salesforce_lead_id = lead.salesforce_lead_id
+    lead_phone_number = lead.phone_number
+    lead_facility_name = lead.facility_name
+
+    # Expunge the lead from the session so we don't need the connection anymore
+    marketing_db.expunge(lead)
+
+    # ==========================================================================
     # Salesforce Integration: Always sync keep_in_dialer + optional fields
+    # Uses a short-lived DB session only for the small SF-linked updates.
     # ==========================================================================
     salesforce_synced = False
 
@@ -845,20 +859,44 @@ async def submit_lead_decision(
 
                 # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
                 sf_lead_id = None
-                if lead.meta_lead_id:
+                if lead_meta_lead_id:
                     sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
-                        lead.meta_lead_id, access_token, instance_url
+                        lead_meta_lead_id, access_token, instance_url
                     )
-                    if sf_lead_id and not lead.salesforce_lead_id:
-                        lead.salesforce_lead_id = sf_lead_id
-                        lead.salesforce_instance_url = instance_url
-                        lead.salesforce_link_source = "meta_lead_id"
-                        marketing_db.commit()
+                    if sf_lead_id and not lead_salesforce_lead_id:
+                        # Use a short-lived session for this small update
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_lead_id: sf_lead_id,
+                                PowerDialerLead.salesforce_instance_url: instance_url,
+                                PowerDialerLead.salesforce_link_source: "meta_lead_id",
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
 
                 if not sf_lead_id:
+                    # No DB session needed — function only reads lead attributes
                     sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
-                        lead, access_token, instance_url, marketing_db
+                        lead, access_token, instance_url
                     )
+                    if sf_lead_id:
+                        # Cache the SF lead ID with a short-lived session
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_lead_id: sf_lead_id,
+                                PowerDialerLead.salesforce_instance_url: instance_url,
+                                PowerDialerLead.salesforce_link_source: "api",
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
 
                 if sf_lead_id:
                     sync_tasks = []
@@ -898,12 +936,21 @@ async def submit_lead_decision(
 
                     if sync_tasks:
                         salesforce_synced = True
-                        lead.salesforce_last_sync_at = datetime.utcnow()
-                        marketing_db.commit()
-                        logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
+                        # Short-lived session for the final timestamp update
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_last_sync_at: datetime.utcnow(),
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
+                        logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead_id}")
 
                 else:
-                    logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
+                    logger.info(f"Lead {lead_id} not found in Salesforce, skipping sync")
 
             except salesforce_service.SalesforceAPIError as e:
                 logger.warning(f"Failed to get Salesforce token: {e}")

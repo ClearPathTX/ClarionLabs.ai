@@ -204,7 +204,6 @@ async def get_connection_status(
 @router.get("/accounts", response_model=List[SaaSMetaAccount])
 async def get_available_accounts(
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_db)
 ):
     """Get available Meta ad accounts for the connected user"""
     connection = meta_conn.connection
@@ -253,7 +252,6 @@ async def get_available_accounts(
 async def get_kpis(
     days: int = Query(30, ge=1, le=90),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_db)
 ):
     """Get KPI metrics for the selected Meta ad account"""
     connection = meta_conn.connection
@@ -327,7 +325,6 @@ async def get_campaigns(
     days: int = Query(30, ge=1, le=90),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_db)
 ):
     """Get campaign performance data for the selected Meta ad account"""
     connection = meta_conn.connection
@@ -462,7 +459,6 @@ async def get_campaigns(
 async def get_daily_breakdown(
     days: int = Query(30, ge=1, le=90),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
-    db: Session = Depends(get_db)
 ):
     """Get daily performance breakdown for the selected Meta ad account"""
     connection = meta_conn.connection

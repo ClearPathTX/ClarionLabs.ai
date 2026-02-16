@@ -1525,8 +1525,13 @@ async def backfill_salesforce_leads(
                 # 2. Fall back to phone + most recent
                 if not sf_lead_id:
                     sf_lead_id = await find_or_query_salesforce_lead_id(
-                        lead, access_token, instance_url, db
+                        lead, access_token, instance_url
                     )
+                    if sf_lead_id and not lead.salesforce_lead_id:
+                        lead.salesforce_lead_id = sf_lead_id
+                        lead.salesforce_instance_url = instance_url
+                        lead.salesforce_link_source = "api"
+                        db.commit()
 
                 if not sf_lead_id:
                     results["not_found_in_salesforce"] += 1
