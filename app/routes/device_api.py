@@ -23,6 +23,7 @@ from app.core.config import settings
 from app.db.session import get_unscoped_session
 from app.models.sqlalchemy_models import (
     LeadMessage,
+    MacMiniCommand,
     MacMiniDevice as MacMiniDeviceModel,
     MacMiniHealthLog,
     Notification,
@@ -461,6 +462,168 @@ def device_heartbeat(
 
     except Exception as e:
         logger.error(f"Error processing heartbeat from device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+# --- Remote Command System ---
+
+ALLOWED_COMMAND_TYPES = {"restart_messages_app", "reboot", "run_diagnostic"}
+
+
+class CreateCommandRequest(BaseModel):
+    device_id: int
+    command_type: str
+    payload: Optional[dict] = None
+
+
+class CommandOut(BaseModel):
+    id: int
+    command_type: str
+    payload: Optional[dict] = None
+
+
+class CommandResultRequest(BaseModel):
+    command_id: int
+    success: bool
+    result: Optional[dict] = None
+    error: Optional[str] = None
+
+
+@router.post("/commands")
+def create_command(
+    payload: CreateCommandRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Create a remote command for a Mac Mini device.
+
+    Supported command_type values: restart_messages_app, reboot, run_diagnostic.
+    The target device's agent will pick this up on its next poll cycle (~15s).
+    """
+    if payload.command_type not in ALLOWED_COMMAND_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid command_type. Allowed: {', '.join(sorted(ALLOWED_COMMAND_TYPES))}",
+        )
+
+    db = get_unscoped_session()
+    try:
+        cmd = MacMiniCommand(
+            device_id=payload.device_id,
+            command_type=payload.command_type,
+            payload=payload.payload,
+            status="pending",
+        )
+        db.add(cmd)
+        db.commit()
+        db.refresh(cmd)
+
+        logger.info(f"Created command {cmd.id}: {payload.command_type} for device {payload.device_id}")
+        return {"status": "ok", "command_id": cmd.id, "device_id": payload.device_id, "command_type": payload.command_type}
+
+    except Exception as e:
+        logger.error(f"Error creating command for device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.get("/commands/{device_id}", response_model=List[CommandOut])
+def poll_commands(
+    device_id: int,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Poll for pending commands for a specific device.
+
+    The Mac Mini agent calls this each cycle. Returned commands are
+    marked as 'executing' so they aren't picked up again.
+    """
+    db = get_unscoped_session()
+    try:
+        pending = (
+            db.query(MacMiniCommand)
+            .filter(
+                MacMiniCommand.device_id == device_id,
+                MacMiniCommand.status == "pending",
+            )
+            .order_by(MacMiniCommand.created_at.asc())
+            .limit(5)
+            .all()
+        )
+
+        results = []
+        for cmd in pending:
+            cmd.status = "executing"
+            cmd.started_at = datetime.now(timezone.utc)
+            results.append(CommandOut(
+                id=cmd.id,
+                command_type=cmd.command_type,
+                payload=cmd.payload,
+            ))
+
+        if pending:
+            db.commit()
+            logger.info(f"Device {device_id} picked up {len(results)} commands")
+
+        return results
+
+    except Exception as e:
+        logger.error(f"Error polling commands for device {device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.post("/command-result")
+def report_command_result(
+    payload: CommandResultRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Report the result of executing a remote command.
+
+    If a restart_messages_app command succeeds, the device is
+    automatically re-enabled (is_healthy=True, is_active=True).
+    """
+    db = get_unscoped_session()
+    try:
+        cmd = db.query(MacMiniCommand).filter(MacMiniCommand.id == payload.command_id).first()
+        if not cmd:
+            raise HTTPException(status_code=404, detail="Command not found")
+
+        now = datetime.now(timezone.utc)
+        if payload.success:
+            cmd.status = "completed"
+            cmd.result = payload.result
+            logger.info(f"Command {cmd.id} ({cmd.command_type}) completed on device {cmd.device_id}")
+
+            # Auto re-enable device after successful restart
+            if cmd.command_type == "restart_messages_app":
+                device = db.query(MacMiniDeviceModel).filter(MacMiniDeviceModel.id == cmd.device_id).first()
+                if device:
+                    device.is_healthy = True
+                    device.is_active = True
+                    device.updated_at = now
+                    logger.info(f"Device {cmd.device_id} re-enabled after successful Messages.app restart")
+        else:
+            cmd.status = "failed"
+            cmd.error_message = payload.error
+            logger.warning(f"Command {cmd.id} ({cmd.command_type}) failed on device {cmd.device_id}: {payload.error}")
+
+        cmd.completed_at = now
+        db.commit()
+        return {"status": "ok", "command_id": cmd.id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error reporting command result for {payload.command_id}: {e}", exc_info=True)
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
     finally:

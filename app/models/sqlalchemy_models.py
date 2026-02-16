@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric, func
+    Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
 # Optional pgvector support (for RAG/embeddings)
@@ -2269,6 +2269,33 @@ class MacMiniHealthLog(Base):
     __table_args__ = (
         Index('ix_mac_mini_health_device_checked', 'device_id', 'checked_at'),
         Index('ix_mac_mini_health_status', 'status', 'checked_at'),
+    )
+
+
+class MacMiniCommand(Base):
+    """
+    Remote command queue for Mac Mini fleet devices.
+
+    Commands are created by admins and polled by Mac Mini agents.
+    Supports: restart_messages_app, reboot, run_diagnostic.
+    """
+    __tablename__ = "mac_mini_commands"
+
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False)
+    command_type = Column(String(50), nullable=False)  # restart_messages_app, reboot, run_diagnostic
+    payload = Column(JSON, nullable=True)  # optional parameters
+    status = Column(String(20), nullable=False, default='pending')  # pending, executing, completed, failed
+    result = Column(JSON, nullable=True)  # execution output
+    error_message = Column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index('ix_mac_mini_cmd_device_status', 'device_id', 'status'),
+        Index('ix_mac_mini_cmd_status_created', 'status', 'created_at'),
     )
 
 
