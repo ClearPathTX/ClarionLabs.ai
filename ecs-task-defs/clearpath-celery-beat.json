@@ -530,6 +530,10 @@
         {
           "name": "MAC_MINI_DEVICE_4_LON",
           "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_4_LON::"
+        },
+        {
+          "name": "API_BASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_BASE_URL::"
         }
       ],
       "logConfiguration": {
