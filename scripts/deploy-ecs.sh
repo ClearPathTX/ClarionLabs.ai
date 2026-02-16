@@ -1,7 +1,7 @@
 #!/bin/bash
 # ClearPath ECS Deploy Script
 # Builds, pushes, and deploys to ECS Fargate.
-# Mirrors the GitHub Actions workflow for local/emergency use.
+# Frontend deploys to S3 + CloudFront (not ECS).
 #
 # Usage:
 #   ./scripts/deploy-ecs.sh --env staging              # Deploy all services to staging
@@ -40,13 +40,15 @@ fi
 
 if [[ "$ENV" == "production" ]]; then
   TAG="latest"
-  FRONTEND_HOST="frontend.clearpath.local"
-  VITE_API_URL="https://www.clarionlabs.ai"
+  VITE_API_URL="https://api.clarionlabs.ai"
+  S3_BUCKET="clearpath-frontend-prod"
+  CF_DISTRIBUTION="E1LWSDOK3PHD72"
   SUFFIX=""
 else
   TAG="staging"
-  FRONTEND_HOST="frontend-staging.clearpath.local"
-  VITE_API_URL="https://staging.clarionlabs.ai"
+  VITE_API_URL="https://api-staging.clarionlabs.ai"
+  S3_BUCKET="clarionlabs-frontend-staging"
+  CF_DISTRIBUTION="E2UMW7QS1UDH23"
   SUFFIX="-staging"
 fi
 
@@ -60,7 +62,7 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     echo "--- Building backend ---"
     docker build --platform linux/amd64 -t $ECR/clearpath/backend:$TAG -f Dockerfile .
     echo "--- Building nginx sidecar ---"
-    docker build --platform linux/amd64 --build-arg FRONTEND_HOST=$FRONTEND_HOST -t $ECR/clearpath/nginx:$TAG -f Dockerfile.nginx .
+    docker build --platform linux/amd64 -t $ECR/clearpath/nginx:$TAG -f Dockerfile.nginx .
     docker push $ECR/clearpath/backend:$TAG
     docker push $ECR/clearpath/nginx:$TAG
   fi
@@ -72,16 +74,18 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
   fi
 
   if [[ "$SERVICE" == "all" || "$SERVICE" == "frontend" ]]; then
-    echo "--- Building frontend ---"
+    echo "--- Building and deploying frontend to S3 ---"
     cd Front_End_UI/clearpath-ui
-    cp ../../nginx/frontend-ecs.conf nginx.conf
-    docker build --platform linux/amd64 --build-arg VITE_API_URL=$VITE_API_URL -t $ECR/clearpath/frontend:$TAG .
-    docker push $ECR/clearpath/frontend:$TAG
+    npm ci
+    VITE_API_URL=$VITE_API_URL npm run build
+    aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
+    aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" --paths "/index.html" --region us-east-1
     cd ../..
+    echo "--- Frontend deployed to S3 + CloudFront invalidated ---"
   fi
 fi
 
-# Force new deployments
+# Force new ECS deployments (backend + celery only, not frontend)
 SERVICES_TO_UPDATE=()
 if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
   SERVICES_TO_UPDATE+=("clearpath-backend${SUFFIX}")
@@ -89,19 +93,18 @@ fi
 if [[ "$SERVICE" == "all" || "$SERVICE" == "celery" ]]; then
   SERVICES_TO_UPDATE+=("clearpath-celery${SUFFIX}" "clearpath-celery-beat${SUFFIX}")
 fi
-if [[ "$SERVICE" == "all" || "$SERVICE" == "frontend" ]]; then
-  SERVICES_TO_UPDATE+=("clearpath-frontend${SUFFIX}")
-fi
 
-for svc in "${SERVICES_TO_UPDATE[@]}"; do
-  echo "--- Forcing new deployment: $svc ---"
-  aws ecs update-service --cluster $CLUSTER --service $svc --force-new-deployment --region $REGION --no-cli-pager
-done
+if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
+  for svc in "${SERVICES_TO_UPDATE[@]}"; do
+    echo "--- Forcing new deployment: $svc ---"
+    aws ecs update-service --cluster $CLUSTER --service $svc --force-new-deployment --region $REGION --no-cli-pager
+  done
 
-if [[ "$WAIT" == "true" ]]; then
-  echo "--- Waiting for services to stabilize ---"
-  aws ecs wait services-stable --cluster $CLUSTER --services "${SERVICES_TO_UPDATE[@]}" --region $REGION
-  echo "All services stable!"
+  if [[ "$WAIT" == "true" ]]; then
+    echo "--- Waiting for services to stabilize ---"
+    aws ecs wait services-stable --cluster $CLUSTER --services "${SERVICES_TO_UPDATE[@]}" --region $REGION
+    echo "All services stable!"
+  fi
 fi
 
 echo "=== Deploy to $ENV complete ==="
