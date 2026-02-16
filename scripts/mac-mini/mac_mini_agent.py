@@ -307,8 +307,143 @@ def step_process_outbound(config: dict):
         time.sleep(1)
 
 
+def step_poll_commands(config: dict):
+    """Step 3: Poll for and execute remote commands from backend."""
+    device_id = config["device_id"]
+    commands = api_request(config, "GET", f"/device/commands/{device_id}")
+
+    if not commands:
+        return
+
+    logger.info(f"Received {len(commands)} remote command(s)")
+
+    for cmd in commands:
+        cmd_id = cmd["id"]
+        cmd_type = cmd["command_type"]
+        logger.info(f"Executing command {cmd_id}: {cmd_type}")
+
+        success, result, error = _execute_command(cmd_type, cmd.get("payload"))
+
+        result_payload = {
+            "command_id": cmd_id,
+            "success": success,
+            "result": result,
+            "error": error,
+        }
+        api_request(config, "POST", "/device/command-result", result_payload)
+
+        if success:
+            logger.info(f"Command {cmd_id} ({cmd_type}) completed successfully")
+        else:
+            logger.warning(f"Command {cmd_id} ({cmd_type}) failed: {error}")
+
+
+def _execute_command(command_type: str, payload: dict = None) -> tuple:
+    """
+    Execute a remote command on this device.
+
+    Returns:
+        (success: bool, result: dict or None, error: str or None)
+    """
+    if command_type == "restart_messages_app":
+        return _cmd_restart_messages()
+    elif command_type == "reboot":
+        return _cmd_reboot()
+    elif command_type == "run_diagnostic":
+        return _cmd_run_diagnostic()
+    else:
+        return False, None, f"Unknown command type: {command_type}"
+
+
+def _cmd_restart_messages() -> tuple:
+    """Quit Messages.app, wait, relaunch, and verify."""
+    try:
+        # Quit Messages.app
+        subprocess.run(
+            ["osascript", "-e", 'quit app "Messages"'],
+            capture_output=True, timeout=10,
+        )
+        logger.info("Messages.app quit signal sent, waiting 5s...")
+        time.sleep(5)
+
+        # Relaunch Messages.app
+        subprocess.run(
+            ["open", "-a", "Messages"],
+            capture_output=True, timeout=10,
+        )
+        time.sleep(3)
+
+        # Verify it's running
+        check = subprocess.run(
+            ["pgrep", "-x", "Messages"],
+            capture_output=True, timeout=5,
+        )
+        is_running = check.returncode == 0
+
+        if is_running:
+            return True, {"messages_app_running": True}, None
+        else:
+            return False, {"messages_app_running": False}, "Messages.app failed to restart"
+
+    except Exception as e:
+        return False, None, str(e)
+
+
+def _cmd_reboot() -> tuple:
+    """Reboot the Mac Mini."""
+    try:
+        logger.warning("REBOOT command received - rebooting in 5 seconds")
+        subprocess.Popen(
+            ["osascript", "-e", 'tell app "System Events" to restart'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        return True, {"rebooting": True}, None
+    except Exception as e:
+        return False, None, str(e)
+
+
+def _cmd_run_diagnostic() -> tuple:
+    """Collect diagnostic info about this device."""
+    try:
+        diag = {}
+
+        # Messages.app status
+        check = subprocess.run(["pgrep", "-x", "Messages"], capture_output=True, timeout=5)
+        diag["messages_app_running"] = check.returncode == 0
+
+        # Disk space
+        usage = shutil.disk_usage("/")
+        diag["disk_free_gb"] = round(usage.free / (1024 ** 3), 1)
+        diag["disk_total_gb"] = round(usage.total / (1024 ** 3), 1)
+
+        # Uptime
+        uptime_result = subprocess.run(["uptime"], capture_output=True, text=True, timeout=5)
+        diag["uptime"] = uptime_result.stdout.strip() if uptime_result.returncode == 0 else "unknown"
+
+        # chat.db accessible
+        chat_db = os.path.expanduser("~/chat_db_mirror/chat.db")
+        diag["chat_db_exists"] = os.path.exists(chat_db)
+        if diag["chat_db_exists"]:
+            diag["chat_db_size_mb"] = round(os.path.getsize(chat_db) / (1024 * 1024), 1)
+
+        # AppleScript test (quick echo)
+        try:
+            test = subprocess.run(
+                ["osascript", "-e", 'return "ok"'],
+                capture_output=True, text=True, timeout=10,
+            )
+            diag["applescript_working"] = test.returncode == 0 and "ok" in test.stdout
+        except Exception:
+            diag["applescript_working"] = False
+
+        return True, diag, None
+
+    except Exception as e:
+        return False, None, str(e)
+
+
 def step_heartbeat(config: dict):
-    """Step 3: Report device health to backend."""
+    """Step 4: Report device health to backend."""
     # Check if Messages.app is running
     try:
         result = subprocess.run(
@@ -366,7 +501,10 @@ def main():
             # Step 2: Process outbound queue
             step_process_outbound(config)
 
-            # Step 3: Heartbeat (every cycle)
+            # Step 3: Poll and execute remote commands
+            step_poll_commands(config)
+
+            # Step 4: Heartbeat (every cycle)
             step_heartbeat(config)
 
         except KeyboardInterrupt:
