@@ -3358,6 +3358,7 @@ class Organization(Base):
     meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="organization", cascade="all, delete-orphan")
     oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
+    data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3424,6 +3425,15 @@ class OrganizationGoogleAdsAccount(Base):
     last_sync = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
 
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+
     # Relationship
     organization = relationship("Organization", back_populates="google_ads_accounts")
 
@@ -3451,6 +3461,15 @@ class OrganizationMetaAdsAccount(Base):
     connected_at = Column(DateTime, default=datetime.utcnow)
     last_sync = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
+
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
 
     # Relationship
     organization = relationship("Organization", back_populates="meta_ads_accounts")
@@ -3632,3 +3651,69 @@ class OrganizationBillingEvent(Base):
 
     def __repr__(self):
         return f"<OrganizationBillingEvent(id={self.id}, type={self.event_type})>"
+
+
+# =============================================================================
+# DATA SYNC JOBS (cross-codebase sync tracking)
+# =============================================================================
+
+class DataSyncJob(Base):
+    """
+    Tracks data sync operations across all three codebases.
+
+    ClarionLabs.ai creates records (status='pending') when tenants connect accounts.
+    CPTS Backend and Meta Ads Pipeline poll for pending jobs, claim them, and
+    update progress as they execute backfills and daily syncs.
+
+    All three codebases read/write this table via the shared clarion_postgres DB.
+    """
+    __tablename__ = "data_sync_jobs"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # Job identification
+    platform = Column(String(20), nullable=False)  # google_ads, meta_ads, ga4, salesforce, ctm
+    job_type = Column(String(50), nullable=False)  # historical_backfill, daily_incremental, manual
+    account_id = Column(String(100), nullable=True)  # External account ID being synced
+
+    # Job status
+    status = Column(String(50), nullable=False, default='pending')  # pending, running, completed, failed, cancelled, rate_limited
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    # Progress tracking
+    total_items = Column(Integer, nullable=True)
+    processed_items = Column(Integer, default=0)
+    failed_items = Column(Integer, default=0)
+    progress_details = Column(JSONB, nullable=True)
+
+    # Date range being synced
+    date_start = Column(Date, nullable=True)
+    date_end = Column(Date, nullable=True)
+
+    # Error handling
+    error_message = Column(Text, nullable=True)
+    error_details = Column(JSONB, nullable=True)
+    retry_count = Column(Integer, default=0)
+    max_retries = Column(Integer, default=3)
+
+    # Worker reference
+    celery_task_id = Column(String(255), nullable=True)
+    worker_codebase = Column(String(50), nullable=True)  # cpts, meta_pipeline, clarionlabs
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="data_sync_jobs")
+
+    __table_args__ = (
+        Index('ix_sync_jobs_org_status', 'organization_id', 'status'),
+        Index('ix_sync_jobs_platform_status', 'platform', 'status'),
+        Index('ix_sync_jobs_org_platform', 'organization_id', 'platform'),
+    )
+
+    def __repr__(self):
+        return f"<DataSyncJob(id={self.id}, platform={self.platform}, status={self.status})>"

@@ -1,59 +1,371 @@
 {
   "family": "clearpath-backend-staging",
   "networkMode": "awsvpc",
-  "requiresCompatibilities": ["FARGATE"],
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
   "cpu": "512",
   "memory": "1024",
   "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
   "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
-  "runtimePlatform": {"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
-  "volumes": [{"name": "models", "efsVolumeConfiguration": {"fileSystemId": "fs-0ec76e6e345b8fbd8", "rootDirectory": "/", "transitEncryption": "ENABLED"}}],
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "volumes": [
+    {
+      "name": "models",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "fs-0ec76e6e345b8fbd8",
+        "rootDirectory": "/",
+        "transitEncryption": "ENABLED"
+      }
+    }
+  ],
   "containerDefinitions": [
     {
       "name": "backend",
       "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:staging",
       "essential": true,
-      "portMappings": [{"containerPort": 8000, "protocol": "tcp"}],
-      "mountPoints": [{"sourceVolume": "models", "containerPath": "/app/models"}],
+      "portMappings": [
+        {
+          "containerPort": 8000,
+          "protocol": "tcp"
+        }
+      ],
+      "mountPoints": [
+        {
+          "sourceVolume": "models",
+          "containerPath": "/app/models"
+        }
+      ],
       "environment": [
-        {"name": "ENVIRONMENT", "value": "staging"},
-        {"name": "DB_POOL_SIZE", "value": "3"},
-        {"name": "DB_MAX_OVERFLOW", "value": "5"},
-        {"name": "REDIS_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
-        {"name": "CELERY_BROKER_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
-        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
-        {"name": "ALLOWED_ORIGINS", "value": "https://staging.clarionlabs.ai"},
-        {"name": "FRONTEND_URL", "value": "https://staging.clarionlabs.ai"},
-        {"name": "TWILIO_WEBHOOK_BASE_URL", "value": "https://staging.clarionlabs.ai/api/v1/outbound-calling"}
+        {
+          "name": "ENVIRONMENT",
+          "value": "staging"
+        },
+        {
+          "name": "DB_POOL_SIZE",
+          "value": "3"
+        },
+        {
+          "name": "DB_MAX_OVERFLOW",
+          "value": "5"
+        },
+        {
+          "name": "REDIS_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        },
+        {
+          "name": "CELERY_BROKER_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        },
+        {
+          "name": "CELERY_RESULT_BACKEND",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        },
+        {
+          "name": "ALLOWED_ORIGINS",
+          "value": "https://staging.clarionlabs.ai"
+        },
+        {
+          "name": "FRONTEND_URL",
+          "value": "https://staging.clarionlabs.ai"
+        },
+        {
+          "name": "TWILIO_WEBHOOK_BASE_URL",
+          "value": "https://staging.clarionlabs.ai/api/v1/outbound-calling"
+        }
       ],
       "secrets": [
-        {"name": "POSTGRES_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_SERVER::"},
-        {"name": "POSTGRES_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_USER::"},
-        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PASSWORD::"},
-        {"name": "POSTGRES_DB", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_DB::"},
-        {"name": "POSTGRES_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PORT::"},
-        {"name": "APP_DB_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_SERVER::"},
-        {"name": "APP_DB_USER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_USER::"},
-        {"name": "APP_DB_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PASSWORD::"},
-        {"name": "APP_DB_NAME", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_NAME::"},
-        {"name": "APP_DB_PORT", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PORT::"},
-        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SECRET_KEY::"},
-        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_KEY::"},
-        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:ANTHROPIC_API_KEY::"},
-        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_ACCOUNT_SID::"},
-        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_AUTH_TOKEN::"},
-        {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"}
+        {
+          "name": "POSTGRES_SERVER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_SERVER::"
+        },
+        {
+          "name": "POSTGRES_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_USER::"
+        },
+        {
+          "name": "POSTGRES_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PASSWORD::"
+        },
+        {
+          "name": "POSTGRES_DB",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_DB::"
+        },
+        {
+          "name": "POSTGRES_PORT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_PORT::"
+        },
+        {
+          "name": "APP_DB_SERVER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_SERVER::"
+        },
+        {
+          "name": "APP_DB_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_USER::"
+        },
+        {
+          "name": "APP_DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PASSWORD::"
+        },
+        {
+          "name": "APP_DB_NAME",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_NAME::"
+        },
+        {
+          "name": "APP_DB_PORT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:APP_DB_PORT::"
+        },
+        {
+          "name": "SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:SECRET_KEY::"
+        },
+        {
+          "name": "API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_KEY::"
+        },
+        {
+          "name": "ANTHROPIC_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:ANTHROPIC_API_KEY::"
+        },
+        {
+          "name": "TWILIO_ACCOUNT_SID",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_ACCOUNT_SID::"
+        },
+        {
+          "name": "TWILIO_AUTH_TOKEN",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:TWILIO_AUTH_TOKEN::"
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_1_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_1_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_2_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_2_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_3_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_3_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_4_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_4_LON::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_HOST",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_HOST::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_SSH_USER",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_SSH_USER::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_DB_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_DB_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_SCRIPT_PATH",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_SCRIPT_PATH::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_PHONE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_PHONE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_AREA_CODE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_AREA_CODE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_STATE",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_STATE::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_LAT",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_LAT::"
+        },
+        {
+          "name": "MAC_MINI_DEVICE_5_LON",
+          "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:MAC_MINI_DEVICE_5_LON::"
+        }
       ],
-      "healthCheck": {"command": ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"], "interval": 30, "timeout": 5, "retries": 3, "startPeriod": 60},
-      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-backend-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "curl -f http://localhost:8000/health || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-backend-staging",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
     },
     {
       "name": "nginx",
       "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:staging",
       "essential": true,
-      "portMappings": [{"containerPort": 80, "protocol": "tcp"}],
-      "dependsOn": [{"containerName": "backend", "condition": "HEALTHY"}],
-      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-nginx-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+      "portMappings": [
+        {
+          "containerPort": 80,
+          "protocol": "tcp"
+        }
+      ],
+      "dependsOn": [
+        {
+          "containerName": "backend",
+          "condition": "HEALTHY"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-nginx-staging",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
     }
   ]
 }
