@@ -28,6 +28,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.meta_insights_sync_tasks',
     ]
 )
 
@@ -225,5 +226,15 @@ celery_app.conf.beat_schedule = {
         'schedule': 60.0,  # Every 1 minute
         'kwargs': {'days_back': 3},
         'options': {'expires': 50}  # Expire before next run
+    },
+    # =========================================================================
+    # META ADS INSIGHTS SYNC
+    # =========================================================================
+    # Sync Meta Ads performance data (campaigns, ads, daily insights) every 6 hours
+    'meta-insights-sync': {
+        'task': 'app.workers.meta_insights_sync_tasks.sync_meta_insights',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'kwargs': {'days_back': 30},
+        'options': {'expires': 21600}  # 6 hour expiry
     },
 }

@@ -1617,3 +1617,38 @@ async def get_cross_platform_summary(
     except Exception as e:
         logger.error(f"Error getting cross-platform summary: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+
+
+# =========================================================================
+# META ADS DATA SYNC (manual trigger)
+# =========================================================================
+
+class MetaSyncRequest(BaseModel):
+    """Request to trigger a Meta Ads data sync."""
+    days_back: int = Field(30, ge=1, le=365, description="Days of insights to sync")
+    account_ids: Optional[List[str]] = Field(None, description="Specific account IDs (None = all managed)")
+
+@router.post("/sync")
+async def trigger_meta_sync(
+    request: MetaSyncRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Trigger a Meta Ads data sync from the Meta Graph API.
+    Internal users only. Populates the database tables that the AI Analyst queries.
+    """
+    if current_user.user_type != "internal":
+        raise HTTPException(status_code=403, detail="Only internal users can trigger sync")
+
+    from app.workers.meta_insights_sync_tasks import sync_meta_insights
+    task = sync_meta_insights.delay(
+        days_back=request.days_back,
+        account_ids=request.account_ids,
+    )
+    logger.info(f"Meta insights sync triggered by user {current_user.id}: task={task.id}")
+    return {
+        "status": "queued",
+        "task_id": task.id,
+        "days_back": request.days_back,
+        "account_ids": request.account_ids or "all managed accounts",
+    }
