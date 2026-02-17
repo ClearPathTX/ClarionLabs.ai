@@ -406,12 +406,12 @@ export const PropertiesPanel = ({
                 )}
 
                 {field.type === 'select' && field.options && (
-                  <Select value={selectedSection.content[field.key] || field.options[0]?.value || ''} onValueChange={(val) => handleContentChange(field.key, val)}>
+                  <Select value={selectedSection.content[field.key] || field.options[0]?.value || undefined} onValueChange={(val) => handleContentChange(field.key, val)}>
                     <SelectTrigger className="w-full px-2.5 py-1.5 bg-gray-800/50 border border-gray-700/50 rounded text-sm focus:border-lime-500/50 focus:outline-none focus:bg-gray-800 transition-colors">
                       <SelectValue placeholder="Select..." />
                     </SelectTrigger>
                     <SelectContent>
-                      {field.options.map(opt => (
+                      {field.options.filter(opt => opt.value).map(opt => (
                         <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
                       ))}
                     </SelectContent>

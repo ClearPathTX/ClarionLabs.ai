@@ -52,6 +52,11 @@ else
   SUFFIX="-staging"
 fi
 
+# Read VITE_API_KEY from environment or .env file
+if [[ -z "${VITE_API_KEY:-}" ]]; then
+  VITE_API_KEY=$(grep '^API_KEY=' .env 2>/dev/null | cut -d'=' -f2 || echo "")
+fi
+
 echo "=== Deploying to $ENV (tag: $TAG, services: $SERVICE) ==="
 
 # Login to ECR
@@ -77,7 +82,7 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
     echo "--- Building and deploying frontend to S3 ---"
     cd Front_End_UI/clearpath-ui
     npm ci
-    VITE_API_URL=$VITE_API_URL npm run build
+    VITE_API_URL=$VITE_API_URL VITE_API_KEY=$VITE_API_KEY npm run build
     aws s3 sync dist/ "s3://$S3_BUCKET" --delete --region us-east-1
     aws cloudfront create-invalidation --distribution-id "$CF_DISTRIBUTION" --paths "/index.html" --region us-east-1
     cd ../..

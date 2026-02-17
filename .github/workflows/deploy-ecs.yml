@@ -121,7 +121,7 @@ jobs:
       run: |
         cd Front_End_UI/clearpath-ui
         npm ci
-        VITE_API_URL=${{ steps.env-vars.outputs.VITE_API_URL }} npm run build
+        VITE_API_URL=${{ steps.env-vars.outputs.VITE_API_URL }} VITE_API_KEY=${{ secrets.VITE_API_KEY }} npm run build
         aws s3 sync dist/ s3://${{ steps.env-vars.outputs.S3_BUCKET }} --delete --region us-east-1
         aws cloudfront create-invalidation \
           --distribution-id ${{ steps.env-vars.outputs.CF_DISTRIBUTION }} \

@@ -128,8 +128,8 @@ const SelectItem = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Item>
 >(({ className, children, value, ...props }, ref) => {
-  // Radix Select.Item throws if value is an empty string
-  if (!value && value === '') return null
+  // Radix Select.Item throws if value is an empty string or falsy
+  if (!value) return null
 
   return (
     <SelectPrimitive.Item

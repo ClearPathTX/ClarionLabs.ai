@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 """
 Organization resolver for unauthenticated lead ingestion.
 
