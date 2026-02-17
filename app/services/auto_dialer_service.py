@@ -3437,6 +3437,14 @@ class AutoDialerService:
             sys.stderr.write(f"[STATUS] Call {call_sid} voicemail - REP NOW AVAILABLE\n")
             sys.stderr.flush()
 
+            # Mark as handled so the subsequent Twilio "completed" callback is skipped
+            # (Twilio sends completed after AMD voicemail detection, causing duplicate SF logs)
+            self._timeout_handled_calls.add(call_sid)
+            try:
+                self._store.mark_timeout_handled(call_sid)
+            except Exception:
+                pass
+
             logger.info(f"Call {call_sid} voicemail - scheduled for retry")
 
         elif status == "failed":
