@@ -688,13 +688,13 @@ class AutoDialerService:
             # Remove oldest entries (first 10% when limit exceeded)
             trim_count = MAX_CALL_HISTORY_SIZE // 10
             self._call_history = self._call_history[trim_count:]
+            logger.info(f"Trimmed call history by {trim_count} entries to prevent memory leak")
         # Also push to Redis for cross-instance visibility
         if self._rep_id:
             try:
                 self._store.push_call_history(self._rep_id, call)
             except Exception as e:
                 logger.warning(f"[REDIS] Failed to push call history: {e}")
-            logger.info(f"Trimmed call history by {trim_count} entries to prevent memory leak")
 
     # =========================================================================
     # Age-Based Configuration (Single-Agent Model)
@@ -3436,6 +3436,14 @@ class AutoDialerService:
             self.clear_pending_decision()
             sys.stderr.write(f"[STATUS] Call {call_sid} voicemail - REP NOW AVAILABLE\n")
             sys.stderr.flush()
+
+            # Mark as handled so the subsequent Twilio "completed" callback is skipped
+            # (Twilio sends completed after AMD voicemail detection, causing duplicate SF logs)
+            self._timeout_handled_calls.add(call_sid)
+            try:
+                self._store.mark_timeout_handled(call_sid)
+            except Exception:
+                pass
 
             logger.info(f"Call {call_sid} voicemail - scheduled for retry")
 

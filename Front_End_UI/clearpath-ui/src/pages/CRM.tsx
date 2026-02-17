@@ -478,8 +478,8 @@ export const CRM = () => {
         )}
 
         {/* Filters and Search */}
-        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50"></div>
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50 rounded-t-2xl"></div>
 
           <div className="flex items-center gap-2 mb-4">
             <div className="p-2 rounded-lg bg-cyan-500/20 border border-cyan-500/30">

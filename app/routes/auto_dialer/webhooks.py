@@ -390,6 +390,142 @@ async def webhook_enqueue_status(
 # Dial Status Webhook (for detecting if rep actually answered)
 # =============================================================================
 
+@router.post("/webhook/transfer-complete")
+async def webhook_transfer_complete(
+    request: Request,
+    call_sid: str = "",
+    DialCallStatus: str = Form(None),
+    DialCallSid: str = Form(None),
+    DialCallDuration: str = Form(None),
+):
+    """
+    Twilio webhook: Called when the <Dial> to CTM completes (action URL).
+
+    This fires after the direct transfer call ends. The lead's call is still
+    active at this point, so we return TwiML (hangup) to end it.
+
+    Query params:
+        call_sid: The original lead call SID (passed from the action URL)
+
+    DialCallStatus values:
+    - 'completed': CTM answered and call happened
+    - 'no-answer': CTM didn't pick up
+    - 'busy': CTM line busy
+    - 'canceled': Lead hung up before CTM answered
+    - 'failed': Technical failure
+    """
+    from twilio.twiml.voice_response import VoiceResponse
+    from app.services.auto_dialer_service import CallOutcome
+    from datetime import datetime
+    import sys
+
+    sys.stderr.write(f"[TRANSFER-COMPLETE] call_sid={call_sid}, DialCallStatus={DialCallStatus}, "
+                     f"DialCallSid={DialCallSid}, Duration={DialCallDuration}\n")
+    sys.stderr.flush()
+    logger.info(f"Transfer complete: call_sid={call_sid}, status={DialCallStatus}, duration={DialCallDuration}")
+
+    service = get_service_for_call(call_sid)
+
+    if service:
+        call_record = service._active_calls.get(call_sid)
+        if not call_record:
+            for hist_call in reversed(service._call_history[-20:]):
+                if hist_call.call_sid == call_sid:
+                    call_record = hist_call
+                    break
+
+        if call_record:
+            duration = int(DialCallDuration) if DialCallDuration and DialCallDuration.isdigit() else 0
+
+            if DialCallStatus == "completed" and duration > 0:
+                call_record.rep_connected = True
+                call_record.rep_connected_at = datetime.utcnow()
+                sys.stderr.write(f"[TRANSFER-COMPLETE] Rep connected for {call_sid}, duration={duration}s\n")
+                sys.stderr.flush()
+
+            elif DialCallStatus in ["no-answer", "busy", "canceled", "failed"]:
+                call_record.rep_connected = False
+                sys.stderr.write(f"[TRANSFER-COMPLETE] Rep NOT connected for {call_sid}, status={DialCallStatus}\n")
+                sys.stderr.flush()
+
+                service.clear_pending_decision()
+                service._state.rep_available = True
+
+                lead = service._lead_lookup.get(call_record.lead_id)
+                if lead:
+                    lead.last_outcome = CallOutcome.SCREENING
+                    lead.status = 'new'
+                    service._schedule_retry(lead)
+                    sys.stderr.write(f"[TRANSFER-COMPLETE] Scheduled retry for lead {lead.id}\n")
+                    sys.stderr.flush()
+    else:
+        # Try Redis for cross-instance handling
+        redis_result = get_call_from_redis(call_sid)
+        if redis_result:
+            rep_id, call_record = redis_result
+            logger.info(f"[TRANSFER-COMPLETE] Call {call_sid} found in Redis for rep {rep_id}")
+            await _handle_dial_status_via_redis(call_sid, DialCallStatus, DialCallDuration, rep_id, call_record)
+
+    # Hang up the lead's call since the transfer is done
+    response = VoiceResponse()
+    response.hangup()
+    return Response(content=str(response), media_type="application/xml")
+
+
+@router.post("/webhook/ctm-call-start")
+async def webhook_ctm_call_start(request: Request):
+    """
+    CTM webhook: Fired at the beginning of a call to our tracking number.
+
+    Matches the incoming call to a pending transfer and updates the CTM
+    call record with the lead's real name.
+    """
+    import sys
+    from app.services.ctm_service import match_transfer, update_ctm_call
+
+    try:
+        content_type = request.headers.get("content-type", "")
+        if "json" in content_type:
+            payload = await request.json()
+        else:
+            form = await request.form()
+            payload = dict(form)
+
+        ctm_call_id = str(payload.get("id", ""))
+        caller_number = payload.get("caller_number", "")
+
+        sys.stderr.write(
+            f"[CTM-WEBHOOK] Received: ctm_call_id={ctm_call_id}, "
+            f"caller_number={caller_number}\n"
+        )
+        sys.stderr.flush()
+
+        if not ctm_call_id or not caller_number:
+            return {"status": "ok", "matched": False, "reason": "missing_fields"}
+
+        transfer = match_transfer(caller_number)
+        if not transfer:
+            return {"status": "ok", "matched": False, "reason": "no_match"}
+
+        success = await update_ctm_call(
+            ctm_call_id=ctm_call_id,
+            caller_name=transfer.lead_name,
+            lead_state=transfer.lead_state,
+            facility=transfer.facility,
+        )
+
+        return {
+            "status": "ok",
+            "matched": True,
+            "updated": success,
+            "lead_name": transfer.lead_name,
+        }
+
+    except Exception as e:
+        logger.error(f"[CTM-WEBHOOK] Error: {e}")
+        return {"status": "error", "message": str(e)}
+
+
 @router.post("/webhook/dial-status")
 async def webhook_dial_status(
     request: Request,

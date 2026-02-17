@@ -129,7 +129,7 @@ async def get_rep_connect_url():
     from app.core.config import settings
 
     return {
-        "dequeue_url": f"{settings.API_BASE_URL}/api/v1/auto-dialer/dequeue",
+        "dequeue_url": f"{settings.TWILIO_WEBHOOK_BASE_URL}/api/v1/auto-dialer/dequeue",
         "instructions": "Call this URL from Twilio Client or configure as phone webhook"
     }
 

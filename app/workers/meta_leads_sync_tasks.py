@@ -24,7 +24,7 @@ _SYNC_TOKEN = os.environ.get(
 )
 
 # API base URL — use internal ALB in ECS, fallback to public URL
-_API_BASE = os.environ.get("API_BASE_URL", "https://www.clarionlabs.ai")
+_API_BASE = os.environ.get("API_BASE_URL", "https://api.clarionlabs.ai")
 
 
 @celery_app.task(

@@ -27,7 +27,7 @@ SALESFORCE SETUP (Record-Triggered Flow):
    - Action: Send Outbound Message
 
 2. Outbound Message (Setup > Outbound Messages):
-   - Endpoint URL: https://www.clarionlabs.ai/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
+   - Endpoint URL: https://api.clarionlabs.ai/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
    - Fields to send: Id, Phone, MobilePhone, Status, FirstName, LastName
    - Send Session ID: unchecked
 

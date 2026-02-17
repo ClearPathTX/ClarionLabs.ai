@@ -152,7 +152,8 @@
         {"name": "SMTP_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SMTP_PASSWORD::"},
         {"name": "FROM_EMAIL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FROM_EMAIL::"},
         {"name": "FROM_NAME", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FROM_NAME::"},
-        {"name": "FRONTEND_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FRONTEND_URL::"}
+        {"name": "FRONTEND_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FRONTEND_URL::"},
+        {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_BASE_URL::"}
       ],
       "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-celery", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
     }

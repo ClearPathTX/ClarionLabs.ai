@@ -728,7 +728,7 @@ export const MediaGenerator = () => {
             <div className="flex-1 overflow-y-auto px-6 py-6">
               <div className="max-w-3xl mx-auto space-y-6">
                 {/* AI Learning Panel */}
-                <div className="bg-gradient-to-br from-emerald-900/30 via-teal-900/20 to-cyan-900/30 border border-emerald-500/30 backdrop-blur-md shadow-xl rounded-2xl overflow-hidden">
+                <div className="bg-gradient-to-br from-emerald-900/30 via-teal-900/20 to-cyan-900/30 border border-emerald-500/30 backdrop-blur-md shadow-xl rounded-2xl">
                   <div className="px-6 py-4 border-b border-emerald-500/20 bg-gradient-to-r from-emerald-500/10 to-teal-500/10">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
