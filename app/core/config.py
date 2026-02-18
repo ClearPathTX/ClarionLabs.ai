@@ -213,8 +213,8 @@ class Settings(BaseSettings):
     # Uses the same Google OAuth Client for both Google Ads and GA4
     # Authorized Redirect URIs must be added in Google Cloud Console
     # ==========================================================================
-    GOOGLE_ADS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_ADS_CLIENT_ID")
-    GOOGLE_ADS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_ADS_CLIENT_SECRET")
+    GOOGLE_ADS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_ID")
+    GOOGLE_ADS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_SECRET")
     GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
     GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(
