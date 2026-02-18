@@ -2948,16 +2948,6 @@ class AutoDialerService:
             logger.info(f"Dialed rep {rep_number} for queue {queue_name}, "
                        f"caller_id={caller_id}, lead_name={lead_name}, lead_phone={lead_phone}")
 
-            # Log CTM transfer correlation for call matching
-            self._log_ctm_transfer_correlation(
-                twilio_from_number=caller_id,
-                ctm_tracking_number=rep_number,
-                call_sid=original_call_sid,
-                rep_call_sid=call.sid,
-                lead=lead,
-                call_record=call_record,
-            )
-
         except Exception as e:
             # If using lead's phone failed (Twilio rejected it), retry with Twilio number
             if lead_phone and caller_id == lead_phone and "from" in str(e).lower():
@@ -2975,16 +2965,6 @@ class AutoDialerService:
                     )
                     sys.stderr.write(f"[PARALLEL] Retry succeeded with Twilio number {fallback_caller_id}\n")
                     sys.stderr.flush()
-
-                    # Log CTM correlation with the fallback Twilio number
-                    self._log_ctm_transfer_correlation(
-                        twilio_from_number=fallback_caller_id,
-                        ctm_tracking_number=rep_number,
-                        call_sid=original_call_sid,
-                        rep_call_sid=call.sid,
-                        lead=lead,
-                        call_record=call_record,
-                    )
                     return
                 except Exception as retry_e:
                     logger.error(f"Retry also failed: {retry_e}")
@@ -2992,73 +2972,6 @@ class AutoDialerService:
             sys.stderr.write(f"[PARALLEL] ERROR dialing rep: {e}\n")
             sys.stderr.flush()
             logger.error(f"Failed to dial rep for queue: {e}")
-
-    def _log_ctm_transfer_correlation(
-        self,
-        twilio_from_number: str,
-        ctm_tracking_number: str,
-        call_sid: str,
-        rep_call_sid: Optional[str],
-        lead: Optional[DialerLead],
-        call_record: Optional[DialerCall],
-    ):
-        """
-        Log a transfer correlation record so CTM Lambda can match inbound calls.
-
-        Writes a pending record to ctm_transfer_correlations with denormalized
-        lead data. The CTM Lambda queries this table to identify which lead
-        is being transferred when Twilio's caller ID doesn't show the lead's phone.
-
-        Must not raise - transfer should proceed even if logging fails.
-        """
-        try:
-            from app.models.sqlalchemy_models import CTMTransferCorrelation
-
-            db = self._get_db_session()
-            correlation = CTMTransferCorrelation(
-                twilio_from_number=twilio_from_number,
-                ctm_tracking_number=ctm_tracking_number,
-                call_sid=call_sid,
-                rep_call_sid=rep_call_sid,
-                lead_id=int(lead.id) if lead else (int(call_record.lead_id) if call_record else 0),
-                lead_phone=lead.phone_number if lead else (call_record.to_number if call_record else ""),
-                lead_name=lead.name if lead else (call_record.lead_name if call_record else None),
-                lead_state=lead.state if lead else (call_record.lead_state if call_record else None),
-                facility_name=lead.account_name if lead and hasattr(lead, 'account_name') else (
-                    call_record.account_name if call_record else None
-                ),
-                form_responses=lead.form_responses if lead and hasattr(lead, 'form_responses') else (
-                    call_record.form_responses if call_record else None
-                ),
-                campaign_name=lead.campaign_name if lead and hasattr(lead, 'campaign_name') else (
-                    call_record.campaign_name if call_record else None
-                ),
-                ad_name=lead.ad_name if lead and hasattr(lead, 'ad_name') else (
-                    call_record.ad_name if call_record else None
-                ),
-                form_name=lead.form_name if lead and hasattr(lead, 'form_name') else (
-                    call_record.form_name if call_record else None
-                ),
-                rep_id=self._rep_id,
-                status='pending',
-            )
-            db.add(correlation)
-            db.commit()
-
-            sys.stderr.write(
-                f"[CTM-CORRELATION] Logged transfer: {twilio_from_number} -> {ctm_tracking_number}, "
-                f"call_sid={call_sid}, lead={lead.name if lead else 'unknown'}\n"
-            )
-            sys.stderr.flush()
-            logger.info(
-                f"[CTM-CORRELATION] Logged transfer: {twilio_from_number} -> {ctm_tracking_number}, "
-                f"call_sid={call_sid}, lead_id={correlation.lead_id}"
-            )
-        except Exception as e:
-            # Never fail the transfer - correlation is best-effort
-            logger.error(f"[CTM-CORRELATION] Failed to log transfer correlation: {e}")
-            sys.stderr.write(f"[CTM-CORRELATION] ERROR: {e}\n")
-            sys.stderr.flush()
 
     async def handle_call_status(self, call_sid: str, status: str, duration: Optional[int] = None):
         """Handle call status updates from Twilio with retry cadence and DNC logic."""

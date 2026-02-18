@@ -4,6 +4,7 @@ OAuth Token Refresh Service
 Handles token refresh for external service integrations:
 - Meta (Facebook) Ads: Long-lived token exchange (60 days)
 - Salesforce: Refresh token grant (access tokens expire in ~2 hours)
+- Google Ads / GA4: Google OAuth2 refresh token grant (~1 hour access tokens)
 
 This service:
 1. Checks if tokens are expired or about to expire
@@ -226,6 +227,87 @@ async def refresh_salesforce_token(connection: OrganizationOAuthConnection, db: 
         raise TokenRefreshError(f"Network error: {e}")
 
 
+async def refresh_google_token(connection: OrganizationOAuthConnection, db: Session) -> str:
+    """
+    Refresh a Google OAuth2 access token using the refresh token.
+
+    Works for both Google Ads and GA4 (same Google OAuth2 infrastructure).
+    Access tokens expire in ~1 hour. Refresh tokens are long-lived.
+
+    Args:
+        connection: The OAuth connection record
+        db: Database session
+
+    Returns:
+        The new access token
+
+    Raises:
+        TokenRefreshError: If refresh fails
+    """
+    refresh_token = connection.refresh_token_encrypted
+    if not refresh_token:
+        logger.warning(f"Google connection {connection.id} has no refresh token")
+        raise TokenRefreshError("No refresh token available", requires_reauth=True)
+
+    if is_encrypted(refresh_token):
+        refresh_token = decrypt_token(refresh_token)
+
+    logger.info(f"Refreshing Google token for connection {connection.id} (service={connection.service})")
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "grant_type": "refresh_token",
+                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "refresh_token": refresh_token,
+                },
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+
+            if response.status_code != 200:
+                error_data = response.json()
+                error_desc = error_data.get("error_description", error_data.get("error", "Token refresh failed"))
+
+                if error_data.get("error") == "invalid_grant":
+                    logger.warning(f"Google refresh token is invalid for connection {connection.id}")
+                    connection.is_healthy = False
+                    connection.error_message = "Refresh token expired or revoked. Please reconnect."
+                    db.commit()
+                    raise TokenRefreshError(error_desc, requires_reauth=True)
+
+                logger.error(f"Google token refresh failed: {error_desc}")
+                raise TokenRefreshError(error_desc)
+
+            data = response.json()
+            new_access_token = data.get("access_token")
+            expires_in = data.get("expires_in", 3600)
+
+            if not new_access_token:
+                raise TokenRefreshError("No access token in response")
+
+            now = datetime.utcnow()
+
+            connection.access_token_encrypted = encrypt_token(new_access_token)
+            connection.token_expires_at = now + timedelta(seconds=expires_in)
+            connection.last_refresh_at = now
+            connection.is_healthy = True
+            connection.error_message = None
+            connection.updated_at = now
+            db.commit()
+
+            logger.info(f"Google token refreshed for connection {connection.id}, expires in {expires_in}s")
+            return new_access_token
+
+    except TokenRefreshError:
+        raise
+    except Exception as e:
+        logger.error(f"Google token refresh error: {e}")
+        raise TokenRefreshError(f"Network error: {e}")
+
+
 async def get_valid_token(
     connection: OrganizationOAuthConnection,
     db: Session,
@@ -253,6 +335,8 @@ async def get_valid_token(
         return await _get_valid_meta_token(connection, db, force_refresh)
     elif service == "salesforce":
         return await _get_valid_salesforce_token(connection, db, force_refresh)
+    elif service in ("google_ads", "ga4"):
+        return await _get_valid_google_token(connection, db, force_refresh)
     else:
         # For services without refresh logic (CTM uses API keys)
         token = connection.access_token_encrypted
@@ -319,6 +403,38 @@ async def _get_valid_salesforce_token(
         return await refresh_salesforce_token(connection, db)
 
     # Return current token
+    token = connection.access_token_encrypted
+    if is_encrypted(token):
+        return decrypt_token(token)
+    return token
+
+
+async def _get_valid_google_token(
+    connection: OrganizationOAuthConnection,
+    db: Session,
+    force_refresh: bool = False
+) -> str:
+    """Get valid Google (Ads or GA4) token, refreshing if needed.
+
+    Google access tokens expire in ~1 hour. We refresh proactively
+    if last refresh was more than 50 minutes ago.
+    """
+    now = datetime.utcnow()
+
+    needs_refresh = force_refresh
+    if connection.token_expires_at:
+        buffer = timedelta(seconds=TOKEN_REFRESH_BUFFER_SECONDS)
+        needs_refresh = needs_refresh or (connection.token_expires_at <= now + buffer)
+    elif connection.last_refresh_at:
+        # No explicit expiry stored — refresh if last refresh was >50 min ago
+        refresh_threshold = connection.last_refresh_at + timedelta(minutes=50)
+        needs_refresh = needs_refresh or (now >= refresh_threshold)
+    else:
+        needs_refresh = True
+
+    if needs_refresh:
+        return await refresh_google_token(connection, db)
+
     token = connection.access_token_encrypted
     if is_encrypted(token):
         return decrypt_token(token)

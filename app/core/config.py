@@ -207,6 +207,25 @@ class Settings(BaseSettings):
         "https://api.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
     )
 
+    # ==========================================================================
+    # GOOGLE ADS / GA4 OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Uses the same Google OAuth Client for both Google Ads and GA4
+    # Authorized Redirect URIs must be added in Google Cloud Console
+    # ==========================================================================
+    GOOGLE_ADS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_ADS_CLIENT_ID")
+    GOOGLE_ADS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_ADS_CLIENT_SECRET")
+    GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
+    GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
+    GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GOOGLE_ADS_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/api/v1/saas/oauth/google-ads/callback"
+    )
+    GA4_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GA4_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/api/v1/saas/oauth/ga4/callback"
+    )
+
     # Salesforce Integration Features
     SALESFORCE_ACTIVITY_LOGGING_ENABLED: bool = os.getenv(
         "SALESFORCE_ACTIVITY_LOGGING_ENABLED",

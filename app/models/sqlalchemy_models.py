@@ -2505,62 +2505,6 @@ class RepActiveCallDB(Base):
     )
 
 
-class CTMTransferCorrelation(Base):
-    """
-    Correlation records for matching Power Dialer transfers to CTM inbound calls.
-
-    When the dialer transfers a call to CTM, Twilio uses one of ~50 state-based
-    numbers as caller ID (not the lead's phone). This table bridges the gap:
-    the dialer logs the transfer intent here, and a CTM Lambda queries our API
-    to match the incoming call to the correct lead.
-
-    Matching key: twilio_from_number + ctm_tracking_number + timestamp window
-    """
-    __tablename__ = "ctm_transfer_correlations"
-
-    id = Column(Integer, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Correlation key fields
-    twilio_from_number = Column(String(20), nullable=False, index=True)
-    ctm_tracking_number = Column(String(20), nullable=False, index=True)
-
-    # Call identifiers
-    call_sid = Column(String(50), nullable=False, unique=True, index=True)
-    rep_call_sid = Column(String(50), nullable=True, index=True)
-
-    # Lead information (denormalized for fast CTM Lambda response)
-    lead_id = Column(Integer, nullable=False, index=True)
-    lead_phone = Column(String(20), nullable=False)
-    lead_name = Column(String(500), nullable=True)
-    lead_state = Column(String(10), nullable=True)
-    facility_name = Column(String(255), nullable=True)
-
-    # Additional context for CTM activity update
-    form_responses = Column(JSONB, nullable=True)
-    campaign_name = Column(String(500), nullable=True)
-    ad_name = Column(String(500), nullable=True)
-    form_name = Column(String(500), nullable=True)
-
-    # Rep info
-    rep_id = Column(Integer, nullable=True)
-    rep_name = Column(String(255), nullable=True)
-
-    # Status tracking: pending -> claimed -> completed | expired | collision
-    status = Column(String(20), default='pending', nullable=False, index=True)
-    claimed_at = Column(DateTime(timezone=True), nullable=True)
-    completed_at = Column(DateTime(timezone=True), nullable=True)
-    expired_at = Column(DateTime(timezone=True), nullable=True)
-
-    # Timestamps
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
-
-    __table_args__ = (
-        Index('ix_ctm_correlation_lookup', 'twilio_from_number', 'ctm_tracking_number', 'status', 'created_at'),
-        Index('ix_ctm_correlation_status_created', 'status', 'created_at'),
-    )
-
-
 # =============================================================================
 # B.E.N. (BENEFITS ELIGIBILITY NAVIGATOR) MODELS
 # =============================================================================
@@ -3356,6 +3300,7 @@ class Organization(Base):
     members = relationship("OrganizationMember", back_populates="organization", cascade="all, delete-orphan")
     google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="organization", cascade="all, delete-orphan")
     meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+    ga4_accounts = relationship("OrganizationGA4Account", back_populates="organization", cascade="all, delete-orphan")
     oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
     data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
@@ -3480,6 +3425,44 @@ class OrganizationMetaAdsAccount(Base):
 
     def __repr__(self):
         return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
+
+
+class OrganizationGA4Account(Base):
+    """
+    GA4 property connections per organization.
+
+    Links GA4 property IDs to organizations. Mirrors the pattern used
+    by OrganizationGoogleAdsAccount and OrganizationMetaAdsAccount.
+    """
+    __tablename__ = "organization_ga4_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    property_id = Column(String(50), nullable=False)  # GA4 property ID (e.g., "123456789")
+    property_name = Column(String(255), nullable=True)
+    account_id = Column(String(50), nullable=True)  # GA4 account ID
+    account_name = Column(String(255), nullable=True)
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    is_active = Column(Boolean, default=True)
+
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+
+    # Relationship
+    organization = relationship("Organization", back_populates="ga4_accounts")
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'property_id', name='uq_org_ga4_org_property'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationGA4Account(org={self.organization_id}, property_id={self.property_id})>"
 
 
 class AuditLog(Base):

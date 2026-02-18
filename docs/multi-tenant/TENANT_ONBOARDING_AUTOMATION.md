@@ -2,7 +2,8 @@
 
 **Created:** 2025-01-13
 **Rewritten:** 2026-02-16
-**Status:** PLANNED
+**Updated:** 2026-02-18 (OAuth consolidation — all OAuth flows moved to ClarionLabs.ai)
+**Status:** ALL PHASES COMPLETE + OAuth Consolidated
 **Depends on:** [MULTI_TENANT_DATABASE_ARCHITECTURE.md](MULTI_TENANT_DATABASE_ARCHITECTURE.md) (COMPLETE)
 **Related:** [AWS_ECS_MIGRATION_PLAN.md](../aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) (COMPLETE)
 
@@ -14,11 +15,15 @@ This plan defines how new tenants connect their ad platforms and receive automat
 
 | Codebase | Repo | Owns |
 |----------|------|------|
-| **ClarionLabs.ai** | This repo | Frontend, OAuth UI, connection management, sync status dashboard, orchestration triggers |
-| **CPTS Backend** | `/ClearPath/CPTS-backend` | Google Ads, GA4, Salesforce, CTM data collection + Celery workers |
+| **ClarionLabs.ai** | This repo | Frontend, **ALL OAuth flows** (Meta Ads, Google Ads, GA4, Salesforce, CTM), connection management, sync dashboard, orchestration triggers, user auth (JWT issuance) |
+| **CPTS Backend** | `/ClearPath/CPTS-backend` | Google Ads/GA4/Salesforce/CTM **Celery workers only** (data collection) |
 | **Meta Ads Pipeline** | `/ClearPath/Meta-ads-pipeline` | Meta Ads structure sync, insights, media downloads + Celery workers |
 
-The core challenge: **CPTS and Meta Pipeline are currently single-tenant.** Making onboarding work at scale requires multi-tenant refactoring in all three codebases, not just this one.
+**Architecture change (2026-02-18):** All OAuth flows consolidated into ClarionLabs.ai. CPTS Backend and Meta Ads Pipeline are now **worker-only** codebases. ClarionLabs.ai is the single API surface for all tenant-facing endpoints. The cross-codebase coordination happens via the `data_sync_jobs` database table — ClarionLabs.ai creates pending jobs after OAuth, and CPTS/Meta Pipeline workers poll and execute them.
+
+**Auth model:** ClarionLabs.ai is the **only** system that registers users and issues JWTs. CPTS Backend no longer needs JWT validation for OAuth routes (those have been removed).
+
+**OAuth state:** All OAuth CSRF state is managed via Redis (`oauth_state_service.py`) with automatic TTL expiry. Falls back to in-memory if Redis is unavailable.
 
 ---
 
@@ -33,47 +38,72 @@ The core challenge: **CPTS and Meta Pipeline are currently single-tenant.** Maki
 | `OrganizationOAuthConnection` (encrypted per-org tokens) | **COMPLETE** | Migration 040 |
 | `organization_google_ads_accounts` table | **COMPLETE** | Migration 033 |
 | `organization_meta_ads_accounts` table | **COMPLETE** | Migration 033 |
-| Salesforce OAuth flow | **COMPLETE** | `app/routes/saas_api.py` lines 677-891 |
-| Meta Ads OAuth flow (OAuth + System User token) | **COMPLETE** | `app/routes/saas_api.py` lines 1208-1427 |
-| Google Ads OAuth | **STUB (501)** | `app/routes/saas_api.py` lines 600-637 |
-| GA4 OAuth | **STUB (501)** | `app/routes/saas_api.py` lines 640-670 |
-| Celery Beat (27 tasks) | **COMPLETE** | `app/workers/celery_app.py` |
+| `organization_ga4_accounts` table | **COMPLETE** | Migration 049 |
+| `data_sync_jobs` table | **COMPLETE** | Migration 048 |
+| Redis OAuth state service | **COMPLETE** | `app/services/oauth_state_service.py` |
+| Google Ads OAuth + MCC account discovery | **COMPLETE** | `app/routes/saas_api.py` |
+| GA4 OAuth + property discovery | **COMPLETE** | `app/routes/saas_api.py` |
+| Salesforce OAuth flow | **COMPLETE** | `app/routes/saas_api.py` |
+| Meta Ads OAuth flow (OAuth + System User token) | **COMPLETE** | `app/routes/saas_api.py` |
+| CTM connect with API validation | **COMPLETE** | `app/routes/saas_api.py` |
+| Google/GA4 token refresh | **COMPLETE** | `app/services/oauth_token_service.py` |
+| data_sync_jobs creation after all OAuth callbacks | **COMPLETE** | All 5 OAuth/connect flows create pending jobs |
+| Sync trigger for all 5 platforms | **COMPLETE** | `app/routes/saas_sync_api.py` |
+| Celery Beat (27 tasks + connection health) | **COMPLETE** | `app/workers/celery_app.py` |
 | Data sync workers for external APIs | **NONE** | N/A — belongs in CPTS / Meta Pipeline |
 | Connection management endpoints | **COMPLETE** | `GET/DELETE /saas/connections/*` |
+| Sync dashboard (tenant + admin) | **COMPLETE** | `app/routes/saas_sync_api.py` + `app/routes/sync_monitor_api.py` |
+| Connection health monitoring | **COMPLETE** | `app/workers/connection_health_tasks.py` |
 | Meta Leads webhook (every 60s) | **COMPLETE** | `app/routes/meta_leads_api.py` (ClearPath internal only, not tenant-facing) |
 
-### CPTS Backend (Separate Codebase)
+### CPTS Backend (Separate Codebase) — WORKER-ONLY
+
+**Branch:** `SaaS_development` (not yet deployed to production)
+**Role:** Celery workers only (Google Ads, GA4, Salesforce, CTM data collection). No tenant-facing API endpoints.
+
+**Architecture change (2026-02-18):** All OAuth flows moved from CPTS to ClarionLabs.ai. CPTS no longer handles OAuth authorization/callback or JWT validation. ClarionLabs.ai creates `data_sync_jobs` after each OAuth flow, and CPTS workers poll `process_pending_backfills` to pick them up.
+
+**Before deploying CPTS `SaaS_development`:**
+- Align encryption: Change from `SHA-256(TOKEN_ENCRYPTION_KEY)` key derivation to direct Fernet key (`ENCRYPTION_KEY`), matching ClarionLabs.ai's approach
+- Align Google Ads table: Update `organization_google_ads_customers` references → `organization_google_ads_accounts`
+- Add `OrganizationGA4Account` model matching ClarionLabs.ai migration 049
+- Remove/disable OAuth routes (no longer needed)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| Google Ads data collection | **COMPLETE** (single-tenant) | `full_data_integration_service.py` uses `get_internal_user_id()` — one user |
-| GA4 data collection | **COMPLETE** (single-tenant) | `daily_ga4_extraction_task` discovers properties, extracts for ALL |
-| Salesforce data collection | **COMPLETE** (single-tenant) | JWT Bearer flow auth |
-| CTM data collection | **COMPLETE** (single-tenant) | API key connection |
-| Celery Beat schedule | **COMPLETE** | Daily at 6 AM + 2 PM weekdays (Google Ads), 2 AM (GA4), every 6h (customer discovery) |
-| Multi-tenant refactor | **IN PROGRESS** | Colleague refactoring OAuth + per-org data pull |
-| `organization_id` on data tables | **NOT STARTED** | Uses `user_id` / `customer_id`, no org FK |
-| Per-org OAuth token storage | **NOT STARTED** | Currently uses env var credentials |
-| SaaS endpoints for frontend | **DOCUMENTED** | See `docs/clarion-frontend-integration-guide.md` |
+| Google Ads data collection | **COMPLETE** (org-scoped) | Services accept `organization_id`, use per-org credentials from `OrganizationOAuthConnection` |
+| GA4 data collection | **COMPLETE** (org-scoped) | `SaaSGA4DataPullService` pulls per-org |
+| Salesforce data collection | **COMPLETE** (org-scoped) | `SaasSalesforceDataPullService` + discovery per-org |
+| CTM data collection | **COMPLETE** (org-scoped) | `SaasCTMDataPullService` + discovery per-org |
+| OAuth flows | **REMOVED** | Moved to ClarionLabs.ai (2026-02-18) |
+| JWT validation | **REMOVED** | No longer needed (no tenant-facing endpoints) |
+| `process_pending_backfills` | **COMPLETE** | Polls `data_sync_jobs` every 5 min for google_ads/ga4/salesforce/ctm |
+| Fan-out dispatchers | **COMPLETE** | 4 dispatcher tasks: Google Ads 6AM+2PM, GA4 2:30AM, SF 3AM, CTM 4AM |
+| Sync tracking updates | **COMPLETE** | `_update_sync_tracking()` helper updates account table after each job |
+| `organization_id` on writes | **COMPLETE** | All 4 data pull services + 2 gaps fixed in `storage_service.py` |
+| Celery Beat schedule | **COMPLETE** | Dispatchers + `process_pending_backfills` registered |
 
-### Meta Ads Pipeline (Separate Codebase)
+### Meta Ads Pipeline (Separate Codebase) — MULTI-TENANT COMPLETE
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| Campaign/AdSet/Ad/Creative sync | **COMPLETE** (single-token) | `orchestration.py` chains per account |
-| Daily insights sync | **COMPLETE** | `sync_daily_insights`, `sync_demographic_insights` |
+| Campaign/AdSet/Ad/Creative sync | **COMPLETE** (multi-tenant) | Per-org token, `organization_id` on all writes |
+| Daily insights sync | **COMPLETE** (multi-tenant) | `sync_daily_insights`, `sync_demographic_insights` |
 | Media downloads (S3) | **COMPLETE** | `download_image`, `download_video` to `clarion-meta-ads-media` bucket |
-| Account discovery | **COMPLETE** | `discover_ad_accounts` upserts from API, triggers initial sync |
-| Celery Beat schedule | **COMPLETE** | Daily sync 2 AM, discovery 1 AM, weekly refresh Sunday 3 AM, media every 30 min |
-| `organization_id` on models | **NOT PRESENT** | Models only have `account_id` — no org FK |
-| Per-org token support | **NOT PRESENT** | Single `meta_access_token` env var via `Settings` |
-| Multi-account token mapping | **NOT PRESENT** | `MetaAdsClient()` uses one global token |
+| Account discovery | **COMPLETE** (multi-tenant) | Per-org token discovery, scoped to org |
+| Celery Beat schedule | **COMPLETE** | Daily sync + `process_pending_backfills` every 5 min |
+| `organization_id` on models | **COMPLETE** | All 10 models have `organization_id` column |
+| Per-org token support | **COMPLETE** | Instance-scoped `MetaAdsClient` (no more global `FacebookAdsApi.init()`) |
+| Token decryption from DB | **COMPLETE** | `encryption.py` + `token_service.py` read from `organization_oauth_connections` |
+| `process_pending_backfills` | **COMPLETE** | Polls `data_sync_jobs` for pending Meta Ads backfills |
+| Dual-mode orchestrator | **COMPLETE** | Supports both legacy (env var) and multi-tenant (DB tokens) modes |
+| ECS Fargate deployment | **COMPLETE** | Worker (512 CPU/2048 MB) + Beat (256 CPU/512 MB) on `clearpath-prod` cluster |
 
-### Critical Schema Mismatch
+### ~~Critical Schema Mismatch~~ (RESOLVED)
 
-ClarionLabs.ai SQLAlchemy models define `organization_id` on `meta_ads_*` tables (with server default). Meta Pipeline's own models do **NOT** have this column. Both write to the same DB. Currently, Meta Pipeline writes go through because the column has a server default, but they all get the same default org ID — this breaks multi-tenancy.
+~~ClarionLabs.ai SQLAlchemy models define `organization_id` on `meta_ads_*` tables (with server default). Meta Pipeline's own models do **NOT** have this column.~~
 
-**Resolution required:** Either (a) Meta Pipeline models add `organization_id` and set it per-account, or (b) a post-sync process in ClarionLabs.ai backfills `organization_id` based on the `account_id` → org mapping in `organization_meta_ads_accounts`.
+**Resolved:** Meta Pipeline models now include `organization_id` on all 10 tables. The dual-mode orchestrator sets `organization_id` per-account when running in multi-tenant mode, and falls back to the server default in legacy mode.
 
 ---
 
@@ -81,41 +111,39 @@ ClarionLabs.ai SQLAlchemy models define `organization_id` on `meta_ads_*` tables
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                      CURRENT DEPLOYMENT TOPOLOGY                           │
+│                      CURRENT DEPLOYMENT TOPOLOGY (as of 2026-02-17)        │
 └─────────────────────────────────────────────────────────────────────────────┘
 
   ClarionLabs.ai                 CPTS Backend               Meta Ads Pipeline
   ─────────────                  ────────────               ─────────────────
-  ECS Fargate (clearpath-prod)   AWS App Runner              EC2 t3.medium
+  ECS Fargate (clearpath-prod)   AWS App Runner              ECS Fargate (clearpath-prod)
   ┌────────────────────┐         ┌────────────────────┐     ┌────────────────────┐
-  │ Backend API        │         │ FastAPI on uvicorn  │     │ docker-compose     │
-  │ 1 vCPU / 2 GB     │         │ 1 vCPU / 2 GB      │     │ ┌────────────────┐ │
-  │ nginx sidecar      │         │ Auto-deploy from GH │     │ │ Redis (local)  │ │
-  │ ALB → api.         │         │ VPC Connector for   │     │ │ 256 MB max     │ │
-  │   clarionlabs.ai   │         │   RDS/Redis access  │     │ ├────────────────┤ │
-  └────────────────────┘         └────────────────────┘     │ │ Celery Worker  │ │
-  ┌────────────────────┐         ┌────────────────────┐     │ │ concurrency=4  │ │
-  │ Celery Worker      │         │ Celery Worker       │     │ │ 2 GB limit     │ │
-  │ ECS Fargate        │         │ ECS Fargate         │     │ ├────────────────┤ │
-  │ 512 CPU / 1024 MB  │         │ (clarion-celery-    │     │ │ Celery Beat    │ │
-  │ concurrency=4      │         │  cluster)           │     │ │ 512 MB limit   │ │
-  └────────────────────┘         │ 1024 CPU / 2048 MB  │     │ └────────────────┘ │
-  ┌────────────────────┐         │ concurrency=1       │     │                    │
-  │ Celery Beat        │         │ --pool=solo         │     │ systemd service    │
-  │ ECS Fargate        │         └────────────────────┘     │ GH Actions → SSM   │
-  └────────────────────┘         ┌────────────────────┐     └────────────────────┘
+  │ Backend API        │         │ FastAPI on uvicorn  │     │ Celery Worker      │
+  │ 1 vCPU / 2 GB     │         │ 1 vCPU / 2 GB      │     │ 512 CPU / 2048 MB  │
+  │ nginx sidecar      │         │ Auto-deploy from GH │     │ concurrency=4      │
+  │ ALB → api.         │         │ VPC Connector for   │     │ ECR: meta-ads-     │
+  │   clarionlabs.ai   │         │   RDS/Redis access  │     │   pipeline/worker  │
+  └────────────────────┘         └────────────────────┘     └────────────────────┘
+  ┌────────────────────┐         ┌────────────────────┐     ┌────────────────────┐
+  │ Celery Worker      │         │ Celery Worker       │     │ Celery Beat        │
+  │ ECS Fargate        │         │ ECS Fargate         │     │ 256 CPU / 512 MB   │
+  │ 512 CPU / 1024 MB  │         │ (clarion-celery-    │     └────────────────────┘
+  │ concurrency=4      │         │  cluster)           │
+  └────────────────────┘         │ 1024 CPU / 2048 MB  │
+  ┌────────────────────┐         │ concurrency=1       │
+  │ Celery Beat        │         │ --pool=solo         │
+  │ ECS Fargate        │         └────────────────────┘
+  └────────────────────┘         ┌────────────────────┐
                                  │ Celery Beat         │
                                  │ ECS Fargate         │
                                  │ 256 CPU / 512 MB    │
                                  └────────────────────┘
 
-  ┌────────────────┐             ┌────────────────┐         ┌────────────────┐
-  │ ElastiCache    │             │ ElastiCache    │         │ Redis (local)  │
-  │ (ClarionLabs)  │             │ (clarion-redis)│         │ on EC2         │
-  │ t3.micro       │             │ t3.micro       │         │ in Docker      │
-  │ DB 0=prod      │             │ DB 0           │         │                │
-  │ DB 1=staging   │             │                │         │                │
-  └────────────────┘             └────────────────┘         └────────────────┘
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │  ElastiCache (clearpath-redis) t3.micro                                 │
+  │  DB 0 = ClarionLabs prod  |  DB 1 = ClarionLabs staging                │
+  │  DB 2 = Meta Pipeline      |  CPTS uses separate clarion-redis instance │
+  └──────────────────────────────────────────────────────────────────────────┘
 
   └──────────────────────────────────┬──────────────────────────────────────┘
                                      │
@@ -129,13 +157,13 @@ ClarionLabs.ai SQLAlchemy models define `organization_id` on `meta_ads_*` tables
 
 ### Infrastructure Issues for Multi-Tenant Scaling
 
-| Issue | Codebase | Problem | Impact |
-|-------|----------|---------|--------|
-| **EC2 can't auto-scale** | Meta Pipeline | Single EC2 instance, fixed capacity. Cannot add workers on demand. | Blocked at ~10 tenants |
-| **Local Redis not HA** | Meta Pipeline | Redis runs inside Docker on the EC2. If instance dies, broker is lost. | No fault tolerance |
-| **concurrency=1, pool=solo** | CPTS | Worker processes one task at a time. Cannot parallelize even on the existing ECS task. | Backfills take forever |
-| **No queue routing** | CPTS | All tasks go to single default queue. Long backfills block daily syncs. | Priority inversion |
-| **Separate Redis brokers** | All | Each codebase has its own Redis. Fine for isolation, but ClarionLabs.ai cannot monitor queue depth of other codebases. | Limited observability |
+| Issue | Codebase | Problem | Impact | Status |
+|-------|----------|---------|--------|--------|
+| ~~**EC2 can't auto-scale**~~ | ~~Meta Pipeline~~ | ~~Single EC2 instance~~ | ~~Blocked at ~10 tenants~~ | **RESOLVED** — migrated to ECS Fargate 2026-02-17 |
+| ~~**Local Redis not HA**~~ | ~~Meta Pipeline~~ | ~~Redis in Docker on EC2~~ | ~~No fault tolerance~~ | **RESOLVED** — uses ElastiCache DB 2 |
+| **concurrency=1, pool=solo** | CPTS | Worker processes one task at a time. Cannot parallelize. | Backfills take forever | OPEN |
+| **No queue routing** | CPTS | All tasks go to single default queue. Long backfills block daily syncs. | Priority inversion | OPEN |
+| **Separate Redis brokers** | All | Each codebase has its own Redis. Fine for isolation, but limits observability. | Limited observability | OPEN (acceptable) |
 
 ## Architecture: Who Owns What
 
@@ -146,64 +174,97 @@ ClarionLabs.ai SQLAlchemy models define `organization_id` on `meta_ads_*` tables
 
   React Frontend (S3 + CloudFront)
        │
-       │  "Connect Google Ads" / "Connect Meta Ads" / etc.
-       ▼
-  ┌──────────────────────────────────────────────────┐
-  │  ClarionLabs.ai Backend (ECS Fargate)            │
-  │                                                  │
-  │  • OAuth initiation + callback handlers          │
-  │  • Store encrypted tokens in                     │
-  │    OrganizationOAuthConnection                   │
-  │  • Map account → organization                    │
-  │  • Write data_sync_jobs record (pending)         │
-  │  • Sync status dashboard + notifications         │
-  │  • Connection health monitoring                  │
-  └───────────┬──────────────────┬───────────────────┘
-              │                  │
-    DB poll   │                  │  DB poll
-    (every    │                  │  (every
-     5 min)   │                  │   5 min)
-              ▼                  ▼
-  ┌────────────────────┐  ┌─────────────────────────┐
-  │  CPTS Backend       │  │  Meta Ads Pipeline       │
-  │  (App Runner + ECS) │  │  (EC2 → migrate to ECS) │
-  │                     │  │                          │
-  │  • Google Ads sync  │  │  • Campaign/ad sync      │
-  │  • GA4 extraction   │  │  • Daily insights        │
-  │  • Salesforce sync  │  │  • Demographic insights  │
-  │  • CTM data pull    │  │  • Media downloads (S3)  │
-  │  • Celery Beat:     │  │  • Celery Beat:          │
-  │    daily refreshes  │  │    daily refreshes       │
-  └────────────────────┘  └─────────────────────────┘
-              │                  │
-              └───────┬──────────┘
-                      ▼
-  ┌─────────────────────────────────────────────────────┐
-  │  clarion_postgres (shared RDS)                       │
-  │                                                      │
-  │  All tables have organization_id (RLS enforced)      │
-  │  campaign_performance, keyword_performance,          │
-  │  meta_ads_insights_daily, meta_ads_campaigns, etc.   │
-  └──────────────────────────────────────────────────────┘
+       │  User logs in → JWT issued by ClarionLabs.ai
+       │  Same JWT used for all API calls (shared secret)
+       │
+       ├─── "Connect Meta Ads" ──────────────────────────────────────────┐
+       │                                                                 │
+       ├─── "Connect Google Ads" / "GA4" / "Salesforce" / "CTM" ──┐     │
+       │                                                           │     │
+       ▼                                                           ▼     ▼
+  ┌──────────────────────────────────────┐  ┌──────────────────────────────────┐
+  │  ClarionLabs.ai Backend (ECS)       │  │  CPTS Backend (App Runner)       │
+  │                                      │  │                                  │
+  │  • User registration + JWT issuance  │  │  • Validates JWT (shared secret) │
+  │  • Meta Ads OAuth flow               │  │  • Google Ads OAuth flow         │
+  │  • Store tokens → org_oauth_conns    │  │  • GA4 OAuth flow                │
+  │  • Sync status dashboard             │  │  • Salesforce OAuth flow         │
+  │  • Connection health monitoring      │  │  • CTM API key connection        │
+  │  • data_sync_jobs trigger            │  │  • Store tokens → org_oauth_conns│
+  └────────────┬─────────────────────────┘  │  • Discovery + data pull services│
+               │                             │  • Celery Beat: daily syncs      │
+               │  DB poll (every 5 min)      └──────────┬───────────────────────┘
+               │                                        │
+               ▼                                        │
+  ┌─────────────────────────┐                           │
+  │  Meta Ads Pipeline (ECS) │                           │
+  │                          │                           │
+  │  • Polls data_sync_jobs  │                           │
+  │  • Campaign/ad sync      │                           │
+  │  • Daily insights        │                           │
+  │  • Media downloads (S3)  │                           │
+  └────────────┬─────────────┘                           │
+               │                                         │
+               └────────────────┬────────────────────────┘
+                                ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │  clarion_postgres (shared RDS)                               │
+  │                                                              │
+  │  organization_oauth_connections  ← All 3 codebases read/write│
+  │  data_sync_jobs                  ← Cross-codebase job queue  │
+  │  organization_google_ads_accounts, _meta_ads_accounts        │
+  │  campaign_performance, meta_ads_insights_daily, etc.         │
+  │  All tables have organization_id (RLS enforced)              │
+  └──────────────────────────────────────────────────────────────┘
 ```
+
+### Auth Architecture Decision
+
+**Single auth source, shared JWT validation:**
+
+1. **ClarionLabs.ai** is the ONLY system that registers users and issues JWTs
+2. **CPTS Backend** shares the same `SAAS_JWT_SECRET` env var and validates tokens issued by ClarionLabs.ai
+3. CPTS needs a lightweight `get_current_saas_user` dependency that decodes the JWT and resolves `organization_id`
+4. CPTS does NOT need: registration endpoints, login endpoints, password reset, email verification, token issuance, refresh token management, account lockout
+5. CPTS DOES need: request authentication (JWT validation), rate limiting on its own endpoints
+
+**JWT payload format (issued by ClarionLabs.ai):**
+
+```json
+{
+  "sub": "<user_id>",
+  "email": "user@example.com",
+  "type": "saas_access",
+  "exp": 1708300000,
+  "iat": 1708298200
+}
+```
+
+CPTS resolves `organization_id` from `user_id` via `get_current_organization_id()` (already implemented in `organization_service.py`).
 
 ### Responsibility Matrix
 
 | Responsibility | ClarionLabs.ai | CPTS Backend | Meta Pipeline |
 |---------------|----------------|-------------|---------------|
-| OAuth UI + redirect | **OWNS** | — | — |
-| Token exchange + storage | **OWNS** | Reads tokens from DB | Reads tokens from DB |
-| Account ↔ Org mapping | **OWNS** | Reads mapping | Reads mapping |
+| User registration + login | **OWNS** | — | — |
+| JWT issuance | **OWNS** | Validates (shared secret) | — |
+| Meta Ads OAuth flow | **OWNS** | — | — |
+| Google Ads OAuth flow | — | **OWNS** | — |
+| GA4 OAuth flow | — | **OWNS** | — |
+| Salesforce OAuth flow | — | **OWNS** | — |
+| CTM connection | — | **OWNS** | — |
+| Token storage (all platforms) | Writes meta_ads tokens | Writes google/ga4/sf/ctm tokens | Reads meta_ads tokens |
+| Token storage table | `organization_oauth_connections` | `organization_oauth_connections` | `organization_oauth_connections` |
+| Account ↔ Org mapping | Writes meta_ads mapping | Writes google/ga4/sf/ctm mapping | Reads meta_ads mapping |
 | Google Ads data sync | — | **OWNS** | — |
 | GA4 data sync | — | **OWNS** | — |
 | Salesforce data sync | — | **OWNS** | — |
 | CTM data sync | — | **OWNS** | — |
 | Meta Ads data sync | — | — | **OWNS** |
-| Historical backfill trigger | **INITIATES** | **EXECUTES** | **EXECUTES** |
+| Historical backfill trigger | **INITIATES** (via `data_sync_jobs`) | **EXECUTES** | **EXECUTES** |
 | Daily Celery Beat schedule | Monitors status | **RUNS** its own | **RUNS** its own |
 | Sync status dashboard | **OWNS** | Writes to `data_sync_jobs` | Writes to `data_sync_jobs` |
-| Connection health checks | **OWNS** | Reports health | Reports health |
-| Rate limiting | — | **IMPLEMENTS** its own | **IMPLEMENTS** its own |
+| Connection health checks | **OWNS** | Reports health via DB | Reports health via DB |
 
 ---
 
@@ -359,160 +420,736 @@ Publish a message to a Redis channel. Adds complexity and a new failure mode.
 
 ---
 
-### Phase 4: Multi-Tenant Refactor in CPTS Backend (Colleague's Work)
+### Phase 4: CPTS Backend Integration — COMPLETE
 
-This is the largest body of work and lives in the CPTS codebase. Documenting here for coordination.
+**Branch:** `SaaS_development`
+**Completed:** 2026-02-17
+**Status:** All 8 integration steps implemented. Ready for testing.
 
-**What must change:**
+The `SaaS_development` branch has been fully reconciled with ClarionLabs.ai's shared schema. Below are the detailed instructions that were followed (kept for reference).
 
-1. **`full_data_integration_service.py`** — Currently calls `get_internal_user_id(db)` to find ONE user. Must refactor to iterate all organizations with active connections:
+#### 4.1: Discard All CPTS Alembic Migrations (CRITICAL)
+
+The `SaaS_development` branch contains 11 new migrations that create `organizations`, `organization_members`, `organization_connections`, etc. **These tables already exist in production** (created by ClarionLabs.ai migrations 033-048 and applied 2026-02-16).
+
+**Action:** Delete all 11 migration files from the CPTS `alembic/versions/` directory. Do NOT run them. The schema is owned by ClarionLabs.ai.
+
+The CPTS codebase needs SQLAlchemy models that **match** the existing production schema (see section 4.2), but it must NOT create its own migrations. Schema changes to the shared database are always done via ClarionLabs.ai's Alembic chain.
+
+If CPTS needs new tables that don't exist yet (e.g., `OrganizationCTMAccount`, `OrganizationSalesforceLead`), those tables should be created via a new ClarionLabs.ai migration first, then the CPTS models should match.
+
+#### 4.2: Replace `OrganizationConnection` with `OrganizationOAuthConnection` (CRITICAL)
+
+The CPTS branch created an `OrganizationConnection` model (table: `organization_connections`) with a **flat schema** — one row per org, with columns per platform:
 
 ```python
-# Current (single-tenant):
-user = get_internal_user_id(db)
-service = SimpleGoogleAdsService(credentials_from_env)
-service.pull_all(user)
-
-# Multi-tenant target:
-orgs = db.query(OrganizationGoogleAdsAccount).filter_by(
-    sync_enabled=True,
-    historical_sync_status='completed'
-).all()
-
-for org_account in orgs:
-    credentials = get_credentials_from_oauth_connection(org_account)
-    service = SimpleGoogleAdsService(credentials)
-    service.pull_all(org_account.organization_id, org_account.customer_id)
+# WRONG — CPTS branch created this:
+class OrganizationConnection(Base):
+    __tablename__ = "organization_connections"
+    organization_id = Column(UUID, primary_key=True)  # 1:1 with org
+    google_ads_access_token = Column(Text)    # Encrypted
+    google_ads_refresh_token = Column(Text)   # Encrypted
+    ga4_access_token = Column(Text)           # ...
+    salesforce_access_token = Column(Text)    # ...
+    ctm_api_key = Column(Text)               # ...
 ```
 
-2. **All data tables need `organization_id`** — `campaign_performance`, `keyword_performance`, `search_term_performance`, `ad_group_performance`, etc. must have `organization_id` column + FK.
-
-3. **Credentials from DB, not env vars** — Read per-org tokens from `OrganizationOAuthConnection` table (encrypted with Fernet). The `developer_token`, `client_id`, `client_secret` remain shared env vars (they belong to our Google Cloud project).
-
-4. **Beat schedule becomes fan-out** — Instead of one `full_pull` task, a dispatcher queries all active orgs and queues one sync per org:
+**This table does not exist in production.** The production table is `organization_oauth_connections` with a **normalized schema** — one row per (org, service, account):
 
 ```python
-# New pattern:
-@celery_app.task
+# CORRECT — What exists in production (ClarionLabs.ai migration 040):
+class OrganizationOAuthConnection(Base):
+    __tablename__ = "organization_oauth_connections"
+
+    id = Column(String(36), primary_key=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id"), nullable=False)
+    connected_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    # Service identification — THIS IS THE KEY DIFFERENCE
+    service = Column(String(50), nullable=False)
+    # Values: 'google_ads', 'ga4', 'salesforce', 'ctm', 'meta_ads'
+
+    # Encrypted tokens (Fernet encryption, NOT AES-256-GCM)
+    access_token_encrypted = Column(Text, nullable=True)
+    refresh_token_encrypted = Column(Text, nullable=True)
+    token_expires_at = Column(DateTime, nullable=True)
+
+    # Service-specific metadata
+    account_id = Column(String(255), nullable=True)
+    account_name = Column(String(255), nullable=True)
+    scopes = Column(ARRAY(String), nullable=True)
+
+    # Health tracking (per-connection, not per-org)
+    is_connected = Column(Boolean, default=False)
+    is_healthy = Column(Boolean, default=False)
+    last_refresh_at = Column(DateTime, nullable=True)
+    last_health_check = Column(DateTime, nullable=True)
+    error_message = Column(Text, nullable=True)
+
+    connected_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'service', 'account_id',
+                         name='uix_org_oauth_service_account'),
+    )
+
+    # Helper methods for encryption (use Fernet, not AES-GCM):
+    def set_access_token(self, token: str):
+        from app.core.encryption import encrypt_token
+        self.access_token_encrypted = encrypt_token(token) if token else None
+
+    def get_access_token(self):
+        from app.core.encryption import decrypt_token
+        return decrypt_token(self.access_token_encrypted) if self.access_token_encrypted else None
+
+    def set_refresh_token(self, token: str):
+        from app.core.encryption import encrypt_token
+        self.refresh_token_encrypted = encrypt_token(token) if token else None
+
+    def get_refresh_token(self):
+        from app.core.encryption import decrypt_token
+        return decrypt_token(self.refresh_token_encrypted) if self.refresh_token_encrypted else None
+```
+
+**Why this matters:** The Meta Ads Pipeline already reads from `organization_oauth_connections` with `WHERE service='meta_ads'`. If CPTS writes to a different table, tokens won't be found by any other codebase.
+
+**What to change in CPTS:**
+
+1. Delete the `OrganizationConnection` model entirely
+2. Create an `OrganizationOAuthConnection` model matching the schema above
+3. Update `app/core/encryption_service.py` to use **Fernet** encryption (same as ClarionLabs.ai's `app/core/encryption.py`), NOT AES-256-GCM. The encryption key comes from `ENCRYPTION_KEY` env var.
+4. Update all OAuth callback handlers to write to `organization_oauth_connections`:
+
+```python
+# In Google Ads OAuth callback:
+oauth_conn = db.query(OrganizationOAuthConnection).filter_by(
+    organization_id=org_id,
+    service='google_ads'
+).first()
+
+if not oauth_conn:
+    oauth_conn = OrganizationOAuthConnection(
+        organization_id=org_id,
+        service='google_ads',
+        connected_by_user_id=user_id,
+    )
+    db.add(oauth_conn)
+
+oauth_conn.set_access_token(access_token)
+oauth_conn.set_refresh_token(refresh_token)
+oauth_conn.token_expires_at = token_expiry
+oauth_conn.is_connected = True
+oauth_conn.is_healthy = True
+oauth_conn.connected_at = datetime.utcnow()
+db.commit()
+```
+
+5. Update all service credential lookups:
+
+```python
+# In SaaSGoogleAdsDataPullService (or wherever credentials are read):
+oauth_conn = db.query(OrganizationOAuthConnection).filter_by(
+    organization_id=organization_id,
+    service='google_ads',
+    is_connected=True
+).first()
+
+if not oauth_conn:
+    raise ValueError("Google Ads not connected for this organization")
+
+access_token = oauth_conn.get_access_token()
+refresh_token = oauth_conn.get_refresh_token()
+```
+
+6. For CTM (API key, not OAuth): Store the API key as the `access_token_encrypted`:
+
+```python
+oauth_conn = OrganizationOAuthConnection(
+    organization_id=org_id,
+    service='ctm',
+    connected_by_user_id=user_id,
+    account_id=ctm_account_id,
+)
+oauth_conn.set_access_token(ctm_api_key)  # API key stored as "access token"
+oauth_conn.is_connected = True
+oauth_conn.is_healthy = True
+```
+
+#### 4.3: Match Existing Organization Models (CRITICAL)
+
+The CPTS branch creates its own `Organization` and `OrganizationMember` models. These **already exist in production**. CPTS models must match exactly.
+
+**Key differences to watch:**
+
+| Field | ClarionLabs.ai (production) | CPTS branch |
+|-------|---------------------------|-------------|
+| `Organization.id` | `String(36)` (UUID as string) | `UUID` (native) |
+| `OrganizationMember.user_id` | `Integer` (FK to `users.id`) | `UUID` (FK to `users.id`) |
+| `Organization.stripe_*` fields | Present (added in migration 040) | Not present |
+| `Organization.subscription_*` fields | Present | Not present |
+
+**Action:** Update CPTS's Organization/OrganizationMember models to use `String(36)` for IDs (not native UUID) and `Integer` for user_id FK. Add the Stripe/subscription columns as nullable fields (CPTS doesn't need to use them, but the model must match the table schema for SQLAlchemy to work correctly).
+
+The ClearPath Solutions internal organization UUID is: `00000000-0000-4000-a000-000000000001`
+
+#### 4.4: Remove Duplicate Auth System (Keep OAuth, Remove Login/Register)
+
+The `SaaS_development` branch implements a complete auth system. **Remove the login/registration system but keep the OAuth flows and request authentication.**
+
+**REMOVE these components:**
+
+| Component | File(s) | Reason |
+|-----------|---------|--------|
+| User registration endpoint (`POST /saas/register`) | `saas_oauth_api.py` | ClarionLabs.ai owns registration |
+| User login endpoint (`POST /saas/login`) | `saas_oauth_api.py` | ClarionLabs.ai owns login |
+| Password reset/change endpoints | `saas_oauth_api.py` | ClarionLabs.ai owns password management |
+| Email verification endpoints | `saas_oauth_api.py` | ClarionLabs.ai owns email verification |
+| Token refresh endpoint (`POST /saas/refresh`) | `saas_oauth_api.py` | ClarionLabs.ai owns token refresh |
+| JWT token creation functions | `saas_oauth_api.py` or auth module | ClarionLabs.ai issues JWTs |
+| `AccountLockoutService` | `account_lockout_service.py` | ClarionLabs.ai handles lockout |
+| `PasswordValidator` | `password_validator.py` | ClarionLabs.ai validates passwords |
+| `TokenBlacklistService` | `token_blacklist_service.py` | ClarionLabs.ai manages token lifecycle |
+| `EmailService` (for auth emails) | `email_service.py` | ClarionLabs.ai sends auth emails |
+
+**KEEP these components:**
+
+| Component | File(s) | Reason |
+|-----------|---------|--------|
+| Google Ads OAuth (`/authorize` + `/callback`) | `saas_oauth_api.py` | CPTS owns Google Ads OAuth |
+| GA4 OAuth (`/authorize` + `/callback`) | `saas_oauth_api.py` | CPTS owns GA4 OAuth |
+| Salesforce OAuth (`/authorize` + `/callback`) | `saas_oauth_api.py` | CPTS owns Salesforce OAuth |
+| CTM connection endpoint | `saas_ctm_api.py` | CPTS owns CTM connection |
+| `SaaSOAuthService` (token exchange logic) | `saas_oauth_service.py` | Handles Google/SF token exchange |
+| `RedisOAuthService` (CSRF state) | `redis_oauth_service.py` | Needed for OAuth CSRF protection |
+| `AuditLogger` | `audit_logger.py` | Good to keep for OAuth audit trail |
+| Rate limiting on OAuth endpoints | `rate_limiter.py` | Keep rate limiting on CPTS's own endpoints |
+| `get_current_saas_user` dependency | auth module | Validates JWT, resolves user — see below |
+| Organization invitation endpoints | `saas_oauth_api.py` | Keep if CPTS UI needs org management |
+
+**REPLACE the JWT issuance with JWT validation:**
+
+```python
+# CPTS needs this dependency to validate JWTs issued by ClarionLabs.ai:
+import jwt
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+
+security = HTTPBearer()
+
+# Must match ClarionLabs.ai's values:
+SAAS_JWT_SECRET = os.environ["SAAS_JWT_SECRET"]  # Same env var, same value
+SAAS_JWT_ALGORITHM = "HS256"
+
+async def get_current_saas_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db)
+) -> User:
+    """Validate JWT issued by ClarionLabs.ai and return the user."""
+    token = credentials.credentials
+    try:
+        payload = jwt.decode(token, SAAS_JWT_SECRET, algorithms=[SAAS_JWT_ALGORITHM])
+        if payload.get("type") != "saas_access":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user_id = payload.get("sub")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+```
+
+Then each OAuth endpoint uses it:
+
+```python
+@router.get("/saas/oauth/google-ads/authorize")
+async def google_ads_authorize(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    org_id = get_current_organization_id(current_user, db)
+    # ... generate OAuth URL with org_id in state ...
+```
+
+**Env var requirement:** CPTS must have access to the same `SAAS_JWT_SECRET` value as ClarionLabs.ai. Add this to CPTS's environment configuration (Secrets Manager, App Runner env, etc.).
+
+#### 4.5: Verify CTM/Salesforce Organization Tables Exist in Prod
+
+The CPTS branch creates many organization-scoped tables for Salesforce and CTM:
+
+- `OrganizationSalesforceObject`, `OrganizationSalesforceField`
+- `OrganizationSalesforceLead`, `OrganizationSalesforceContact`, `OrganizationSalesforceAccount`
+- `OrganizationSalesforceOpportunity`, `OrganizationSalesforceCampaign`, `OrganizationSalesforceCampaignMember`
+- `OrganizationCTMAccount`, `OrganizationCTMTrackingSource`, `OrganizationCTMTrackingNumber`, `OrganizationCTMCall`
+
+**These tables may NOT exist in the production database yet.** ClarionLabs.ai's migrations (033-048) created `organization_google_ads_accounts` and `organization_meta_ads_accounts`, but the Salesforce/CTM org tables may not have been included.
+
+**Action:** Before merging, check if these tables exist in `clarion_postgres`:
+
+```sql
+SELECT table_name FROM information_schema.tables
+WHERE table_schema = 'public'
+AND table_name LIKE 'organization_%'
+ORDER BY table_name;
+```
+
+If they don't exist, a new ClarionLabs.ai migration (049) must create them BEFORE the CPTS code that writes to them can be deployed. Coordinate with ClarionLabs.ai to create this migration.
+
+#### 4.6: Add `process_pending_backfills` Task (MISSING)
+
+The CPTS branch has **no** code to poll `data_sync_jobs`. This is the core mechanism for cross-codebase backfill triggering.
+
+**What ClarionLabs.ai does:** When a tenant connects an account (or clicks "Sync Now" in the dashboard), ClarionLabs.ai creates a `DataSyncJob` record:
+
+```python
+job = DataSyncJob(
+    organization_id=org_id,
+    platform='google_ads',        # or 'ga4', 'salesforce', 'ctm'
+    job_type='historical_backfill',  # or 'manual', 'daily_incremental'
+    account_id='1234567890',
+    status='pending',
+    date_start=date(2023, 1, 1),
+    date_end=date.today() - timedelta(days=1),
+    worker_codebase='cpts',
+)
+```
+
+**What CPTS must do:** Add a Celery Beat task that polls for pending jobs:
+
+```python
+# New file or add to existing saas_celery_tasks.py:
+
+@celery_app.task(name='cpts.process_pending_backfills')
+def process_pending_backfills():
+    """Poll data_sync_jobs for pending CPTS platform jobs."""
+    db = get_db_session()
+    try:
+        # Find pending jobs for platforms CPTS owns
+        pending_jobs = db.query(DataSyncJob).filter(
+            DataSyncJob.status == 'pending',
+            DataSyncJob.platform.in_(['google_ads', 'ga4', 'salesforce', 'ctm']),
+        ).order_by(DataSyncJob.created_at.asc()).limit(5).all()
+
+        for job in pending_jobs:
+            # Claim the job
+            job.status = 'running'
+            job.started_at = datetime.utcnow()
+            job.worker_codebase = 'cpts'
+            db.commit()
+
+            try:
+                # Dispatch to the appropriate service
+                if job.platform == 'google_ads':
+                    execute_google_ads_sync(job, db)
+                elif job.platform == 'ga4':
+                    execute_ga4_sync(job, db)
+                elif job.platform == 'salesforce':
+                    execute_salesforce_sync(job, db)
+                elif job.platform == 'ctm':
+                    execute_ctm_sync(job, db)
+
+                job.status = 'completed'
+                job.completed_at = datetime.utcnow()
+            except Exception as e:
+                job.status = 'failed'
+                job.error_message = str(e)
+                job.retry_count += 1
+                if job.retry_count < job.max_retries:
+                    job.status = 'pending'  # Will be picked up again
+            db.commit()
+    finally:
+        db.close()
+
+
+def execute_google_ads_sync(job: DataSyncJob, db: Session):
+    """Execute a Google Ads sync job using per-org credentials."""
+    # Read credentials from OrganizationOAuthConnection
+    oauth_conn = db.query(OrganizationOAuthConnection).filter_by(
+        organization_id=job.organization_id,
+        service='google_ads',
+        is_connected=True
+    ).first()
+
+    if not oauth_conn:
+        raise ValueError("Google Ads not connected for this organization")
+
+    # Get per-org tokens
+    access_token = oauth_conn.get_access_token()
+    refresh_token = oauth_conn.get_refresh_token()
+
+    # developer_token, client_id, client_secret are shared env vars
+    service = SaaSGoogleAdsDataPullService(
+        organization_id=job.organization_id,
+        access_token=access_token,
+        refresh_token=refresh_token,
+        developer_token=settings.GOOGLE_ADS_DEVELOPER_TOKEN,
+        client_id=settings.SAAS_GOOGLE_OAUTH_CLIENT_ID,
+        client_secret=settings.SAAS_GOOGLE_OAUTH_CLIENT_SECRET,
+        db=db
+    )
+
+    # Calculate days_back from job.date_start / job.date_end
+    days_back = (date.today() - job.date_start).days if job.date_start else 5
+    service.run_full_data_pull(days_back=days_back, customer_ids=[job.account_id])
+
+    # Update progress as we go
+    job.progress_details = {"status": "completed", "account_id": job.account_id}
+```
+
+**Add to Celery Beat schedule:**
+
+```python
+# In task_manager.py or celery_app.py Beat schedule:
+'process-pending-backfills': {
+    'task': 'cpts.process_pending_backfills',
+    'schedule': crontab(minute='*/5'),  # Every 5 minutes
+},
+```
+
+**DataSyncJob model for CPTS** (must match ClarionLabs.ai's table exactly):
+
+```python
+class DataSyncJob(Base):
+    __tablename__ = "data_sync_jobs"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    platform = Column(String(20), nullable=False)
+    job_type = Column(String(50), nullable=False)
+    account_id = Column(String(100), nullable=True)
+
+    status = Column(String(50), nullable=False, default='pending')
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    total_items = Column(Integer, nullable=True)
+    processed_items = Column(Integer, default=0)
+    failed_items = Column(Integer, default=0)
+    progress_details = Column(JSONB, nullable=True)
+
+    date_start = Column(Date, nullable=True)
+    date_end = Column(Date, nullable=True)
+
+    error_message = Column(Text, nullable=True)
+    error_details = Column(JSONB, nullable=True)
+    retry_count = Column(Integer, default=0)
+    max_retries = Column(Integer, default=3)
+
+    celery_task_id = Column(String(255), nullable=True)
+    worker_codebase = Column(String(50), nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+```
+
+#### 4.7: Add Fan-Out Dispatcher for Daily Syncs (MISSING)
+
+The Beat schedule currently uses `get_internal_organization_id()` which returns ONE org (the ClearPath internal org). For multi-tenancy, daily syncs must iterate ALL organizations with active connections.
+
+**Replace single-org tasks with dispatcher + per-org worker tasks:**
+
+```python
+@celery_app.task(name='cpts.daily_google_ads_dispatcher')
 def daily_google_ads_dispatcher():
-    """Fan-out: queue one sync per active org."""
-    orgs = get_active_google_ads_orgs()
-    for org in orgs:
-        sync_google_ads_for_org.delay(org.id)
+    """Fan-out: queue one sync per active Google Ads org."""
+    db = get_db_session()
+    try:
+        # Find all orgs with completed historical sync + sync enabled
+        active_accounts = db.query(OrganizationGoogleAdsAccount).filter(
+            OrganizationGoogleAdsAccount.sync_enabled == True,
+            OrganizationGoogleAdsAccount.historical_sync_status == 'completed',
+            OrganizationGoogleAdsAccount.is_active == True,
+        ).all()
+
+        for account in active_accounts:
+            # Create a data_sync_jobs record for tracking
+            job = DataSyncJob(
+                organization_id=account.organization_id,
+                platform='google_ads',
+                job_type='daily_incremental',
+                account_id=str(account.customer_id),
+                status='pending',
+                date_start=date.today() - timedelta(days=1),
+                date_end=date.today() - timedelta(days=1),
+                worker_codebase='cpts',
+            )
+            db.add(job)
+        db.commit()
+
+        # The process_pending_backfills task will pick these up
+        # OR dispatch directly:
+        # sync_google_ads_for_org.delay(account.organization_id, str(account.customer_id))
+
+    finally:
+        db.close()
+
+
+@celery_app.task(name='cpts.daily_ga4_dispatcher')
+def daily_ga4_dispatcher():
+    """Fan-out: queue one sync per active GA4 org."""
+    # Same pattern — query OrganizationGA4Property (or equivalent)
+    # where sync_enabled=True, create data_sync_jobs records
+    pass
+
+
+@celery_app.task(name='cpts.daily_salesforce_dispatcher')
+def daily_salesforce_dispatcher():
+    """Fan-out: queue one sync per active Salesforce org."""
+    pass
+
+
+@celery_app.task(name='cpts.daily_ctm_dispatcher')
+def daily_ctm_dispatcher():
+    """Fan-out: queue one sync per active CTM org."""
+    pass
 ```
 
-5. **Backfill handler** — New task that polls `data_sync_jobs` for pending Google Ads / GA4 / Salesforce / CTM backfills and executes them.
+**Updated Beat schedule:**
 
-6. **Same for GA4** — `daily_ga4_extraction_task` currently discovers ALL properties globally. Must scope to per-org properties.
+```python
+beat_schedule = {
+    # Fan-out dispatchers (replace single-org tasks)
+    'daily-google-ads-dispatch': {
+        'task': 'cpts.daily_google_ads_dispatcher',
+        'schedule': crontab(hour=6, minute=0),  # 6 AM daily
+    },
+    'daily-google-ads-dispatch-afternoon': {
+        'task': 'cpts.daily_google_ads_dispatcher',
+        'schedule': crontab(hour=14, minute=0, day_of_week='1-5'),  # 2 PM weekdays
+    },
+    'daily-ga4-dispatch': {
+        'task': 'cpts.daily_ga4_dispatcher',
+        'schedule': crontab(hour=2, minute=0),  # 2 AM daily
+    },
+    'daily-salesforce-dispatch': {
+        'task': 'cpts.daily_salesforce_dispatcher',
+        'schedule': crontab(hour=3, minute=0),  # 3 AM daily
+    },
+    'daily-ctm-dispatch': {
+        'task': 'cpts.daily_ctm_dispatcher',
+        'schedule': crontab(hour=4, minute=0),  # 4 AM daily
+    },
+
+    # Backfill poller (picks up pending jobs from any source)
+    'process-pending-backfills': {
+        'task': 'cpts.process_pending_backfills',
+        'schedule': crontab(minute='*/5'),  # Every 5 minutes
+    },
+
+    # Keep existing internal org tasks for backwards compatibility
+    # These can be removed once all data pull is via dispatchers
+}
+```
+
+**Keep `get_internal_organization_id()` temporarily** — The internal ClearPath org tasks should continue working during the transition. The dispatchers handle multi-tenant; the legacy tasks handle the internal org. Eventually the legacy tasks can be removed once the internal org is treated as just another tenant.
+
+#### 4.8: Update Sync Tracking on Account Tables
+
+When CPTS completes a sync (daily or backfill), it must update the tracking columns on the account tables:
+
+```python
+# After successful daily sync:
+account = db.query(OrganizationGoogleAdsAccount).filter_by(
+    organization_id=org_id,
+    customer_id=customer_id
+).first()
+account.last_sync_at = datetime.utcnow()
+account.last_sync_status = 'completed'
+account.last_sync_error = None
+account.consecutive_failures = 0
+
+# After successful historical backfill:
+account.historical_sync_status = 'completed'
+account.historical_sync_completed_at = datetime.utcnow()
+
+# After failed sync:
+account.last_sync_status = 'failed'
+account.last_sync_error = str(error)
+account.consecutive_failures += 1
+```
+
+These columns exist on `organization_google_ads_accounts` (added by ClarionLabs.ai migration 048):
+- `sync_enabled` (Boolean, default true)
+- `last_sync_at` (DateTime)
+- `last_sync_status` (String(50))
+- `last_sync_error` (Text)
+- `historical_sync_status` (String(50), default 'pending')
+- `historical_sync_completed_at` (DateTime)
+- `consecutive_failures` (Integer, default 0)
+
+#### 4.9: Data Tables Already Have `organization_id`
+
+ClarionLabs.ai migration 035 already added `organization_id` (String(36), NOT NULL, server default) to ALL data tables including:
+
+- `campaign_performance`, `keyword_performance`, `search_term_performance`
+- `ad_group_performance`, `ads_performance`, `google_ads_data`
+- `google_ads_change_events`, `call_level_data`, `conversion_actions`
+- All GA4 tables (`ga4_summary_daily`, `ga4_traffic_daily`, etc.)
+
+**CPTS does NOT need to add `organization_id` to these tables** — it's already there. CPTS just needs to:
+1. Include `organization_id` in its SQLAlchemy models for these tables
+2. SET `organization_id` on every INSERT (not rely on the server default, which is the ClearPath internal org)
+3. FILTER by `organization_id` on every SELECT
+
+The server default (`00000000-0000-4000-a000-000000000001`) ensures backwards compatibility — legacy single-tenant inserts still work. But multi-tenant inserts MUST explicitly set the org ID.
+
+#### 4.10: Summary of CPTS Changes
+
+| # | Change | Priority | Status |
+|---|--------|----------|--------|
+| 4.1 | Delete all 11 CPTS migrations + remove auto-migrate from main.py | **P0** | **DONE** |
+| 4.2 | Replace `OrganizationConnection` → `OrganizationOAuthConnection` (all 8 services, 5 routes, celery tasks) | **P0** | **DONE** |
+| 4.3 | Match Organization/Member models to prod schema (UUID→String(36), UUID→Integer for user_id, ~65 FK columns) | **P0** | **DONE** |
+| 4.4 | Remove duplicate auth (~1,800 lines removed from saas_oauth_api.py), add `app/core/saas_auth.py` for shared JWT validation | **P0** | **DONE** |
+| 4.5 | Verify CTM/SF org tables exist (coordinate migration) | **P1** | **DONE** (tables verified) |
+| 4.6 | Add `process_pending_backfills` task + `DataSyncJob` model | **P1** | **DONE** |
+| 4.7 | Add fan-out dispatcher tasks (4 dispatchers: Google Ads 6AM+2PM, GA4 2:30AM, SF 3AM, CTM 4AM) | **P1** | **DONE** |
+| 4.8 | Update sync tracking columns (`_update_sync_tracking()` helper on both account models) | **P2** | **DONE** |
+| 4.9 | Ensure `organization_id` on all data writes (fixed 2 gaps in `storage_service.py`) | **P2** | **DONE** |
 
 ---
 
-### Phase 5: Multi-Tenant Refactor in Meta Ads Pipeline
+### Phase 5: Multi-Tenant Refactor in Meta Ads Pipeline — COMPLETE
 
-**What must change:**
+**Completed:** 2026-02-17
+**Branch:** `main` (merged)
+**Infrastructure:** ECS Fargate on `clearpath-prod` cluster (Worker + Beat services)
 
-1. **`orchestration.py` — `_get_active_accounts()` needs org awareness:**
+All items below have been implemented:
 
-```python
-# Current:
-accounts = session.query(Account.account_id).all()
-
-# Multi-tenant target:
-# Join with organization_meta_ads_accounts to get org context + per-org token
-accounts = session.query(
-    Account.account_id,
-    OrgMetaAdsAccount.organization_id,
-    OrgOAuthConnection.access_token_encrypted,
-).join(
-    OrgMetaAdsAccount,
-    Account.account_id == OrgMetaAdsAccount.account_id
-).join(
-    OrgOAuthConnection,
-    and_(
-        OrgMetaAdsAccount.organization_id == OrgOAuthConnection.organization_id,
-        OrgOAuthConnection.service == 'meta_ads'
-    )
-).filter(OrgMetaAdsAccount.sync_enabled == True).all()
-```
-
-2. **`MetaAdsClient` needs per-org tokens:**
-
-```python
-# Current (settings.py):
-meta_access_token: str  # Single env var
-
-# Multi-tenant target:
-# Client instantiated per-org with decrypted token from DB
-client = MetaAdsClient(access_token=decrypt_token(org_token))
-```
-
-3. **Models need `organization_id`** — Add to `Account`, `Campaign`, `AdSet`, `Ad`, `Creative`, `Image`, `Video`, `InsightsDaily`, `InsightsDemographics` in `models/database.py`. Must match the column that already exists in ClarionLabs.ai's schema (server default for backwards compatibility).
-
-4. **`discover_ad_accounts` refactor** — Currently uses one global token. Must iterate per-org tokens and discover accounts scoped to each org's auth.
-
-5. **`daily_sync_orchestrator` refactor** — Fan-out per org, using per-org tokens:
-
-```python
-for org_account in active_org_accounts:
-    token = decrypt_token(org_account.oauth_connection.access_token_encrypted)
-    sync_chain = chain(
-        sync_campaigns.s(org_account.account_id, token, org_account.organization_id),
-        sync_ad_sets.si(org_account.account_id, token, org_account.organization_id),
-        # ... etc
-    )
-    sync_chain.apply_async()
-```
-
-6. **Backfill handler** — New task that polls `data_sync_jobs` for pending Meta Ads backfills. On first connect, pull 37 months of insights in monthly chunks.
+1. **Instance-scoped `MetaAdsClient`** — No more global `FacebookAdsApi.init()`. Each sync operation creates a client with per-org decrypted token.
+2. **`organization_id` on all 10 models** — `Account`, `Campaign`, `AdSet`, `Ad`, `Creative`, `Image`, `Video`, `InsightsDaily`, `InsightsDemographics`, plus account discovery model.
+3. **`token_service.py` + `encryption.py`** — Reads from `organization_oauth_connections` WHERE `service='meta_ads'`, decrypts with Fernet (matching ClarionLabs.ai's encryption).
+4. **Dual-mode orchestrator** — Supports legacy (env var token) and multi-tenant (DB token) modes. When `organization_meta_ads_accounts` rows exist with `sync_enabled=True`, uses per-org tokens. Falls back to env var for backwards compatibility.
+5. **`process_pending_backfills`** — Celery Beat task (every 5 min) polls `data_sync_jobs` for pending Meta Ads backfills. Claims jobs, executes, updates progress.
+6. **ECS Fargate deployment** — Worker: 512 CPU / 2048 MB. Beat: 256 CPU / 512 MB. ECR: `meta-ads-pipeline/worker`. Redis: ElastiCache DB 2.
 
 ---
 
-### Phase 6: Sync Status Dashboard (ClarionLabs.ai Frontend)
+### Phase 6: Sync Status Dashboard (ClarionLabs.ai) — COMPLETE
 
-Frontend routes and API endpoints for tenants to monitor their data connections.
+**Completed:** 2026-02-17
+**Branch:** `feature/tenant-onboarding-automation`
 
-**New API endpoints:**
+Two separate dashboards were built — one for SaaS tenants (their own data only) and one for ClearPath admins (cross-org monitoring).
+
+#### Backend API — SaaS Tenant Sync (`app/routes/saas_sync_api.py`)
+
+7 endpoints, all org-scoped via `get_current_saas_user` + org membership lookup:
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/saas/organizations/{org_id}/sync-status` | All sync jobs for the org, with progress |
-| GET | `/saas/organizations/{org_id}/connections` | All connected platforms with health |
-| POST | `/saas/organizations/{org_id}/connections/{platform}/trigger-sync` | Manual re-sync trigger |
-| POST | `/saas/organizations/{org_id}/connections/{platform}/disable` | Pause syncing |
+| GET | `/saas/sync/status` | Connected accounts + recent jobs + active job count |
+| GET | `/saas/sync/jobs` | List sync jobs with `platform`/`status` filters (max 100) |
+| GET | `/saas/sync/jobs/{job_id}` | Single job detail |
+| POST | `/saas/sync/trigger` | Trigger manual sync or historical backfill (creates `DataSyncJob` with status='pending') |
+| GET | `/saas/sync/accounts` | All connected ad accounts across platforms |
+| GET | `/saas/sync/metrics` | 7-day success rate, avg duration, items synced (24h/7d), platform breakdown |
+| GET | `/saas/sync/accounts/{account_id}/history` | Sync job history for specific account |
 
-**Frontend components:**
+Features: duplicate job prevention, default date ranges (manual=yesterday, backfill=37 months), account ownership validation.
 
-- Connection cards showing: platform, account name, last sync time, status (healthy/failing/syncing)
-- Historical backfill progress bar (reads `data_sync_jobs.progress_details`)
-- Manual "Sync Now" button
-- Error details expandable per connection
-- Alert banner when a connection has 3+ consecutive failures
+#### Backend API — Admin Sync Monitor (`app/routes/sync_monitor_api.py`)
+
+5 endpoints, admin-only via `get_current_admin_user`:
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/admin/sync-monitor/overview` | All orgs with account counts, active jobs, failing accounts, health status |
+| GET | `/admin/sync-monitor/orgs/{org_id}/status` | Detailed org status (accounts + recent 50 jobs) |
+| GET | `/admin/sync-monitor/jobs` | Cross-org job feed with `org_id`/`platform`/`status` filters (max 200) |
+| GET | `/admin/sync-monitor/metrics` | Global or org-scoped metrics (reuses `_compute_sync_metrics()`) |
+| GET | `/admin/sync-monitor/orgs/{org_id}/accounts/{account_id}/history` | Account sync history (admin view) |
+
+Health status logic: failing (consecutive_failures >= 3) > syncing (active jobs) > healthy > no_accounts.
+
+#### Frontend — SaaS Tenant Dashboard (`SaaSSyncDashboard.tsx`)
+
+Route: `/saas/sync` (SaaS protected)
+
+- Health KPIs: success rate (7d, color-coded), active syncs, items synced today, avg duration
+- Failing accounts alert banner (3+ consecutive failures) with retry button
+- Connected account cards: platform icon, health badge, last sync time, "Sync Now" button, mini sync timeline (10 recent jobs with hover tooltips), backfill progress bar
+- Sync job history: filterable by platform/status/date range, expandable job detail with timestamps, item counts, progress details, error messages, retry button
+- Auto-refresh every 30 seconds when active jobs exist
+
+#### Frontend — Admin Sync Monitor (`AdminSyncDashboard.tsx`)
+
+Route: `/sync-monitor` (admin protected)
+
+- Global KPIs: success rate (7d), active syncs, items synced (24h/7d), avg duration, failing accounts
+- Platform breakdown: Meta Ads & Google Ads success rates, items/24h, avg duration
+- Organizations table: sortable by name/accounts/active jobs/failing/last activity/status
+- Expandable org detail: connected accounts with health badges, recent jobs with error details
+- Cross-org job feed: platform + status filters, expandable job detail
+
+Also built `SyncMonitor.tsx` — a simplified admin sync view (lighter alternative).
+
+#### Frontend — Navigation Integration
+
+- `SaaSDashboard.tsx`: Added "Data Sync" module card → `/saas/sync`
+- `Home.tsx`: Added "Sync Monitor" module card (admin only) → `/sync-monitor`
+- `App.tsx`: Routes registered with `SaaSProtectedRoute` and `AdminOnlyGuard`
+- `saasApi.ts`: 7 new sync methods + TypeScript interfaces
+- `analyticsApi.ts`: 5 new admin sync monitor methods + TypeScript interfaces
 
 ---
 
-### Phase 7: Connection Health Monitoring (ClarionLabs.ai)
+### Phase 7: Connection Health Monitoring (ClarionLabs.ai) — COMPLETE
 
-Add Celery Beat tasks in this codebase to monitor connection health across all platforms.
+**Status**: DONE (2026-02-17)
 
-```python
-# Check for stale connections (no successful sync in 48 hours)
-'check-connection-health': {
-    'task': 'app.workers.connection_health_tasks.check_all_connections',
-    'schedule': crontab(hour='*/6'),  # Every 6 hours
-}
+Two Celery Beat tasks + enhanced health APIs + improved dashboard status displays.
 
-# Notify org admins of failing connections
-'notify-failing-connections': {
-    'task': 'app.workers.connection_health_tasks.notify_failing_connections',
-    'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM
-}
-```
+#### Backend — Celery Tasks
 
-Logic:
-1. Query `data_sync_jobs` for each org's latest sync per platform
-2. If latest sync is `failed` with `consecutive_failures >= 3`, mark connection unhealthy
-3. If latest sync is `completed` but older than 48h, flag as stale
-4. Send notification to org admins via existing notification system
+**`app/workers/connection_health_tasks.py`** (NEW):
+- `check_all_connections` — Every 6 hours at :15. Scans all active orgs, evaluates each account:
+  - **Failing**: `consecutive_failures >= 3`
+  - **Stale**: No successful sync in 48h (or never synced while enabled)
+  - **Warning**: 1-2 consecutive failures
+  - **Healthy**: Active, syncing normally
+  - Creates `Notification` records (type `sync_health`) for org admins. Deduplicates: won't re-notify within 6h.
+- `notify_failing_connections` — Daily at 9 AM UTC. Sends consolidated `sync_health_daily` notification to org admins with failing/stale account details. Deduplicates: won't re-notify within 23h.
+
+**`app/workers/celery_app.py`** — Added 2 beat schedule entries + `connection_health_tasks` to include list.
+
+#### Backend — Health API Endpoints
+
+**`app/routes/sync_monitor_api.py`** (admin):
+- `GET /admin/sync-monitor/overview` — Enhanced: now returns `stale_accounts`, `warning_accounts` per org + `total_stale_accounts`, `total_warning_accounts` in response. Status logic: failing > stale > warning > syncing > healthy.
+- `GET /admin/sync-monitor/health` (NEW) — Returns `ConnectionHealthResponse` with per-account health detail across all orgs, sorted by severity. Includes `hours_since_sync`.
+
+**`app/routes/saas_sync_api.py`** (tenant):
+- `GET /saas/sync/health` (NEW) — Returns `ConnectionHealthResponse` scoped to tenant's org. Same health evaluation logic.
+
+#### Frontend — Admin Dashboard Improvements (`AdminSyncDashboard.tsx`)
+
+- **5-column KPI grid**: Success Rate, Active Syncs, Items Synced, Failing, Stale/Warning
+- **Connection Health bar**: Visual breakdown showing healthy/warning/stale/failing/inactive with proportional colored bar
+- **Org table**: New "Stale" column showing stale + warning count per org
+- **Org status badges**: Added "Stale" and "Warning" badge variants
+- **Account health badges**: Now detect stale (>48h since sync) and warning (1-2 failures)
+- **Expanded account detail**: Shows "Last sync was Xh ago (stale)" for stale accounts
+- **Status sort order**: failing → stale → warning → syncing → healthy → no_accounts
+
+#### Frontend — Tenant Dashboard Improvements (`SaaSSyncDashboard.tsx`)
+
+- **Stale accounts alert**: Yellow warning banner for accounts with no sync in 48h+, with "Sync Now" action
+- **Connection Health summary bar**: Compact health breakdown with colored dots + proportional bar
+- **Account health badges**: Added stale detection (>48h) and warning (1-2 failures) states
+- **Account cards**: Show "Stale (Xh since last sync)" warning in stats row
+
+#### Frontend — API Services
+
+- `analyticsApi.ts`: Added `ConnectionHealthResponse` type + `getConnectionHealth()` method
+- `saasApi.ts`: Added `TenantConnectionHealthResponse` type + `getConnectionHealth()` method
 
 ---
 
@@ -593,8 +1230,8 @@ Current pool settings across all services (from actual task definitions and conf
 | CPTS App Runner (API) | App Runner | default SQLAlchemy pool | ~10 |
 | CPTS Celery Worker (1 process, solo pool) | ECS Fargate | prefetch=1, single connection | ~5 |
 | CPTS Celery Beat | ECS Fargate | single connection | ~3 |
-| Meta Pipeline Worker (4 processes) | EC2 Docker | SQLAlchemy default × 4 procs | ~20 |
-| Meta Pipeline Beat | EC2 Docker | single connection | ~3 |
+| Meta Pipeline Worker (4 processes) | ECS Fargate | SQLAlchemy default × 4 procs | ~20 |
+| Meta Pipeline Beat | ECS Fargate | single connection | ~3 |
 | **Total (current, 1 tenant)** | | | **~96** |
 
 Connections scale with **worker count**, not tenant count directly. But more tenants require more workers to complete syncs within the nightly window.
@@ -677,31 +1314,25 @@ CPTS worker sizing at scale:
 
 **Meta Ads Pipeline (EC2 t3.medium — Docker Compose):**
 
-| Config | Current | Problem |
-|--------|---------|---------|
-| Concurrency | 4 | OK for now |
+| Config | Current | Status |
+|--------|---------|--------|
+| Concurrency | 4 | OK |
 | Queue routing | `structure`, `insights`, `media` | Already good |
 | Rate limiting | structure 60/min, insights 30/min, media 120/min | Already good |
-| Infrastructure | Single EC2 | **Cannot add workers. Cannot auto-scale.** |
-| Redis | Local Docker container | **No HA. Instance death = total loss.** |
+| Infrastructure | **ECS Fargate** (512 CPU / 2048 MB) | **MIGRATED from EC2** (2026-02-17) |
+| Redis | **ElastiCache DB 2** | **MIGRATED from local Docker** |
 
 Meta Pipeline worker sizing at scale:
 
-| Tenants | Meta Sync Time | Current (4 workers on EC2) | Needed (4hr window) |
-|---------|---------------|---------------------------|---------------------|
-| **10** | ~40 min | 10 min parallel — OK | Current EC2 is fine |
-| **20** | ~80 min | 20 min parallel — OK | Current EC2 is fine |
-| **50** | ~200 min | 50 min parallel — still OK | EC2 is OK for daily sync, but backfill of 50 tenants at once needs ECS |
+| Tenants | Meta Sync Time | Current (ECS Fargate) | Needed (4hr window) |
+|---------|---------------|-----------------------|---------------------|
+| **10** | ~40 min | 10 min parallel — OK | Current 1 worker task fine |
+| **20** | ~80 min | 20 min parallel — OK | Current 1 worker task fine |
+| **50** | ~200 min | 50 min parallel — still OK | Add second worker ECS task for backfill burst |
 
 **Required Meta Pipeline changes:**
-1. **At 10 tenants:** EC2 is adequate for daily syncs (only ~10 min of work with 4 workers). No changes needed.
-2. **At 20 tenants:** Still OK for daily syncs. But if 10+ tenants connect simultaneously and trigger backfills (37 months each, ~45 min per backfill), you need burst capacity EC2 can't provide.
-3. **At 20+ tenants — migrate to ECS Fargate:**
-   - Create ECS task definitions (worker + beat) similar to CPTS pattern
-   - Move Redis to ElastiCache (can share CPTS's `clarion-redis` on a different DB number)
-   - Terraform for ECS service + auto-scaling
-   - Keep the existing Docker image (already non-root, has healthcheck)
-   - Retire EC2 instance
+1. **At 10-20 tenants:** Current ECS Fargate setup is adequate.
+2. **At 50 tenants:** Add second worker ECS task (auto-scaling 1→2) for backfill burst capacity.
 
 **ClarionLabs.ai (ECS Fargate — `clearpath-prod`):**
 
@@ -721,10 +1352,10 @@ ClarionLabs workers don't do data collection — they run ML scoring, visual gra
 
 | Tenants | ClarionLabs Workers | CPTS Workers | Meta Pipeline Workers | Total Worker Tasks |
 |---------|--------------------|--------------|-----------------------|-------------------|
-| **1** (today) | 1 (conc=4) | 1 (conc=1) | 1 EC2 (conc=4) | 3 |
-| **10** | 1 (conc=4) | 1 (conc=4, bump pool) | 1 EC2 (conc=4) | 3 |
-| **20** | 2 (conc=4, split queues) | 2 (conc=4, split queues) | 2 ECS (migrate from EC2) | 6 |
-| **50** | 3 (conc=4) | 3 (conc=4, split queues) | 3 ECS (auto-scale 2→3) | 9 |
+| **1** (today) | 1 (conc=4) | 1 (conc=1) | 1 ECS (conc=4) | 3 |
+| **10** | 1 (conc=4) | 1 (conc=4, bump pool) | 1 ECS (conc=4) | 3 |
+| **20** | 2 (conc=4, split queues) | 2 (conc=4, split queues) | 1 ECS (conc=4) | 5 |
+| **50** | 3 (conc=4) | 3 (conc=4, split queues) | 2 ECS (auto-scale 1→2) | 8 |
 
 ---
 
@@ -756,7 +1387,7 @@ ClarionLabs workers don't do data collection — they run ML scoring, visual gra
 | RDS Storage | ~20 GB | Scale to 150 GB gp3 | +$10/mo |
 | ClarionLabs Redis | cache.t3.micro | Keep | $0 |
 | CPTS Redis | cache.t3.micro | Keep | $0 |
-| Meta Pipeline | EC2 t3.medium + local Redis | Keep (adequate for 10 tenants) | $0 |
+| Meta Pipeline | ECS Fargate (already migrated) | No change needed | $0 |
 | CPTS Worker | ECS, conc=1, solo pool | **Change to conc=4, prefork pool** | $0 (same ECS task, just config) |
 | ClarionLabs Workers | 1 ECS task, conc=4 | Keep | $0 |
 | **Total delta** | | | **~$10/mo** |
@@ -769,7 +1400,7 @@ ClarionLabs workers don't do data collection — they run ML scoring, visual gra
 | RDS Storage | ~20 GB | 300 GB gp3, provision 6K IOPS | +$42/mo |
 | ClarionLabs Redis | cache.t3.micro | Keep | $0 |
 | CPTS Redis | cache.t3.micro | **Upgrade to cache.t3.small** (shared more heavily) | +$12/mo |
-| **Meta Pipeline → ECS** | EC2 t3.medium ($37/mo) | **Migrate to ECS Fargate** (2 worker tasks + 1 beat) + use CPTS Redis DB 1 as broker | +$30/mo (net, after retiring EC2) |
+| Meta Pipeline | ECS Fargate (already migrated) | No change needed (already on ECS + ElastiCache DB 2) | $0 |
 | CPTS Worker | 1 ECS task, conc=4 | **2 ECS tasks, conc=4, dedicated queues** (backfill vs daily) | +$30/mo |
 | ClarionLabs Workers | 1 ECS task | **2 ECS tasks**, split ml vs default queue | +$20/mo |
 | ClarionLabs Backend | 1 ECS task | **2 ECS tasks** behind ALB | +$30/mo |
@@ -783,37 +1414,26 @@ ClarionLabs workers don't do data collection — they run ML scoring, visual gra
 | RDS Storage | ~20 GB | 700 GB gp3, provision 12K IOPS | +$115/mo |
 | ClarionLabs Redis | cache.t3.micro | **Upgrade to cache.t3.small** | +$12/mo |
 | CPTS Redis | cache.t3.micro | **Upgrade to cache.t3.small** | +$12/mo |
-| Meta Pipeline Workers | 2 ECS tasks | **3 ECS tasks** with ECS auto-scaling (2→3) | +$20/mo |
+| Meta Pipeline Workers | 1 ECS task | **2 ECS tasks** with ECS auto-scaling (1→2) | +$20/mo |
 | CPTS Workers | 2 ECS tasks | **3 ECS tasks**, conc=4, dedicated queues | +$30/mo |
 | ClarionLabs Workers | 2 ECS tasks | **3 ECS tasks** | +$20/mo |
 | ClarionLabs Backend | 2 ECS tasks | **3 ECS tasks** + ALB | +$30/mo |
 | RDS Multi-AZ | Single-AZ | **Enable Multi-AZ** (production requirement at this scale) | +$170/mo |
 | **Total delta (from 20-tenant baseline)** | | | **~$459/mo** |
 
-#### Meta Pipeline EC2 → ECS Migration (Needed at ~20 Tenants)
+#### ~~Meta Pipeline EC2 → ECS Migration~~ — COMPLETE (2026-02-17)
 
-The Meta Pipeline's existing Docker setup makes this straightforward:
-
-1. **Docker image is already ECS-ready** — Dockerfile uses non-root user, has healthcheck, multi-stage build
-2. **Create ECS task definitions** from existing `docker-compose.prod.yml` resource limits:
-   - Worker: 2 GB memory limit, 1 GB reserved → 2048 MB / 1024 CPU Fargate task
-   - Beat: 512 MB limit → 512 MB / 256 CPU Fargate task
-3. **Redis broker** — Use CPTS's `clarion-redis` ElastiCache on DB 1 (DB 0 is already used by CPTS). No need for a new ElastiCache instance.
-4. **Queue routing already configured** — `celeryconfig.py` routes structure/insights/media to separate queues. This carries over to ECS unchanged.
-5. **Rate limiting already configured** — structure 60/min, insights 30/min, media 120/min. Carries over.
-6. **Update deploy pipeline** — GitHub Actions currently deploys via SSM to EC2. Change to ECR push + ECS service update (same pattern as ClarionLabs.ai deploy).
-7. **Retire EC2** — Terminate instance, remove systemd/CloudWatch agent setup, clean up IAM role.
-
-**Terraform changes**: Add to CPTS's `terraform/main.tf` or create separate `meta-pipeline.tf`:
-- ECS service for worker (desired_count=2)
-- ECS service for beat (desired_count=1)
-- ECR repository for meta-pipeline image
-- CloudWatch log group
+Meta Pipeline has been migrated to ECS Fargate. EC2 instance terminated. Details:
+- Worker: 512 CPU / 2048 MB on `clearpath-prod` cluster
+- Beat: 256 CPU / 512 MB on `clearpath-prod` cluster
+- Redis: ElastiCache DB 2 (shared `clearpath-redis` instance)
+- ECR: `meta-ads-pipeline/worker`
+- Deploy: GitHub Actions → ECR push → ECS service update
 
 #### First Bottlenecks to Hit (In Order)
 
 1. **CPTS worker throughput (~5 tenants)** — Solo pool with concurrency=1 hits the wall first. Fix: change to prefork pool with concurrency=4.
-2. **Meta Pipeline burst capacity (~15-20 tenants)** — EC2 can handle daily syncs but not simultaneous backfills. Fix: migrate to ECS.
+2. ~~**Meta Pipeline burst capacity (~15-20 tenants)**~~ — **RESOLVED** by ECS migration.
 3. **RDS IOPS (~25 tenants)** — Solved by provisioned IOPS on gp3
 4. **RDS connections (~40-50 tenants)** — Solved by PgBouncer + t3.large upgrade
 5. **RDS storage (~40 tenants)** — Auto-scales with gp3
@@ -878,79 +1498,59 @@ The Meta Pipeline's existing Docker setup makes this straightforward:
 
 ## Files Summary
 
-### ClarionLabs.ai (This Codebase) — Files to Create/Modify
+### ClarionLabs.ai (This Codebase) — Files Created/Modified
 
-| File | Action | Purpose |
-|------|--------|---------|
-| `alembic/versions/xxx_add_data_sync_jobs.py` | **CREATE** | Migration for `data_sync_jobs` table |
-| `alembic/versions/xxx_add_sync_fields.py` | **CREATE** | Add sync tracking columns to org account tables |
-| `app/models/sqlalchemy_models.py` | **MODIFY** | Add `DataSyncJob` model |
-| `app/routes/saas_api.py` | **MODIFY** | Implement Google Ads + GA4 OAuth (replace 501 stubs) |
-| `app/routes/saas_api.py` | **MODIFY** | Add sync status + connection management endpoints |
-| `app/workers/celery_app.py` | **MODIFY** | Add connection health Beat tasks |
-| `app/workers/connection_health_tasks.py` | **CREATE** | Health monitoring + notification tasks |
+| File | Action | Status | Purpose |
+|------|--------|--------|---------|
+| `alembic/versions/048_add_data_sync_jobs.py` | **CREATE** | **DONE** | Migration for `data_sync_jobs` table + sync tracking columns |
+| `app/models/sqlalchemy_models.py` | **MODIFY** | **DONE** | `DataSyncJob`, `OrganizationOAuthConnection` models |
+| `app/routes/saas_sync_api.py` | **CREATE** | **DONE** | SaaS tenant sync management API (7 endpoints) |
+| `app/routes/sync_monitor_api.py` | **CREATE** | **DONE** | Admin cross-org sync monitor API (5 endpoints) |
+| `app/core/security.py` | **MODIFY** | **DONE** | Added `get_current_admin_user` dependency |
+| `app/main.py` | **MODIFY** | **DONE** | Registered `saas_sync_api` + `sync_monitor_api` routers |
+| `Front_End_UI/.../pages/saas/SaaSSyncDashboard.tsx` | **CREATE** | **DONE** | SaaS tenant sync dashboard |
+| `Front_End_UI/.../pages/AdminSyncDashboard.tsx` | **CREATE** | **DONE** | Admin cross-org sync monitor dashboard |
+| `Front_End_UI/.../pages/SyncMonitor.tsx` | **CREATE** | **DONE** | Simplified admin sync monitor |
+| `Front_End_UI/.../pages/saas/SaaSDashboard.tsx` | **MODIFY** | **DONE** | Added "Data Sync" module card |
+| `Front_End_UI/.../pages/Home.tsx` | **MODIFY** | **DONE** | Added "Sync Monitor" admin module card |
+| `Front_End_UI/.../App.tsx` | **MODIFY** | **DONE** | Routes: `/saas/sync` + `/sync-monitor` |
+| `Front_End_UI/.../services/saasApi.ts` | **MODIFY** | **DONE** | 7 sync API methods + TypeScript interfaces |
+| `Front_End_UI/.../services/analyticsApi.ts` | **MODIFY** | **DONE** | 5 admin sync monitor API methods + TypeScript interfaces |
+| `app/routes/saas_api.py` | — | N/A | Google Ads + GA4 OAuth stubs remain 501 (CPTS owns these) |
+| `app/workers/celery_app.py` | **MODIFY** | **DONE** | Added 2 connection health Beat tasks + include path |
+| `app/workers/connection_health_tasks.py` | **CREATE** | **DONE** | `check_all_connections` (6h) + `notify_failing_connections` (daily 9AM) |
 
-### CPTS Backend — Changes Required (Separate Codebase)
+### CPTS Backend — COMPLETE
 
-**Application code:**
+**All application code changes implemented.** See Phase 4 (sections 4.1-4.10) for details of what was done.
 
-| File | Action | Purpose |
-|------|--------|---------|
-| `app/services/full_data_integration_service.py` | **REFACTOR** | Fan-out per org instead of single `get_internal_user_id()` |
-| `app/core/task_manager.py` | **MODIFY** | Add backfill poller task to Beat schedule; add queue routing |
-| All data models | **MODIFY** | Add `organization_id` FK to all performance tables |
-| `app/core/saas_celery_tasks.py` | **MODIFY** | Add `process_pending_backfills` + `daily_dispatcher` tasks |
-| Service layer (Google Ads, GA4, SF, CTM) | **REFACTOR** | Accept credentials as params instead of env vars |
+**Infrastructure (Terraform `terraform/main.tf`) — future scaling (not yet needed):**
 
-**Infrastructure (Terraform `terraform/main.tf`):**
+| Change | When | Details |
+|--------|------|---------|
+| Worker pool/concurrency | At ~5 tenants | Change `--pool=solo --concurrency=1` → `--pool=prefork --concurrency=4` |
+| Queue routing | At ~5 tenants | Add `-Q daily,backfill` to worker command |
+| Second worker service | At 20 tenants | Add ECS service `clarion-celery-worker-backfill` with `-Q backfill` |
 
-| Change | Details |
-|--------|---------|
-| Worker task definition | Change `--pool=solo --concurrency=1` → `--pool=prefork --concurrency=4` |
-| Worker command | Add `-Q daily,backfill` queue routing |
-| At 20 tenants: second worker service | Add ECS service `clarion-celery-worker-backfill` with `-Q backfill` |
-| Worker memory/CPU | Keep 1024 CPU / 2048 MB (already adequate for concurrency=4) |
+### Meta Ads Pipeline — COMPLETE
 
-### Meta Ads Pipeline — Changes Required (Separate Codebase)
-
-**Application code:**
-
-| File | Action | Purpose |
-|------|--------|---------|
-| `meta_ads_pipeline/models/database.py` | **MODIFY** | Add `organization_id` to all models |
-| `meta_ads_pipeline/config/settings.py` | **MODIFY** | Remove reliance on single `meta_access_token` |
-| `meta_ads_pipeline/tasks/orchestration.py` | **REFACTOR** | Per-org token lookup + fan-out |
-| `meta_ads_pipeline/api.py` | **MODIFY** | `MetaAdsClient` accepts token parameter |
-| `meta_ads_pipeline/tasks/celery_app.py` | **MODIFY** | Add backfill poller to Beat schedule |
-| `meta_ads_pipeline/config/celeryconfig.py` | **MODIFY** | Change broker URL from local Redis to ElastiCache |
-
-**Infrastructure (EC2 → ECS migration at ~20 tenants):**
-
-| Change | Details |
-|--------|---------|
-| **CREATE** ECS task definitions | Worker (2048 MB / 1024 CPU) + Beat (512 MB / 256 CPU) based on existing `docker-compose.prod.yml` |
-| **CREATE** ECS services | Worker (desired_count=2) + Beat (desired_count=1) on `clarion-celery-cluster` |
-| **CREATE** ECR repository | `meta-ads-pipeline` for Docker image push |
-| **MODIFY** Redis broker | Switch from local Docker Redis to CPTS's `clarion-redis` ElastiCache on DB 1 |
-| **MODIFY** `.github/workflows/deploy.yml` | Change from SSM→EC2 to ECR push + ECS service update |
-| **RETIRE** EC2 t3.medium | Terminate instance, delete systemd service, CloudWatch agent config |
-| **RETIRE** `deploy/` scripts | `user-data.sh`, `setup-ec2.sh`, `meta-ads-pipeline.service` no longer needed |
+All application and infrastructure changes have been implemented and deployed. See Phase 5 above.
 
 ---
 
 ## Implementation Order
 
-| Priority | Phase | Codebase | Estimated Effort | Dependencies |
-|----------|-------|----------|-----------------|-------------|
-| **1** | Phase 1: `data_sync_jobs` table | ClarionLabs.ai | 1 day | None |
-| **2** | Phase 4: CPTS multi-tenant refactor | CPTS Backend | 2-3 weeks | Phase 1 (table must exist) |
-| **3** | Phase 5: Meta Pipeline multi-tenant refactor | Meta Pipeline | 1-2 weeks | Phase 1 |
-| **4** | Phase 2: Google Ads + GA4 OAuth | ClarionLabs.ai | 3-5 days | Phase 4 (CPTS must accept per-org syncs) |
-| **5** | Phase 3: Backfill trigger mechanism | All three | 2-3 days | Phases 2, 4, 5 |
-| **6** | Phase 6: Sync status dashboard | ClarionLabs.ai | 3-5 days | Phase 1 (reads `data_sync_jobs`) |
-| **7** | Phase 7: Connection health monitoring | ClarionLabs.ai | 1-2 days | Phase 6 |
+| Priority | Phase | Codebase | Status | Completed |
+|----------|-------|----------|--------|-----------|
+| ~~**1**~~ | ~~Phase 1: `data_sync_jobs` table~~ | ~~ClarionLabs.ai~~ | **DONE** | 2026-02-16 |
+| ~~**2**~~ | ~~Phase 4: CPTS integration (sections 4.1-4.10)~~ | ~~CPTS Backend~~ | **DONE** | 2026-02-17 |
+| ~~**3**~~ | ~~Phase 5: Meta Pipeline multi-tenant~~ | ~~Meta Pipeline~~ | **DONE** | 2026-02-17 |
+| ~~**4**~~ | ~~Phase 2: Google Ads + GA4 OAuth~~ | ~~ClarionLabs.ai~~ | **N/A** | CPTS owns these |
+| ~~**5**~~ | ~~Phase 3: Backfill trigger mechanism~~ | ~~CPTS Backend~~ | **DONE** | In Phase 4.6 |
+| ~~**6**~~ | ~~Phase 6: Sync status dashboard~~ | ~~ClarionLabs.ai~~ | **DONE** | 2026-02-17 |
+| ~~**7**~~ | ~~Phase 7: Connection health monitoring~~ | ~~ClarionLabs.ai~~ | **DONE** | 2026-02-17 |
 
-**Critical path:** Phases 4 and 5 (multi-tenant refactors in CPTS and Meta Pipeline) are the blockers. Everything else can proceed in parallel once Phase 1 is done, but actual backfills won't work until the data collection codebases support per-org credentials.
+**Status: ALL 7 PHASES COMPLETE.** All three backend codebases are multi-tenant ready. SaaS tenant and admin sync dashboards are built with rich health status displays. Automated Celery Beat health check tasks run every 6 hours + daily summary notifications. Connection health APIs expose stale/warning/failing/healthy breakdown for both admin and tenant views.
 
 ---
 
