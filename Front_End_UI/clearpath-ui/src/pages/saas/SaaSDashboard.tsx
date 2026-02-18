@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, Zap, Calendar, Clock, Settings, LogOut, Link2 } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Settings, LogOut, Link2 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 
@@ -63,6 +63,14 @@ export const SaaSDashboard = () => {
       icon: Facebook,
       path: '/saas/meta',
       gradient: 'from-blue-600 to-indigo-700',
+    },
+    {
+      id: 'sync',
+      title: 'Data Sync',
+      description: 'Monitor sync status & health',
+      icon: RefreshCw,
+      path: '/saas/sync',
+      gradient: 'from-purple-500 to-pink-600',
     },
   ]
 

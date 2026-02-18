@@ -1,25 +1,54 @@
 {
   "family": "clearpath-celery-beat-staging",
   "networkMode": "awsvpc",
-  "requiresCompatibilities": ["FARGATE"],
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
   "cpu": "256",
   "memory": "512",
   "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
   "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
-  "runtimePlatform": {"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
   "containerDefinitions": [
     {
       "name": "celery-beat",
       "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:staging",
       "essential": true,
-      "command": ["celery", "-A", "app.worker", "beat", "--loglevel=info"],
+      "command": [
+        "celery",
+        "-A",
+        "app.worker",
+        "beat",
+        "--loglevel=info"
+      ],
       "environment": [
-        {"name": "ENVIRONMENT", "value": "staging"},
-        {"name": "DB_POOL_SIZE", "value": "2"},
-        {"name": "DB_MAX_OVERFLOW", "value": "3"},
-        {"name": "REDIS_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
-        {"name": "CELERY_BROKER_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"},
-        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"}
+        {
+          "name": "ENVIRONMENT",
+          "value": "staging"
+        },
+        {
+          "name": "DB_POOL_SIZE",
+          "value": "2"
+        },
+        {
+          "name": "DB_MAX_OVERFLOW",
+          "value": "3"
+        },
+        {
+          "name": "REDIS_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        },
+        {
+          "name": "CELERY_BROKER_URL",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        },
+        {
+          "name": "CELERY_RESULT_BACKEND",
+          "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/1"
+        }
       ],
       "secrets": [
         {"name": "POSTGRES_SERVER", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:POSTGRES_SERVER::"},
@@ -40,7 +69,14 @@
         {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:OPENAI_API_KEY::"},
         {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/staging/env:API_BASE_URL::"}
       ],
-      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-celery-beat-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/clearpath-celery-beat-staging",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
     }
   ]
 }

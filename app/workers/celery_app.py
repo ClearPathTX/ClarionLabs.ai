@@ -28,6 +28,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.connection_health_tasks',
     ]
 )
 
@@ -225,5 +226,20 @@ celery_app.conf.beat_schedule = {
         'schedule': 60.0,  # Every 1 minute
         'kwargs': {'days_back': 3},
         'options': {'expires': 50}  # Expire before next run
+    },
+    # =========================================================================
+    # CONNECTION HEALTH MONITORING (Phase 7)
+    # =========================================================================
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
 }

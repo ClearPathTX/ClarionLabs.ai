@@ -435,38 +435,6 @@ async def verify_zapier_webhook(
 
 
 # =============================================================================
-# CTM (Call Tracking Metrics) Lambda Webhook Authentication
-# =============================================================================
-
-async def verify_ctm_webhook(
-    webhook_secret: Optional[str] = Security(zapier_webhook_header),  # Reuse X-Webhook-Secret header
-    x_api_key: Optional[str] = Security(x_api_key_header)
-) -> str:
-    """
-    Verify CTM Lambda webhook request.
-
-    Accepts either:
-    1. X-Webhook-Secret header with CTM_WEBHOOK_SECRET
-    2. X-API-Key header with standard API_KEY (for testing)
-
-    Uses a separate secret from Zapier for least-privilege isolation.
-    """
-    if webhook_secret:
-        expected = getattr(settings, 'CTM_WEBHOOK_SECRET', None)
-        if expected and webhook_secret == expected:
-            return webhook_secret
-
-    if x_api_key:
-        if x_api_key == settings.API_KEY:
-            return x_api_key
-
-    raise HTTPException(
-        status_code=403,
-        detail="Invalid CTM webhook credentials. Provide X-Webhook-Secret or X-API-Key header."
-    )
-
-
-# =============================================================================
 # Salesforce DNC Webhook Authentication
 # =============================================================================
 

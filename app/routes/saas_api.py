@@ -12,8 +12,11 @@ import urllib.parse
 from datetime import datetime, timedelta
 from typing import Optional, List
 
+import base64
+from datetime import date
+
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from loguru import logger
@@ -23,8 +26,10 @@ from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    User, Organization, OrganizationMember, OrganizationOAuthConnection
+    User, Organization, OrganizationMember, OrganizationOAuthConnection,
+    OrganizationGoogleAdsAccount, OrganizationGA4Account, DataSyncJob,
 )
+from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
 from app.models.saas_models import SaaSUser, SaaSRefreshToken
 from app.core.saas_security import (
     get_password_hash,
@@ -129,6 +134,7 @@ class CTMConnectionRequest(BaseModel):
     """CTM API key connection request"""
     api_key: str
     api_secret: str
+    account_id: Optional[str] = None  # CTM Account ID (for multi-account agencies)
 
 
 class MetaTokenConnectionRequest(BaseModel):
@@ -600,78 +606,333 @@ async def logout(
 @router.get("/oauth/google-ads/authorize", response_model=OAuthUrlResponse)
 async def google_ads_authorize(
     redirect_after: Optional[str] = None,
-    current_user: User = Depends(get_current_saas_user)
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
 ):
     """
     Get Google Ads OAuth authorization URL.
 
-    User will be redirected to Google to grant access.
+    User will be redirected to Google to grant access to their Google Ads accounts.
+    Uses the same Google OAuth Client as GA4 (shared credentials).
     """
-    # TODO: Implement with saas_oauth_service
-    # For now, return placeholder
-    logger.info(f"Google Ads OAuth authorize requested: {current_user.id}")
+    logger.info(f"Google Ads OAuth authorize requested by user: {current_user.id}")
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Google Ads OAuth not yet configured. Please add SAAS_GOOGLE_CLIENT_ID to environment."
+    if not settings.GOOGLE_ADS_CLIENT_ID or not settings.GOOGLE_ADS_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Google Ads OAuth not configured. Please contact support.",
+        )
+
+    org_id = _get_user_org_id(current_user.id, db)
+    state_token = create_oauth_state(
+        user_id=current_user.id,
+        organization_id=org_id,
+        service="google_ads",
+        redirect_after=redirect_after,
     )
+
+    params = {
+        "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+        "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
+        "scope": "https://www.googleapis.com/auth/adwords",
+        "response_type": "code",
+        "state": state_token,
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+    return OAuthUrlResponse(auth_url=auth_url)
 
 
 @router.get("/oauth/google-ads/callback")
 async def google_ads_callback(
-    code: str,
-    state: str,
-    db: Session = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    error_description: Optional[str] = None,
+    db: Session = Depends(get_db),
 ):
     """
     Handle Google Ads OAuth callback.
 
-    Exchanges authorization code for tokens.
+    Exchanges authorization code for tokens, discovers accessible accounts
+    via MCC hierarchy traversal, and creates data_sync_jobs for backfill.
     """
-    # TODO: Implement with saas_oauth_service
-    logger.info(f"Google Ads OAuth callback received")
+    logger.info(f"Google Ads OAuth callback received: code={bool(code)}, error={error}")
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="Google Ads OAuth callback not yet implemented"
+    if error:
+        logger.warning(f"Google Ads OAuth error: {error} - {error_description}")
+        error_msg = urllib.parse.quote(error_description or error)
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message={error_msg}"
+        )
+
+    if not code or not state:
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Missing+authorization+code"
+        )
+
+    state_data = consume_oauth_state(state, expected_service="google_ads")
+    if not state_data:
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Invalid+or+expired+session"
+        )
+
+    user_id = int(state_data["user_id"])
+    org_id = state_data["organization_id"]
+
+    # Exchange code for tokens
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            token_response = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "code": code,
+                    "grant_type": "authorization_code",
+                    "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
+                },
+            )
+            if token_response.status_code != 200:
+                logger.error(f"Google Ads token exchange failed: status={token_response.status_code}")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Token+exchange+failed"
+                )
+
+            token_data = token_response.json()
+            access_token = token_data.get("access_token")
+            refresh_token = token_data.get("refresh_token")
+
+            if not access_token:
+                logger.error("No access token in Google Ads response")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=No+access+token+received"
+                )
+    except Exception as e:
+        logger.error(f"Google Ads token exchange error: {e}")
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Connection+error"
+        )
+
+    # Store tokens in OrganizationOAuthConnection
+    now = datetime.utcnow()
+    existing = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "google_ads",
+    ).first()
+
+    if existing:
+        existing.set_access_token(access_token)
+        if refresh_token:
+            existing.set_refresh_token(refresh_token)
+        existing.scopes = ["https://www.googleapis.com/auth/adwords"]
+        existing.is_connected = True
+        existing.is_healthy = True
+        existing.connected_at = now
+        existing.last_refresh_at = now
+        existing.error_message = None
+        existing.updated_at = now
+        existing.connected_by_user_id = user_id
+    else:
+        conn = OrganizationOAuthConnection(
+            organization_id=org_id,
+            connected_by_user_id=user_id,
+            service="google_ads",
+            scopes=["https://www.googleapis.com/auth/adwords"],
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now,
+            last_refresh_at=now,
+        )
+        conn.set_access_token(access_token)
+        if refresh_token:
+            conn.set_refresh_token(refresh_token)
+        db.add(conn)
+
+    db.commit()
+    logger.info(f"Google Ads OAuth connected for org {org_id}")
+
+    # Run account discovery in background
+    background_tasks.add_task(_discover_google_ads_accounts, org_id)
+
+    redirect_after = state_data.get("redirect_after")
+    if redirect_after:
+        return RedirectResponse(url=f"{redirect_after}?google_ads=connected")
+    return RedirectResponse(
+        url=f"{settings.FRONTEND_URL}/saas/connections?google_ads=connected"
     )
 
 
 @router.get("/oauth/ga4/authorize", response_model=OAuthUrlResponse)
 async def ga4_authorize(
     redirect_after: Optional[str] = None,
-    current_user: User = Depends(get_current_saas_user)
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
 ):
     """
     Get Google Analytics 4 OAuth authorization URL.
-    """
-    logger.info(f"GA4 OAuth authorize requested: {current_user.id}")
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="GA4 OAuth not yet configured. Please add SAAS_GOOGLE_CLIENT_ID to environment."
+    Uses the same Google OAuth Client as Google Ads (shared credentials).
+    """
+    logger.info(f"GA4 OAuth authorize requested by user: {current_user.id}")
+
+    if not settings.GOOGLE_ADS_CLIENT_ID or not settings.GOOGLE_ADS_CLIENT_SECRET:
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="GA4 OAuth not configured. Please contact support.",
+        )
+
+    org_id = _get_user_org_id(current_user.id, db)
+    state_token = create_oauth_state(
+        user_id=current_user.id,
+        organization_id=org_id,
+        service="ga4",
+        redirect_after=redirect_after,
     )
+
+    params = {
+        "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+        "redirect_uri": settings.GA4_OAUTH_REDIRECT_URI,
+        "scope": "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/analytics",
+        "response_type": "code",
+        "state": state_token,
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+    return OAuthUrlResponse(auth_url=auth_url)
 
 
 @router.get("/oauth/ga4/callback")
 async def ga4_callback(
-    code: str,
-    state: str,
-    db: Session = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+    error_description: Optional[str] = None,
+    db: Session = Depends(get_db),
 ):
     """
     Handle GA4 OAuth callback.
-    """
-    logger.info(f"GA4 OAuth callback received")
 
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="GA4 OAuth callback not yet implemented"
+    Exchanges authorization code for tokens, discovers accessible GA4 properties,
+    and creates data_sync_jobs for backfill.
+    """
+    logger.info(f"GA4 OAuth callback received: code={bool(code)}, error={error}")
+
+    if error:
+        logger.warning(f"GA4 OAuth error: {error} - {error_description}")
+        error_msg = urllib.parse.quote(error_description or error)
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message={error_msg}"
+        )
+
+    if not code or not state:
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Missing+authorization+code"
+        )
+
+    state_data = consume_oauth_state(state, expected_service="ga4")
+    if not state_data:
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Invalid+or+expired+session"
+        )
+
+    user_id = int(state_data["user_id"])
+    org_id = state_data["organization_id"]
+
+    # Exchange code for tokens
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            token_response = await client.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "code": code,
+                    "grant_type": "authorization_code",
+                    "redirect_uri": settings.GA4_OAUTH_REDIRECT_URI,
+                },
+            )
+            if token_response.status_code != 200:
+                logger.error(f"GA4 token exchange failed: status={token_response.status_code}")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Token+exchange+failed"
+                )
+
+            token_data = token_response.json()
+            access_token = token_data.get("access_token")
+            refresh_token = token_data.get("refresh_token")
+
+            if not access_token:
+                logger.error("No access token in GA4 response")
+                return RedirectResponse(
+                    url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=No+access+token+received"
+                )
+    except Exception as e:
+        logger.error(f"GA4 token exchange error: {e}")
+        return RedirectResponse(
+            url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Connection+error"
+        )
+
+    # Store tokens in OrganizationOAuthConnection
+    now = datetime.utcnow()
+    existing = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "ga4",
+    ).first()
+
+    ga4_scopes = [
+        "https://www.googleapis.com/auth/analytics.readonly",
+        "https://www.googleapis.com/auth/analytics",
+    ]
+
+    if existing:
+        existing.set_access_token(access_token)
+        if refresh_token:
+            existing.set_refresh_token(refresh_token)
+        existing.scopes = ga4_scopes
+        existing.is_connected = True
+        existing.is_healthy = True
+        existing.connected_at = now
+        existing.last_refresh_at = now
+        existing.error_message = None
+        existing.updated_at = now
+        existing.connected_by_user_id = user_id
+    else:
+        conn = OrganizationOAuthConnection(
+            organization_id=org_id,
+            connected_by_user_id=user_id,
+            service="ga4",
+            scopes=ga4_scopes,
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now,
+            last_refresh_at=now,
+        )
+        conn.set_access_token(access_token)
+        if refresh_token:
+            conn.set_refresh_token(refresh_token)
+        db.add(conn)
+
+    db.commit()
+    logger.info(f"GA4 OAuth connected for org {org_id}")
+
+    # Run property discovery in background
+    background_tasks.add_task(_discover_ga4_properties, org_id)
+
+    redirect_after = state_data.get("redirect_after")
+    if redirect_after:
+        return RedirectResponse(url=f"{redirect_after}?ga4=connected")
+    return RedirectResponse(
+        url=f"{settings.FRONTEND_URL}/saas/connections?ga4=connected"
     )
 
 
-# In-memory state store for Salesforce OAuth (in production, use Redis)
-_salesforce_oauth_states: dict[str, dict] = {}
+# All OAuth state is now managed via Redis (oauth_state_service).
+# The service has its own in-memory fallback if Redis is unavailable.
 
 
 @router.get("/oauth/salesforce/authorize", response_model=OAuthUrlResponse)
@@ -697,15 +958,14 @@ async def salesforce_authorize(
             detail="Salesforce OAuth not configured. Please contact support."
         )
 
-    # Generate secure state parameter (CSRF protection)
-    state = secrets.token_urlsafe(32)
+    # Generate secure state parameter (CSRF protection) via Redis
     org_id = _get_user_org_id(current_user.id, db)
-    _salesforce_oauth_states[state] = {
-        "user_id": current_user.id,
-        "org_id": org_id,
-        "created_at": datetime.utcnow(),
-        "redirect_after": redirect_after
-    }
+    state = create_oauth_state(
+        user_id=current_user.id,
+        organization_id=org_id,
+        service="salesforce",
+        redirect_after=redirect_after,
+    )
 
     # Build OAuth authorization URL
     # https://help.salesforce.com/s/articleView?id=sf.remoteaccess_oauth_web_server_flow.htm
@@ -754,15 +1014,15 @@ async def salesforce_callback(
             url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Missing+authorization+code"
         )
 
-    # Validate state (CSRF protection)
-    state_data = _salesforce_oauth_states.pop(state, None)
+    # Validate state (CSRF protection) via Redis
+    state_data = consume_oauth_state(state, expected_service="salesforce")
     if not state_data:
         logger.warning(f"Salesforce OAuth invalid or expired state: {state[:20]}...")
         return RedirectResponse(
             url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Invalid+or+expired+session"
         )
 
-    user_id = state_data["user_id"]
+    user_id = int(state_data["user_id"])
     logger.info(f"Salesforce OAuth callback for user: {user_id}")
 
     # Exchange code for tokens
@@ -830,16 +1090,8 @@ async def salesforce_callback(
             url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=Connection+error"
         )
 
-    # Get org_id from state, or resolve from user
-    org_id = state_data.get("org_id")
-    if not org_id:
-        sf_user = db.query(User).filter(User.id == user_id).first()
-        if not sf_user:
-            logger.error(f"No user found for id: {user_id}")
-            return RedirectResponse(
-                url=f"{settings.FRONTEND_URL}/saas/connections?error=salesforce_oauth_failed&message=User+not+found"
-            )
-        org_id = _get_user_org_id(sf_user.id, db)
+    # Get org_id from state
+    org_id = state_data.get("organization_id")
 
     # Store connection in database
     existing_connection = db.query(OrganizationOAuthConnection).filter(
@@ -884,6 +1136,26 @@ async def salesforce_callback(
     db.commit()
 
     logger.info(f"Salesforce OAuth connected for org {org_id}: {instance_url}")
+
+    # Create backfill job for Salesforce data pull
+    existing_job = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == "salesforce",
+        DataSyncJob.status.in_(["pending", "running"]),
+    ).first()
+    if not existing_job:
+        sf_job = DataSyncJob(
+            organization_id=org_id,
+            platform="salesforce",
+            job_type="historical_backfill",
+            account_id=instance_url,
+            status="pending",
+            date_start=date.today() - timedelta(days=3 * 365),
+            date_end=date.today(),
+            worker_codebase="cpts",
+        )
+        db.add(sf_job)
+        db.commit()
 
     # Redirect to connections page with success
     return RedirectResponse(
@@ -1018,44 +1290,96 @@ async def disconnect_service(
 async def connect_ctm(
     request: CTMConnectionRequest,
     current_user: User = Depends(get_current_saas_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """
     Connect Call Tracking Metrics using API credentials (not OAuth).
+
+    Validates credentials against the CTM API before storing.
+    Stores access_key:secret_key as base64-encoded token (matching CPTS worker expectations).
     """
     logger.info(f"CTM connection attempt for user: {current_user.id}")
 
-    # Check for existing connection
+    # Validate credentials against CTM API
+    auth_token = base64.b64encode(f"{request.api_key}:{request.api_secret}".encode()).decode()
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            # Try agency endpoint first
+            url = "https://api.calltrackingmetrics.com/api/v1/accounts.json"
+            if request.account_id:
+                url = f"https://api.calltrackingmetrics.com/api/v1/accounts/{request.account_id}.json"
+            resp = await client.get(url, headers={"Authorization": f"Basic {auth_token}"})
+            if resp.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid CTM credentials. Please verify your API key, secret, and account ID.",
+                )
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="CTM API did not respond. Please try again.",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"CTM validation error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not connect to CTM API.",
+        )
+
     org_id = _get_user_org_id(current_user.id, db)
+    now = datetime.utcnow()
+
+    # Store credentials: base64(key:secret) as access token (matches CPTS worker expectations)
     existing = db.query(OrganizationOAuthConnection).filter(
         OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "ctm"
+        OrganizationOAuthConnection.service == "ctm",
     ).first()
 
     if existing:
-        existing.set_access_token(request.api_key)
-        existing.set_refresh_token(request.api_secret)
+        existing.set_access_token(auth_token)
+        existing.account_id = request.account_id
         existing.is_connected = True
         existing.is_healthy = True
-        existing.connected_at = datetime.utcnow()
-        existing.updated_at = datetime.utcnow()
+        existing.connected_at = now
+        existing.updated_at = now
         existing.connected_by_user_id = current_user.id
-        db.commit()
+        existing.error_message = None
     else:
         connection = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=current_user.id,
             service="ctm",
+            account_id=request.account_id,
             is_connected=True,
             is_healthy=True,
-            connected_at=datetime.utcnow()
+            connected_at=now,
         )
-        connection.set_access_token(request.api_key)
-        connection.set_refresh_token(request.api_secret)
+        connection.set_access_token(auth_token)
         db.add(connection)
-        db.commit()
 
-    logger.info(f"CTM connected for user: {current_user.id}")
+    # Create backfill job
+    existing_job = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == "ctm",
+        DataSyncJob.status.in_(["pending", "running"]),
+    ).first()
+    if not existing_job:
+        job = DataSyncJob(
+            organization_id=org_id,
+            platform="ctm",
+            job_type="historical_backfill",
+            account_id=request.account_id,
+            status="pending",
+            date_start=date.today() - timedelta(days=2 * 365),
+            date_end=date.today(),
+            worker_codebase="cpts",
+        )
+        db.add(job)
+
+    db.commit()
+    logger.info(f"CTM connected for user: {current_user.id}, org: {org_id}")
 
     return {"message": "CTM connected successfully", "service": "ctm", "connected": True}
 
@@ -1201,8 +1525,6 @@ async def connect_meta_with_token(
 # Meta (Facebook) Ads OAuth (Legacy - kept for backwards compatibility)
 # =============================================================================
 
-# In-memory state store for OAuth (in production, use Redis)
-_meta_oauth_states: dict[str, dict] = {}
 
 
 @router.get("/oauth/meta-ads/authorize", response_model=OAuthUrlResponse)
@@ -1228,15 +1550,14 @@ async def meta_ads_authorize(
             detail="Meta Ads OAuth not configured. Please contact support."
         )
 
-    # Generate secure state parameter (CSRF protection)
-    state = secrets.token_urlsafe(32)
+    # Generate secure state parameter (CSRF protection) via Redis
     org_id = _get_user_org_id(current_user.id, db)
-    _meta_oauth_states[state] = {
-        "user_id": current_user.id,
-        "org_id": org_id,
-        "created_at": datetime.utcnow(),
-        "redirect_after": redirect_after
-    }
+    state = create_oauth_state(
+        user_id=current_user.id,
+        organization_id=org_id,
+        service="meta_ads",
+        redirect_after=redirect_after,
+    )
 
     # Build OAuth authorization URL
     # https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow
@@ -1285,16 +1606,16 @@ async def meta_ads_callback(
             url=f"{settings.FRONTEND_URL}/saas/settings?error=meta_oauth_failed&message=Missing+authorization+code"
         )
 
-    # Validate state (CSRF protection)
-    state_data = _meta_oauth_states.pop(state, None)
+    # Validate state (CSRF protection) via Redis
+    state_data = consume_oauth_state(state, expected_service="meta_ads")
     if not state_data:
         logger.warning(f"Meta OAuth invalid or expired state: {state[:20]}...")
         return RedirectResponse(
             url=f"{settings.FRONTEND_URL}/saas/settings?error=meta_oauth_failed&message=Invalid+or+expired+session"
         )
 
-    user_id = state_data["user_id"]
-    org_id = state_data.get("org_id")
+    user_id = int(state_data["user_id"])
+    org_id = state_data.get("organization_id")
     logger.info(f"Meta OAuth callback for user: {user_id}, org: {org_id}")
 
     # Exchange code for access token
@@ -1374,11 +1695,9 @@ async def meta_ads_callback(
             url=f"{settings.FRONTEND_URL}/saas/settings?error=meta_oauth_failed&message=Connection+error"
         )
 
-    # If org_id not in state (legacy state), resolve it
+    # Resolve org_id if not in state
     if not org_id:
-        resolved_user = db.query(User).filter(User.id == user_id).first()
-        if resolved_user:
-            org_id = _get_user_org_id(resolved_user.id, db)
+        org_id = _get_user_org_id(user_id, db)
 
     # Store connection in database (no account selected yet - user will pick)
     existing_connection = db.query(OrganizationOAuthConnection).filter(
@@ -1583,3 +1902,293 @@ async def select_meta_ad_account(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Error selecting ad account"
         )
+
+
+# =============================================================================
+# Background Discovery Tasks (Google Ads MCC + GA4 Properties)
+# =============================================================================
+
+def _discover_google_ads_accounts(organization_id: str) -> None:
+    """
+    Background task: discover Google Ads accounts via MCC hierarchy traversal.
+
+    After OAuth, lists all accessible customer accounts and stores them
+    in organization_google_ads_accounts. Creates data_sync_jobs for
+    historical backfill of each discovered account.
+    """
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        oauth_conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == organization_id,
+            OrganizationOAuthConnection.service == "google_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+        if not oauth_conn:
+            logger.error(f"Google Ads discovery: no connection for org {organization_id}")
+            return
+
+        refresh_token = oauth_conn.get_refresh_token()
+        if not refresh_token:
+            logger.error(f"Google Ads discovery: no refresh token for org {organization_id}")
+            return
+
+        from google.ads.googleads.client import GoogleAdsClient
+
+        client_config = {
+            "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+            "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+            "refresh_token": refresh_token,
+            "developer_token": settings.GOOGLE_ADS_DEVELOPER_TOKEN,
+            "use_proto_plus": True,
+        }
+        if settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID:
+            client_config["login_customer_id"] = settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID
+
+        gads_client = GoogleAdsClient.load_from_dict(client_config, version="v18")
+
+        # Step 1: List accessible customers
+        customer_service = gads_client.get_service("CustomerService")
+        accessible = customer_service.list_accessible_customers()
+        resource_names = accessible.resource_names
+        logger.info(f"Google Ads discovery: {len(resource_names)} accessible customers for org {organization_id}")
+
+        # Step 2: For each, check if MCC or regular account
+        mcc_id = None
+        regular_accounts = []
+
+        for resource_name in resource_names:
+            customer_id = resource_name.split("/")[-1]
+            try:
+                test_config = dict(client_config)
+                test_config["login_customer_id"] = customer_id
+                test_client = GoogleAdsClient.load_from_dict(test_config, version="v18")
+                ga_service = test_client.get_service("GoogleAdsService")
+
+                query = """
+                    SELECT customer.id, customer.descriptive_name, customer.manager,
+                           customer.status
+                    FROM customer LIMIT 1
+                """
+                response = ga_service.search(customer_id=customer_id, query=query)
+                for row in response:
+                    if row.customer.manager:
+                        mcc_id = str(row.customer.id)
+                        logger.info(f"Found MCC account: {mcc_id} ({row.customer.descriptive_name})")
+                    elif row.customer.status.name == "ENABLED":
+                        regular_accounts.append({
+                            "customer_id": row.customer.id,
+                            "customer_name": row.customer.descriptive_name,
+                        })
+            except Exception as e:
+                logger.warning(f"Google Ads discovery: error checking customer {customer_id}: {e}")
+                continue
+
+        # Step 3: If MCC found, discover child accounts
+        if mcc_id:
+            try:
+                mcc_config = dict(client_config)
+                mcc_config["login_customer_id"] = mcc_id
+                mcc_client = GoogleAdsClient.load_from_dict(mcc_config, version="v18")
+                ga_service = mcc_client.get_service("GoogleAdsService")
+
+                query = """
+                    SELECT customer_client.client_customer, customer_client.level,
+                           customer_client.manager, customer_client.descriptive_name,
+                           customer_client.status, customer_client.test_account
+                    FROM customer_client
+                    WHERE customer_client.level > 0
+                """
+                response = ga_service.search(customer_id=mcc_id, query=query)
+                for row in response:
+                    cc = row.customer_client
+                    if not cc.manager and not cc.test_account and cc.status.name == "ENABLED":
+                        cid = int(cc.client_customer.split("/")[-1])
+                        if not any(a["customer_id"] == cid for a in regular_accounts):
+                            regular_accounts.append({
+                                "customer_id": cid,
+                                "customer_name": cc.descriptive_name,
+                            })
+            except Exception as e:
+                logger.warning(f"Google Ads discovery: MCC child query error: {e}")
+
+        logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
+
+        # Step 4: Upsert accounts and create backfill jobs
+        for acct in regular_accounts:
+            existing = db.query(OrganizationGoogleAdsAccount).filter(
+                OrganizationGoogleAdsAccount.organization_id == organization_id,
+                OrganizationGoogleAdsAccount.customer_id == acct["customer_id"],
+            ).first()
+
+            if not existing:
+                existing = OrganizationGoogleAdsAccount(
+                    organization_id=organization_id,
+                    customer_id=acct["customer_id"],
+                    customer_name=acct["customer_name"],
+                    is_active=True,
+                    sync_enabled=True,
+                    historical_sync_status="pending",
+                )
+                db.add(existing)
+            else:
+                existing.customer_name = acct["customer_name"]
+                existing.is_active = True
+
+            db.flush()
+
+            # Create backfill job if none exists
+            existing_job = db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == organization_id,
+                DataSyncJob.platform == "google_ads",
+                DataSyncJob.account_id == str(acct["customer_id"]),
+                DataSyncJob.status.in_(["pending", "running"]),
+            ).first()
+
+            if not existing_job:
+                job = DataSyncJob(
+                    organization_id=organization_id,
+                    platform="google_ads",
+                    job_type="historical_backfill",
+                    account_id=str(acct["customer_id"]),
+                    status="pending",
+                    date_start=date.today() - timedelta(days=3 * 365),
+                    date_end=date.today(),
+                    worker_codebase="cpts",
+                )
+                db.add(job)
+
+        db.commit()
+        logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
+
+    except Exception as e:
+        logger.error(f"Google Ads discovery failed for org {organization_id}: {e}", exc_info=True)
+        db.rollback()
+    finally:
+        db.close()
+
+
+def _discover_ga4_properties(organization_id: str) -> None:
+    """
+    Background task: discover GA4 properties via the Analytics Admin API.
+
+    Lists all GA4 accounts and properties accessible to the authenticated user,
+    stores them in organization_ga4_accounts, and creates data_sync_jobs
+    for historical backfill.
+    """
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        oauth_conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == organization_id,
+            OrganizationOAuthConnection.service == "ga4",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+
+        if not oauth_conn:
+            logger.error(f"GA4 discovery: no connection for org {organization_id}")
+            return
+
+        access_token = oauth_conn.get_access_token()
+        refresh_token = oauth_conn.get_refresh_token()
+        if not refresh_token:
+            logger.error(f"GA4 discovery: no refresh token for org {organization_id}")
+            return
+
+        from google.oauth2.credentials import Credentials
+        from google.analytics.admin import AnalyticsAdminServiceClient
+        from google.analytics.admin_v1alpha.types import ListPropertiesRequest
+
+        creds = Credentials(
+            token=access_token,
+            refresh_token=refresh_token,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=settings.GOOGLE_ADS_CLIENT_ID,
+            client_secret=settings.GOOGLE_ADS_CLIENT_SECRET,
+            scopes=[
+                "https://www.googleapis.com/auth/analytics.readonly",
+                "https://www.googleapis.com/auth/analytics",
+            ],
+        )
+
+        admin_client = AnalyticsAdminServiceClient(credentials=creds)
+
+        # Step 1: List all accounts
+        accounts = list(admin_client.list_account_summaries())
+        logger.info(f"GA4 discovery: found {len(accounts)} account summaries for org {organization_id}")
+
+        discovered_properties = []
+        for account_summary in accounts:
+            ga_account_id = account_summary.account.split("/")[-1] if account_summary.account else None
+            ga_account_name = account_summary.display_name
+
+            for prop_summary in account_summary.property_summaries:
+                property_id = prop_summary.property.split("/")[-1] if prop_summary.property else None
+                if property_id:
+                    discovered_properties.append({
+                        "property_id": property_id,
+                        "property_name": prop_summary.display_name,
+                        "account_id": ga_account_id,
+                        "account_name": ga_account_name,
+                    })
+
+        logger.info(f"GA4 discovery: found {len(discovered_properties)} properties for org {organization_id}")
+
+        # Step 2: Upsert properties and create backfill jobs
+        for prop in discovered_properties:
+            existing = db.query(OrganizationGA4Account).filter(
+                OrganizationGA4Account.organization_id == organization_id,
+                OrganizationGA4Account.property_id == prop["property_id"],
+            ).first()
+
+            if not existing:
+                existing = OrganizationGA4Account(
+                    organization_id=organization_id,
+                    property_id=prop["property_id"],
+                    property_name=prop["property_name"],
+                    account_id=prop["account_id"],
+                    account_name=prop["account_name"],
+                    is_active=True,
+                    sync_enabled=True,
+                    historical_sync_status="pending",
+                )
+                db.add(existing)
+            else:
+                existing.property_name = prop["property_name"]
+                existing.account_name = prop["account_name"]
+                existing.is_active = True
+
+            db.flush()
+
+            # Create backfill job if none exists
+            existing_job = db.query(DataSyncJob).filter(
+                DataSyncJob.organization_id == organization_id,
+                DataSyncJob.platform == "ga4",
+                DataSyncJob.account_id == prop["property_id"],
+                DataSyncJob.status.in_(["pending", "running"]),
+            ).first()
+
+            if not existing_job:
+                job = DataSyncJob(
+                    organization_id=organization_id,
+                    platform="ga4",
+                    job_type="historical_backfill",
+                    account_id=prop["property_id"],
+                    status="pending",
+                    date_start=date.today() - timedelta(days=14 * 30),  # ~14 months
+                    date_end=date.today(),
+                    worker_codebase="cpts",
+                )
+                db.add(job)
+
+        db.commit()
+        logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties stored")
+
+    except Exception as e:
+        logger.error(f"GA4 discovery failed for org {organization_id}: {e}", exc_info=True)
+        db.rollback()
+    finally:
+        db.close()
