@@ -161,6 +161,10 @@ async def list_leads(
 
     query = db.query(PowerDialerLead).filter(PowerDialerLead.organization_id == ctx.org_id)
 
+    # Only return callable leads (in the dialer queue with actionable statuses)
+    query = query.filter(PowerDialerLead.keep_in_dialer == True)
+    query = query.filter(PowerDialerLead.dialer_status.in_(['new', 'retry', 'scheduled']))
+
     if not include_duplicates:
         query = query.filter(PowerDialerLead.is_duplicate == False)
 
@@ -212,9 +216,7 @@ async def list_leads(
     query = query.filter(
         or_(
             PowerDialerLead.attempts < dynamic_max_attempts,
-            PowerDialerLead.attempts.is_(None),
-            # Keep claimed/contacted/not_interested leads visible (they're already out of rotation)
-            PowerDialerLead.dialer_status.in_(['claimed', 'contacted', 'not_interested', 'invalid', 'duplicate'])
+            PowerDialerLead.attempts.is_(None)
         )
     )
 

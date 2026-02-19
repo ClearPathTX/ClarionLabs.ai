@@ -2200,7 +2200,7 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         if settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID:
             client_config["login_customer_id"] = settings.GOOGLE_ADS_LOGIN_CUSTOMER_ID
 
-        gads_client = GoogleAdsClient.load_from_dict(client_config, version="v18")
+        gads_client = GoogleAdsClient.load_from_dict(client_config, version="v22")
 
         # Step 1: List accessible customers
         customer_service = gads_client.get_service("CustomerService")
@@ -2217,7 +2217,7 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             try:
                 test_config = dict(client_config)
                 test_config["login_customer_id"] = customer_id
-                test_client = GoogleAdsClient.load_from_dict(test_config, version="v18")
+                test_client = GoogleAdsClient.load_from_dict(test_config, version="v22")
                 ga_service = test_client.get_service("GoogleAdsService")
 
                 query = """
@@ -2244,7 +2244,7 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
             try:
                 mcc_config = dict(client_config)
                 mcc_config["login_customer_id"] = mcc_id
-                mcc_client = GoogleAdsClient.load_from_dict(mcc_config, version="v18")
+                mcc_client = GoogleAdsClient.load_from_dict(mcc_config, version="v22")
                 ga_service = mcc_client.get_service("GoogleAdsService")
 
                 query = """

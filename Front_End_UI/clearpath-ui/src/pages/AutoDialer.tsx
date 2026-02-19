@@ -264,6 +264,7 @@ interface DialerLead {
   // Salesforce integration
   salesforce_lead_id?: string
   salesforce_instance_url?: string
+  sf_status_override?: string
 }
 
 interface DialerCall {
@@ -905,6 +906,7 @@ export const AutoDialer = () => {
           // Salesforce integration
           salesforce_lead_id: lead.salesforce_lead_id || undefined,
           salesforce_instance_url: lead.salesforce_instance_url || undefined,
+          sf_status_override: lead.sf_status_override || undefined,
           custom_data: {
             created_at: lead.created_at,
             campaign: lead.campaign_name,
@@ -3855,7 +3857,7 @@ export const AutoDialer = () => {
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Agent</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Attempts</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">SF Status</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Insurance</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Last Outcome</th>
@@ -3922,9 +3924,9 @@ export const AutoDialer = () => {
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          {lead.custom_data?.form_name ? (
-                            <div className="text-pink-400 text-xs truncate max-w-[120px]" title={lead.custom_data.form_name}>
-                              {lead.custom_data.form_name}
+                          {lead.sf_status_override ? (
+                            <div className="text-amber-400 text-xs truncate max-w-[140px]" title={lead.sf_status_override}>
+                              {lead.sf_status_override}
                             </div>
                           ) : (
                             <span className="text-gray-600">—</span>

@@ -40,7 +40,7 @@ twilio==9.4.0
 websockets==13.1
 google-api-python-client==2.155.0
 google-auth==2.36.0
-google-ads>=27.0.0,<28.0.0
+google-ads>=29.1.0,<30.0.0
 google-analytics-admin>=0.22.0
 google-analytics-data>=0.18.0
 elevenlabs==1.50.0

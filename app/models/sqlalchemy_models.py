@@ -1920,6 +1920,7 @@ class PowerDialerLead(Base):
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
     blocked_at = Column(DateTime(timezone=True), nullable=True)  # When added to DNC list
     blocked_reason = Column(String(200), nullable=True)  # contacted, manual, opt-out, salesforce_status:*
+    sf_status_override = Column(String(100), nullable=True)  # Raw Salesforce lead status value
 
     # Form responses (custom form questions - varies by form/sheet)
     # Stores all non-standard columns as key-value pairs for call center display
