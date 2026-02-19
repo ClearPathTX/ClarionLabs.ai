@@ -107,7 +107,7 @@ app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern ana
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
 app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
-app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
+app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Lead management, stats, status updates
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins

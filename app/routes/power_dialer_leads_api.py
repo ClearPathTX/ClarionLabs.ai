@@ -2,10 +2,11 @@
 Power Dialer Leads API.
 
 Endpoints for:
-- Zapier webhook ingestion from Google Sheets (Meta Ads leads)
 - Lead management and status updates
 - Duplicate detection
 - Statistics and reporting
+
+Lead ingestion is handled by Meta leads sync (app/routes/meta_leads_api.py).
 """
 
 import logging
@@ -19,14 +20,10 @@ from sqlalchemy import func, case, or_
 import uuid
 
 from app.db.session import get_db, SessionLocal
-from app.core.security import verify_zapier_webhook, get_current_active_user
+from app.core.security import get_current_active_user
 from app.models.sqlalchemy_models import PowerDialerLead, User, FacilityRepAssignmentDB, Facility
 from app.models.power_dialer_schemas import (
-    ZapierLeadPayload,
-    BulkZapierPayload,
     PowerDialerLeadResponse,
-    WebhookResponse,
-    BulkWebhookResponse,
     LeadStatsResponse,
     FacilityLeadCount,
     LeadStatusUpdate,
@@ -35,12 +32,10 @@ from app.models.power_dialer_schemas import (
     KeepInDialerToggle,
 )
 from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
-from app.services.lead_column_mapper import map_zapier_payload_to_lead
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
 from app.services.org_resolver import resolve_organization_id
 from app.models.sqlalchemy_models import LeadMessage
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
-from app.workers.mac_mini_polling_tasks import send_welcome_message as send_welcome_message_task
 from app.services.audit_service import log_audit, compute_changes, get_client_ip, ACTION_CREATE, ACTION_UPDATE, ACTION_DELETE
 
 logger = logging.getLogger(__name__)
@@ -141,275 +136,6 @@ def ensure_facility_exists(facility_name: str, transfer_number: Optional[str] = 
     except Exception as e:
         # Don't fail the lead ingestion if facility creation fails
         logger.error(f"Failed to ensure facility exists for '{facility_name}': {e}")
-
-
-# =============================================================================
-# Zapier Webhook Endpoints
-# =============================================================================
-
-@router.post("/webhook", response_model=WebhookResponse)
-async def ingest_lead_webhook(
-    payload: ZapierLeadPayload,
-    request: Request,
-    db: Session = Depends(get_db),
-    _auth: str = Depends(verify_zapier_webhook)
-):
-    """
-    Zapier webhook endpoint for ingesting leads from Google Sheets.
-
-    Configure Zapier to:
-    1. Monitor Google Sheet for new rows (trigger: "New Spreadsheet Row")
-    2. Include 'sheet_name' field with the tab name
-    3. Send POST to this endpoint with X-Webhook-Secret header
-
-    Handles:
-    - Meta Ads prefix stripping (l:, ag:, as:, c:, f:, p:)
-    - Phone number normalization to E.164 format
-    - State normalization to 2-letter codes
-    - Duplicate detection by meta_lead_id + form_id
-    """
-    try:
-        # Convert payload to dict and map columns
-        payload_dict = payload.model_dump(exclude_none=True)
-
-        logger.info("=" * 80)
-        logger.info("RECEIVED ZAPIER WEBHOOK")
-        logger.info(f"Sheet name: {payload.sheet_name}")
-        logger.info(f"Payload keys: {list(payload_dict.keys())}")
-        logger.info(f"Full payload: {payload_dict}")
-        logger.info("=" * 80)
-
-        mapped_data = map_zapier_payload_to_lead(payload_dict)
-
-        # Validate phone number exists
-        if not mapped_data.get('phone_number'):
-            logger.warning(f"No valid phone number in payload from sheet: {payload.sheet_name}")
-            return WebhookResponse(
-                success=False,
-                message="No valid phone number found in payload",
-                is_duplicate=False
-            )
-
-        # Resolve organization from facility name
-        facility = mapped_data.get('facility_name')
-        org_id = resolve_organization_id(db, facility)
-
-        # Check for duplicates by meta_lead_id + form_id (exact same lead)
-        meta_lead_id = mapped_data.get('meta_lead_id')
-        form_id = mapped_data.get('form_id')
-
-        if meta_lead_id and form_id:
-            existing_lead = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == meta_lead_id,
-                PowerDialerLead.form_id == form_id,
-                PowerDialerLead.organization_id == org_id
-            ).first()
-
-            if existing_lead:
-                logger.info(f"Duplicate lead detected: meta_lead_id={meta_lead_id}, form_id={form_id}")
-                return WebhookResponse(
-                    success=True,
-                    message="Duplicate lead - same meta_lead_id and form_id already exists",
-                    lead_id=existing_lead.id,
-                    is_duplicate=True,
-                    duplicate_of=existing_lead.id
-                )
-
-        # Also check for duplicate phone + facility (different lead, same person)
-        phone_normalized = mapped_data['phone_number']
-
-        existing_by_phone = db.query(PowerDialerLead).filter(
-            PowerDialerLead.phone_number == phone_normalized,
-            PowerDialerLead.facility_name == facility,
-            PowerDialerLead.is_duplicate == False,
-            PowerDialerLead.organization_id == org_id
-        ).first()
-
-        # Create new lead
-        new_lead = PowerDialerLead(
-            organization_id=org_id,
-            meta_lead_id=mapped_data.get('meta_lead_id'),
-            form_id=mapped_data.get('form_id'),
-            ad_id=mapped_data.get('ad_id'),
-            adset_id=mapped_data.get('adset_id'),
-            campaign_id=mapped_data.get('campaign_id'),
-            ad_name=mapped_data.get('ad_name'),
-            adset_name=mapped_data.get('adset_name'),
-            campaign_name=mapped_data.get('campaign_name'),
-            form_name=mapped_data.get('form_name'),
-            full_name=mapped_data.get('full_name'),
-            phone_number=mapped_data['phone_number'],
-            phone_raw=mapped_data.get('phone_raw'),
-            state=mapped_data.get('state'),
-            created_time=mapped_data.get('created_time'),
-            platform=mapped_data.get('platform'),
-            is_organic=mapped_data.get('is_organic', False),
-            sheet_name=mapped_data['sheet_name'],
-            facility_name=mapped_data.get('facility_name'),
-            facility_transfer_number=mapped_data.get('facility_transfer_number'),
-            meta_lead_status=mapped_data.get('meta_lead_status'),
-            dialer_status='new',
-            max_attempts=5,
-            form_responses=mapped_data.get('form_responses'),  # Custom form questions
-            is_duplicate=existing_by_phone is not None,
-            duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
-        )
-
-        db.add(new_lead)
-        log_audit(db, org_id, None, ACTION_CREATE, "PowerDialerLead",
-                  ip_address=get_client_ip(request))
-        db.commit()
-        db.refresh(new_lead)
-
-        # Send welcome message via Mac Mini fleet (only for new, non-duplicate leads)
-        if not existing_by_phone:  # Only send for non-duplicate leads
-            send_welcome_message_task.delay(
-                lead_id=new_lead.id,
-                phone_number=new_lead.phone_number,
-                full_name=new_lead.full_name,
-                facility_name=new_lead.facility_name,
-                organization_id=org_id,
-            )
-
-        # Ensure facility exists in the facilities table (for the Facilities tab)
-        ensure_facility_exists(facility, mapped_data.get('facility_transfer_number'), organization_id=org_id)
-
-        if existing_by_phone:
-            logger.info(f"Created duplicate lead {new_lead.id} (same phone as {existing_by_phone.id}) for {facility}")
-            return WebhookResponse(
-                success=True,
-                message="Lead created but marked as duplicate (same phone number exists for this facility)",
-                lead_id=new_lead.id,
-                is_duplicate=True,
-                duplicate_of=existing_by_phone.id
-            )
-
-        logger.info(f"Created PowerDialerLead {new_lead.id} for {facility}: {phone_normalized}")
-
-        return WebhookResponse(
-            success=True,
-            message="Lead created successfully",
-            lead_id=new_lead.id,
-            is_duplicate=False
-        )
-
-    except Exception as e:
-        logger.error(f"Error ingesting lead: {e}")
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Failed to ingest lead: {str(e)}")
-
-
-@router.post("/webhook/bulk", response_model=BulkWebhookResponse)
-async def ingest_leads_bulk(
-    payload: BulkZapierPayload,
-    db: Session = Depends(get_db),
-    _auth: str = Depends(verify_zapier_webhook)
-):
-    """
-    Bulk webhook endpoint for batch lead ingestion.
-
-    Use when importing multiple leads at once or for manual imports.
-    """
-    created = 0
-    duplicates = 0
-    errors = []
-    facilities_to_sync = {}  # Track unique facilities: {name: transfer_number}
-
-    for idx, lead_payload in enumerate(payload.leads):
-        try:
-            payload_dict = lead_payload.model_dump(exclude_none=True)
-            mapped_data = map_zapier_payload_to_lead(payload_dict)
-
-            if not mapped_data.get('phone_number'):
-                errors.append(f"Row {idx}: No valid phone number")
-                continue
-
-            # Resolve organization from facility name
-            facility = mapped_data.get('facility_name')
-            org_id = resolve_organization_id(db, facility)
-
-            # Check for exact duplicate (same meta_lead_id + form_id)
-            meta_lead_id = mapped_data.get('meta_lead_id')
-            form_id = mapped_data.get('form_id')
-
-            if meta_lead_id and form_id:
-                existing = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.meta_lead_id == meta_lead_id,
-                    PowerDialerLead.form_id == form_id,
-                    PowerDialerLead.organization_id == org_id
-                ).first()
-
-                if existing:
-                    duplicates += 1
-                    continue
-
-            # Check for phone duplicate
-            phone_normalized = mapped_data['phone_number']
-
-            existing_by_phone = db.query(PowerDialerLead).filter(
-                PowerDialerLead.phone_number == phone_normalized,
-                PowerDialerLead.facility_name == facility,
-                PowerDialerLead.is_duplicate == False,
-                PowerDialerLead.organization_id == org_id
-            ).first()
-
-            new_lead = PowerDialerLead(
-                organization_id=org_id,
-                meta_lead_id=mapped_data.get('meta_lead_id'),
-                form_id=mapped_data.get('form_id'),
-                ad_id=mapped_data.get('ad_id'),
-                adset_id=mapped_data.get('adset_id'),
-                campaign_id=mapped_data.get('campaign_id'),
-                ad_name=mapped_data.get('ad_name'),
-                adset_name=mapped_data.get('adset_name'),
-                campaign_name=mapped_data.get('campaign_name'),
-                form_name=mapped_data.get('form_name'),
-                full_name=mapped_data.get('full_name'),
-                phone_number=mapped_data['phone_number'],
-                phone_raw=mapped_data.get('phone_raw'),
-                state=mapped_data.get('state'),
-                created_time=mapped_data.get('created_time'),
-                platform=mapped_data.get('platform'),
-                is_organic=mapped_data.get('is_organic', False),
-                sheet_name=mapped_data['sheet_name'],
-                facility_name=mapped_data.get('facility_name'),
-                facility_transfer_number=mapped_data.get('facility_transfer_number'),
-                meta_lead_status=mapped_data.get('meta_lead_status'),
-                dialer_status='new',
-                max_attempts=5,
-                form_responses=mapped_data.get('form_responses'),  # Custom form questions
-                is_duplicate=existing_by_phone is not None,
-                duplicate_of_id=existing_by_phone.id if existing_by_phone else None,
-            )
-
-            db.add(new_lead)
-            created += 1
-
-            # Track facility for syncing after commit
-            if facility and facility not in facilities_to_sync:
-                facilities_to_sync[facility] = mapped_data.get('facility_transfer_number')
-
-        except Exception as e:
-            errors.append(f"Row {idx}: {str(e)}")
-
-    try:
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
-
-    # Ensure all facilities exist in the facilities table
-    for fac_name, transfer_number in facilities_to_sync.items():
-        fac_org_id = resolve_organization_id(db, fac_name)
-        ensure_facility_exists(fac_name, transfer_number, organization_id=fac_org_id)
-
-    return BulkWebhookResponse(
-        success=len(errors) == 0,
-        total_received=len(payload.leads),
-        leads_created=created,
-        duplicates_skipped=duplicates,
-        errors=errors[:10]  # Limit error messages
-    )
 
 
 # =============================================================================
