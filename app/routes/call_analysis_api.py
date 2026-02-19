@@ -536,6 +536,17 @@ async def chat_analysis(
                 }
             }
 
+        # Inject proven patterns from ML feedback loop
+        proven_patterns_section = ""
+        try:
+            from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
+            patterns = fetch_proven_patterns(db, limit=10)
+            proven_patterns_section = format_patterns_for_prompt(patterns)
+            if patterns:
+                logger.info(f"Injected {len(patterns)} proven patterns into call analysis prompt")
+        except Exception as e:
+            logger.warning(f"Could not inject proven patterns: {e}")
+
         # Generate AI response using Claude
         client = Anthropic(api_key=settings.ANTHROPIC_API_KEY)
 
@@ -577,6 +588,10 @@ IMPORTANT - Keyword Formatting:
 - VOBs and admits are THE MOST IMPORTANT metrics - prioritize keywords with actual admissions
 
 Keep responses concise but comprehensive."""
+
+        # Append proven patterns if available
+        if proven_patterns_section:
+            system_prompt += proven_patterns_section
 
         user_message = f"""Question: {request.question}
 

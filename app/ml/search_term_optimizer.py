@@ -545,6 +545,15 @@ class SearchTermKeywordOptimizer:
             df = df.drop(columns=['learning_accuracy_factor', 'learning_confidence_boost'])
 
             logger.info("Tiered learning adjustments applied successfully")
+            # Log before/after for top 3 terms for debugging (Task 1.3c)
+            if 'opportunity_score' in df.columns:
+                sample = df.nlargest(3, 'opportunity_score')
+                for _, r in sample.iterrows():
+                    logger.debug(
+                        f"  Adjusted score sample: '{r.get('search_term', '?')}' "
+                        f"opportunity_score={r.get('opportunity_score', 0):.1f}, "
+                        f"confidence={r.get('confidence', 0):.1f}"
+                    )
             return df
 
         except Exception as e:

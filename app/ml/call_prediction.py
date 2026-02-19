@@ -266,7 +266,8 @@ class CallPredictionModel:
         self,
         df: pd.DataFrame,
         test_size: float = 0.2,
-        random_state: int = 42
+        random_state: int = 42,
+        sample_weights: Optional[np.ndarray] = None
     ) -> Dict:
         """
         Train both classification and regression models
@@ -275,6 +276,7 @@ class CallPredictionModel:
             df: Training dataframe
             test_size: Test split ratio
             random_state: Random seed
+            sample_weights: Optional per-sample weights from feedback loop
 
         Returns:
             Dictionary with training metrics
@@ -294,6 +296,17 @@ class CallPredictionModel:
         y_reg_train = y_reg.iloc[:split_idx]
         y_reg_test = y_reg.iloc[split_idx:]
 
+        # Split sample weights to match train/test split
+        train_weights = None
+        if sample_weights is not None:
+            train_weights = sample_weights[:split_idx]
+            weighted_count = int((train_weights != 1.0).sum())
+            logger.info(
+                f"Sample weights applied: {weighted_count}/{len(train_weights)} weighted samples, "
+                f"min={train_weights.min():.3f}, max={train_weights.max():.3f}, "
+                f"mean={train_weights.mean():.3f}"
+            )
+
         logger.info(f"Training set: {len(X_train)} samples, Test set: {len(X_test)} samples")
 
         # Train classification model (has calls or not)
@@ -312,6 +325,7 @@ class CallPredictionModel:
         self.classifier.fit(
             X_train,
             y_class_train,
+            sample_weight=train_weights,
             eval_set=[(X_test, y_class_test)],
             verbose=False
         )
@@ -334,6 +348,11 @@ class CallPredictionModel:
         X_train_with_calls = X_train[y_reg_train > 0]
         y_reg_train_with_calls = y_reg_train[y_reg_train > 0]
 
+        # Slice regression weights to match the calls-only subset
+        reg_train_weights = None
+        if train_weights is not None:
+            reg_train_weights = train_weights[y_reg_train > 0]
+
         if len(X_train_with_calls) > 0:
             self.regressor = lgb.LGBMRegressor(
                 objective='regression',
@@ -345,7 +364,10 @@ class CallPredictionModel:
                 random_state=random_state
             )
 
-            self.regressor.fit(X_train_with_calls, y_reg_train_with_calls)
+            self.regressor.fit(
+                X_train_with_calls, y_reg_train_with_calls,
+                sample_weight=reg_train_weights
+            )
 
             # Regression metrics (on all test data)
             y_reg_pred_raw = self.regressor.predict(X_test)
