@@ -4,7 +4,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { saasApi } from '../../services/saasApi'
-import type { ConnectionStatus, ServiceConnection } from '../../services/saasApi'
+import type { ConnectionStatus, ServiceConnectionDetail } from '../../services/saasApi'
 import {
   CheckCircle2,
   ExternalLink,
@@ -25,54 +25,56 @@ import {
   Shield,
   Clock,
   Copy,
-  HelpCircle
+  HelpCircle,
+  Plus,
+  Link2,
 } from 'lucide-react'
 
-interface ServiceInfo {
-  key: keyof ConnectionStatus
+// Service metadata
+const SERVICE_META: Record<string, {
   name: string
   icon: React.ReactNode
   description: string
-  connectionType: 'oauth' | 'api_key' | 'token' | 'credentials'
+  connectionType: 'oauth' | 'api_key' | 'token'
+  oauthService?: 'google-ads' | 'meta-ads' | 'salesforce'
+}> = {
+  google_ads: {
+    name: 'Google Ads',
+    icon: <BarChart3 className="w-6 h-6 text-blue-400" />,
+    description: 'Connect your Google Ads accounts (MCC supported)',
+    connectionType: 'oauth',
+    oauthService: 'google-ads',
+  },
+  meta_ads: {
+    name: 'Meta Ads',
+    icon: <LineChart className="w-6 h-6 text-indigo-400" />,
+    description: 'Connect Facebook & Instagram advertising accounts',
+    connectionType: 'token',
+    oauthService: 'meta-ads',
+  },
+  ctm: {
+    name: 'Call Tracking Metrics',
+    icon: <Phone className="w-6 h-6 text-green-400" />,
+    description: 'Import call tracking and attribution data',
+    connectionType: 'api_key',
+  },
+  salesforce: {
+    name: 'Salesforce',
+    icon: <Cloud className="w-6 h-6 text-cyan-400" />,
+    description: 'Sync CRM data, leads, and opportunities',
+    connectionType: 'oauth',
+    oauthService: 'salesforce',
+  },
 }
 
-const services: ServiceInfo[] = [
-  {
-    key: 'google_ads',
-    name: 'Google Ads',
-    icon: <BarChart3 className="w-8 h-8 text-blue-400" />,
-    description: 'Connect your Google Ads accounts (MCC supported)',
-    connectionType: 'oauth'
-  },
-  {
-    key: 'meta_ads',
-    name: 'Meta Ads',
-    icon: <LineChart className="w-8 h-8 text-indigo-400" />,
-    description: 'Connect Facebook & Instagram advertising accounts',
-    connectionType: 'token'  // Changed to token-based connection
-  },
-  {
-    key: 'ctm',
-    name: 'Call Tracking Metrics',
-    icon: <Phone className="w-8 h-8 text-green-400" />,
-    description: 'Import call tracking and attribution data',
-    connectionType: 'api_key'
-  },
-  {
-    key: 'salesforce',
-    name: 'Salesforce',
-    icon: <Cloud className="w-8 h-8 text-cyan-400" />,
-    description: 'Sync CRM data, leads, and opportunities',
-    connectionType: 'oauth'
-  }
-]
+const SERVICE_ORDER = ['google_ads', 'meta_ads', 'ctm', 'salesforce']
 
 export const SaaSConnections = () => {
   const navigate = useNavigate()
   const [status, setStatus] = useState<ConnectionStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [connectingService, setConnectingService] = useState<string | null>(null)
-  const [disconnectingService, setDisconnectingService] = useState<string | null>(null)
+  const [disconnectingId, setDisconnectingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   // CTM credentials modal state
@@ -80,14 +82,15 @@ export const SaaSConnections = () => {
   const [ctmApiKey, setCtmApiKey] = useState('')
   const [ctmApiSecret, setCtmApiSecret] = useState('')
   const [ctmConnecting, setCtmConnecting] = useState(false)
+  const [ctmReconnectId, setCtmReconnectId] = useState<string | null>(null)
 
   // Meta Ads token modal state
   const [showMetaModal, setShowMetaModal] = useState(false)
   const [metaToken, setMetaToken] = useState('')
   const [metaAccountId, setMetaAccountId] = useState('')
   const [metaConnecting, setMetaConnecting] = useState(false)
+  const [metaReconnectId, setMetaReconnectId] = useState<string | null>(null)
   const [showMetaInstructions, setShowMetaInstructions] = useState(false)
-
 
   useEffect(() => {
     loadStatus()
@@ -106,28 +109,39 @@ export const SaaSConnections = () => {
     }
   }
 
-  const handleConnect = async (service: ServiceInfo) => {
-    // Handle different connection types
-    if (service.connectionType === 'api_key') {
-      // Show CTM credentials modal
+  // Group connections by service
+  const getConnectionsByService = (service: string): ServiceConnectionDetail[] => {
+    if (!status?.connections) return []
+    return status.connections.filter(c => c.service === service)
+  }
+
+  // Connect new (no connection_id) or reconnect existing
+  const handleConnect = async (service: string, connectionId?: string) => {
+    const meta = SERVICE_META[service]
+    if (!meta) return
+
+    if (meta.connectionType === 'api_key') {
+      setCtmReconnectId(connectionId || null)
       setShowCTMModal(true)
       return
     }
 
-    if (service.connectionType === 'token') {
-      // Show Meta token modal
+    if (meta.connectionType === 'token') {
+      setMetaReconnectId(connectionId || null)
       setShowMetaModal(true)
       return
     }
 
-    // OAuth flow for other services (Google Ads, Salesforce)
-    setConnectingService(service.key)
+    // OAuth flow
+    setConnectingService(service)
     setError(null)
 
     try {
-      // Map service keys to OAuth endpoint names
-      const oauthService = service.key.replace('_', '-') as 'google-ads' | 'meta-ads' | 'salesforce'
-      const authUrl = await saasApi.getOAuthUrl(oauthService)
+      const authUrl = await saasApi.getOAuthUrl(
+        meta.oauthService!,
+        undefined,
+        connectionId,
+      )
       window.location.href = authUrl
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to start connection'
@@ -136,20 +150,22 @@ export const SaaSConnections = () => {
     }
   }
 
-  const handleDisconnect = async (service: ServiceInfo) => {
-    if (!confirm(`Are you sure you want to disconnect ${service.name}?`)) return
+  const handleDisconnect = async (service: string, connectionId: string, label?: string) => {
+    const meta = SERVICE_META[service]
+    const displayName = label || meta?.name || service
+    if (!confirm(`Are you sure you want to disconnect "${displayName}"?`)) return
 
-    setDisconnectingService(service.key)
+    setDisconnectingId(connectionId)
     setError(null)
 
     try {
-      await saasApi.disconnectService(service.key)
+      await saasApi.disconnectService(service, connectionId)
       await loadStatus()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to disconnect'
       setError(message)
     } finally {
-      setDisconnectingService(null)
+      setDisconnectingId(null)
     }
   }
 
@@ -162,11 +178,13 @@ export const SaaSConnections = () => {
     try {
       await saasApi.connectCTM({
         api_key: ctmApiKey,
-        api_secret: ctmApiSecret
+        api_secret: ctmApiSecret,
+        connection_id: ctmReconnectId || undefined,
       })
       setShowCTMModal(false)
       setCtmApiKey('')
       setCtmApiSecret('')
+      setCtmReconnectId(null)
       await loadStatus()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect CTM'
@@ -185,11 +203,13 @@ export const SaaSConnections = () => {
     try {
       await saasApi.connectMetaWithToken({
         access_token: metaToken,
-        account_id: metaAccountId.startsWith('act_') ? metaAccountId : `act_${metaAccountId}`
+        account_id: metaAccountId.startsWith('act_') ? metaAccountId : `act_${metaAccountId}`,
+        connection_id: metaReconnectId || undefined,
       })
       setShowMetaModal(false)
       setMetaToken('')
       setMetaAccountId('')
+      setMetaReconnectId(null)
       await loadStatus()
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect Meta Ads'
@@ -197,23 +217,6 @@ export const SaaSConnections = () => {
     } finally {
       setMetaConnecting(false)
     }
-  }
-
-  const getConnectionStatus = (service: ServiceInfo): ServiceConnection => {
-    if (!status) {
-      return { connected: false, healthy: false }
-    }
-    return status[service.key]
-  }
-
-  const getStatusBadge = (conn: ServiceConnection) => {
-    if (!conn.connected) {
-      return <Badge variant="default">Not Connected</Badge>
-    }
-    if (conn.healthy) {
-      return <Badge variant="success">Connected</Badge>
-    }
-    return <Badge variant="warning">Needs Attention</Badge>
   }
 
   if (loading) {
@@ -271,81 +274,118 @@ export const SaaSConnections = () => {
           </div>
         )}
 
-        {/* Service Cards */}
-        <div className="grid gap-4">
-          {services.map(service => {
-            const conn = getConnectionStatus(service)
-            const isConnecting = connectingService === service.key
-            const isDisconnecting = disconnectingService === service.key
+        {/* Service Sections */}
+        <div className="space-y-6">
+          {SERVICE_ORDER.map(serviceKey => {
+            const meta = SERVICE_META[serviceKey]
+            const connections = getConnectionsByService(serviceKey)
+            const hasConnections = connections.length > 0
 
             return (
-              <Card key={service.key} className="p-5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="p-3 rounded-xl bg-navy-700/50">
-                      {service.icon}
+              <Card key={serviceKey} className="p-0 overflow-hidden">
+                {/* Service Header */}
+                <div className="flex items-center justify-between p-5 border-b border-navy-700/50">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-xl bg-navy-700/50">
+                      {meta.icon}
                     </div>
                     <div>
-                      <div className="flex items-center gap-3">
-                        <h3 className="font-semibold text-white text-lg">{service.name}</h3>
-                        {getStatusBadge(conn)}
-                      </div>
-                      <p className="text-sm text-gray-400 mt-1">{service.description}</p>
-                      {conn.connected && conn.connected_at && (
-                        <p className="text-xs text-gray-500 mt-1">
-                          Connected {new Date(conn.connected_at).toLocaleDateString()}
-                        </p>
-                      )}
-                      {conn.error_message && (
-                        <p className="text-xs text-red-400 mt-1">{conn.error_message}</p>
-                      )}
+                      <h3 className="font-semibold text-white text-lg">{meta.name}</h3>
+                      <p className="text-sm text-gray-400">{meta.description}</p>
                     </div>
                   </div>
+                  {hasConnections && (
+                    <Badge variant="success">
+                      {connections.length} connection{connections.length !== 1 ? 's' : ''}
+                    </Badge>
+                  )}
+                </div>
 
-                  <div className="flex items-center gap-2">
-                    {conn.connected ? (
-                      <>
-                        {conn.healthy ? (
-                          <CheckCircle2 className="w-5 h-5 text-green-400" />
-                        ) : (
-                          <AlertCircle className="w-5 h-5 text-yellow-400" />
-                        )}
-                        <Button
-                          variant="tertiary"
-                          size="sm"
-                          onClick={() => handleDisconnect(service)}
-                          disabled={isDisconnecting}
-                          className="text-red-400 hover:text-red-300 hover:bg-red-500/10"
-                        >
-                          {isDisconnecting ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Trash2 className="w-4 h-4" />
-                          )}
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleConnect(service)}
-                        disabled={isConnecting}
-                        className="flex items-center gap-2"
+                {/* Connection Rows */}
+                {hasConnections && (
+                  <div className="divide-y divide-navy-700/30">
+                    {connections.map(conn => (
+                      <div
+                        key={conn.id}
+                        className="flex items-center justify-between px-5 py-3.5 hover:bg-navy-800/30 transition-colors"
                       >
-                        {isConnecting ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            Connecting...
-                          </>
-                        ) : (
-                          <>
-                            Connect
-                            <ExternalLink className="w-4 h-4" />
-                          </>
-                        )}
-                      </Button>
-                    )}
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Link2 className="w-4 h-4 text-gray-500 flex-shrink-0" />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-white font-medium truncate">
+                                {conn.label || conn.account_name || conn.account_id || 'Connection'}
+                              </span>
+                              {conn.healthy ? (
+                                <CheckCircle2 className="w-4 h-4 text-green-400 flex-shrink-0" />
+                              ) : conn.connected ? (
+                                <AlertCircle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
+                              ) : (
+                                <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                              )}
+                            </div>
+                            <div className="flex items-center gap-3 text-xs text-gray-500">
+                              {conn.discovered_accounts_count > 0 && (
+                                <span>{conn.discovered_accounts_count} account{conn.discovered_accounts_count !== 1 ? 's' : ''}</span>
+                              )}
+                              {conn.connected_at && (
+                                <span>Connected {new Date(conn.connected_at).toLocaleDateString()}</span>
+                              )}
+                              {conn.error_message && (
+                                <span className="text-red-400">{conn.error_message}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-shrink-0 ml-4">
+                          <Button
+                            variant="tertiary"
+                            size="sm"
+                            onClick={() => handleConnect(serviceKey, conn.id)}
+                            disabled={connectingService === serviceKey}
+                            className="text-gray-400 hover:text-white hover:bg-navy-700 text-xs px-2.5 py-1.5"
+                          >
+                            {connectingService === serviceKey ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            )}
+                            <span className="ml-1">Reconnect</span>
+                          </Button>
+                          <Button
+                            variant="tertiary"
+                            size="sm"
+                            onClick={() => handleDisconnect(serviceKey, conn.id, conn.label || conn.account_name)}
+                            disabled={disconnectingId === conn.id}
+                            className="text-red-400 hover:text-red-300 hover:bg-red-500/10 px-2 py-1.5"
+                          >
+                            {disconnectingId === conn.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
+                )}
+
+                {/* Add Connection Button */}
+                <div className="px-5 py-3 bg-navy-800/20">
+                  <button
+                    onClick={() => handleConnect(serviceKey)}
+                    disabled={connectingService === serviceKey}
+                    className="flex items-center gap-2 text-sm text-cyan-400 hover:text-cyan-300 transition-colors disabled:opacity-50"
+                  >
+                    {connectingService === serviceKey && !status?.connections?.some(c => c.service === serviceKey) ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Plus className="w-4 h-4" />
+                    )}
+                    {hasConnections ? `Add Another ${meta.name} Connection` : `Connect ${meta.name}`}
+                  </button>
                 </div>
               </Card>
             )
@@ -356,8 +396,9 @@ export const SaaSConnections = () => {
         <div className="mt-8 p-4 bg-navy-800/50 rounded-lg border border-navy-700">
           <h4 className="text-sm font-medium text-white mb-2">Need help connecting?</h4>
           <p className="text-sm text-gray-400">
-            Meta Ads uses System User tokens that never expire. Salesforce and Google Ads use OAuth
-            with refresh tokens that stay valid permanently. You can disconnect any service at any time.
+            You can connect multiple accounts per service. Meta Ads uses System User tokens that never expire.
+            Salesforce and Google Ads use OAuth with refresh tokens that stay valid permanently.
+            Each connection can be reconnected or removed independently.
           </p>
         </div>
       </div>
@@ -371,7 +412,9 @@ export const SaaSConnections = () => {
                 <Phone className="w-6 h-6 text-green-400" />
               </div>
               <div>
-                <h3 className="text-lg font-semibold text-white">Connect Call Tracking Metrics</h3>
+                <h3 className="text-lg font-semibold text-white">
+                  {ctmReconnectId ? 'Reconnect' : 'Connect'} Call Tracking Metrics
+                </h3>
                 <p className="text-sm text-gray-400">Enter your API credentials</p>
               </div>
             </div>
@@ -407,6 +450,7 @@ export const SaaSConnections = () => {
                   setShowCTMModal(false)
                   setCtmApiKey('')
                   setCtmApiSecret('')
+                  setCtmReconnectId(null)
                 }}
               >
                 Cancel
@@ -435,7 +479,9 @@ export const SaaSConnections = () => {
                 <LineChart className="w-8 h-8 text-indigo-400" />
               </div>
               <div>
-                <h3 className="text-xl font-semibold text-white">Connect Meta Ads</h3>
+                <h3 className="text-xl font-semibold text-white">
+                  {metaReconnectId ? 'Reconnect' : 'Connect'} Meta Ads
+                </h3>
                 <p className="text-sm text-gray-400">Use a System User token for permanent access</p>
               </div>
             </div>
@@ -473,85 +519,23 @@ export const SaaSConnections = () => {
 
                   {/* Step-by-step guide */}
                   <div className="space-y-3">
-                    {/* Step 1 */}
-                    <div className="flex gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                        <span className="text-sm font-bold text-cyan-400">1</span>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center gap-2">
-                          <Settings className="w-4 h-4 text-gray-400" />
-                          <p className="text-white font-medium">Open Business Settings</p>
+                    {[
+                      { step: 1, icon: <Settings className="w-4 h-4 text-gray-400" />, title: 'Open Business Settings', desc: <>In Meta Business Manager, click the <span className="text-cyan-400 font-medium">gear icon</span> or go to <span className="text-white">Settings</span> &rarr; <span className="text-white">Business Settings</span></> },
+                      { step: 2, icon: <Users className="w-4 h-4 text-gray-400" />, title: 'Navigate to System Users', desc: <>In the left sidebar, find <span className="text-white">Users</span> section and click <span className="text-cyan-400 font-medium">System Users</span></> },
+                      { step: 3, icon: <Key className="w-4 h-4 text-gray-400" />, title: 'Create or select a System User', desc: <>Click <span className="text-cyan-400 font-medium">Add</span> to create a new System User, or select an existing one. Name it something like "ClarionLabs Integration"</> },
+                      { step: 4, icon: <Shield className="w-4 h-4 text-gray-400" />, title: 'Assign Ad Account Access', desc: <>Click <span className="text-cyan-400 font-medium">Add Assets</span>, select your <span className="text-white">Ad Account</span>, and give <span className="text-white">View Performance</span> access</> },
+                      { step: 5, icon: <Key className="w-4 h-4 text-gray-400" />, title: 'Generate Access Token', desc: <>Click <span className="text-cyan-400 font-medium">Generate New Token</span>. Select your app, grant <span className="text-white">ads_read</span> permission</> },
+                    ].map(({ step, icon, title, desc }) => (
+                      <div key={step} className="flex gap-3">
+                        <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
+                          <span className="text-sm font-bold text-cyan-400">{step}</span>
                         </div>
-                        <p className="text-sm text-gray-400 mt-1">
-                          In Meta Business Manager, click the <span className="text-cyan-400 font-medium">gear icon</span> or go to <span className="text-white">Settings</span> → <span className="text-white">Business Settings</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Step 2 */}
-                    <div className="flex gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                        <span className="text-sm font-bold text-cyan-400">2</span>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center gap-2">
-                          <Users className="w-4 h-4 text-gray-400" />
-                          <p className="text-white font-medium">Navigate to System Users</p>
+                        <div className="flex-1 pt-1">
+                          <div className="flex items-center gap-2">{icon}<p className="text-white font-medium">{title}</p></div>
+                          <p className="text-sm text-gray-400 mt-1">{desc}</p>
                         </div>
-                        <p className="text-sm text-gray-400 mt-1">
-                          In the left sidebar, find <span className="text-white">Users</span> section and click <span className="text-cyan-400 font-medium">System Users</span>
-                        </p>
                       </div>
-                    </div>
-
-                    {/* Step 3 */}
-                    <div className="flex gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                        <span className="text-sm font-bold text-cyan-400">3</span>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center gap-2">
-                          <Key className="w-4 h-4 text-gray-400" />
-                          <p className="text-white font-medium">Create or select a System User</p>
-                        </div>
-                        <p className="text-sm text-gray-400 mt-1">
-                          Click <span className="text-cyan-400 font-medium">Add</span> to create a new System User, or select an existing one. Name it something like "ClarionLabs Integration"
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Step 4 */}
-                    <div className="flex gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                        <span className="text-sm font-bold text-cyan-400">4</span>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center gap-2">
-                          <Shield className="w-4 h-4 text-gray-400" />
-                          <p className="text-white font-medium">Assign Ad Account Access</p>
-                        </div>
-                        <p className="text-sm text-gray-400 mt-1">
-                          Click <span className="text-cyan-400 font-medium">Add Assets</span>, select your <span className="text-white">Ad Account</span>, and give <span className="text-white">View Performance</span> access <span className="text-gray-500">(read-only is all we need)</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    {/* Step 5 */}
-                    <div className="flex gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-cyan-500/20 flex items-center justify-center">
-                        <span className="text-sm font-bold text-cyan-400">5</span>
-                      </div>
-                      <div className="flex-1 pt-1">
-                        <div className="flex items-center gap-2">
-                          <Key className="w-4 h-4 text-gray-400" />
-                          <p className="text-white font-medium">Generate Access Token</p>
-                        </div>
-                        <p className="text-sm text-gray-400 mt-1">
-                          Click <span className="text-cyan-400 font-medium">Generate New Token</span>. Select your app (or any app), grant <span className="text-white">ads_read</span> permission
-                        </p>
-                      </div>
-                    </div>
+                    ))}
 
                     {/* Step 6 - Important */}
                     <div className="flex gap-3">
@@ -645,6 +629,7 @@ export const SaaSConnections = () => {
                   setShowMetaModal(false)
                   setMetaToken('')
                   setMetaAccountId('')
+                  setMetaReconnectId(null)
                   setError(null)
                   setShowMetaInstructions(true)
                 }}
@@ -658,13 +643,12 @@ export const SaaSConnections = () => {
                 disabled={!metaToken || !metaAccountId || metaConnecting}
                 isLoading={metaConnecting}
               >
-                {metaConnecting ? 'Verifying...' : 'Connect Meta Ads'}
+                {metaConnecting ? 'Verifying...' : metaReconnectId ? 'Reconnect Meta Ads' : 'Connect Meta Ads'}
               </Button>
             </div>
           </Card>
         </div>
       )}
-
     </div>
   )
 }

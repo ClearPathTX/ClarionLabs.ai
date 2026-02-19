@@ -40,11 +40,26 @@ export interface ServiceConnection {
   error_message?: string
 }
 
+export interface ServiceConnectionDetail {
+  id: string
+  service: string
+  label?: string
+  account_id?: string
+  account_name?: string
+  connected: boolean
+  healthy: boolean
+  connected_at?: string
+  last_refresh?: string
+  error_message?: string
+  discovered_accounts_count: number
+}
+
 export interface ConnectionStatus {
   google_ads: ServiceConnection
   meta_ads: ServiceConnection
   ctm: ServiceConnection
   salesforce: ServiceConnection
+  connections: ServiceConnectionDetail[]
 }
 
 export interface SaaSRegisterRequest {
@@ -58,11 +73,13 @@ export interface SaaSRegisterRequest {
 export interface CTMConnectionRequest {
   api_key: string
   api_secret: string
+  connection_id?: string
 }
 
 export interface MetaTokenConnectionRequest {
   access_token: string
   account_id: string
+  connection_id?: string
 }
 
 // Meta Ads Account types
@@ -382,15 +399,20 @@ class SaaSApiService {
   // ===========================================================================
 
   /**
-   * Get OAuth authorization URL for a service
+   * Get OAuth authorization URL for a service.
+   * Pass connectionId to reconnect an existing connection instead of creating a new one.
    */
   async getOAuthUrl(
     service: 'google-ads' | 'meta-ads' | 'salesforce',
-    redirectAfter?: string
+    redirectAfter?: string,
+    connectionId?: string,
   ): Promise<string> {
-    const params = redirectAfter ? `?redirect_after=${encodeURIComponent(redirectAfter)}` : ''
+    const params = new URLSearchParams()
+    if (redirectAfter) params.set('redirect_after', redirectAfter)
+    if (connectionId) params.set('connection_id', connectionId)
+    const qs = params.toString() ? `?${params.toString()}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/oauth/${service}/authorize${params}`
+      `${SAAS_BASE_URL}/oauth/${service}/authorize${qs}`
     )
 
     if (!response.ok) {
@@ -420,11 +442,13 @@ class SaaSApiService {
   }
 
   /**
-   * Test a service connection
+   * Test a service connection.
+   * Pass connectionId to test a specific connection.
    */
-  async testConnection(service: string): Promise<{ service: string; healthy: boolean }> {
+  async testConnection(service: string, connectionId?: string): Promise<{ service: string; healthy: boolean; connection_id?: string }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}/test`,
+      `${SAAS_BASE_URL}/connections/${service}/test${params}`,
       { method: 'POST' }
     )
 
@@ -437,11 +461,12 @@ class SaaSApiService {
   }
 
   /**
-   * Disconnect a service
+   * Disconnect a service (all connections) or a specific connection.
    */
-  async disconnectService(service: string): Promise<void> {
+  async disconnectService(service: string, connectionId?: string): Promise<void> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}`,
+      `${SAAS_BASE_URL}/connections/${service}${params}`,
       { method: 'DELETE' }
     )
 

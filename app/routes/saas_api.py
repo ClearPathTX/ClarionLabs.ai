@@ -20,6 +20,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, 
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, EmailStr, Field
 from loguru import logger
+from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -27,7 +28,8 @@ from app.core.encryption import encrypt_token, decrypt_token
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
-    OrganizationGoogleAdsAccount, OrganizationGA4Account, DataSyncJob,
+    OrganizationGoogleAdsAccount, OrganizationGA4Account,
+    OrganizationMetaAdsAccount, DataSyncJob,
 )
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
 from app.models.saas_models import SaaSUser, SaaSRefreshToken
@@ -119,12 +121,27 @@ class SaaSRefreshRequest(BaseModel):
 
 
 class ServiceConnectionStatus(BaseModel):
-    """Individual service connection status"""
+    """Individual service connection status (aggregated per service)"""
     connected: bool
     healthy: bool
     connected_at: Optional[datetime] = None
     last_refresh: Optional[datetime] = None
     error_message: Optional[str] = None
+
+
+class ServiceConnectionDetail(BaseModel):
+    """Detailed info for a single OAuth connection"""
+    id: str
+    service: str
+    label: Optional[str] = None
+    account_id: Optional[str] = None
+    account_name: Optional[str] = None
+    connected: bool
+    healthy: bool
+    connected_at: Optional[datetime] = None
+    last_refresh: Optional[datetime] = None
+    error_message: Optional[str] = None
+    discovered_accounts_count: int = 0
 
 
 class ConnectionStatusResponse(BaseModel):
@@ -133,6 +150,7 @@ class ConnectionStatusResponse(BaseModel):
     meta_ads: ServiceConnectionStatus
     ctm: ServiceConnectionStatus
     salesforce: ServiceConnectionStatus
+    connections: list = []  # All individual connections (ServiceConnectionDetail)
 
 
 class CTMConnectionRequest(BaseModel):
@@ -140,12 +158,14 @@ class CTMConnectionRequest(BaseModel):
     api_key: str
     api_secret: str
     account_id: Optional[str] = None  # CTM Account ID (for multi-account agencies)
+    connection_id: Optional[str] = None  # If provided, reconnects existing connection
 
 
 class MetaTokenConnectionRequest(BaseModel):
     """Meta System User Token connection request"""
     access_token: str
     account_id: str  # The ad account ID to use (e.g., "act_123456789")
+    connection_id: Optional[str] = None  # If provided, reconnects existing connection
 
 
 class OAuthUrlResponse(BaseModel):
@@ -611,6 +631,7 @@ async def logout(
 @router.get("/oauth/google-ads/authorize", response_model=OAuthUrlResponse)
 async def google_ads_authorize(
     redirect_after: Optional[str] = None,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
@@ -619,6 +640,8 @@ async def google_ads_authorize(
 
     User will be redirected to Google to grant access to their Google Ads accounts.
     Uses the same Google OAuth Client as GA4 (shared credentials).
+
+    Pass connection_id to reconnect an existing connection instead of creating a new one.
     """
     logger.info(f"Google Ads OAuth authorize requested by user: {current_user.id}")
 
@@ -634,6 +657,7 @@ async def google_ads_authorize(
         organization_id=org_id,
         service="google_ads",
         redirect_after=redirect_after,
+        connection_id=connection_id,
     )
 
     params = {
@@ -724,26 +748,32 @@ async def google_ads_callback(
             url=f"{settings.FRONTEND_URL}/saas/connections?error=google_ads_oauth_failed&message=Connection+error"
         )
 
-    # Store tokens in OrganizationOAuthConnection
+    # Store tokens — reconnect existing or create new connection
     now = datetime.utcnow()
-    existing = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "google_ads",
-    ).first()
+    reconnect_id = state_data.get("connection_id")
+    conn = None
 
-    if existing:
-        existing.set_access_token(access_token)
+    if reconnect_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == reconnect_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
+
+    if conn:
+        # Reconnect: update existing connection
+        conn.set_access_token(access_token)
         if refresh_token:
-            existing.set_refresh_token(refresh_token)
-        existing.scopes = ["https://www.googleapis.com/auth/adwords"]
-        existing.is_connected = True
-        existing.is_healthy = True
-        existing.connected_at = now
-        existing.last_refresh_at = now
-        existing.error_message = None
-        existing.updated_at = now
-        existing.connected_by_user_id = user_id
+            conn.set_refresh_token(refresh_token)
+        conn.scopes = ["https://www.googleapis.com/auth/adwords"]
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.last_refresh_at = now
+        conn.error_message = None
+        conn.updated_at = now
+        conn.connected_by_user_id = user_id
     else:
+        # New connection
         conn = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=user_id,
@@ -758,12 +788,14 @@ async def google_ads_callback(
         if refresh_token:
             conn.set_refresh_token(refresh_token)
         db.add(conn)
+        db.flush()  # Get the ID for discovery
 
     db.commit()
-    logger.info(f"Google Ads OAuth connected for org {org_id}")
+    connection_id = conn.id
+    logger.info(f"Google Ads OAuth connected for org {org_id}, connection {connection_id}")
 
     # Run account discovery in background
-    background_tasks.add_task(_discover_google_ads_accounts, org_id)
+    background_tasks.add_task(_discover_google_ads_accounts, org_id, connection_id)
 
     redirect_after = state_data.get("redirect_after")
     if redirect_after:
@@ -776,6 +808,7 @@ async def google_ads_callback(
 @router.get("/oauth/ga4/authorize", response_model=OAuthUrlResponse)
 async def ga4_authorize(
     redirect_after: Optional[str] = None,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
@@ -783,6 +816,7 @@ async def ga4_authorize(
     Get Google Analytics 4 OAuth authorization URL.
 
     Uses the same Google OAuth Client as Google Ads (shared credentials).
+    Pass connection_id to reconnect an existing connection.
     """
     logger.info(f"GA4 OAuth authorize requested by user: {current_user.id}")
 
@@ -798,6 +832,7 @@ async def ga4_authorize(
         organization_id=org_id,
         service="ga4",
         redirect_after=redirect_after,
+        connection_id=connection_id,
     )
 
     params = {
@@ -888,30 +923,34 @@ async def ga4_callback(
             url=f"{settings.FRONTEND_URL}/saas/connections?error=ga4_oauth_failed&message=Connection+error"
         )
 
-    # Store tokens in OrganizationOAuthConnection
+    # Store tokens — reconnect existing or create new connection
     now = datetime.utcnow()
-    existing = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "ga4",
-    ).first()
+    reconnect_id = state_data.get("connection_id")
+    conn = None
 
     ga4_scopes = [
         "https://www.googleapis.com/auth/analytics.readonly",
         "https://www.googleapis.com/auth/analytics",
     ]
 
-    if existing:
-        existing.set_access_token(access_token)
+    if reconnect_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == reconnect_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
+
+    if conn:
+        conn.set_access_token(access_token)
         if refresh_token:
-            existing.set_refresh_token(refresh_token)
-        existing.scopes = ga4_scopes
-        existing.is_connected = True
-        existing.is_healthy = True
-        existing.connected_at = now
-        existing.last_refresh_at = now
-        existing.error_message = None
-        existing.updated_at = now
-        existing.connected_by_user_id = user_id
+            conn.set_refresh_token(refresh_token)
+        conn.scopes = ga4_scopes
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.last_refresh_at = now
+        conn.error_message = None
+        conn.updated_at = now
+        conn.connected_by_user_id = user_id
     else:
         conn = OrganizationOAuthConnection(
             organization_id=org_id,
@@ -927,12 +966,14 @@ async def ga4_callback(
         if refresh_token:
             conn.set_refresh_token(refresh_token)
         db.add(conn)
+        db.flush()
 
     db.commit()
-    logger.info(f"GA4 OAuth connected for org {org_id}")
+    connection_id = conn.id
+    logger.info(f"GA4 OAuth connected for org {org_id}, connection {connection_id}")
 
     # Run property discovery in background
-    background_tasks.add_task(_discover_ga4_properties, org_id)
+    background_tasks.add_task(_discover_ga4_properties, org_id, connection_id)
 
     redirect_after = state_data.get("redirect_after")
     if redirect_after:
@@ -949,6 +990,7 @@ async def ga4_callback(
 @router.get("/oauth/salesforce/authorize", response_model=OAuthUrlResponse)
 async def salesforce_authorize(
     redirect_after: Optional[str] = None,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
@@ -958,6 +1000,8 @@ async def salesforce_authorize(
     User will be redirected to Salesforce to grant access.
     The Connected App must have "Refresh Token Policy" set to "Refresh token is valid until revoked"
     for permanent access.
+
+    Pass connection_id to reconnect an existing connection instead of creating a new one.
     """
     logger.info(f"Salesforce OAuth authorize requested by user: {current_user.id}")
 
@@ -976,6 +1020,7 @@ async def salesforce_authorize(
         organization_id=org_id,
         service="salesforce",
         redirect_after=redirect_after,
+        connection_id=connection_id,
     )
 
     # Build OAuth authorization URL
@@ -1107,45 +1152,53 @@ async def salesforce_callback(
     # Activate RLS for this org so INSERT/SELECT on tenant-isolated tables works
     activate_rls(db, org_id)
 
-    # Store connection in database
-    existing_connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "salesforce"
-    ).first()
+    # Reconnect existing connection or create new one
+    reconnect_id = state_data.get("connection_id")
+    conn = None
+    if reconnect_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == reconnect_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
 
     now = datetime.utcnow()
+    label = f"Salesforce ({username})" if username else "Salesforce"
 
-    if existing_connection:
-        existing_connection.set_access_token(access_token)
-        existing_connection.set_refresh_token(refresh_token)
-        existing_connection.account_id = instance_url
-        existing_connection.account_name = f"Salesforce ({username})" if username else "Salesforce"
-        existing_connection.token_expires_at = None
-        existing_connection.scopes = ["api", "refresh_token", "offline_access"]
-        existing_connection.is_connected = True
-        existing_connection.is_healthy = True
-        existing_connection.connected_at = now
-        existing_connection.last_refresh_at = now
-        existing_connection.error_message = None
-        existing_connection.updated_at = now
-        existing_connection.connected_by_user_id = user_id
+    if conn:
+        # Reconnect: update existing connection
+        conn.set_access_token(access_token)
+        conn.set_refresh_token(refresh_token)
+        conn.account_id = instance_url
+        conn.account_name = label
+        conn.label = label
+        conn.token_expires_at = None
+        conn.scopes = ["api", "refresh_token", "offline_access"]
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.last_refresh_at = now
+        conn.error_message = None
+        conn.updated_at = now
+        conn.connected_by_user_id = user_id
     else:
-        new_connection = OrganizationOAuthConnection(
+        # New connection
+        conn = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=user_id,
             service="salesforce",
             account_id=instance_url,
-            account_name=f"Salesforce ({username})" if username else "Salesforce",
+            account_name=label,
+            label=label,
             token_expires_at=None,
             scopes=["api", "refresh_token", "offline_access"],
             is_connected=True,
             is_healthy=True,
             connected_at=now,
-            last_refresh_at=now
+            last_refresh_at=now,
         )
-        new_connection.set_access_token(access_token)
-        new_connection.set_refresh_token(refresh_token)
-        db.add(new_connection)
+        conn.set_access_token(access_token)
+        conn.set_refresh_token(refresh_token)
+        db.add(conn)
 
     db.commit()
 
@@ -1188,44 +1241,114 @@ async def get_connection_status(
 ):
     """
     Get status of all service connections.
+
+    Returns both per-service aggregated status (backwards compat) and
+    a `connections` list with details for each individual connection
+    (supports multiple connections per service).
     """
     # Fetch all connections for user's organization
     org_id = _get_user_org_id(current_user.id, db)
-    connections = db.query(OrganizationOAuthConnection).filter(
+    all_connections = db.query(OrganizationOAuthConnection).filter(
         OrganizationOAuthConnection.organization_id == org_id
     ).all()
 
-    # Build status map
-    conn_map = {c.service: c for c in connections}
+    # Build per-service aggregated status (connected if ANY connection for that service is connected)
+    service_groups = {}
+    for c in all_connections:
+        service_groups.setdefault(c.service, []).append(c)
 
     def get_status(service: str) -> ServiceConnectionStatus:
-        conn = conn_map.get(service)
-        if not conn:
+        conns = service_groups.get(service, [])
+        if not conns:
             return ServiceConnectionStatus(connected=False, healthy=False)
+        any_connected = any(c.is_connected for c in conns)
+        any_healthy = any(c.is_healthy for c in conns)
+        # Use the most recent connected_at
+        connected_at = max((c.connected_at for c in conns if c.connected_at), default=None)
+        last_refresh = max((c.last_refresh_at for c in conns if c.last_refresh_at), default=None)
+        # Show first error if any unhealthy
+        error_msg = next((c.error_message for c in conns if c.error_message), None)
         return ServiceConnectionStatus(
-            connected=conn.is_connected,
-            healthy=conn.is_healthy,
-            connected_at=conn.connected_at,
-            last_refresh=conn.last_refresh_at,
-            error_message=conn.error_message
+            connected=any_connected,
+            healthy=any_healthy,
+            connected_at=connected_at,
+            last_refresh=last_refresh,
+            error_message=error_msg,
         )
+
+    # Build detailed connections list with account counts
+    account_counts = {}
+    # Count Google Ads accounts per connection
+    gads_counts = db.query(
+        OrganizationGoogleAdsAccount.oauth_connection_id,
+        sa_func.count(OrganizationGoogleAdsAccount.id),
+    ).filter(
+        OrganizationGoogleAdsAccount.organization_id == org_id,
+        OrganizationGoogleAdsAccount.oauth_connection_id.isnot(None),
+    ).group_by(OrganizationGoogleAdsAccount.oauth_connection_id).all()
+    for conn_id, cnt in gads_counts:
+        account_counts[conn_id] = cnt
+
+    # Count Meta Ads accounts per connection
+    meta_counts = db.query(
+        OrganizationMetaAdsAccount.oauth_connection_id,
+        sa_func.count(OrganizationMetaAdsAccount.id),
+    ).filter(
+        OrganizationMetaAdsAccount.organization_id == org_id,
+        OrganizationMetaAdsAccount.oauth_connection_id.isnot(None),
+    ).group_by(OrganizationMetaAdsAccount.oauth_connection_id).all()
+    for conn_id, cnt in meta_counts:
+        account_counts[conn_id] = cnt
+
+    # Count GA4 accounts per connection
+    ga4_counts = db.query(
+        OrganizationGA4Account.oauth_connection_id,
+        sa_func.count(OrganizationGA4Account.id),
+    ).filter(
+        OrganizationGA4Account.organization_id == org_id,
+        OrganizationGA4Account.oauth_connection_id.isnot(None),
+    ).group_by(OrganizationGA4Account.oauth_connection_id).all()
+    for conn_id, cnt in ga4_counts:
+        account_counts[conn_id] = cnt
+
+    connections_detail = [
+        ServiceConnectionDetail(
+            id=c.id,
+            service=c.service,
+            label=c.label,
+            account_id=c.account_id,
+            account_name=c.account_name,
+            connected=c.is_connected,
+            healthy=c.is_healthy,
+            connected_at=c.connected_at,
+            last_refresh=c.last_refresh_at,
+            error_message=c.error_message,
+            discovered_accounts_count=account_counts.get(c.id, 0),
+        )
+        for c in all_connections
+    ]
 
     return ConnectionStatusResponse(
         google_ads=get_status("google_ads"),
         meta_ads=get_status("meta_ads"),
         ctm=get_status("ctm"),
-        salesforce=get_status("salesforce")
+        salesforce=get_status("salesforce"),
+        connections=connections_detail,
     )
 
 
 @router.post("/connections/{service}/test")
 async def test_connection(
     service: str,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
     Test a service connection health.
+
+    Pass connection_id to test a specific connection. Otherwise tests
+    the first healthy connection for that service.
     """
     valid_services = ["google_ads", "ga4", "salesforce", "ctm", "meta_ads"]
     if service not in valid_services:
@@ -1236,10 +1359,16 @@ async def test_connection(
 
     # Find connection
     org_id = _get_user_org_id(current_user.id, db)
-    connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == service
-    ).first()
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == service,
+        ).first()
 
     if not connection or not connection.is_connected:
         raise HTTPException(
@@ -1247,7 +1376,7 @@ async def test_connection(
             detail=f"No active connection found for {service}"
         )
 
-    logger.info(f"Testing {service} connection for user: {current_user.id}")
+    logger.info(f"Testing {service} connection {connection.id} for user: {current_user.id}")
 
     # Validate connection and refresh token if needed
     is_valid, error_message = await validate_and_refresh_connection(connection, db)
@@ -1255,22 +1384,27 @@ async def test_connection(
     if not is_valid:
         return {
             "service": service,
+            "connection_id": connection.id,
             "healthy": False,
             "message": f"Connection test failed: {error_message}",
             "requires_reauth": "expired" in error_message.lower() or "revoked" in error_message.lower()
         }
 
-    return {"service": service, "healthy": True, "message": "Connection test passed"}
+    return {"service": service, "connection_id": connection.id, "healthy": True, "message": "Connection test passed"}
 
 
 @router.delete("/connections/{service}")
 async def disconnect_service(
     service: str,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
     Disconnect a service.
+
+    Pass connection_id to disconnect a specific connection.
+    Without it, disconnects ALL connections for that service.
     """
     valid_services = ["google_ads", "ga4", "salesforce", "ctm", "meta_ads"]
     if service not in valid_services:
@@ -1279,25 +1413,50 @@ async def disconnect_service(
             detail=f"Invalid service. Must be one of: {valid_services}"
         )
 
-    # Find and delete connection
     org_id = _get_user_org_id(current_user.id, db)
-    connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == service
-    ).first()
 
-    if not connection:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No connection found for {service}"
-        )
+    if connection_id:
+        # Disconnect specific connection
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == service,
+        ).first()
 
-    db.delete(connection)
-    db.commit()
+        if not connection:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No connection found for {service} with id {connection_id}"
+            )
 
-    logger.info(f"Disconnected {service} for user: {current_user.id}")
+        db.delete(connection)
+        db.commit()
+        logger.info(f"Disconnected {service} connection {connection_id} for user: {current_user.id}")
+        return {"message": f"{service} connection disconnected successfully", "connection_id": connection_id}
+    else:
+        # Disconnect ALL connections for this service (backwards compat)
+        connections = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == service,
+        ).all()
 
-    return {"message": f"{service} disconnected successfully"}
+        if not connections:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No connection found for {service}"
+            )
+
+        count = len(connections)
+        for c in connections:
+            db.delete(c)
+        db.commit()
+
+        if count > 1:
+            logger.warning(f"Disconnected ALL {count} {service} connections for user: {current_user.id} (no connection_id specified)")
+        else:
+            logger.info(f"Disconnected {service} for user: {current_user.id}")
+
+        return {"message": f"{service} disconnected successfully", "count": count}
 
 
 @router.post("/connections/ctm")
@@ -1345,23 +1504,27 @@ async def connect_ctm(
     org_id = _get_user_org_id(current_user.id, db)
     now = datetime.utcnow()
 
-    # Store credentials: base64(key:secret) as access token (matches CPTS worker expectations)
-    existing = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "ctm",
-    ).first()
+    # Reconnect existing connection or create new one
+    conn = None
+    if request.connection_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == request.connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
 
-    if existing:
-        existing.set_access_token(auth_token)
-        existing.account_id = request.account_id
-        existing.is_connected = True
-        existing.is_healthy = True
-        existing.connected_at = now
-        existing.updated_at = now
-        existing.connected_by_user_id = current_user.id
-        existing.error_message = None
+    if conn:
+        # Reconnect: update existing connection
+        conn.set_access_token(auth_token)
+        conn.account_id = request.account_id
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.updated_at = now
+        conn.connected_by_user_id = current_user.id
+        conn.error_message = None
     else:
-        connection = OrganizationOAuthConnection(
+        # New connection
+        conn = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=current_user.id,
             service="ctm",
@@ -1370,8 +1533,8 @@ async def connect_ctm(
             is_healthy=True,
             connected_at=now,
         )
-        connection.set_access_token(auth_token)
-        db.add(connection)
+        conn.set_access_token(auth_token)
+        db.add(conn)
 
     # Create backfill job
     existing_job = db.query(DataSyncJob).filter(
@@ -1482,53 +1645,82 @@ async def connect_meta_with_token(
             detail="Error validating token. Please try again."
         )
 
-    # Store connection in database
+    # Reconnect existing connection or create new one
     org_id = _get_user_org_id(current_user.id, db)
-    existing = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "meta_ads"
-    ).first()
+    conn = None
+    if request.connection_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == request.connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
 
     now = datetime.utcnow()
 
-    if existing:
-        existing.set_access_token(request.access_token)
-        existing.token_expires_at = None  # System User tokens don't expire
-        existing.account_id = request.account_id
-        existing.account_name = account_name
-        existing.scopes = ["ads_read", "ads_management"]
-        existing.is_connected = True
-        existing.is_healthy = True
-        existing.connected_at = now
-        existing.last_refresh_at = now
-        existing.error_message = None
-        existing.updated_at = now
-        existing.connected_by_user_id = current_user.id
+    if conn:
+        # Reconnect: update existing connection
+        conn.set_access_token(request.access_token)
+        conn.token_expires_at = None  # System User tokens don't expire
+        conn.account_id = request.account_id
+        conn.account_name = account_name
+        conn.label = account_name
+        conn.scopes = ["ads_read", "ads_management"]
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.last_refresh_at = now
+        conn.error_message = None
+        conn.updated_at = now
+        conn.connected_by_user_id = current_user.id
     else:
-        new_connection = OrganizationOAuthConnection(
+        # New connection
+        conn = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=current_user.id,
             service="meta_ads",
             token_expires_at=None,  # System User tokens don't expire
             account_id=request.account_id,
             account_name=account_name,
+            label=account_name,
             scopes=["ads_read", "ads_management"],
             is_connected=True,
             is_healthy=True,
             connected_at=now,
-            last_refresh_at=now
+            last_refresh_at=now,
         )
-        new_connection.set_access_token(request.access_token)
-        db.add(new_connection)
+        conn.set_access_token(request.access_token)
+        db.add(conn)
 
     db.commit()
+    connection_id = conn.id
 
-    logger.info(f"Meta Ads connected via token for org {org_id}: {account_name}")
+    logger.info(f"Meta Ads connected via token for org {org_id}: {account_name}, connection {connection_id}")
+
+    # Store/update the meta ads account record with oauth_connection_id
+    meta_account = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.organization_id == org_id,
+        OrganizationMetaAdsAccount.account_id == request.account_id,
+    ).first()
+    if not meta_account:
+        meta_account = OrganizationMetaAdsAccount(
+            organization_id=org_id,
+            account_id=request.account_id,
+            account_name=account_name,
+            is_active=True,
+            sync_enabled=True,
+            oauth_connection_id=connection_id,
+        )
+        db.add(meta_account)
+    else:
+        meta_account.account_name = account_name
+        meta_account.oauth_connection_id = connection_id
+        meta_account.is_active = True
+    db.commit()
 
     return {
         "message": "Meta Ads connected successfully",
         "service": "meta_ads",
         "connected": True,
+        "connection_id": connection_id,
         "account_id": request.account_id,
         "account_name": account_name,
         "expires": "never"
@@ -1545,6 +1737,7 @@ async def connect_meta_with_token(
 async def meta_ads_authorize(
     request: Request,
     redirect_after: Optional[str] = None,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
@@ -1553,6 +1746,8 @@ async def meta_ads_authorize(
 
     Returns the URL to redirect user to Facebook for authorization.
     Required scopes: ads_read, ads_management, business_management
+
+    Pass connection_id to reconnect an existing connection instead of creating a new one.
     """
     logger.info(f"Meta Ads OAuth authorize requested by user: {current_user.id}")
 
@@ -1571,6 +1766,7 @@ async def meta_ads_authorize(
         organization_id=org_id,
         service="meta_ads",
         redirect_after=redirect_after,
+        connection_id=connection_id,
     )
 
     # Build OAuth authorization URL
@@ -1717,27 +1913,33 @@ async def meta_ads_callback(
     if not org_id:
         org_id = _get_user_org_id(user_id, db)
 
-    # Store connection in database (no account selected yet - user will pick)
-    existing_connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "meta_ads"
-    ).first()
+    # Reconnect existing connection or create new one
+    reconnect_id = state_data.get("connection_id")
+    conn = None
+    if reconnect_id:
+        conn = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == reconnect_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+        ).first()
 
     token_expires_at = datetime.utcnow() + timedelta(seconds=expires_in)
+    now = datetime.utcnow()
 
-    if existing_connection:
-        existing_connection.set_access_token(access_token)
-        existing_connection.token_expires_at = token_expires_at
-        existing_connection.scopes = settings.META_OAUTH_SCOPES.split(",")
-        existing_connection.is_connected = True
-        existing_connection.is_healthy = True
-        existing_connection.connected_at = datetime.utcnow()
-        existing_connection.last_refresh_at = datetime.utcnow()
-        existing_connection.error_message = None
-        existing_connection.updated_at = datetime.utcnow()
-        existing_connection.connected_by_user_id = user_id
+    if conn:
+        # Reconnect: update existing connection
+        conn.set_access_token(access_token)
+        conn.token_expires_at = token_expires_at
+        conn.scopes = settings.META_OAUTH_SCOPES.split(",")
+        conn.is_connected = True
+        conn.is_healthy = True
+        conn.connected_at = now
+        conn.last_refresh_at = now
+        conn.error_message = None
+        conn.updated_at = now
+        conn.connected_by_user_id = user_id
     else:
-        new_connection = OrganizationOAuthConnection(
+        # New connection
+        conn = OrganizationOAuthConnection(
             organization_id=org_id,
             connected_by_user_id=user_id,
             service="meta_ads",
@@ -1747,15 +1949,16 @@ async def meta_ads_callback(
             scopes=settings.META_OAUTH_SCOPES.split(","),
             is_connected=True,
             is_healthy=True,
-            connected_at=datetime.utcnow(),
-            last_refresh_at=datetime.utcnow()
+            connected_at=now,
+            last_refresh_at=now,
         )
-        new_connection.set_access_token(access_token)
-        db.add(new_connection)
+        conn.set_access_token(access_token)
+        db.add(conn)
 
     db.commit()
+    connection_id = conn.id
 
-    logger.info(f"Meta Ads OAuth connected for org {org_id}, found {len(ad_accounts)} accounts")
+    logger.info(f"Meta Ads OAuth connected for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 
     # Redirect to account picker page
     # If only one account, we could auto-select, but let's show picker for transparency
@@ -1766,18 +1969,28 @@ async def meta_ads_callback(
 
 @router.get("/oauth/meta-ads/accounts")
 async def get_meta_ad_accounts(
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
     Get list of connected Meta ad accounts for the current user.
+
+    Pass connection_id to fetch accounts for a specific connection.
     """
     org_id = _get_user_org_id(current_user.id, db)
-    connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "meta_ads",
-        OrganizationOAuthConnection.is_connected == True
-    ).first()
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
 
     if not connection:
         raise HTTPException(
@@ -1840,11 +2053,14 @@ async def get_meta_ad_accounts(
 @router.post("/oauth/meta-ads/select-account")
 async def select_meta_ad_account(
     request: Request,
+    connection_id: Optional[str] = None,
     current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db)
 ):
     """
     Select which Meta ad account to use for this user.
+
+    Pass connection_id query param to target a specific connection.
     """
     body = await request.json()
     account_id = body.get("account_id")
@@ -1856,11 +2072,18 @@ async def select_meta_ad_account(
         )
 
     org_id = _get_user_org_id(current_user.id, db)
-    connection = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == org_id,
-        OrganizationOAuthConnection.service == "meta_ads",
-        OrganizationOAuthConnection.is_connected == True
-    ).first()
+    if connection_id:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.id == connection_id,
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
+    else:
+        connection = db.query(OrganizationOAuthConnection).filter(
+            OrganizationOAuthConnection.organization_id == org_id,
+            OrganizationOAuthConnection.service == "meta_ads",
+            OrganizationOAuthConnection.is_connected == True,
+        ).first()
 
     if not connection:
         raise HTTPException(
@@ -1926,23 +2149,35 @@ async def select_meta_ad_account(
 # Background Discovery Tasks (Google Ads MCC + GA4 Properties)
 # =============================================================================
 
-def _discover_google_ads_accounts(organization_id: str) -> None:
+def _discover_google_ads_accounts(organization_id: str, connection_id: str = None) -> None:
     """
     Background task: discover Google Ads accounts via MCC hierarchy traversal.
 
     After OAuth, lists all accessible customer accounts and stores them
     in organization_google_ads_accounts. Creates data_sync_jobs for
     historical backfill of each discovered account.
+
+    Args:
+        organization_id: The org to discover accounts for.
+        connection_id: Specific OAuth connection to use (supports multi-connection).
     """
     from app.db.session import SessionLocal
 
     db = SessionLocal()
     try:
-        oauth_conn = db.query(OrganizationOAuthConnection).filter(
-            OrganizationOAuthConnection.organization_id == organization_id,
-            OrganizationOAuthConnection.service == "google_ads",
-            OrganizationOAuthConnection.is_connected == True,
-        ).first()
+        if connection_id:
+            oauth_conn = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.id == connection_id,
+                OrganizationOAuthConnection.organization_id == organization_id,
+                OrganizationOAuthConnection.is_connected == True,
+            ).first()
+        else:
+            oauth_conn = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == organization_id,
+                OrganizationOAuthConnection.service == "google_ads",
+                OrganizationOAuthConnection.is_connected == True,
+            ).first()
+            connection_id = oauth_conn.id if oauth_conn else None
 
         if not oauth_conn:
             logger.error(f"Google Ads discovery: no connection for org {organization_id}")
@@ -2035,6 +2270,10 @@ def _discover_google_ads_accounts(organization_id: str) -> None:
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
         # Step 4: Upsert accounts and create backfill jobs
+        # Set connection label to authenticated email if available
+        if oauth_conn and not oauth_conn.label and oauth_conn.account_name:
+            oauth_conn.label = oauth_conn.account_name
+
         for acct in regular_accounts:
             existing = db.query(OrganizationGoogleAdsAccount).filter(
                 OrganizationGoogleAdsAccount.organization_id == organization_id,
@@ -2049,11 +2288,13 @@ def _discover_google_ads_accounts(organization_id: str) -> None:
                     is_active=True,
                     sync_enabled=True,
                     historical_sync_status="pending",
+                    oauth_connection_id=connection_id,
                 )
                 db.add(existing)
             else:
                 existing.customer_name = acct["customer_name"]
                 existing.is_active = True
+                existing.oauth_connection_id = connection_id
 
             db.flush()
 
@@ -2088,23 +2329,35 @@ def _discover_google_ads_accounts(organization_id: str) -> None:
         db.close()
 
 
-def _discover_ga4_properties(organization_id: str) -> None:
+def _discover_ga4_properties(organization_id: str, connection_id: str = None) -> None:
     """
     Background task: discover GA4 properties via the Analytics Admin API.
 
     Lists all GA4 accounts and properties accessible to the authenticated user,
     stores them in organization_ga4_accounts, and creates data_sync_jobs
     for historical backfill.
+
+    Args:
+        organization_id: The org to discover properties for.
+        connection_id: Specific OAuth connection to use (supports multi-connection).
     """
     from app.db.session import SessionLocal
 
     db = SessionLocal()
     try:
-        oauth_conn = db.query(OrganizationOAuthConnection).filter(
-            OrganizationOAuthConnection.organization_id == organization_id,
-            OrganizationOAuthConnection.service == "ga4",
-            OrganizationOAuthConnection.is_connected == True,
-        ).first()
+        if connection_id:
+            oauth_conn = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.id == connection_id,
+                OrganizationOAuthConnection.organization_id == organization_id,
+                OrganizationOAuthConnection.is_connected == True,
+            ).first()
+        else:
+            oauth_conn = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == organization_id,
+                OrganizationOAuthConnection.service == "ga4",
+                OrganizationOAuthConnection.is_connected == True,
+            ).first()
+            connection_id = oauth_conn.id if oauth_conn else None
 
         if not oauth_conn:
             logger.error(f"GA4 discovery: no connection for org {organization_id}")
@@ -2156,6 +2409,10 @@ def _discover_ga4_properties(organization_id: str) -> None:
         logger.info(f"GA4 discovery: found {len(discovered_properties)} properties for org {organization_id}")
 
         # Step 2: Upsert properties and create backfill jobs
+        # Set connection label if not already set
+        if oauth_conn and not oauth_conn.label and oauth_conn.account_name:
+            oauth_conn.label = oauth_conn.account_name
+
         for prop in discovered_properties:
             existing = db.query(OrganizationGA4Account).filter(
                 OrganizationGA4Account.organization_id == organization_id,
@@ -2172,12 +2429,14 @@ def _discover_ga4_properties(organization_id: str) -> None:
                     is_active=True,
                     sync_enabled=True,
                     historical_sync_status="pending",
+                    oauth_connection_id=connection_id,
                 )
                 db.add(existing)
             else:
                 existing.property_name = prop["property_name"]
                 existing.account_name = prop["account_name"]
                 existing.is_active = True
+                existing.oauth_connection_id = connection_id
 
             db.flush()
 

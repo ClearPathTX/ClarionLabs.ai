@@ -27,11 +27,16 @@ def create_oauth_state(
     organization_id: str,
     service: str,
     redirect_after: Optional[str] = None,
+    connection_id: Optional[str] = None,
     expiry_minutes: int = _DEFAULT_EXPIRY_MINUTES,
 ) -> str:
     """
     Store OAuth state in Redis with TTL. Returns a short state token
     to include in the OAuth authorization URL.
+
+    Args:
+        connection_id: If provided, the callback will update this existing
+            connection instead of creating a new one (reconnect flow).
 
     Falls back to a longer token with embedded data if Redis is unavailable.
     """
@@ -41,6 +46,7 @@ def create_oauth_state(
         "organization_id": organization_id,
         "service": service,
         "redirect_after": redirect_after,
+        "connection_id": connection_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
 

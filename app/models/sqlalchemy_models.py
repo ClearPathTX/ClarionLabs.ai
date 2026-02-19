@@ -3362,6 +3362,7 @@ class OrganizationGoogleAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     customer_id = Column(BigInteger, nullable=False)  # Google Ads customer ID
     customer_name = Column(String(255), nullable=True)
     refresh_token = Column(Text, nullable=True)  # Encrypted
@@ -3379,8 +3380,9 @@ class OrganizationGoogleAdsAccount(Base):
     historical_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
-    # Relationship
+    # Relationships
     organization = relationship("Organization", back_populates="google_ads_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="google_ads_accounts", foreign_keys=[oauth_connection_id])
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'customer_id', name='uq_org_gads_org_customer'),
@@ -3400,6 +3402,7 @@ class OrganizationMetaAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     account_id = Column(String(50), nullable=False)
     account_name = Column(String(255), nullable=True)
     access_token = Column(Text, nullable=True)  # Encrypted
@@ -3416,8 +3419,9 @@ class OrganizationMetaAdsAccount(Base):
     historical_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
-    # Relationship
+    # Relationships
     organization = relationship("Organization", back_populates="meta_ads_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_ads_accounts", foreign_keys=[oauth_connection_id])
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'account_id', name='uq_org_meta_org_account'),
@@ -3438,6 +3442,7 @@ class OrganizationGA4Account(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     property_id = Column(String(50), nullable=False)  # GA4 property ID (e.g., "123456789")
     property_name = Column(String(255), nullable=True)
     account_id = Column(String(50), nullable=True)  # GA4 account ID
@@ -3454,8 +3459,9 @@ class OrganizationGA4Account(Base):
     historical_sync_completed_at = Column(DateTime, nullable=True)
     consecutive_failures = Column(Integer, default=0)
 
-    # Relationship
+    # Relationships
     organization = relationship("Organization", back_populates="ga4_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="ga4_accounts", foreign_keys=[oauth_connection_id])
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'property_id', name='uq_org_ga4_org_property'),
@@ -3542,6 +3548,9 @@ class OrganizationOAuthConnection(Base):
     last_health_check = Column(DateTime, nullable=True)
     error_message = Column(Text, nullable=True)
 
+    # Human-readable label for distinguishing multiple connections of the same service
+    label = Column(String(255), nullable=True)
+
     # Timestamps
     connected_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -3549,6 +3558,9 @@ class OrganizationOAuthConnection(Base):
 
     # Relationships
     organization = relationship("Organization", back_populates="oauth_connections")
+    google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationGoogleAdsAccount.oauth_connection_id]")
+    meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationMetaAdsAccount.oauth_connection_id]")
+    ga4_accounts = relationship("OrganizationGA4Account", back_populates="oauth_connection", foreign_keys="[OrganizationGA4Account.oauth_connection_id]")
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'service', 'account_id', name='uix_org_oauth_service_account'),
