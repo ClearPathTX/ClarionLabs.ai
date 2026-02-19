@@ -185,7 +185,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -204,7 +204,7 @@ class Settings(BaseSettings):
     SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
     SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
         "SALESFORCE_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+        "https://api.clarionlabs.ai/saas/oauth/salesforce/callback"
     )
 
     # ==========================================================================
@@ -219,11 +219,11 @@ class Settings(BaseSettings):
     GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(
         "GOOGLE_ADS_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/api/v1/saas/oauth/google-ads/callback"
+        "https://api.clarionlabs.ai/saas/oauth/google-ads/callback"
     )
     GA4_OAUTH_REDIRECT_URI: str = os.getenv(
         "GA4_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/api/v1/saas/oauth/ga4/callback"
+        "https://api.clarionlabs.ai/saas/oauth/ga4/callback"
     )
 
     # Salesforce Integration Features
