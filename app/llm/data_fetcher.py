@@ -13,7 +13,7 @@ Note: campaign_performance and conversion_actions tables are not used (empty/no 
 from typing import Dict, List, Optional, Any
 from datetime import datetime, date as date_type
 from sqlalchemy.orm import Session
-from sqlalchemy import func, and_, extract
+from sqlalchemy import func, and_, extract, Integer
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
@@ -167,6 +167,25 @@ class EnhancedDataFetcher:
         if 'crm_data' in tables_needed:
             result['crm_data'] = await self.fetch_crm_data(
                 campaign_ids, start_date, end_date
+            )
+
+        if 'admit_attribution' in tables_needed:
+            result['admit_attribution'] = await self.fetch_admit_attribution_google(
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
+            )
+            result['keyword_admit_attribution'] = await self.fetch_keyword_admit_attribution(
+                campaign_ids, start_date, end_date
+            )
+            result['search_term_admit_attribution'] = await self.fetch_search_term_admit_attribution(
+                campaign_ids, start_date, end_date
+            )
+            result['call_attribution_chain'] = await self.fetch_call_attribution_chain(
+                campaign_ids, start_date, end_date
+            )
+
+        if 'geographic_performance' in tables_needed:
+            result['geographic_performance'] = await self.fetch_geographic_performance(
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
         # Fetch day-of-week aggregated data if dimension is requested
@@ -342,8 +361,34 @@ class EnhancedDataFetcher:
             'ads': ['ads_performance'],
             'calls': ['call_data'],
             'leads': ['crm_data'],
-            'admissions': ['crm_data'],
+            'admissions': ['crm_data', 'admit_attribution'],
             'changes': ['change_events'],
+            'admit': ['admit_attribution', 'crm_data'],
+            'admission': ['admit_attribution', 'crm_data'],
+            'cost_per_admit': ['admit_attribution', 'crm_data'],
+            'cpa': ['admit_attribution', 'crm_data'],
+            'funnel': ['admit_attribution', 'crm_data', 'call_data'],
+            'roi': ['admit_attribution', 'crm_data', 'campaign_performance'],
+            'attribution': ['admit_attribution', 'crm_data', 'call_data'],
+            'insurance': ['crm_data'],
+            'coverage': ['crm_data'],
+            'eligibility': ['crm_data'],
+            'deductible': ['crm_data'],
+            'vob': ['crm_data'],
+            'verification': ['crm_data'],
+            'landing_page': ['call_data'],
+            'bounce_rate': ['call_data'],
+            'website': ['call_data'],
+            'traffic': ['call_data'],
+            'session': ['call_data'],
+            'device': ['call_data'],
+            'site_search': ['call_data'],
+            'geographic': ['geographic_performance', 'call_data'],
+            'state': ['geographic_performance', 'call_data'],
+            'city': ['geographic_performance', 'call_data'],
+            'location': ['geographic_performance', 'call_data'],
+            'region': ['geographic_performance', 'call_data'],
+            'where': ['geographic_performance', 'call_data'],
         }
 
         for metric in metrics_focus:
@@ -939,6 +984,11 @@ class EnhancedDataFetcher:
                         'outcome': c.call_outcome,
                         'gender': c.caller_gender,
                         'age': c.caller_age,
+                        'gclid': c.gclid,
+                        'keyword': c.keyword,
+                        'search_term': c.search_term,
+                        'landing_page_url': c.landing_page_url,
+                        'tracking_number': getattr(c, 'tracking_number', None),
                         'city': c.city,
                         'state': c.state,
                     }
@@ -950,6 +1000,76 @@ class EnhancedDataFetcher:
             logger.error(f"Error fetching call data: {str(e)}")
             self.db.rollback()
             return {}
+
+    async def fetch_call_attribution_chain(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+    ) -> List[Dict]:
+        """
+        Build full attribution chains: keyword → click → call → lead → admit.
+
+        Joins call_level_data (via gclid) → crm_enhancement to trace calls
+        through to lead outcomes.
+        """
+        try:
+            from sqlalchemy import text as sa_text
+
+            logger.info("Fetching call attribution chains")
+
+            rows = self.db.execute(sa_text("""
+                SELECT
+                    cld.keyword,
+                    cld.search_term,
+                    cld.landing_page_url,
+                    cld.campaign_id,
+                    COUNT(DISTINCT cld.call_id) AS total_calls,
+                    COUNT(DISTINCT crm.id) AS leads_from_calls,
+                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified,
+                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
+                    AVG(cld.call_duration_seconds) AS avg_call_duration
+                FROM call_level_data cld
+                LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL
+                WHERE cld.call_datetime >= :start_date
+                  AND cld.call_datetime <= :end_date
+                  AND cld.gclid IS NOT NULL
+                  {campaign_filter}
+                GROUP BY cld.keyword, cld.search_term, cld.landing_page_url, cld.campaign_id
+                ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC
+                LIMIT 50
+            """.format(
+                campaign_filter="AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            )), {
+                "start_date": start_date,
+                "end_date": end_date,
+                **({"campaign_ids": campaign_ids} if campaign_ids else {}),
+            }).fetchall()
+
+            results = []
+            for row in rows:
+                keyword, search_term, landing_page, cid, calls, leads, vob, admits, avg_dur = row
+                results.append({
+                    "keyword": keyword,
+                    "search_term": search_term,
+                    "landing_page_url": landing_page,
+                    "campaign_id": cid,
+                    "total_calls": calls,
+                    "leads_from_calls": leads,
+                    "vob_verified": vob or 0,
+                    "admitted": admits or 0,
+                    "avg_call_duration": round(float(avg_dur), 1) if avg_dur else 0,
+                    "call_to_lead_rate": round(leads / calls * 100, 2) if calls else 0,
+                    "lead_to_admit_rate": round((admits or 0) / leads * 100, 2) if leads else 0,
+                })
+
+            logger.info(f"Call attribution chains: {len(results)} keyword/search_term combinations")
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching call attribution chains: {e}")
+            self.db.rollback()
+            return []
 
     async def _fetch_aggregated_call_data(
         self,
@@ -1108,20 +1228,487 @@ class EnhancedDataFetcher:
                 status = lead.status or 'Unknown'
                 status_dist[status] = status_dist.get(status, 0) + 1
 
-            return {
+            # Insurance / B.E.N. aggregation
+            insurance_data = self._aggregate_insurance_data(leads)
+
+            result = {
                 'total_leads': total_leads,
                 'vob_verified': vob_verified,
                 'vob_verification_rate': round(vob_verified / total_leads * 100, 2) if total_leads > 0 else 0,
                 'admitted': admitted,
                 'admission_rate': round(admitted / total_leads * 100, 2) if total_leads > 0 else 0,
                 'status_distribution': status_dist,
-                'leads_per_campaign': self._group_by_campaign(leads)
+                'leads_per_campaign': self._group_by_campaign(leads),
             }
+
+            if insurance_data:
+                result['insurance'] = insurance_data
+
+            return result
 
         except Exception as e:
             logger.error(f"Error fetching CRM data: {str(e)}")
             self.db.rollback()
             return {}
+
+    def _aggregate_insurance_data(self, leads: List) -> Optional[Dict]:
+        """Aggregate B.E.N. insurance data from CRM leads."""
+        try:
+            leads_with_coverage = [l for l in leads if l.ben_coverage_status]
+            if not leads_with_coverage:
+                return None
+
+            total = len(leads)
+            active = sum(1 for l in leads_with_coverage if l.ben_coverage_status and (l.ben_coverage_status or '').strip().lower() == 'active')
+            inactive = len(leads_with_coverage) - active
+
+            # Deductible stats
+            deductibles = [
+                float(l.ben_deductible_remaining)
+                for l in leads_with_coverage
+                if l.ben_deductible_remaining is not None
+            ]
+            avg_deductible = round(sum(deductibles) / len(deductibles), 2) if deductibles else None
+
+            # Out-of-pocket remaining
+            oop_values = [
+                float(l.ben_oop_remaining)
+                for l in leads_with_coverage
+                if l.ben_oop_remaining is not None
+            ]
+            avg_oop = round(sum(oop_values) / len(oop_values), 2) if oop_values else None
+
+            # Coverage rate by campaign
+            coverage_by_campaign = {}
+            for lead in leads:
+                cname = lead.campaign_name or 'Unknown'
+                if cname not in coverage_by_campaign:
+                    coverage_by_campaign[cname] = {'total': 0, 'active': 0, 'admitted': 0}
+                coverage_by_campaign[cname]['total'] += 1
+                if lead.ben_coverage_status and 'active' in (lead.ben_coverage_status or '').lower():
+                    coverage_by_campaign[cname]['active'] += 1
+                if lead.admitted:
+                    coverage_by_campaign[cname]['admitted'] += 1
+
+            campaign_insurance = []
+            for cname, data in coverage_by_campaign.items():
+                if data['total'] > 0:
+                    campaign_insurance.append({
+                        'campaign_name': cname,
+                        'total_leads': data['total'],
+                        'active_coverage': data['active'],
+                        'coverage_rate': round(data['active'] / data['total'] * 100, 1),
+                        'admitted': data['admitted'],
+                        'admit_rate_with_coverage': round(
+                            data['admitted'] / data['active'] * 100, 1
+                        ) if data['active'] > 0 else 0,
+                    })
+
+            campaign_insurance.sort(key=lambda c: c['coverage_rate'], reverse=True)
+
+            # Admission rate: insured vs uninsured
+            insured_admits = sum(
+                1 for l in leads
+                if l.admitted and l.ben_coverage_status and (l.ben_coverage_status or '').strip().lower() == 'active'
+            )
+            uninsured_admits = sum(
+                1 for l in leads
+                if l.admitted and (not l.ben_coverage_status or (l.ben_coverage_status or '').strip().lower() != 'active')
+            )
+
+            return {
+                'leads_checked': len(leads_with_coverage),
+                'coverage_rate': round(active / total * 100, 1) if total > 0 else 0,
+                'active_coverage': active,
+                'inactive_coverage': inactive,
+                'avg_deductible_remaining': avg_deductible,
+                'avg_oop_remaining': avg_oop,
+                'insured_admit_count': insured_admits,
+                'uninsured_admit_count': uninsured_admits,
+                'coverage_by_campaign': campaign_insurance,
+            }
+        except Exception as e:
+            logger.warning(f"Error aggregating insurance data: {e}")
+            return None
+
+    async def fetch_admit_attribution_google(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
+    ) -> Dict:
+        """
+        Cost-per-admit attribution for Google Ads.
+
+        Joins crm_enhancement (admits) → campaign_performance (spend) on campaign_id
+        to compute per-campaign: admits, spend, cost_per_admit, leads, lead_to_admit_rate.
+        """
+        try:
+            from sqlalchemy import text as sa_text, cast, Float
+
+            logger.info("Fetching Google Ads admit attribution")
+
+            # ---- Per-campaign admit counts from CRM ----
+            crm_query = self.db.query(
+                CRMEnhancement.campaign_id,
+                CRMEnhancement.campaign_name,
+                func.count(CRMEnhancement.id).label("total_leads"),
+                func.sum(
+                    func.cast(CRMEnhancement.vob_verified, Integer)
+                ).label("vob_verified"),
+                func.sum(
+                    func.cast(CRMEnhancement.admitted, Integer)
+                ).label("admitted"),
+            ).filter(
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date,
+                CRMEnhancement.campaign_id.isnot(None),
+            )
+
+            if campaign_ids:
+                crm_query = crm_query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+
+            crm_query = crm_query.group_by(
+                CRMEnhancement.campaign_id, CRMEnhancement.campaign_name
+            )
+            crm_rows = crm_query.all()
+
+            if not crm_rows:
+                logger.info("No CRM leads with campaign_id found for attribution")
+                return {}
+
+            # Collect campaign IDs that have CRM data
+            crm_campaign_ids = [r[0] for r in crm_rows if r[0]]
+
+            # ---- Per-campaign spend from campaign_performance ----
+            spend_query = self.db.query(
+                CampaignPerformance.campaign_id,
+                func.sum(CampaignPerformance.cost_micros).label("total_cost_micros"),
+                func.sum(CampaignPerformance.clicks).label("total_clicks"),
+                func.sum(CampaignPerformance.impressions).label("total_impressions"),
+                func.sum(CampaignPerformance.conversions).label("total_conversions"),
+            ).filter(
+                CampaignPerformance.date >= start_date,
+                CampaignPerformance.date <= end_date,
+                CampaignPerformance.campaign_id.in_(crm_campaign_ids),
+            )
+
+            if customer_ids:
+                spend_query = spend_query.filter(
+                    CampaignPerformance.customer_id.in_(customer_ids)
+                )
+
+            spend_query = spend_query.group_by(CampaignPerformance.campaign_id)
+            spend_rows = {r[0]: r for r in spend_query.all()}
+
+            # ---- Combine ----
+            campaigns = []
+            totals = {"leads": 0, "admitted": 0, "vob_verified": 0, "spend": 0.0}
+
+            for row in crm_rows:
+                cid, cname, leads_count, vob, admits = row
+                spend_row = spend_rows.get(cid)
+                spend_dollars = (spend_row[1] / 1_000_000) if spend_row and spend_row[1] else 0.0
+
+                cost_per_admit = round(spend_dollars / admits, 2) if admits else None
+                lead_to_admit = round(admits / leads_count * 100, 2) if leads_count else 0
+
+                campaigns.append({
+                    "campaign_id": cid,
+                    "campaign_name": cname or "Unknown",
+                    "leads": leads_count,
+                    "vob_verified": vob or 0,
+                    "admitted": admits or 0,
+                    "spend": round(spend_dollars, 2),
+                    "cost_per_admit": cost_per_admit,
+                    "lead_to_admit_rate": lead_to_admit,
+                    "cost_per_lead": round(spend_dollars / leads_count, 2) if leads_count and spend_dollars else None,
+                })
+
+                totals["leads"] += leads_count
+                totals["admitted"] += admits or 0
+                totals["vob_verified"] += vob or 0
+                totals["spend"] += spend_dollars
+
+            campaigns.sort(key=lambda c: c["admitted"] or 0, reverse=True)
+
+            totals["cost_per_admit"] = (
+                round(totals["spend"] / totals["admitted"], 2)
+                if totals["admitted"] else None
+            )
+            totals["lead_to_admit_rate"] = (
+                round(totals["admitted"] / totals["leads"] * 100, 2)
+                if totals["leads"] else 0
+            )
+
+            logger.info(
+                f"Admit attribution: {totals['admitted']} admits from "
+                f"{totals['leads']} leads across {len(campaigns)} campaigns, "
+                f"overall CPA=${totals['cost_per_admit']}"
+            )
+
+            return {
+                "campaigns": campaigns,
+                "totals": totals,
+            }
+
+        except Exception as e:
+            logger.error(f"Error fetching admit attribution (Google): {e}")
+            self.db.rollback()
+            return {}
+
+    async def fetch_keyword_admit_attribution(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+    ) -> List[Dict]:
+        """
+        Keyword-level admit attribution.
+
+        Joins crm_enhancement (via ad_group_name or call_level_data keyword)
+        to keyword_performance for cost-per-admit by keyword.
+        """
+        try:
+            logger.info("Fetching keyword-level admit attribution")
+
+            # CRM leads have ad_group_name but not keyword directly.
+            # CallLevelData has keyword + gclid, and CRM has gclid.
+            # Best path: CRM.gclid → CallLevelData.gclid → CallLevelData.keyword
+            from sqlalchemy import text as sa_text
+
+            rows = self.db.execute(sa_text("""
+                SELECT
+                    cld.keyword,
+                    COUNT(DISTINCT crm.id) AS total_leads,
+                    COUNT(DISTINCT CASE WHEN crm.admitted = true THEN crm.id END) AS admitted,
+                    COUNT(DISTINCT CASE WHEN crm.vob_verified = true THEN crm.id END) AS vob_verified
+                FROM crm_enhancement crm
+                JOIN call_level_data cld ON crm.gclid = cld.gclid
+                WHERE crm.lead_created_at >= :start_date
+                  AND crm.lead_created_at <= :end_date
+                  AND cld.keyword IS NOT NULL
+                  AND cld.keyword != ''
+                  AND crm.gclid IS NOT NULL
+                  {campaign_filter}
+                GROUP BY cld.keyword
+                ORDER BY admitted DESC, total_leads DESC
+                LIMIT 50
+            """.format(
+                campaign_filter="AND crm.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
+            )), {
+                "start_date": start_date,
+                "end_date": end_date,
+                **({"campaign_ids": campaign_ids} if campaign_ids else {}),
+            }).fetchall()
+
+            results = []
+            for row in rows:
+                keyword, leads_count, admits, vob = row
+                results.append({
+                    "keyword": keyword,
+                    "leads": leads_count,
+                    "admitted": admits,
+                    "vob_verified": vob,
+                    "lead_to_admit_rate": round(admits / leads_count * 100, 2) if leads_count else 0,
+                })
+
+            logger.info(f"Keyword attribution: {len(results)} keywords with lead data")
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching keyword admit attribution: {e}")
+            self.db.rollback()
+            return []
+
+    async def fetch_search_term_admit_attribution(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+    ) -> List[Dict]:
+        """
+        Search-term-level admit attribution.
+
+        Uses crm_enhancement.search_term (populated by search term attribution)
+        to map search terms → admits.
+        """
+        try:
+            logger.info("Fetching search-term-level admit attribution")
+
+            query = self.db.query(
+                CRMEnhancement.search_term,
+                func.count(CRMEnhancement.id).label("total_leads"),
+                func.sum(
+                    func.cast(CRMEnhancement.admitted, Integer)
+                ).label("admitted"),
+                func.sum(
+                    func.cast(CRMEnhancement.vob_verified, Integer)
+                ).label("vob_verified"),
+            ).filter(
+                CRMEnhancement.lead_created_at >= start_date,
+                CRMEnhancement.lead_created_at <= end_date,
+                CRMEnhancement.search_term.isnot(None),
+                CRMEnhancement.search_term != '',
+            )
+
+            if campaign_ids:
+                query = query.filter(CRMEnhancement.campaign_id.in_(campaign_ids))
+
+            query = query.group_by(CRMEnhancement.search_term).order_by(
+                func.sum(
+                    func.cast(CRMEnhancement.admitted, Integer)
+                ).desc(),
+                func.count(CRMEnhancement.id).desc(),
+            ).limit(50)
+
+            rows = query.all()
+
+            results = []
+            for row in rows:
+                search_term, leads_count, admits, vob = row
+                results.append({
+                    "search_term": search_term,
+                    "leads": leads_count,
+                    "admitted": admits or 0,
+                    "vob_verified": vob or 0,
+                    "lead_to_admit_rate": round((admits or 0) / leads_count * 100, 2) if leads_count else 0,
+                })
+
+            logger.info(f"Search term attribution: {len(results)} terms with lead data")
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching search term admit attribution: {e}")
+            self.db.rollback()
+            return []
+
+    async def fetch_geographic_performance(
+        self,
+        campaign_ids: Optional[List[int]],
+        start_date: date_type,
+        end_date: date_type,
+        customer_ids: Optional[List[int]] = None,
+    ) -> List[Dict]:
+        """
+        Fetch geographic performance data from the geographic_performance table.
+
+        Returns per-state: impressions, clicks, cost, conversions, CPA.
+        Cross-references with call origin data when available.
+        """
+        try:
+            from sqlalchemy import text as sa_text
+
+            logger.info("Fetching geographic performance data")
+
+            filters = ["g.date >= :start_date", "g.date <= :end_date"]
+            params: dict = {"start_date": start_date, "end_date": end_date}
+
+            if campaign_ids:
+                filters.append("g.campaign_id = ANY(:campaign_ids)")
+                params["campaign_ids"] = campaign_ids
+            if customer_ids:
+                filters.append("g.customer_id = ANY(:customer_ids)")
+                params["customer_ids"] = customer_ids
+
+            where_clause = " AND ".join(filters)
+
+            rows = self.db.execute(sa_text(f"""
+                SELECT
+                    g.target_state_name,
+                    g.target_city_name,
+                    SUM(g.impressions) AS impressions,
+                    SUM(g.clicks) AS clicks,
+                    SUM(g.cost_micros) / 1000000.0 AS cost,
+                    SUM(g.conversions) AS conversions,
+                    AVG(g.click_through_rate) AS avg_ctr
+                FROM geographic_performance g
+                WHERE {where_clause}
+                GROUP BY g.target_state_name, g.target_city_name
+                ORDER BY SUM(g.cost_micros) DESC
+                LIMIT 50
+            """), params).fetchall()
+
+            results = []
+            for row in rows:
+                state, city, impressions, clicks, cost, conversions, ctr = row
+                cost_val = float(cost) if cost else 0
+                conv_val = float(conversions) if conversions else 0
+
+                results.append({
+                    "state": state or "Unknown",
+                    "city": city or "",
+                    "impressions": impressions or 0,
+                    "clicks": clicks or 0,
+                    "cost": round(cost_val, 2),
+                    "conversions": round(conv_val, 2),
+                    "ctr": round(float(ctr) * 100, 2) if ctr else 0,
+                    "cpa": round(cost_val / conv_val, 2) if conv_val > 0 else None,
+                })
+
+            # Cross-reference with call origin data
+            # Note: geographic_performance uses full state names (e.g. "Florida")
+            # while call_level_data.state may use abbreviations (e.g. "FL").
+            # We build a lookup keyed by both formats for robust matching.
+            if results:
+                call_states = {}
+                try:
+                    call_rows = self.db.execute(sa_text("""
+                        SELECT state, COUNT(*) as call_count
+                        FROM call_level_data
+                        WHERE call_datetime >= :start_date
+                          AND call_datetime <= :end_date
+                          AND state IS NOT NULL
+                        GROUP BY state
+                    """), {"start_date": start_date, "end_date": end_date}).fetchall()
+                    # Build lookup keyed by both raw value and upper-cased for case-insensitive matching
+                    for r in call_rows:
+                        call_states[r[0]] = r[1]
+                        call_states[r[0].upper()] = r[1]
+                        call_states[r[0].lower()] = r[1]
+                except Exception:
+                    pass
+
+                # US state name → abbreviation map for cross-format matching
+                state_abbrev = {
+                    "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR",
+                    "california": "CA", "colorado": "CO", "connecticut": "CT", "delaware": "DE",
+                    "florida": "FL", "georgia": "GA", "hawaii": "HI", "idaho": "ID",
+                    "illinois": "IL", "indiana": "IN", "iowa": "IA", "kansas": "KS",
+                    "kentucky": "KY", "louisiana": "LA", "maine": "ME", "maryland": "MD",
+                    "massachusetts": "MA", "michigan": "MI", "minnesota": "MN", "mississippi": "MS",
+                    "missouri": "MO", "montana": "MT", "nebraska": "NE", "nevada": "NV",
+                    "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM", "new york": "NY",
+                    "north carolina": "NC", "north dakota": "ND", "ohio": "OH", "oklahoma": "OK",
+                    "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI", "south carolina": "SC",
+                    "south dakota": "SD", "tennessee": "TN", "texas": "TX", "utah": "UT",
+                    "vermont": "VT", "virginia": "VA", "washington": "WA", "west virginia": "WV",
+                    "wisconsin": "WI", "wyoming": "WY",
+                }
+
+                for geo_result in results:
+                    state_name = geo_result["state"]
+                    # Try direct match first
+                    calls = call_states.get(state_name, 0)
+                    if not calls:
+                        # Try abbreviation lookup (geo has full name, calls have abbreviation)
+                        abbrev = state_abbrev.get(state_name.lower(), "")
+                        calls = call_states.get(abbrev, 0)
+                    if not calls:
+                        # Try reverse: geo has abbreviation, calls have full name
+                        abbrev_to_name = {v: k for k, v in state_abbrev.items()}
+                        full_name = abbrev_to_name.get(state_name.upper(), "")
+                        calls = call_states.get(full_name, call_states.get(full_name.title(), 0))
+                    geo_result["calls_from_state"] = calls
+
+            logger.info(f"Geographic performance: {len(results)} state/city combinations")
+            return results
+
+        except Exception as e:
+            logger.error(f"Error fetching geographic performance: {e}")
+            self.db.rollback()
+            return []
 
     def _group_by_campaign(self, leads: List) -> Dict:
         """Group leads by campaign."""

@@ -8,7 +8,7 @@ from typing import Optional, Dict, Any, List
 import json
 from loguru import logger
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
+from datetime import date as date_type, datetime, timedelta
 
 from app.llm.llm_service import ClaudeService
 from app.llm.prompts import (
@@ -26,6 +26,7 @@ from app.llm.meta_data_fetcher import MetaDataFetcher
 from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContextExtractor, ConversationContext
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
+from app.llm.ga4_fetcher import GA4DataFetcher
 
 
 class InsightsGenerator:
@@ -58,6 +59,8 @@ class InsightsGenerator:
         self.smart_parser = SmartQueryParser(platform="meta")  # Default for Meta
         self.google_smart_parser = SmartQueryParser(platform="google")  # For Google Ads
         self.context_extractor = ConversationContextExtractor()
+        # GA4 website analytics
+        self.ga4_fetcher = GA4DataFetcher(db)
         logger.info("InsightsGenerator initialized with smart parser and conversation context support")
 
     async def generate_campaign_insight(
@@ -331,6 +334,36 @@ class InsightsGenerator:
                 comparisons=parsed['comparisons']
             )
 
+            # Fetch GA4 data if the user's query mentions website/GA4-related terms
+            # Note: parsed['metrics'] returns categories like 'performance', 'clicks' — not raw terms.
+            # So we check the user's query text directly for GA4-relevant keywords.
+            ga4_trigger_terms = {'landing page', 'bounce rate', 'website', 'traffic source',
+                                 'session', 'device', 'site search', 'ga4', 'google analytics',
+                                 'web analytics', 'page performance', 'mobile vs desktop'}
+            query_lower = user_message.lower()
+            if any(term in query_lower for term in ga4_trigger_terms):
+                try:
+                    # Convert date → datetime if needed (GA4 fetcher expects datetime)
+                    # Note: datetime is a subclass of date, so check type() exactly
+                    ga4_start = (
+                        datetime.combine(start_date, datetime.min.time())
+                        if type(start_date) is date_type
+                        else start_date
+                    )
+                    ga4_end = (
+                        datetime.combine(end_date, datetime.min.time())
+                        if type(end_date) is date_type
+                        else end_date
+                    )
+                    ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
+                        customer_ids=customer_ids,
+                        start_date=ga4_start,
+                        end_date=ga4_end,
+                    )
+                    comprehensive_data.update(ga4_data)
+                except Exception as e:
+                    logger.warning(f"Could not fetch GA4 data: {e}")
+
             # Log what data was actually fetched
             logger.info("DATA FETCHED:")
             for table_name, table_data in comprehensive_data.items():
@@ -373,11 +406,60 @@ class InsightsGenerator:
             if 'call_data' in comprehensive_data:
                 data_sources.append("Call Tracking (call duration, outcomes, demographics)")
             if 'crm_data' in comprehensive_data:
-                data_sources.append("CRM Data (leads, VOB verification, admissions)")
+                crm = comprehensive_data['crm_data']
+                if isinstance(crm, dict) and crm.get('insurance'):
+                    ins = crm['insurance']
+                    data_sources.append(
+                        f"CRM Data (leads, VOB verification, admissions) + Insurance Data "
+                        f"({ins.get('coverage_rate', 0)}% coverage rate, "
+                        f"avg deductible remaining: ${ins.get('avg_deductible_remaining', 'N/A')})"
+                    )
+                else:
+                    data_sources.append("CRM Data (leads, VOB verification, admissions)")
             if 'day_of_week_performance' in comprehensive_data and comprehensive_data['day_of_week_performance']:
                 data_sources.append("Day-of-Week Performance (aggregate metrics for each weekday: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday)")
             if 'change_events' in comprehensive_data and comprehensive_data['change_events']:
                 data_sources.append(f"Change History ({len(comprehensive_data['change_events'])} recent changes — who changed what, when, and why)")
+            if 'admit_attribution' in comprehensive_data and comprehensive_data['admit_attribution']:
+                attr = comprehensive_data['admit_attribution']
+                totals = attr.get('totals', {})
+                data_sources.append(
+                    f"Admission Attribution ({totals.get('admitted', 0)} admits from "
+                    f"{totals.get('leads', 0)} leads, overall cost-per-admit: "
+                    f"${totals.get('cost_per_admit', 'N/A')})"
+                )
+            if 'keyword_admit_attribution' in comprehensive_data and comprehensive_data['keyword_admit_attribution']:
+                data_sources.append(
+                    f"Keyword Admit Attribution ({len(comprehensive_data['keyword_admit_attribution'])} keywords with lead-to-admit data)"
+                )
+            if 'search_term_admit_attribution' in comprehensive_data and comprehensive_data['search_term_admit_attribution']:
+                data_sources.append(
+                    f"Search Term Admit Attribution ({len(comprehensive_data['search_term_admit_attribution'])} search terms with lead-to-admit data)"
+                )
+            if 'call_attribution_chain' in comprehensive_data and comprehensive_data['call_attribution_chain']:
+                data_sources.append(
+                    f"Call Attribution Chains ({len(comprehensive_data['call_attribution_chain'])} keyword→call→lead→admit chains)"
+                )
+            if 'geographic_performance' in comprehensive_data and comprehensive_data['geographic_performance']:
+                data_sources.append(
+                    f"Geographic Performance ({len(comprehensive_data['geographic_performance'])} locations with spend, conversions, and call origin cross-reference)"
+                )
+            if 'ga4_landing_pages' in comprehensive_data and comprehensive_data['ga4_landing_pages']:
+                data_sources.append(
+                    f"GA4 Landing Pages ({len(comprehensive_data['ga4_landing_pages'])} pages with bounce rate, session duration, conversions)"
+                )
+            if 'ga4_traffic_sources' in comprehensive_data and comprehensive_data['ga4_traffic_sources']:
+                data_sources.append(
+                    f"GA4 Traffic Sources ({len(comprehensive_data['ga4_traffic_sources'])} source/medium combinations)"
+                )
+            if 'ga4_devices' in comprehensive_data and comprehensive_data['ga4_devices']:
+                data_sources.append(
+                    f"GA4 Device Performance ({len(comprehensive_data['ga4_devices'])} device categories — mobile vs desktop gaps)"
+                )
+            if 'ga4_site_search' in comprehensive_data and comprehensive_data['ga4_site_search']:
+                data_sources.append(
+                    f"GA4 Site Search ({len(comprehensive_data['ga4_site_search'])} on-site search terms — user intent signals)"
+                )
 
             # Determine campaign context for the prompt
             # Use parsed facilities if available, otherwise use inherited matched_campaigns
@@ -1229,6 +1311,34 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
 
             logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
                        f"{len(meta_data.get('ads', []))} ads")
+
+            # 10b. Fetch admit attribution for Meta
+            try:
+                admit_attr = self.meta_data_fetcher.fetch_admit_attribution(
+                    account_ids=effective_account_ids,
+                    campaign_ids=campaign_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                if admit_attr:
+                    meta_data["admit_attribution"] = admit_attr
+                    totals = admit_attr.get("totals", {})
+                    logger.info(
+                        f"Meta admit attribution: {totals.get('admitted', 0)} admits, "
+                        f"CPA=${totals.get('cost_per_admit', 'N/A')}"
+                    )
+
+                ad_attr = self.meta_data_fetcher.fetch_ad_level_attribution(
+                    account_ids=effective_account_ids,
+                    campaign_ids=campaign_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                if ad_attr:
+                    meta_data["ad_level_attribution"] = ad_attr
+                    logger.info(f"Meta ad-level attribution: {len(ad_attr)} ads with lead data")
+            except Exception as e:
+                logger.warning(f"Could not fetch Meta admit attribution: {e}")
 
             # 11. Optionally fetch Google data for comparison
             google_data = None
