@@ -37,7 +37,7 @@ SALESFORCE SETUP (Record-Triggered Flow):
 import logging
 import re
 from xml.etree import ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List
 
 from fastapi import APIRouter, Request, Depends
@@ -214,8 +214,9 @@ async def salesforce_dnc_webhook(
 
     Always stores the raw SF status in sf_status_override on matched leads.
 
-    Special case: "Attempted Contact" on leads >24h old activates them in the
-    dialer queue (keep_in_dialer=True, dialer_status='new').
+    Special case: "Attempted Contact" schedules leads for the dialer queue
+    24h after the status change (keep_in_dialer=True, dialer_status='scheduled',
+    next_retry_at=now+24h).
 
     Three-tier allowlist model (for all other statuses):
     1. DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
@@ -276,7 +277,7 @@ async def salesforce_dnc_webhook(
                 logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone matching")
 
             # ================================================================
-            # SPECIAL CASE: "Attempted Contact" → activate lead if >24h old
+            # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 24h
             # ================================================================
             if status == "attempted contact":
                 ac_query = db.query(PowerDialerLead).filter(match_filter)
@@ -289,33 +290,21 @@ async def salesforce_dnc_webhook(
                     continue
 
                 now = datetime.utcnow()
+                activate_at = now + timedelta(hours=24)
                 for lead in matching_leads:
                     lead.sf_status_override = raw_status
                     lead.updated_at = now
-
-                    # Calculate lead age
-                    effective_created = lead.created_time or lead.created_at
-                    if effective_created and hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
-                        effective_created = effective_created.replace(tzinfo=None)
-                    age_hours = (now - effective_created).total_seconds() / 3600 if effective_created else 9999
-
-                    if age_hours > 24:
-                        lead.keep_in_dialer = True
-                        lead.dialer_status = 'new'
-                        lead.blocked_at = None
-                        lead.blocked_reason = None
-                        lead.attempts = 0
-                        lead.next_retry_at = None
-                        activated_count += 1
-                        logger.info(
-                            f"[SF-WEBHOOK] ACTIVATED lead {lead.id} ({lead.phone_number}) - "
-                            f"'Attempted Contact' + age {age_hours:.1f}h > 24h, SF ID: {sf_id}"
-                        )
-                    else:
-                        logger.info(
-                            f"[SF-WEBHOOK] Lead {lead.id} ({lead.phone_number}) - "
-                            f"'Attempted Contact' but age {age_hours:.1f}h <= 24h, status stored only"
-                        )
+                    lead.keep_in_dialer = True
+                    lead.dialer_status = 'scheduled'
+                    lead.next_retry_at = activate_at
+                    lead.blocked_at = None
+                    lead.blocked_reason = None
+                    lead.attempts = 0
+                    activated_count += 1
+                    logger.info(
+                        f"[SF-WEBHOOK] SCHEDULED lead {lead.id} ({lead.phone_number}) - "
+                        f"'Attempted Contact' → will enter queue at {activate_at.isoformat()}, SF ID: {sf_id}"
+                    )
 
                 continue
 
