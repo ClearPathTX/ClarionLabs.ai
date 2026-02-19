@@ -617,7 +617,7 @@ async def google_ads_authorize(
     """
     logger.info(f"Google Ads OAuth authorize requested by user: {current_user.id}")
 
-    if not settings.GOOGLE_ADS_CLIENT_ID or not settings.GOOGLE_ADS_CLIENT_SECRET:
+    if not settings.GOOGLE_SAAS_CLIENT_ID or not settings.GOOGLE_SAAS_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="Google Ads OAuth not configured. Please contact support.",
@@ -632,7 +632,7 @@ async def google_ads_authorize(
     )
 
     params = {
-        "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+        "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
         "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
         "scope": "https://www.googleapis.com/auth/adwords",
         "response_type": "code",
@@ -688,8 +688,8 @@ async def google_ads_callback(
             token_response = await client.post(
                 "https://oauth2.googleapis.com/token",
                 data={
-                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_SAAS_CLIENT_SECRET,
                     "code": code,
                     "grant_type": "authorization_code",
                     "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
@@ -778,7 +778,7 @@ async def ga4_authorize(
     """
     logger.info(f"GA4 OAuth authorize requested by user: {current_user.id}")
 
-    if not settings.GOOGLE_ADS_CLIENT_ID or not settings.GOOGLE_ADS_CLIENT_SECRET:
+    if not settings.GOOGLE_SAAS_CLIENT_ID or not settings.GOOGLE_SAAS_CLIENT_SECRET:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="GA4 OAuth not configured. Please contact support.",
@@ -793,7 +793,7 @@ async def ga4_authorize(
     )
 
     params = {
-        "client_id": settings.GOOGLE_ADS_CLIENT_ID,
+        "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
         "redirect_uri": settings.GA4_OAUTH_REDIRECT_URI,
         "scope": "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/analytics",
         "response_type": "code",
@@ -849,8 +849,8 @@ async def ga4_callback(
             token_response = await client.post(
                 "https://oauth2.googleapis.com/token",
                 data={
-                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_SAAS_CLIENT_SECRET,
                     "code": code,
                     "grant_type": "authorization_code",
                     "redirect_uri": settings.GA4_OAUTH_REDIRECT_URI,
@@ -1938,8 +1938,8 @@ def _discover_google_ads_accounts(organization_id: str) -> None:
         from google.ads.googleads.client import GoogleAdsClient
 
         client_config = {
-            "client_id": settings.GOOGLE_ADS_CLIENT_ID,
-            "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+            "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
+            "client_secret": settings.GOOGLE_SAAS_CLIENT_SECRET,
             "refresh_token": refresh_token,
             "developer_token": settings.GOOGLE_ADS_DEVELOPER_TOKEN,
             "use_proto_plus": True,
@@ -2106,8 +2106,8 @@ def _discover_ga4_properties(organization_id: str) -> None:
             token=access_token,
             refresh_token=refresh_token,
             token_uri="https://oauth2.googleapis.com/token",
-            client_id=settings.GOOGLE_ADS_CLIENT_ID,
-            client_secret=settings.GOOGLE_ADS_CLIENT_SECRET,
+            client_id=settings.GOOGLE_SAAS_CLIENT_ID,
+            client_secret=settings.GOOGLE_SAAS_CLIENT_SECRET,
             scopes=[
                 "https://www.googleapis.com/auth/analytics.readonly",
                 "https://www.googleapis.com/auth/analytics",

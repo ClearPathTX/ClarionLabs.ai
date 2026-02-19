@@ -56,7 +56,7 @@ class User(Base):
     facility_address = Column(String(500), nullable=True)  # Full address
     facility_phone = Column(String(20), nullable=True)  # Contact phone
     facility_tax_id = Column(String(20), nullable=True)  # Tax ID / EIN (optional)
-    facility_service_codes = Column(ARRAY(String), nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
+    facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")

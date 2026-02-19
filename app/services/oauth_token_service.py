@@ -260,8 +260,8 @@ async def refresh_google_token(connection: OrganizationOAuthConnection, db: Sess
                 "https://oauth2.googleapis.com/token",
                 data={
                     "grant_type": "refresh_token",
-                    "client_id": settings.GOOGLE_ADS_CLIENT_ID,
-                    "client_secret": settings.GOOGLE_ADS_CLIENT_SECRET,
+                    "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
+                    "client_secret": settings.GOOGLE_SAAS_CLIENT_SECRET,
                     "refresh_token": refresh_token,
                 },
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
