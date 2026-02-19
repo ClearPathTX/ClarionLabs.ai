@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.encryption import encrypt_token, decrypt_token
-from app.db.session import get_db
+from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account, DataSyncJob,
@@ -52,7 +52,11 @@ from app.services.oauth_token_service import (
 
 
 def _get_user_org_id(user_id: int, db: Session) -> str:
-    """Get the primary organization_id for a user via OrganizationMember."""
+    """Get the primary organization_id for a user via OrganizationMember.
+
+    Also activates RLS on the db session so subsequent queries on
+    tenant-isolated tables return the correct rows.
+    """
     member = db.query(OrganizationMember).filter(
         OrganizationMember.user_id == user_id,
         OrganizationMember.status == 'active'
@@ -62,6 +66,7 @@ def _get_user_org_id(user_id: int, db: Session) -> str:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No organization membership found"
         )
+    activate_rls(db, member.organization_id)
     return member.organization_id
 
 router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
@@ -682,6 +687,9 @@ async def google_ads_callback(
     user_id = int(state_data["user_id"])
     org_id = state_data["organization_id"]
 
+    # Activate RLS for this org so INSERT/SELECT on tenant-isolated tables works
+    activate_rls(db, org_id)
+
     # Exchange code for tokens
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -842,6 +850,9 @@ async def ga4_callback(
 
     user_id = int(state_data["user_id"])
     org_id = state_data["organization_id"]
+
+    # Activate RLS for this org so INSERT/SELECT on tenant-isolated tables works
+    activate_rls(db, org_id)
 
     # Exchange code for tokens
     try:
@@ -1092,6 +1103,9 @@ async def salesforce_callback(
 
     # Get org_id from state
     org_id = state_data.get("organization_id")
+
+    # Activate RLS for this org so INSERT/SELECT on tenant-isolated tables works
+    activate_rls(db, org_id)
 
     # Store connection in database
     existing_connection = db.query(OrganizationOAuthConnection).filter(
@@ -1617,6 +1631,10 @@ async def meta_ads_callback(
     user_id = int(state_data["user_id"])
     org_id = state_data.get("organization_id")
     logger.info(f"Meta OAuth callback for user: {user_id}, org: {org_id}")
+
+    # Activate RLS for this org so INSERT/SELECT on tenant-isolated tables works
+    if org_id:
+        activate_rls(db, org_id)
 
     # Exchange code for access token
     try:

@@ -17,7 +17,7 @@ from loguru import logger
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, func, case, extract
 
-from app.db.session import get_db
+from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     OrganizationMember,
     OrganizationMetaAdsAccount,
@@ -31,7 +31,11 @@ from app.models.saas_models import SaaSUser
 
 
 def _get_user_org_id(user_id: int, db: Session) -> str:
-    """Get the primary organization_id for a user via OrganizationMember."""
+    """Get the primary organization_id for a user via OrganizationMember.
+
+    Also activates RLS on the db session so subsequent queries on
+    tenant-isolated tables return the correct rows.
+    """
     member = db.query(OrganizationMember).filter(
         OrganizationMember.user_id == user_id,
         OrganizationMember.status == 'active'
@@ -41,6 +45,7 @@ def _get_user_org_id(user_id: int, db: Session) -> str:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No organization membership found"
         )
+    activate_rls(db, member.organization_id)
     return member.organization_id
 
 
