@@ -25,6 +25,7 @@ from app.llm.meta_query_parser import MetaQueryParser, Platform
 from app.llm.meta_data_fetcher import MetaDataFetcher
 from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContextExtractor, ConversationContext
+from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 
 
 class InsightsGenerator:
@@ -483,6 +484,16 @@ If the user asks about changes, modifications, or what happened to campaigns, an
 Present changes in a clear markdown table when possible with columns: Date, Who, Resource Type, Operation, Campaign, Details.
 """
 
+            # Inject proven patterns from ML feedback loop
+            try:
+                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns_section = format_patterns_for_prompt(patterns)
+                if patterns_section:
+                    enhanced_prompt += patterns_section
+                    logger.info(f"Injected {len(patterns)} proven patterns into Google Ads prompt")
+            except Exception as e:
+                logger.warning(f"Could not inject proven patterns: {e}")
+
             # Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
@@ -607,6 +618,47 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             logger.info(f"Fetched {len(negative_recs)} negative recommendations")
             logger.info(f"Fetched {len(search_term_perf)} search term performance records")
 
+            # Run search term optimizer for learning-adjusted scores
+            optimizer_scores = []
+            try:
+                import pandas as pd
+                from app.ml.search_term_optimizer import SearchTermKeywordOptimizer
+
+                if search_term_perf:
+                    optimizer = SearchTermKeywordOptimizer(
+                        self.db, lookback_days=30
+                    )
+                    st_df = pd.DataFrame(search_term_perf)
+
+                    # Build benchmarks from the data
+                    benchmarks = {}
+                    if 'campaign_id' in st_df.columns:
+                        for cid in st_df['campaign_id'].unique():
+                            camp_data = st_df[st_df['campaign_id'] == cid]
+                            benchmarks[cid] = {
+                                'avg_ctr': float(camp_data['ctr'].mean()) if 'ctr' in camp_data else 0,
+                                'avg_cpa': float(camp_data['cost'].sum() / max(camp_data['conversions'].sum(), 1)) if 'cost' in camp_data else 0,
+                                'avg_conversion_rate': float(camp_data['conversions'].sum() / max(camp_data['clicks'].sum(), 1)) if 'conversions' in camp_data else 0,
+                            }
+
+                    scored_df = optimizer.score_keyword_opportunities(st_df, benchmarks)
+
+                    # Extract top scored terms for Claude context
+                    if 'opportunity_score' in scored_df.columns:
+                        top_scored = scored_df.nlargest(20, 'opportunity_score')
+                        optimizer_scores = [
+                            {
+                                "search_term": row.get("search_term", ""),
+                                "opportunity_score": round(float(row.get("opportunity_score", 0)), 1),
+                                "confidence": round(float(row.get("confidence", 0)), 1),
+                            }
+                            for _, row in top_scored.iterrows()
+                        ]
+                        logger.info(f"SearchTermOptimizer scored {len(scored_df)} terms, "
+                                    f"top 20 scores: {[s['opportunity_score'] for s in optimizer_scores[:5]]}")
+            except Exception as e:
+                logger.warning(f"Could not run search term optimizer scoring: {e}")
+
             # Build comprehensive context
             context = {
                 "search_term_keyword_recommendations": keyword_recs,
@@ -628,6 +680,10 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 }
             }
 
+            # Include optimizer scores if available
+            if optimizer_scores:
+                context["ml_scored_search_terms"] = optimizer_scores
+
             # Build enhanced system prompt with keyword recommendation context
             enhanced_prompt = f"""{SEARCH_TERM_OPPORTUNITY_ANALYSIS_PROMPT}
 
@@ -641,7 +697,19 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
 - {len(keyword_recs)} high-confidence keyword opportunities to add
 - {len(negative_recs)} high-risk keywords to block
 - {len(search_term_perf)} recent search term performance records
+{f'- {len(optimizer_scores)} ML-scored search terms with learning-adjusted opportunity scores (see ml_scored_search_terms in data)' if optimizer_scores else ''}
+
+{'## ML-Scored Search Terms (Learning-Adjusted)' + chr(10) + 'The ML system has scored these search terms based on historical patterns. Higher opportunity_score = better candidate for keyword creation:' + chr(10) + chr(10).join(f"- {s['search_term']}: score {s['opportunity_score']}, confidence {s['confidence']}" for s in optimizer_scores[:10]) if optimizer_scores else ''}
 """
+
+            # Inject proven patterns
+            try:
+                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns_section = format_patterns_for_prompt(patterns)
+                if patterns_section:
+                    enhanced_prompt += patterns_section
+            except Exception as e:
+                logger.warning(f"Could not inject proven patterns into search term prompt: {e}")
 
             # Generate insight using Claude
             response = await self.claude_service.generate_insight(
@@ -1198,6 +1266,16 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
             else:
                 system_prompt = META_ANALYST_SYSTEM_PROMPT
+
+            # Inject proven patterns from ML feedback loop
+            try:
+                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns_section = format_patterns_for_prompt(patterns)
+                if patterns_section:
+                    system_prompt += patterns_section
+                    logger.info(f"Injected {len(patterns)} proven patterns into Meta Ads prompt")
+            except Exception as e:
+                logger.warning(f"Could not inject proven patterns: {e}")
 
             # 14. Generate insight using Claude
             response = await self.claude_service.generate_insight(

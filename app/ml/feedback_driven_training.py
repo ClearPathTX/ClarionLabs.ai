@@ -297,13 +297,8 @@ def retrain_call_prediction_with_feedback(days: int = 120, apply_feedback: bool 
         logger.info("Training Call Prediction model...")
         model = CallPredictionModel(model_dir="./models/call_prediction")
 
-        # Pass weights to training if available
-        if sample_weights is not None:
-            # Note: This requires modification to CallPredictionModel.train() to accept weights
-            # For now, we'll train normally and track the feedback
-            metrics = model.train(df, test_size=0.2)
-        else:
-            metrics = model.train(df, test_size=0.2)
+        # Pass weights to training
+        metrics = model.train(df, test_size=0.2, sample_weights=sample_weights)
 
         # Generate new version
         is_learned = apply_feedback
@@ -413,7 +408,7 @@ def retrain_lead_prediction_with_feedback(days: int = 180, apply_feedback: bool 
         # Train model
         logger.info("Training Lead Prediction model...")
         model = LeadPredictionModel(model_dir="./models/lead_prediction")
-        metrics = model.train(df, test_size=0.2)
+        metrics = model.train(df, test_size=0.2, sample_weights=sample_weights)
 
         # Generate new version
         is_learned = apply_feedback

@@ -1624,3 +1624,4 @@ async def get_cross_platform_summary(
     except Exception as e:
         logger.error(f"Error getting cross-platform summary: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error getting summary: {str(e)}")
+
