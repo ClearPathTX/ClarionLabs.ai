@@ -625,3 +625,123 @@ def send_welcome_message(
 
     finally:
         db.close()
+
+
+@celery_app.task(
+    name="app.workers.mac_mini_polling_tasks.send_messenger_welcome",
+    time_limit=60,
+    soft_time_limit=45,
+)
+def send_messenger_welcome(
+    lead_id: int,
+    phone_number: str,
+    full_name: str = None,
+    facility_name: str = None,
+    organization_id: str = None,
+):
+    """
+    Celery task to send welcome message to new lead via Facebook Messenger.
+
+    Uses Customer Matching (phone + name) if no PSID is stored on the lead.
+    Records message in lead_messages with message_provider='messenger'.
+    Stores the returned PSID on the lead for future messaging.
+
+    Args:
+        lead_id: ID of the lead to message
+        phone_number: Lead phone number (for Customer Matching)
+        full_name: Lead name for personalization and Customer Matching
+        facility_name: Facility name for personalization
+        organization_id: Organization ID for tenant isolation
+    """
+    from app.services.fb_messenger_service import get_fb_messenger_service
+
+    service = get_fb_messenger_service()
+    if not service.is_configured:
+        logger.info(f"FB Messenger not configured, skipping welcome for lead {lead_id}")
+        return {"status": "skipped", "reason": "not_configured"}
+
+    db = get_unscoped_session()
+    try:
+        # Resolve organization_id from lead if not provided
+        lead = db.query(PowerDialerLead).filter(PowerDialerLead.id == lead_id).first()
+        if not lead:
+            logger.warning(f"Lead {lead_id} not found for Messenger welcome")
+            return {"status": "error", "error": "lead_not_found"}
+
+        if not organization_id and lead:
+            organization_id = lead.organization_id
+
+        # Build welcome message using shared template system
+        first_name = (full_name or "").split()[0] if full_name else ""
+        last_name = " ".join((full_name or "").split()[1:]) if full_name else ""
+
+        message_content, template_type_used = get_welcome_message(
+            facility_name=facility_name or "our facility",
+            first_name=first_name,
+            organization_id=organization_id,
+            db=db,
+        )
+
+        logger.info(
+            f"Sending Messenger welcome to lead {lead_id}: "
+            f"Template={template_type_used}, Message='{message_content[:80]}...'"
+        )
+
+        # Send via Messenger API
+        psid = lead.meta_psid if lead else None
+
+        if psid:
+            result = run_async(service.send_message_by_psid(
+                psid=psid,
+                text=message_content,
+                messaging_type="RESPONSE",
+                facility_name=facility_name,
+            ))
+        else:
+            result = run_async(service.send_message_by_phone(
+                phone_number=phone_number,
+                first_name=first_name,
+                last_name=last_name or first_name,
+                text=message_content,
+                facility_name=facility_name,
+            ))
+
+        # Record in lead_messages
+        db_message = LeadMessage(
+            lead_id=lead_id,
+            organization_id=organization_id,
+            direction='outbound',
+            content=message_content,
+            message_provider='messenger',
+            message_provider_id=result.get('message_id'),
+            status='sent' if result.get('success') else 'failed',
+            created_at=datetime.utcnow(),
+        )
+        db.add(db_message)
+
+        # Update lead tracking
+        if lead:
+            lead.messenger_welcome_sent_at = datetime.utcnow()
+            lead.messenger_welcome_status = 'sent' if result.get('success') else 'failed'
+            if result.get('recipient_id'):
+                lead.meta_psid = result['recipient_id']
+
+        db.commit()
+
+        status = "sent" if result.get("success") else "failed"
+        logger.info(f"Messenger welcome {status} for lead {lead_id}")
+
+        return {
+            "status": status,
+            "lead_id": lead_id,
+            "message_id": result.get("message_id"),
+            "psid": result.get("recipient_id"),
+            "error": result.get("error"),
+        }
+
+    except Exception as e:
+        logger.error(f"Error sending Messenger welcome for lead {lead_id}: {e}", exc_info=True)
+        return {"status": "error", "lead_id": lead_id, "error": str(e)}
+
+    finally:
+        db.close()
