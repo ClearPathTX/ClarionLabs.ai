@@ -36,6 +36,135 @@ logger = logging.getLogger(__name__)
 # Eastern timezone for business hours calculation
 EASTERN_TZ = ZoneInfo("America/New_York")
 
+# ---------------------------------------------------------------------------
+# Time-aware welcome message templates
+# ---------------------------------------------------------------------------
+TEMPLATE_BUSINESS_HOURS = (
+    "Hey, this is {facility_name} — we saw you submitted a form. "
+    "A live representative will reach out to you shortly."
+)
+
+TEMPLATE_AFTER_HOURS_WEEKDAY = (
+    "Hi {first_name}, I'm with {facility_name}. I just saw your form come through "
+    "and wanted to reach out.\n\n"
+    "We're outside of calling hours right now, but I'll be giving you a call "
+    "tomorrow to talk through your options and answer any questions.\n\n"
+    "What would be the best time to call you? (Morning, Afternoon, Evening)\n\n"
+    "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+)
+
+TEMPLATE_FRIDAY_WEEKEND = (
+    "Hi {first_name}, I'm with {facility_name}. I just received your form "
+    "and wanted to reach out right away.\n\n"
+    "We're outside of office hours for the weekend, but I'll be calling you on "
+    "Monday to go over your options and help you figure out next steps.\n\n"
+    "What time on Monday would be best for a quick call — morning, afternoon, or evening?\n\n"
+    "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
+)
+
+TEMPLATE_SALESFORCE_BUTTON = (
+    "Hey, thank you for reaching out to {facility_name} and taking the first step "
+    "toward your recovery. That takes real courage, and we're honored you contacted us.\n\n"
+    "Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
+    "specialists will try calling soon. Is there a best time to reach you?\n\n"
+    "You can reply to this message anytime, and someone will follow up shortly. "
+    "We're here to help."
+)
+
+# Map template_type values to hardcoded fallback strings
+_TEMPLATE_FALLBACKS = {
+    "business_hours": TEMPLATE_BUSINESS_HOURS,
+    "after_hours_weekday": TEMPLATE_AFTER_HOURS_WEEKDAY,
+    "friday_weekend": TEMPLATE_FRIDAY_WEEKEND,
+    "salesforce_button": TEMPLATE_SALESFORCE_BUTTON,
+}
+
+
+def get_welcome_template_type() -> str:
+    """
+    Determine which welcome template to use based on current Eastern time.
+
+    Returns one of: 'business_hours', 'after_hours_weekday', 'friday_weekend'
+    """
+    now = datetime.now(EASTERN_TZ)
+    weekday = now.weekday()  # 0=Mon, 4=Fri, 5=Sat, 6=Sun
+    hour = now.hour
+
+    is_friday_after = (weekday == 4 and hour >= 18)
+    is_saturday = (weekday == 5)
+    is_sunday = (weekday == 6)
+
+    if is_friday_after or is_saturday or is_sunday:
+        return "friday_weekend"
+    elif (0 <= weekday <= 4) and (10 <= hour < 18):
+        return "business_hours"
+    else:
+        return "after_hours_weekday"
+
+
+def get_welcome_message(
+    facility_name: str,
+    first_name: str = "",
+    template_type: str = None,
+    organization_id: str = None,
+    db: Session = None,
+) -> tuple[str, str]:
+    """
+    Get the welcome message content for a lead.
+
+    Tries to load a matching template from the DB first, falls back to
+    hardcoded template strings.
+
+    Args:
+        facility_name: Facility name for placeholder substitution
+        first_name: Lead first name for placeholder substitution
+        template_type: Override template type (e.g. 'salesforce_button').
+                       If None, auto-detected from current time.
+        organization_id: Organization for DB template lookup
+        db: Optional DB session for template lookup
+
+    Returns:
+        Tuple of (message_content, template_type_used)
+    """
+    if not template_type:
+        template_type = get_welcome_template_type()
+
+    first_name = first_name or ""
+
+    # Try DB template first
+    if db and organization_id:
+        try:
+            from app.models.sqlalchemy_models import MessageTemplate
+            db_template = (
+                db.query(MessageTemplate)
+                .filter(
+                    MessageTemplate.template_type == template_type,
+                    MessageTemplate.is_active == True,
+                    MessageTemplate.organization_id == organization_id,
+                )
+                .order_by(
+                    # Prefer facility-specific templates
+                    MessageTemplate.facility_name.isnot(None).desc(),
+                    MessageTemplate.priority.desc(),
+                )
+                .first()
+            )
+            if db_template:
+                content = db_template.content.format(
+                    facility_name=facility_name,
+                    first_name=first_name,
+                )
+                logger.info(f"Using DB template '{db_template.name}' (type={template_type})")
+                return content, template_type
+        except Exception as e:
+            logger.warning(f"DB template lookup failed, using fallback: {e}")
+
+    # Fallback to hardcoded templates
+    fallback = _TEMPLATE_FALLBACKS.get(template_type, TEMPLATE_BUSINESS_HOURS)
+    content = fallback.format(facility_name=facility_name, first_name=first_name)
+    logger.info(f"Using hardcoded template (type={template_type})")
+    return content, template_type
+
 
 def run_async(coro):
     """
@@ -407,27 +536,22 @@ def send_welcome_message(
                 )
                 logger.info(f"Detected lead location: {state} from phone {phone_number}")
 
-        # Check business hours (10 AM - 6 PM Eastern time)
-        now_utc = datetime.now(ZoneInfo("UTC"))
-        now_eastern = now_utc.astimezone(EASTERN_TZ)
-        hour = now_eastern.hour
-        in_business_hours = 10 <= hour < 18
+        # Extract first name from full name
+        first_name = (full_name or "").split()[0] if full_name else ""
 
-        # Build personalized welcome message
-        message = (
-            f"Hey this is James, thank you for reaching out to {facility_name} "
-            f"and taking the first step toward your recovery. That takes real courage, "
-            f"and we're honored you contacted us.\n\n"
-            f"Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
-            f"specialists will try calling soon. Is there a best time to reach you?\n\n"
-            f"You can reply to this message anytime, and someone will follow up shortly. "
-            f"We're here to help."
+        # Select time-aware welcome message
+        now_eastern = datetime.now(EASTERN_TZ)
+        message, template_type_used = get_welcome_message(
+            facility_name=facility_name or "our facility",
+            first_name=first_name,
+            organization_id=organization_id,
+            db=db,
         )
 
         logger.info(
             f"Sending welcome message to lead {lead_id}: "
             f"Time={now_eastern.strftime('%I:%M %p %Z')}, "
-            f"Business hours={in_business_hours}, Message='{message}'"
+            f"Template={template_type_used}, Message='{message[:80]}...'"
         )
 
         # Resolve organization_id from lead if not provided

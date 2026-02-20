@@ -380,8 +380,8 @@ class SmartQueryParser:
         """
         self.client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
         self.platform = platform.lower()
-        # Use haiku for speed
-        self.model = "claude-3-5-haiku-20241022"
+        # Use haiku for speed (claude-haiku-4-5 replaces deprecated claude-3-5-haiku)
+        self.model = "claude-haiku-4-5-20251001"
 
     @property
     def timeout(self) -> float:

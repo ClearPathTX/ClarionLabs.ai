@@ -3,6 +3,9 @@ CTM Call History Fetcher
 
 Pulls call records from CallTrackingMetrics API and matches them to power_dialer_leads
 to calculate accurate first call response times.
+
+Also extracts landing page URLs and parses tracking parameters (gclid, search term,
+keyword, UTM) for the search term → admit attribution pipeline.
 """
 
 import base64
@@ -13,6 +16,7 @@ import httpx
 from loguru import logger
 
 from app.core.config import settings
+from app.utils.url_parser import parse_landing_url
 
 
 class CTMCallRecord:
@@ -28,6 +32,19 @@ class CTMCallRecord:
         self.call_outcome = data.get("call_status", "")
         self.source = data.get("source", "")
         self.caller_name = data.get("cnam", "")
+
+        # Landing page and referrer data
+        self.landing_url = data.get("landing_url", "") or data.get("landing", "") or ""
+        self.referring_url = data.get("referring_url", "") or data.get("referrer", "") or ""
+        self.tracking_number = data.get("tracking_number", "") or ""
+
+        # Caller location
+        self.city = data.get("city", "") or ""
+        self.state = data.get("state", "") or ""
+        self.zip_code = data.get("zip", "") or data.get("zip_code", "") or ""
+
+        # Parse tracking params from landing URL
+        self.tracking_params = parse_landing_url(self.landing_url)
 
     @staticmethod
     def _normalize_phone(phone: str) -> str:
@@ -49,15 +66,15 @@ class CTMCallRecord:
         try:
             # Try ISO format first
             return datetime.fromisoformat(dt_str.replace('Z', '+00:00'))
-        except:
+        except Exception:
             try:
                 # Try common formats
                 return datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
-            except:
+            except Exception:
                 try:
                     # Try CTM format: "2026-02-05 09:40 AM -08:00"
                     return datetime.strptime(dt_str, "%Y-%m-%d %I:%M %p %z")
-                except:
+                except Exception:
                     logger.warning(f"Could not parse datetime: {dt_str}")
                     return None
 
@@ -91,14 +108,18 @@ class CTMCallFetcher:
     def fetch_calls(
         self,
         days: int = 7,
-        limit: int = 10000
+        limit: int = 10000,
+        per_page: int = 250,
     ) -> List[CTMCallRecord]:
         """
         Fetch call records from CTM API for the last N days.
 
+        Supports pagination to handle large result sets.
+
         Args:
             days: Number of days of history to fetch
-            limit: Maximum number of calls to return
+            limit: Maximum total calls to return
+            per_page: Results per API page (max 250)
 
         Returns:
             List of CTMCallRecord objects
@@ -115,35 +136,53 @@ class CTMCallFetcher:
         start_str = start_date.strftime("%Y-%m-%d")
         end_str = end_date.strftime("%Y-%m-%d")
 
-        # Build API URL
-        url = (
-            f"{self.base_url}/api/v1/accounts/{self.account_id}/calls.json"
-            f"?start_date={start_str}&end_date={end_str}&limit={limit}"
-        )
-
         logger.info(f"Fetching CTM calls from {start_str} to {end_str}")
 
-        try:
-            response = httpx.get(
-                url,
-                headers=self._get_headers(),
-                timeout=30.0
+        all_calls = []
+        current_page = 1
+
+        while len(all_calls) < limit:
+            url = (
+                f"{self.base_url}/api/v1/accounts/{self.account_id}/calls.json"
+                f"?start_date={start_str}&end_date={end_str}"
+                f"&per_page={per_page}&page={current_page}"
             )
 
-            if response.status_code != 200:
-                logger.error(f"CTM API error: {response.status_code} - {response.text}")
-                return []
+            try:
+                response = httpx.get(
+                    url,
+                    headers=self._get_headers(),
+                    timeout=30.0
+                )
 
-            data = response.json()
-            calls_data = data.get("calls", [])
+                if response.status_code != 200:
+                    logger.error(f"CTM API error: {response.status_code} - {response.text}")
+                    break
 
-            logger.info(f"Successfully fetched {len(calls_data)} calls from CTM")
+                data = response.json()
+                calls_data = data.get("calls", [])
 
-            return [CTMCallRecord(call) for call in calls_data]
+                if not calls_data:
+                    break
 
-        except Exception as e:
-            logger.error(f"Error fetching CTM calls: {e}")
-            return []
+                all_calls.extend(CTMCallRecord(call) for call in calls_data)
+
+                # Check if there are more pages
+                total_pages = data.get("total_pages", 1)
+                if current_page >= total_pages:
+                    break
+
+                current_page += 1
+
+            except Exception as e:
+                logger.error(f"Error fetching CTM calls page {current_page}: {e}")
+                break
+
+        # Trim to limit
+        all_calls = all_calls[:limit]
+        logger.info(f"Successfully fetched {len(all_calls)} calls from CTM ({current_page} pages)")
+
+        return all_calls
 
     def get_first_calls_by_phone(
         self,

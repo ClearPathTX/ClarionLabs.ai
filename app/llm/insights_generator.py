@@ -18,7 +18,6 @@ from app.llm.prompts import (
     CROSS_PLATFORM_SYSTEM_PROMPT,
     build_context_prompt
 )
-from app.llm.query_parser import QueryParser
 from app.llm.facility_matcher import FacilityMatcher
 from app.llm.data_fetcher import EnhancedDataFetcher
 from app.llm.meta_query_parser import MetaQueryParser, Platform
@@ -27,6 +26,105 @@ from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContextExtractor, ConversationContext
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.ga4_fetcher import GA4DataFetcher
+from app.llm.facility_registry import FacilityRegistry
+
+
+def _fetch_recent_anomalies(
+    db: Session,
+    account_ids: Optional[List[str]] = None,
+    days_back: int = 7,
+) -> Optional[Dict[str, Any]]:
+    """
+    Fetch recent anomaly detection results for Meta Ads accounts.
+
+    Returns a compact summary suitable for injection into Claude's context,
+    or None if anomaly detection is unavailable or finds nothing.
+    """
+    try:
+        from app.ml.meta_anomaly_detection import MetaAnomalyDetector, MetaAnomalyAnalyzer
+
+        detector = MetaAnomalyDetector()
+        try:
+            detector.load()
+        except FileNotFoundError:
+            logger.debug("No trained anomaly model found — skipping anomaly check")
+            return None
+
+        analyzer = MetaAnomalyAnalyzer(db, detector)
+
+        all_anomalies = []
+        for account_id in (account_ids or []):
+            try:
+                result = analyzer.analyze_account_anomalies(
+                    account_id=account_id,
+                    lookback_days=days_back,
+                )
+                if result.get("status") == "success":
+                    summary = result.get("summary", {})
+                    if summary.get("anomaly_days", 0) > 0:
+                        # Include only the most important anomalies
+                        recent = result.get("recent_anomalies", [])[:3]
+                        all_anomalies.append({
+                            "account_id": account_id,
+                            "anomaly_days": summary["anomaly_days"],
+                            "total_days": summary["total_days_analyzed"],
+                            "critical_count": summary.get("critical_anomalies", 0),
+                            "high_count": summary.get("high_anomalies", 0),
+                            "recent": [
+                                {
+                                    "date": a.get("date"),
+                                    "severity": a.get("severity"),
+                                    "metrics": [
+                                        f"{m['metric']}: {m['direction']} ({m['z_score']:.1f} std devs)"
+                                        for m in a.get("anomalous_metrics", [])[:3]
+                                    ],
+                                }
+                                for a in recent
+                            ],
+                            "today_status": result.get("today_status", {}),
+                        })
+            except Exception as e:
+                logger.warning(f"Anomaly check failed for account {account_id}: {e}")
+
+        if not all_anomalies:
+            return None
+
+        return {"anomalies": all_anomalies}
+
+    except ImportError:
+        logger.debug("Meta anomaly detection not available")
+        return None
+    except Exception as e:
+        logger.warning(f"Anomaly detection error: {e}")
+        return None
+
+
+def _format_anomalies_for_prompt(anomaly_data: Dict[str, Any]) -> str:
+    """Format detected anomalies into a prompt section for Claude."""
+    if not anomaly_data or not anomaly_data.get("anomalies"):
+        return ""
+
+    parts = ["\n## Detected Anomalies (Last 7 Days)"]
+    parts.append("The anomaly detection system (Isolation Forest) flagged the following:\n")
+
+    for acct in anomaly_data["anomalies"]:
+        parts.append(f"**Account {acct['account_id']}:** "
+                     f"{acct['anomaly_days']}/{acct['total_days']} anomalous days "
+                     f"({acct['critical_count']} critical, {acct['high_count']} high)")
+
+        for a in acct.get("recent", []):
+            metrics_str = ", ".join(a.get("metrics", []))
+            parts.append(f"  - {a['date']} [{a['severity']}]: {metrics_str}")
+
+        today = acct.get("today_status", {})
+        if today.get("is_anomaly"):
+            parts.append(f"  - **TODAY is anomalous** ({today.get('severity', 'unknown')} severity)")
+
+    parts.append("")
+    parts.append("If relevant to the user's question, mention these anomalies and their potential impact.")
+    parts.append("Do NOT repeat anomaly information that was already discussed in previous turns.\n")
+
+    return "\n".join(parts)
 
 
 class InsightsGenerator:
@@ -49,7 +147,6 @@ class InsightsGenerator:
         """
         self.db = db
         self.claude_service = ClaudeService()
-        self.query_parser = QueryParser()
         self.facility_matcher = FacilityMatcher(db)
         self.data_fetcher = EnhancedDataFetcher(db)
         # Meta Ads integration
@@ -61,6 +158,8 @@ class InsightsGenerator:
         self.context_extractor = ConversationContextExtractor()
         # GA4 website analytics
         self.ga4_fetcher = GA4DataFetcher(db)
+        # Facility registry for facility name extraction from text
+        self._registry = FacilityRegistry.get_instance(db)
         logger.info("InsightsGenerator initialized with smart parser and conversation context support")
 
     async def generate_campaign_insight(
@@ -193,7 +292,8 @@ class InsightsGenerator:
         self,
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
         SMART insight generation that automatically parses the query.
@@ -220,131 +320,116 @@ class InsightsGenerator:
         try:
             logger.info(f"Smart insight generation for: {user_message}")
 
-            # Parse the query
-            parsed = self.query_parser.parse(user_message)
-            logger.info(f"Parsed query: {parsed}")
+            # 1. Get available Google accounts for smart parser context
+            registry = FacilityRegistry.get_instance(self.db)
+            available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
 
-            # Match facilities to campaigns
-            matched_campaigns = []
-            if parsed['facilities']:
-                matched_campaigns = self.facility_matcher.match_facilities(
-                    parsed['facilities']
+            # 2. Extract conversation context for follow-up queries
+            conv_context = self.context_extractor.extract_context(conversation_history)
+            # Attach previous turn's data summary for pronoun resolution
+            if last_data_summary:
+                conv_context.last_data_summary = last_data_summary
+                logger.info(f"Previous turn data summary attached ({len(last_data_summary)} keys)")
+            if conv_context.has_context():
+                logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
+
+            # 3. Parse query with Claude-powered smart parser
+            parsed = await self.google_smart_parser.parse(
+                query=user_message,
+                available_accounts=available_accounts,
+                conversation_context=conv_context.to_dict() if conv_context.has_context() else None
+            )
+            logger.info(f"Smart parser result: confidence={parsed.confidence}, "
+                       f"facilities={parsed.facilities}, intent={parsed.intent}, "
+                       f"method={parsed.parse_method}")
+
+            # 4. Merge with conversation context for follow-up queries
+            if conv_context.has_context():
+                parsed = self.context_extractor.merge_with_parsed_query(
+                    parsed_query=parsed,
+                    context=conv_context,
+                    query=user_message,
+                    available_accounts=available_accounts
                 )
-                logger.info(f"Matched campaigns: {matched_campaigns}")
+                logger.info(f"After context merge: facilities={parsed.facilities}")
 
-            # Extract campaign IDs
-            campaign_ids = [c['campaign_id'] for c in matched_campaigns] if matched_campaigns else None
-
-            # Extract customer IDs (account filtering)
+            # 5. Map parsed facilities to campaign IDs and customer IDs
+            matched_campaigns = []
+            campaign_ids = None
             customer_ids = None
-            if parsed.get('accounts'):
-                customer_ids = [a['customer_id'] for a in parsed['accounts']]
-                logger.info(f"Account filter detected - customer_ids: {customer_ids}")
 
-            logger.info(f"Initial campaign_ids: {campaign_ids}")
-            logger.info(f"Conversation history provided: {conversation_history is not None}, length: {len(conversation_history) if conversation_history else 0}")
-
-            # If no campaigns detected, try to extract from conversation history
-            # This enables follow-up questions like "what about those 5 keywords?"
-            # BUT: Don't inherit if user explicitly wants "all campaigns" or "all" data
+            # ISS-010 FIX: When user explicitly asks for "all campaigns", ensure no campaign filter
             user_wants_all = any(phrase in user_message.lower() for phrase in [
                 'all campaigns', 'all campaign', 'every campaign', 'all accounts',
-                'all facilities', 'entire account', 'whole account', 'everything', 'all'
+                'all facilities', 'entire account', 'whole account', 'everything'
             ])
 
-            # ISS-010 FIX: When user explicitly asks for "all campaigns", ensure no campaign filter is applied
             if user_wants_all:
-                campaign_ids = None  # Explicitly set to None to fetch ALL campaigns
-                matched_campaigns = []  # Clear any matched campaigns
                 logger.info("User explicitly wants ALL campaigns - setting campaign_ids=None to fetch all data")
-            elif not campaign_ids and conversation_history:
-                logger.info("No campaigns detected, checking conversation history for context")
-                for i, msg in enumerate(reversed(conversation_history)):
-                    logger.info(f"  Checking history[{i}]: role={msg.get('role')}, content preview: {msg.get('content', '')[:80]}...")
-                for msg in reversed(conversation_history):
-                    if msg.get('role') == 'user':
-                        # Try to parse previous user messages for campaign context
-                        prev_parsed = self.query_parser.parse(msg.get('content', ''))
-                        if prev_parsed['facilities']:
-                            prev_matched = self.facility_matcher.match_facilities(
-                                prev_parsed['facilities']
-                            )
-                            if prev_matched:
-                                campaign_ids = [c['campaign_id'] for c in prev_matched]
-                                matched_campaigns = prev_matched
-                                logger.info(f"Inherited campaign context from history: {campaign_ids}")
-                                break
+            elif parsed.facilities:
+                for facility_name in parsed.facilities:
+                    result = registry.find_facility(facility_name, Platform.GOOGLE)
+                    if result:
+                        facility_mapping, confidence = result
+                        for cid in facility_mapping.google_campaign_ids:
+                            matched_campaigns.append({
+                                'campaign_id': cid,
+                                'campaign_name': facility_mapping.canonical_name,
+                                'confidence': confidence
+                            })
+                        if facility_mapping.google_customer_ids:
+                            if customer_ids is None:
+                                customer_ids = []
+                            customer_ids.extend(facility_mapping.google_customer_ids)
+                if matched_campaigns:
+                    campaign_ids = [c['campaign_id'] for c in matched_campaigns]
+                logger.info(f"Matched campaigns: {campaign_ids}, customers: {customer_ids}")
 
-            # Get date range
-            date_info = parsed['date_range']
-            start_date = date_info['start_date']
-            end_date = date_info['end_date']
-            days = date_info['days']
+            # Also check account_ids from smart parser
+            if parsed.account_ids and not customer_ids:
+                customer_ids = list(parsed.account_ids)
+                logger.info(f"Account filter from smart parser: {customer_ids}")
 
-            # Build filters from parsed query entities and comparisons
-            filters = {}
+            # 6. Calculate date range from parsed query
+            if parsed.date_range:
+                start_date, end_date = parsed.date_range.to_dates()
+            else:
+                end_date = datetime.utcnow().date()
+                start_date = end_date - timedelta(days=30)
+            days = (end_date - start_date).days
+            date_description = f"{start_date} to {end_date} ({days} days)"
 
-            # Add entity filters
-            if parsed['entities'].get('states'):
-                filters['states'] = parsed['entities']['states']
-
-            if parsed['entities'].get('zip_codes'):
-                filters['zip_codes'] = parsed['entities']['zip_codes']
-
-            if parsed['entities'].get('keywords'):
-                filters['keywords'] = parsed['entities']['keywords']
-
-            if parsed['entities'].get('outcomes'):
-                filters['outcomes'] = parsed['entities']['outcomes']
-
-            # Add duration filters from comparisons
-            if parsed['comparisons']:
-                for comparison in parsed['comparisons']:
-                    if comparison['operator'] == 'greater':
-                        filters['duration_min'] = comparison['value_seconds']
-                    elif comparison['operator'] == 'less':
-                        filters['duration_max'] = comparison['value_seconds']
+            # 7. Determine metrics focus from parsed intent
+            metrics_focus = parsed.metrics if parsed.metrics else ['performance']
 
             logger.info("=" * 80)
-            logger.info("INSIGHTS GENERATOR - Enhanced Query Context")
+            logger.info("INSIGHTS GENERATOR - Smart Query Context")
             logger.info(f"  User Query: {user_message}")
-            logger.info(f"  Parsed Facilities: {parsed['facilities']}")
-            logger.info(f"  Parsed Accounts: {parsed.get('accounts', [])}")
+            logger.info(f"  Parsed Facilities: {parsed.facilities}")
+            logger.info(f"  Parsed Intent: {parsed.intent}")
             logger.info(f"  Matched Campaign IDs: {campaign_ids}")
-            logger.info(f"  Customer IDs (Account Filter): {customer_ids}")
+            logger.info(f"  Customer IDs: {customer_ids}")
             logger.info(f"  Date Range: {start_date} to {end_date} ({days} days)")
-            logger.info(f"  Metrics Focus: {parsed['metrics']}")
-            logger.info(f"  Entities: {parsed['entities']}")
-            logger.info(f"  Aggregation: {parsed['aggregation']}")
-            logger.info(f"  Dimensions: {parsed['dimensions']}")
-            logger.info(f"  Comparisons: {parsed['comparisons']}")
-            logger.info(f"  Filters Applied: {filters}")
+            logger.info(f"  Metrics Focus: {metrics_focus}")
+            logger.info(f"  Parse Confidence: {parsed.confidence}")
             logger.info("=" * 80)
 
-            # Fetch comprehensive data from ALL tables with enhanced filters, aggregations, and dimensions
+            # 8. Fetch comprehensive data
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
                 campaign_ids=campaign_ids,
                 customer_ids=customer_ids,
                 start_date=start_date,
                 end_date=end_date,
-                metrics_focus=parsed['metrics'],
-                filters=filters if filters else None,
-                aggregation=parsed['aggregation'],
-                dimensions=parsed['dimensions'],
-                comparisons=parsed['comparisons']
+                metrics_focus=metrics_focus
             )
 
-            # Fetch GA4 data if the user's query mentions website/GA4-related terms
-            # Note: parsed['metrics'] returns categories like 'performance', 'clicks' — not raw terms.
-            # So we check the user's query text directly for GA4-relevant keywords.
+            # 9. Fetch GA4 data if the user's query mentions website/GA4-related terms
             ga4_trigger_terms = {'landing page', 'bounce rate', 'website', 'traffic source',
                                  'session', 'device', 'site search', 'ga4', 'google analytics',
                                  'web analytics', 'page performance', 'mobile vs desktop'}
             query_lower = user_message.lower()
             if any(term in query_lower for term in ga4_trigger_terms):
                 try:
-                    # Convert date → datetime if needed (GA4 fetcher expects datetime)
-                    # Note: datetime is a subclass of date, so check type() exactly
                     ga4_start = (
                         datetime.combine(start_date, datetime.min.time())
                         if type(start_date) is date_type
@@ -374,11 +459,17 @@ class InsightsGenerator:
                         logger.info(f"  - {table_name}: {table_data.get('total_calls', 'N/A')} items")
             logger.info("=" * 80)
 
-            # Build enriched context with ALL data sources and enhanced query understanding
+            # 10. Extract budget metadata before building context
+            data_budget = comprehensive_data.pop('_data_budget', None)
+            truncation_warnings = data_budget.get_truncation_warnings() if data_budget else []
+
+            # 10b. Build enriched context (after popping _data_budget)
             context = {
-                **comprehensive_data,  # Include all fetched data
+                **comprehensive_data,
                 "query_understanding": {
-                    "facilities_requested": parsed['facilities'],
+                    "original_query": user_message,
+                    "parsed_intent": parsed.intent,
+                    "facilities_requested": parsed.facilities,
                     "matched_campaigns": [
                         {
                             "name": c['campaign_name'],
@@ -386,16 +477,18 @@ class InsightsGenerator:
                         }
                         for c in matched_campaigns
                     ] if matched_campaigns else [],
-                    "date_range": date_info['description'],
-                    "metrics_focus": parsed['metrics'],
-                    "report_type": parsed['report_type'],
-                    "aggregation_type": parsed['aggregation'],
-                    "dimensions": parsed['dimensions'],
-                    "filters_applied": filters if filters else {}
+                    "date_range": date_description,
+                    "metrics_focus": metrics_focus,
+                    "is_follow_up": conv_context.turn_count > 0,
+                    "parse_confidence": parsed.confidence,
+                    "parse_method": parsed.parse_method
                 }
             }
 
-            # Enhanced system prompt with query context and available data
+            if truncation_warnings:
+                context["data_truncation_notes"] = truncation_warnings
+
+            # 11. Build data_sources list for the prompt
             data_sources = []
             if 'campaign_performance' in comprehensive_data or 'google_ads_data' in comprehensive_data:
                 data_sources.append("Campaign Performance (impressions, clicks, conversions, cost, ROAS, impression share metrics)")
@@ -462,9 +555,8 @@ class InsightsGenerator:
                 )
 
             # Determine campaign context for the prompt
-            # Use parsed facilities if available, otherwise use inherited matched_campaigns
-            if parsed['facilities']:
-                campaign_context = ', '.join(parsed['facilities'])
+            if parsed.facilities:
+                campaign_context = ', '.join(parsed.facilities)
             elif matched_campaigns:
                 campaign_context = ', '.join([c['campaign_name'] for c in matched_campaigns])
             else:
@@ -474,9 +566,8 @@ class InsightsGenerator:
 
 ## Current Query Context:
 - User asked about: {campaign_context}
-- Date range: {date_info['description']}
-- Report type: {parsed['report_type']}
-- Metrics focus: {', '.join(parsed['metrics'])}
+- Date range: {date_description}
+- Metrics focus: {', '.join(metrics_focus)}
 
 ## CRITICAL SCOPE RESTRICTION:
 Your response MUST focus ONLY on "{campaign_context}".
@@ -488,6 +579,7 @@ Your response MUST focus ONLY on "{campaign_context}".
 
 ## Available Data Sources:
 {chr(10).join(f'- {source}' for source in data_sources)}
+{chr(10).join(f'⚠️ Note: {w}' for w in truncation_warnings) if truncation_warnings else ''}
 
 ## ✅ Impression Share Data IS AVAILABLE:
 The campaign_performance records CONTAIN impression share metrics. Each record includes:
@@ -534,7 +626,7 @@ If day_of_week_performance data is provided, understand that:
 7. DO NOT claim you "cannot verify" data that is explicitly provided in the context
 
 ## Response Format:
-Provide a {parsed['report_type']} focusing on the requested metrics. Use data from ALL available sources to give a comprehensive answer. Include:
+Use data from ALL available sources to give a comprehensive answer. Include:
 1. Campaign performance metrics (use EXACT values from KEY METRICS section)
 2. Call tracking insights if available (call volume, duration, outcomes)
 3. Lead/CRM data if available (leads generated, admission rates, VOB rates)
@@ -566,7 +658,16 @@ If the user asks about changes, modifications, or what happened to campaigns, an
 Present changes in a clear markdown table when possible with columns: Date, Who, Resource Type, Operation, Campaign, Details.
 """
 
-            # Inject proven patterns from ML feedback loop
+            # 11b. Inject previous turn data context for follow-up queries
+            if conv_context.last_data_summary and conv_context.turn_count > 0:
+                prev_context = ConversationContextExtractor.format_data_summary_for_prompt(
+                    conv_context.last_data_summary
+                )
+                if prev_context:
+                    enhanced_prompt += "\n" + prev_context + "\n"
+                    logger.info("Injected previous turn data context for follow-up")
+
+            # 12. Inject proven patterns from ML feedback loop
             try:
                 patterns = fetch_proven_patterns(self.db, limit=10)
                 patterns_section = format_patterns_for_prompt(patterns)
@@ -576,7 +677,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             except Exception as e:
                 logger.warning(f"Could not inject proven patterns: {e}")
 
-            # Generate insight using Claude
+            # 13. Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
@@ -588,16 +689,15 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
-            # Build comprehensive data summary
+            # 14. Build comprehensive data summary
             data_summary = {
-                "facilities_requested": parsed['facilities'],
+                "facilities_requested": parsed.facilities,
                 "matched_campaigns": matched_campaigns,
-                "date_range": date_info['description'],
+                "date_range": date_description,
                 "start_date": str(start_date),
                 "end_date": str(end_date),
                 "days_analyzed": days,
-                "report_type": parsed['report_type'],
-                "metrics_included": parsed['metrics'],
+                "metrics_included": metrics_focus,
                 "data_sources_used": data_sources,
             }
 
@@ -616,6 +716,10 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 data_summary['total_leads'] = comprehensive_data['crm_data'].get('total_leads', 0)
             if 'keyword_performance' in comprehensive_data:
                 data_summary['keywords_analyzed'] = len(comprehensive_data['keyword_performance'])
+
+            # 15. Build compact data summary for multi-turn memory (Task 3.3)
+            context_memory = ConversationContextExtractor.build_data_summary(comprehensive_data)
+            data_summary['context_memory'] = context_memory
 
             return {
                 "response": response,
@@ -659,16 +763,14 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
         try:
             logger.info(f"Generating search term insight for: {user_message}")
 
-            # Parse the query to extract campaign context
-            parsed = self.query_parser.parse(user_message)
-            logger.info(f"Parsed query: {parsed}")
+            # Extract facility names from query text using registry
+            facility_names = self._registry.find_facilities_in_text(user_message)
+            logger.info(f"Facilities found in query: {facility_names}")
 
             # Match facilities to campaigns if provided
             matched_campaigns = []
-            if parsed['facilities']:
-                matched_campaigns = self.facility_matcher.match_facilities(
-                    parsed['facilities']
-                )
+            if facility_names:
+                matched_campaigns = self.facility_matcher.match_facilities(facility_names)
                 logger.info(f"Matched campaigns: {matched_campaigns}")
 
             # Extract campaign IDs
@@ -748,7 +850,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 "search_term_performance": search_term_perf,
                 "query_understanding": {
                     "user_query": user_message,
-                    "facilities_requested": parsed['facilities'],
+                    "facilities_requested": facility_names,
                     "matched_campaigns": [
                         {
                             "name": c['campaign_name'],
@@ -757,8 +859,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                         }
                         for c in matched_campaigns
                     ] if matched_campaigns else [],
-                    "metrics_focus": parsed['metrics'],
-                    "report_type": parsed['report_type']
+                    "metrics_focus": ["search_terms"],
+                    "report_type": "search_term_analysis"
                 }
             }
 
@@ -767,13 +869,14 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 context["ml_scored_search_terms"] = optimizer_scores
 
             # Build enhanced system prompt with keyword recommendation context
+            campaign_context_str = ', '.join(facility_names) if facility_names else 'All campaigns'
             enhanced_prompt = f"""{SEARCH_TERM_OPPORTUNITY_ANALYSIS_PROMPT}
 
 ## Campaign Context:
-{parsed['facilities'] if parsed['facilities'] else 'All campaigns'}
+{campaign_context_str}
 
 ## Report Type Requested:
-{parsed['report_type']}
+search_term_analysis
 
 ## Key Data Available:
 - {len(keyword_recs)} high-confidence keyword opportunities to add
@@ -807,9 +910,9 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
 
             # Build data summary
             data_summary = {
-                "facilities_requested": parsed['facilities'],
+                "facilities_requested": facility_names,
                 "matched_campaigns": matched_campaigns,
-                "report_type": parsed['report_type'],
+                "report_type": "search_term_analysis",
                 "keyword_opportunities_found": len(keyword_recs),
                 "negative_keywords_found": len(negative_recs),
                 "search_term_performance_records": len(search_term_perf),
@@ -930,7 +1033,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                        f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
 
             # 1. Parse the query to extract context
-            parsed = self.query_parser.parse(user_message)
+            facility_names = self._registry.find_facilities_in_text(user_message)
             meta_context = self.meta_query_parser.extract_meta_context(user_message)
 
             logger.info(f"Query parsed: platform={meta_context.platform}, "
@@ -938,8 +1041,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                        f"creatives={meta_context.creative_analysis_requested}")
 
             # 2. If no account IDs provided, try to match from facilities in query
-            if not account_ids and parsed.get("facilities"):
-                matched = self.facility_matcher.match_meta_accounts(parsed["facilities"])
+            if not account_ids and facility_names:
+                matched = self.facility_matcher.match_meta_accounts(facility_names)
                 account_ids = [m["account_id"] for m in matched]
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
@@ -964,8 +1067,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # 5. Optionally fetch Google data for comparison
             google_data = None
             if compare_with_google or meta_context.platform == Platform.BOTH:
-                # Match facilities to Google campaigns
-                google_campaigns = self.facility_matcher.match_facilities(parsed.get("facilities", []))
+                google_campaigns = self.facility_matcher.match_facilities(facility_names)
                 if google_campaigns:
                     google_campaign_ids = [c["campaign_id"] for c in google_campaigns]
                     google_data = await self.data_fetcher.fetch_comprehensive_data(
@@ -980,8 +1082,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 "meta_data": meta_data,
                 "query_understanding": {
                     "original_query": user_message,
-                    "facilities_requested": parsed.get("facilities", []),
-                    "date_range": parsed.get("date_range", {}),
+                    "facilities_requested": facility_names,
                     "platform": meta_context.platform.value,
                     "demographics_requested": meta_context.demographic_breakdown_requested,
                     "creative_analysis_requested": meta_context.creative_analysis_requested
@@ -1075,13 +1176,13 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             logger.info(f"Streaming Meta insight: accounts={account_ids}, campaigns={campaign_ids}, "
                        f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
 
-            # 1. Parse the query to extract context
-            parsed = self.query_parser.parse(user_message)
+            # 1. Extract facility names from query text using registry
+            facility_names = self._registry.find_facilities_in_text(user_message)
             meta_context = self.meta_query_parser.extract_meta_context(user_message)
 
             # 2. If no account IDs provided, try to match from facilities in query
-            if not account_ids and parsed.get("facilities"):
-                matched = self.facility_matcher.match_meta_accounts(parsed["facilities"])
+            if not account_ids and facility_names:
+                matched = self.facility_matcher.match_meta_accounts(facility_names)
                 account_ids = [m["account_id"] for m in matched]
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
@@ -1105,7 +1206,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # 5. Optionally fetch Google data for comparison
             google_data = None
             if compare_with_google or meta_context.platform == Platform.BOTH:
-                google_campaigns = self.facility_matcher.match_facilities(parsed.get("facilities", []))
+                google_campaigns = self.facility_matcher.match_facilities(facility_names)
                 if google_campaigns:
                     google_campaign_ids = [c["campaign_id"] for c in google_campaigns]
                     google_data = await self.data_fetcher.fetch_comprehensive_data(
@@ -1120,8 +1221,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 "meta_data": meta_data,
                 "query_understanding": {
                     "original_query": user_message,
-                    "facilities_requested": parsed.get("facilities", []),
-                    "date_range": parsed.get("date_range", {}),
+                    "facilities_requested": facility_names,
                     "platform": meta_context.platform.value,
                     "demographics_requested": meta_context.demographic_breakdown_requested,
                     "creative_analysis_requested": meta_context.creative_analysis_requested
@@ -1340,6 +1440,19 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             except Exception as e:
                 logger.warning(f"Could not fetch Meta admit attribution: {e}")
 
+            # 10c. Fetch recent anomalies for proactive surfacing
+            anomaly_data = None
+            try:
+                anomaly_data = _fetch_recent_anomalies(
+                    self.db,
+                    account_ids=effective_account_ids,
+                    days_back=7,
+                )
+                if anomaly_data:
+                    logger.info(f"Anomalies detected for {len(anomaly_data['anomalies'])} accounts")
+            except Exception as e:
+                logger.warning(f"Anomaly fetch failed (non-blocking): {e}")
+
             # 11. Optionally fetch Google data for comparison
             google_data = None
             if compare_with_google or (parsed.comparison and parsed.comparison.type == "platform"):
@@ -1386,6 +1499,13 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                     logger.info(f"Injected {len(patterns)} proven patterns into Meta Ads prompt")
             except Exception as e:
                 logger.warning(f"Could not inject proven patterns: {e}")
+
+            # 13b. Inject anomaly context if detected
+            if anomaly_data:
+                anomaly_section = _format_anomalies_for_prompt(anomaly_data)
+                if anomaly_section:
+                    system_prompt += anomaly_section
+                    logger.info("Injected anomaly context into Meta Ads prompt")
 
             # 14. Generate insight using Claude
             response = await self.claude_service.generate_insight(
@@ -1951,11 +2071,11 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             logger.info(f"Generating cross-platform insight: facilities={facility_names}, "
                        f"meta_accounts={meta_account_ids}, google_campaigns={google_campaign_ids}, days={days}")
 
-            # 1. Parse the query to extract context
-            parsed = self.query_parser.parse(user_message)
+            # 1. Extract facility names from query text
+            detected_facilities = self._registry.find_facilities_in_text(user_message)
 
-            # Use facility names from parameter or parsed query
-            facilities = facility_names or parsed.get("facilities", [])
+            # Use facility names from parameter or detected from query
+            facilities = facility_names or detected_facilities
 
             # 2. Match facilities to both platforms
             matched_meta = []

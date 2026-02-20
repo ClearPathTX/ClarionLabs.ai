@@ -29,6 +29,7 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.meta_insights_sync_tasks',
+        'app.workers.ctm_call_sync_tasks',
     ]
 )
 
@@ -236,5 +237,15 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
         'kwargs': {'days_back': 30},
         'options': {'expires': 21600}  # 6 hour expiry
+    },
+    # =========================================================================
+    # CTM CALL SYNC (Search Term -> Admit Attribution Pipeline)
+    # =========================================================================
+    # Sync recent CTM calls every 15 minutes to capture search terms from landing URLs
+    'ctm-call-sync': {
+        'task': 'app.workers.ctm_call_sync_tasks.sync_ctm_calls',
+        'schedule': crontab(minute='*/15'),  # Every 15 minutes
+        'kwargs': {'days': 1},
+        'options': {'expires': 840}  # 14 min expiry (before next run)
     },
 }

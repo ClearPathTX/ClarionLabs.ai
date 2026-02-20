@@ -15,6 +15,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDemographics, MetaAdsImage,
     PowerDialerLead,
 )
+from app.llm.data_budget import DataBudget
 
 
 class MetaDataFetcher:
@@ -33,7 +34,8 @@ class MetaDataFetcher:
         end_date: Optional[datetime] = None,
         include_demographics: bool = True,
         include_creatives: bool = True,
-        include_media: bool = False
+        include_media: bool = False,
+        data_budget: Optional[DataBudget] = None,
     ) -> Dict[str, Any]:
         """
         Fetch comprehensive Meta Ads data for AI analysis.
@@ -46,6 +48,7 @@ class MetaDataFetcher:
             include_demographics: Include demographic breakdown
             include_creatives: Include creative content data
             include_media: Include S3 media paths
+            data_budget: Optional DataBudget for token-aware limits
 
         Returns:
             Structured data dict for Claude to analyze
@@ -56,14 +59,28 @@ class MetaDataFetcher:
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
+        # Build budget if not provided
+        if data_budget is None:
+            data_budget = DataBudget.for_query(
+                tables_needed=["meta_campaigns", "meta_ad_sets", "meta_ads",
+                               "meta_daily_trends", "meta_demographics", "meta_creatives"],
+            )
+
         logger.info(f"Fetching Meta data: accounts={account_ids}, campaigns={campaign_ids}, "
                     f"dates={start_date.date()} to {end_date.date()}")
+
+        # Get budget-aware limits
+        adset_limit = data_budget.get_row_limit('meta_ad_sets')
+        ads_limit = data_budget.get_row_limit('meta_ads')
+        creative_limit = data_budget.get_row_limit('meta_creatives')
 
         # Fetch data from each source
         accounts = self._fetch_account_summary(account_ids)
         campaigns = self._fetch_campaign_performance(account_ids, campaign_ids, start_date, end_date)
-        ad_sets = self._fetch_adset_performance(account_ids, campaign_ids, start_date, end_date)
-        ads = self._fetch_ad_performance(account_ids, campaign_ids, start_date, end_date)
+        ad_sets = self._fetch_adset_performance(account_ids, campaign_ids, start_date, end_date,
+                                                limit=adset_limit)
+        ads = self._fetch_ad_performance(account_ids, campaign_ids, start_date, end_date,
+                                         limit=ads_limit)
         daily_trends = self._fetch_daily_trends(account_ids, campaign_ids, start_date, end_date)
 
         demographics = None
@@ -72,7 +89,8 @@ class MetaDataFetcher:
 
         creatives = None
         if include_creatives:
-            creatives = self._fetch_creative_performance(account_ids, campaign_ids, start_date, end_date)
+            creatives = self._fetch_creative_performance(account_ids, campaign_ids, start_date, end_date,
+                                                          limit=creative_limit)
 
         # Calculate summary
         summary = self._calculate_comprehensive_summary({
@@ -84,14 +102,25 @@ class MetaDataFetcher:
         # Get data freshness info
         data_freshness = self._get_data_freshness(account_ids, start_date, end_date)
 
+        # Record actuals and build truncation warnings
+        data_budget.record_actual('meta_campaigns', len(campaigns))
+        data_budget.record_actual('meta_ad_sets', len(ad_sets))
+        data_budget.record_actual('meta_ads', len(ads))
+        data_budget.record_actual('meta_daily_trends', len(daily_trends))
+        if demographics:
+            data_budget.record_actual('meta_demographics', len(demographics))
+        if creatives:
+            data_budget.record_actual('meta_creatives', len(creatives))
+        data_budget.log_token_usage()
+
         # Check for truncation warnings
-        data_warnings = []
-        if len(ad_sets) >= 500:
-            data_warnings.append("Ad sets limited to top 500 by spend. Some ad sets may not be shown.")
-        if len(ads) >= 1000:
-            data_warnings.append("Ads limited to top 1000 by spend. Some ads may not be shown.")
-        if creatives and len(creatives) >= 500:
-            data_warnings.append("Creatives limited to top 500 by spend. Some creatives may not be shown.")
+        data_warnings = data_budget.get_truncation_warnings()
+        if len(ad_sets) >= adset_limit:
+            data_warnings.append(f"Ad sets limited to top {adset_limit} by spend. Some ad sets may not be shown.")
+        if len(ads) >= ads_limit:
+            data_warnings.append(f"Ads limited to top {ads_limit} by spend. Some ads may not be shown.")
+        if creatives and len(creatives) >= creative_limit:
+            data_warnings.append(f"Creatives limited to top {creative_limit} by spend. Some creatives may not be shown.")
 
         result = {
             "accounts": accounts,
@@ -334,7 +363,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 500,
     ) -> List[Dict]:
         """Fetch ad set level performance with targeting info."""
         try:
@@ -376,7 +406,7 @@ class MetaDataFetcher:
                 query = query.filter(MetaAdsAdSet.campaign_id.in_(campaign_ids))
 
             # Now apply order and limit
-            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(500)
+            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             rows = query.all()
 
@@ -408,7 +438,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 1000,
     ) -> List[Dict]:
         """Fetch individual ad performance."""
         try:
@@ -455,7 +486,7 @@ class MetaDataFetcher:
                 query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
 
             # Now apply order and limit
-            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(1000)
+            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             rows = query.all()
 
@@ -669,7 +700,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 500,
     ) -> List[Dict]:
         """Fetch creative content with performance metrics."""
         try:
@@ -705,7 +737,7 @@ class MetaDataFetcher:
                 MetaAdsCreative.image_hash,
                 MetaAdsCreative.video_id,
                 MetaAdsImage.s3_path
-            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(500)
+            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))

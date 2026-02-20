@@ -266,8 +266,7 @@ def sync_daily_insights(db, account_id: str, days_back: int = 30) -> int:
                           "video_play_actions,video_p25_watched_actions,video_p50_watched_actions,"
                           "video_p75_watched_actions,video_p100_watched_actions,"
                           "video_thruplay_watched_actions,video_avg_time_watched_actions,"
-                          "quality_ranking,engagement_rate_ranking,conversion_rate_ranking,"
-                          "estimated_ad_recall_lift,estimated_ad_recallers",
+                          "quality_ranking,engagement_rate_ranking,conversion_rate_ranking",
                 "level": "ad",
                 "time_increment": 1,  # Daily
                 "time_range": f'{{"since":"{start_date}","until":"{end_date}"}}',
@@ -327,8 +326,6 @@ def sync_daily_insights(db, account_id: str, days_back: int = 30) -> int:
                 quality_ranking=row.get("quality_ranking"),
                 engagement_rate_ranking=row.get("engagement_rate_ranking"),
                 conversion_rate_ranking=row.get("conversion_rate_ranking"),
-                estimated_ad_recall_lift=float(row["estimated_ad_recall_lift"]) if row.get("estimated_ad_recall_lift") else None,
-                estimated_ad_recallers=int(row["estimated_ad_recallers"]) if row.get("estimated_ad_recallers") else None,
             )
 
             if existing:

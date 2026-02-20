@@ -10,7 +10,7 @@ Intelligently fetches data from 4 active database tables based on query context:
 Note: campaign_performance and conversion_actions tables are not used (empty/no data).
 """
 
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, date as date_type
 from sqlalchemy.orm import Session
 from sqlalchemy import func, and_, extract, Integer
@@ -30,6 +30,7 @@ from app.models.sqlalchemy_models import (
     SearchTermNegativeKeywordRecommendation,
     GoogleAdsChangeEvent
 )
+from app.llm.data_budget import DataBudget, pre_aggregate_search_terms
 
 
 class EnhancedDataFetcher:
@@ -56,7 +57,8 @@ class EnhancedDataFetcher:
         filters: Optional[Dict] = None,
         aggregation: str = 'average',
         dimensions: List[str] = None,
-        comparisons: List[Dict] = None
+        comparisons: List[Dict] = None,
+        data_budget: Optional[DataBudget] = None,
     ) -> Dict[str, Any]:
         """
         Fetch data from all relevant tables with enhanced filtering and aggregations.
@@ -71,6 +73,7 @@ class EnhancedDataFetcher:
             aggregation: Aggregation type ('average', 'median', 'max', 'min', 'total', 'count')
             dimensions: List of dimensions to group by (['state', 'keyword', 'landing_page', 'outcome'])
             comparisons: Comparison operators for top_n limiting
+            data_budget: Optional DataBudget for token-aware data limits
 
         Returns:
             Dictionary with data from all relevant tables
@@ -86,6 +89,13 @@ class EnhancedDataFetcher:
 
         # Determine which tables to query based on metrics
         tables_needed = self._determine_tables_needed(metrics_focus)
+
+        # Build data budget if not provided
+        if data_budget is None:
+            data_budget = DataBudget.for_query(
+                tables_needed=tables_needed,
+                metrics_focus=metrics_focus,
+            )
 
         logger.info(f"Fetching data from tables: {tables_needed}")
         if filters:
@@ -126,23 +136,32 @@ class EnhancedDataFetcher:
             )
 
         if 'keyword_performance' in tables_needed:
+            kw_limit = data_budget.get_row_limit('keyword_performance')
             result['keyword_performance'] = await self.fetch_keyword_performance(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, limit=kw_limit
             )
 
         if 'search_term_performance' in tables_needed:
-            result['search_term_performance'] = await self.fetch_search_term_performance(
-                campaign_ids, start_date, end_date
+            st_limit = data_budget.get_row_limit('search_term_performance')
+            raw_search_terms = await self.fetch_search_term_performance(
+                campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
+            aggregated, original_count, _ = pre_aggregate_search_terms(
+                raw_search_terms, budget_rows=st_limit
+            )
+            result['search_term_performance'] = aggregated
+            data_budget.record_actual('search_term_performance', len(aggregated), original_count)
 
         if 'ad_group_performance' in tables_needed:
+            ag_limit = data_budget.get_row_limit('ad_group_performance')
             result['ad_group_performance'] = await self.fetch_ad_group_performance(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, limit=ag_limit
             )
 
         if 'ads_performance' in tables_needed:
+            ads_limit = data_budget.get_row_limit('ads_performance')
             result['ads_performance'] = await self.fetch_ads_performance(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, limit=ads_limit
             )
 
         if 'conversion_actions' in tables_needed:
@@ -151,13 +170,17 @@ class EnhancedDataFetcher:
             )
 
         if 'change_events' in tables_needed:
+            ce_limit = data_budget.get_row_limit('change_events')
             result['change_events'] = await self.fetch_change_events(
-                campaign_ids, start_date, end_date, customer_ids=customer_ids
+                campaign_ids, start_date, end_date, customer_ids=customer_ids,
+                limit=ce_limit
             )
 
         if 'call_data' in tables_needed:
+            call_limit = data_budget.get_row_limit('call_data')
             result['call_data'] = await self.fetch_call_data(
                 campaign_ids, start_date, end_date,
+                limit=call_limit,
                 filters=filters,
                 aggregation=aggregation,
                 dimensions=dimensions,
@@ -216,6 +239,23 @@ class EnhancedDataFetcher:
                 campaign_ids=campaign_ids,
                 limit=50
             )
+
+        # Record actual data sizes for budget tracking
+        for source_name, source_data in result.items():
+            if source_name == 'summary':
+                continue
+            if isinstance(source_data, list):
+                data_budget.record_actual(source_name, len(source_data))
+            elif isinstance(source_data, dict):
+                # call_data, crm_data return dicts — estimate row count from inner lists
+                inner_rows = source_data.get('total_calls', len(source_data))
+                data_budget.record_actual(source_name, inner_rows if isinstance(inner_rows, int) else 1)
+
+        # Log token usage per data source
+        data_budget.log_token_usage()
+
+        # Attach budget metadata for downstream truncation warnings
+        result['_data_budget'] = data_budget
 
         # Calculate cross-table metrics
         result['summary'] = self._calculate_comprehensive_summary(result)
@@ -332,6 +372,11 @@ class EnhancedDataFetcher:
         """
         Determine which database tables to query based on metrics requested.
 
+        Uses relevance scoring to skip data sources that don't match query intent.
+        Sources directly requested by metrics are always included. Base sources
+        (campaign_performance, call_data) are included unless the query is
+        narrowly focused on a specific domain (e.g., only search terms).
+
         Returns list of table names to query.
         """
         if not metrics_focus:
@@ -395,11 +440,21 @@ class EnhancedDataFetcher:
             if metric in metric_table_map:
                 tables.update(metric_table_map[metric])
 
-        # Always include campaign_performance as base (most comprehensive)
-        tables.add('campaign_performance')
+        # Narrow-focus intents that don't need base tables
+        narrow_intents = {
+            'search_terms', 'negative_keywords', 'keyword_recommendations',
+            'changes', 'insurance', 'coverage', 'eligibility', 'deductible',
+            'vob', 'verification',
+        }
+        is_narrow = all(m in narrow_intents for m in metrics_focus)
 
-        # For better insights, always include call_data
-        tables.add('call_data')
+        if not is_narrow:
+            # Always include campaign_performance as base (most comprehensive)
+            tables.add('campaign_performance')
+            # For better insights, always include call_data
+            tables.add('call_data')
+        else:
+            logger.info(f"[Budget] Narrow-focus query ({metrics_focus}), skipping base tables")
 
         return list(tables)
 

@@ -93,15 +93,14 @@ def extract_campaign_id_from_question(question: str, db: Session) -> Optional[in
     Intelligently extract campaign ID from a natural language question.
     Automatically works for all past and future campaigns.
     """
-    # First try using FacilityMatcher for better accuracy
+    # First try using FacilityRegistry + FacilityMatcher for better accuracy
     from app.llm.facility_matcher import FacilityMatcher
-    from app.llm.query_parser import QueryParser
+    from app.llm.facility_registry import FacilityRegistry
 
     try:
-        # Use QueryParser to extract facility names
-        parser = QueryParser()
-        parsed = parser.parse(question)
-        facility_names = parsed.get('facilities', [])
+        # Use FacilityRegistry to extract facility names from query text
+        registry = FacilityRegistry.get_instance(db)
+        facility_names = registry.find_facilities_in_text(question)
 
         if facility_names:
             # Use FacilityMatcher for accurate campaign matching
@@ -391,14 +390,13 @@ async def chat_analysis(
             campaign_ids = [request.campaign_id]
             logger.info(f"Using campaign_id from request: {request.campaign_id}")
         else:
-            # First try using FacilityMatcher for better accuracy
+            # First try using FacilityRegistry + FacilityMatcher for better accuracy
             from app.llm.facility_matcher import FacilityMatcher
-            from app.llm.query_parser import QueryParser
+            from app.llm.facility_registry import FacilityRegistry
 
             try:
-                parser = QueryParser()
-                parsed = parser.parse(request.question)
-                facility_names = parsed.get('facilities', [])
+                registry = FacilityRegistry.get_instance(db)
+                facility_names = registry.find_facilities_in_text(request.question)
 
                 if facility_names:
                     matcher = FacilityMatcher(db)

@@ -106,7 +106,8 @@ async def generate_insight(
         result = await insights_gen.generate_smart_insight(
             user_message=request.message,
             conversation_history=conversation_history,
-            user_id=current_user.id
+            user_id=current_user.id,
+            last_data_summary=getattr(request, 'last_data_summary', None),
         )
 
         return InsightResponse(**result)
@@ -484,6 +485,14 @@ async def chat_with_assistant(
                 {"role": msg.role, "content": msg.content}
                 for msg in messages
             ]
+
+            # Extract context_memory from last assistant message for multi-turn memory
+            last_context_memory = None
+            for msg in reversed(messages):
+                if msg.role == "assistant" and msg.data_summary:
+                    ds = msg.data_summary if isinstance(msg.data_summary, dict) else {}
+                    last_context_memory = ds.get("context_memory")
+                    break
         else:
             # Create new conversation
             title = message[:60] + "..." if len(message) > 60 else message
@@ -512,7 +521,8 @@ async def chat_with_assistant(
         result = await insights_gen.generate_smart_insight(
             user_message=message,
             conversation_history=conversation_history,
-            user_id=current_user.id
+            user_id=current_user.id,
+            last_data_summary=last_context_memory if conversation_id else None,
         )
 
         # Save assistant response
