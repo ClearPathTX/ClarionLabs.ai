@@ -1,0 +1,373 @@
+"""
+Cross-Platform Insights Mixin
+
+Provides cross-platform (Google Ads + Meta Ads) comparison and insight
+generation methods for the InsightsGenerator class.
+"""
+
+from typing import Optional, Dict, Any, List
+from datetime import datetime, timedelta
+from loguru import logger
+
+from app.llm.prompts import CROSS_PLATFORM_SYSTEM_PROMPT, build_context_prompt
+from app.llm.smart_query_parser import ParsedQuery, DateRange
+from app.llm.conversation_context import ConversationContext
+from app.llm.facility_registry import FacilityRegistry
+from app.llm.budget_optimizer import CrossPlatformBudgetOptimizer
+
+
+class CrossPlatformInsightsMixin:
+    """Mixin providing cross-platform insight generation for InsightsGenerator."""
+
+    async def generate_cross_platform_insight(
+        self,
+        user_message: str,
+        facility_names: Optional[List[str]] = None,
+        meta_account_ids: Optional[List[str]] = None,
+        google_campaign_ids: Optional[List[int]] = None,
+        days: int = 30,
+        include_demographics: bool = False,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate cross-platform insights comparing Google Ads and Meta Ads.
+
+        This method fetches data from both platforms and provides comparative analysis
+        with proper attribution window disclaimers.
+
+        Args:
+            user_message: User's question about cross-platform comparison
+            facility_names: Facility names to match to both platforms
+            meta_account_ids: Explicit Meta ad account IDs
+            google_campaign_ids: Explicit Google campaign IDs
+            days: Number of days of historical data (default 30)
+            include_demographics: Include Meta demographic breakdown
+            conversation_history: Previous conversation for context
+
+        Returns:
+            Dictionary with cross-platform insight and comparison data
+        """
+        try:
+            logger.info(f"Generating cross-platform insight: facilities={facility_names}, "
+                       f"meta_accounts={meta_account_ids}, google_campaigns={google_campaign_ids}, days={days}")
+
+            # 1. Extract facility names from query text
+            detected_facilities = self._registry.find_facilities_in_text(user_message)
+
+            # Use facility names from parameter or detected from query
+            facilities = facility_names or detected_facilities
+
+            # 2. Match facilities to both platforms
+            matched_meta = []
+            matched_google = []
+
+            if facilities:
+                matched_meta = self.facility_matcher.match_meta_accounts(facilities)
+                matched_google = self.facility_matcher.match_facilities(facilities)
+                logger.info(f"Matched {len(matched_meta)} Meta accounts, {len(matched_google)} Google campaigns")
+
+            # Use explicit IDs if provided, otherwise use matched
+            # If no facilities specified and no explicit IDs, set to None to fetch ALL data
+            final_meta_ids = meta_account_ids or ([m["account_id"] for m in matched_meta] if matched_meta else None)
+            final_google_ids = google_campaign_ids or ([c["campaign_id"] for c in matched_google] if matched_google else None)
+
+            # Log whether we're fetching all data or filtered data
+            if final_google_ids is None:
+                logger.info("No specific campaigns requested - will fetch ALL Google Ads campaigns")
+            if final_meta_ids is None:
+                logger.info("No specific Meta accounts requested - will fetch ALL Meta accounts")
+
+            # 3. Calculate date range
+            end_date = datetime.utcnow()
+            start_date = end_date - timedelta(days=days)
+
+            # 4. Fetch data from both platforms
+            meta_data = None
+            google_data = None
+
+            # Fetch Meta data (None means fetch all accounts)
+            if final_meta_ids is not None or not facilities:  # Fetch if we have IDs OR if no facilities specified (fetch all)
+                meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+                    account_ids=final_meta_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    include_demographics=include_demographics,
+                    include_creatives=False
+                )
+                logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns")
+            else:
+                logger.warning("No Meta account IDs available for comparison")
+
+            # Fetch Google data (None means fetch all campaigns)
+            # Always fetch Google data - either specific campaigns or all campaigns
+            google_data = await self.data_fetcher.fetch_comprehensive_data(
+                campaign_ids=final_google_ids,  # None = fetch all
+                start_date=start_date.date(),
+                end_date=end_date.date()
+            )
+            logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
+
+            # 4b. Fetch full funnels for both platforms if query mentions funnel terms
+            query_lower = user_message.lower()
+            context_full_funnel = None
+            context_budget_optimization = None
+            funnel_terms = {'funnel', 'pipeline', 'attribution', 'spend to admit',
+                            'end to end', 'cost per stage', 'cost per admit', 'stages'}
+            if any(term in query_lower for term in funnel_terms):
+                full_funnel = {}
+                try:
+                    google_funnel = await self.data_fetcher.fetch_full_funnel(
+                        campaign_ids=final_google_ids,
+                        start_date=start_date.date(),
+                        end_date=end_date.date(),
+                    )
+                    if google_funnel:
+                        full_funnel["google"] = google_funnel
+                except Exception as e:
+                    logger.warning(f"Could not fetch Google funnel: {e}")
+
+                try:
+                    meta_funnel = self.meta_data_fetcher.fetch_full_funnel(
+                        account_ids=final_meta_ids,
+                        campaign_ids=None,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                    if meta_funnel:
+                        full_funnel["meta"] = meta_funnel
+                except Exception as e:
+                    logger.warning(f"Could not fetch Meta funnel: {e}")
+
+                if full_funnel:
+                    context_full_funnel = full_funnel
+
+            # 4c. Budget optimization if query mentions budget/allocate terms
+            budget_terms = {'budget', 'allocat', 'split', 'how much', 'spend between',
+                            'rebalance', 'redistribute'}
+            if any(term in query_lower for term in budget_terms):
+                try:
+                    g_funnel = context_full_funnel.get("google") if context_full_funnel else None
+                    m_funnel = context_full_funnel.get("meta") if context_full_funnel else None
+
+                    # If funnels not already fetched, fetch them now
+                    if not g_funnel:
+                        g_funnel = await self.data_fetcher.fetch_full_funnel(
+                            campaign_ids=final_google_ids,
+                            start_date=start_date.date(),
+                            end_date=end_date.date(),
+                        )
+                    if not m_funnel:
+                        m_funnel = self.meta_data_fetcher.fetch_full_funnel(
+                            account_ids=final_meta_ids,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+
+                    budget_rec = self.budget_optimizer.recommend_allocation(
+                        google_funnel=g_funnel,
+                        meta_funnel=m_funnel,
+                    )
+                    if budget_rec:
+                        context_budget_optimization = budget_rec
+                except Exception as e:
+                    logger.warning(f"Could not generate budget optimization: {e}")
+
+            # 5. Build unified comparison context
+            comparison_summary = self._build_cross_platform_comparison(
+                meta_data=meta_data,
+                google_data=google_data,
+                days=days
+            )
+
+            context = {
+                "cross_platform_comparison": comparison_summary,
+                "meta_data": meta_data,
+                "google_data": google_data,
+                "query_understanding": {
+                    "original_query": user_message,
+                    "facilities_requested": facilities,
+                    "matched_meta_accounts": [
+                        {"name": m.get("name"), "account_id": m.get("account_id"), "confidence": m.get("confidence")}
+                        for m in matched_meta
+                    ] if matched_meta else [],
+                    "matched_google_campaigns": [
+                        {"name": c.get("campaign_name"), "campaign_id": c.get("campaign_id"), "confidence": c.get("confidence")}
+                        for c in matched_google
+                    ] if matched_google else [],
+                    "date_range": parsed.get("date_range", {}),
+                    "days_analyzed": days
+                },
+                "attribution_disclaimer": {
+                    "google": "30-day click attribution window",
+                    "meta": "7-day click / 1-day view attribution window",
+                    "note": "Direct CPL/CPA comparisons should account for different attribution models"
+                }
+            }
+
+            if context_full_funnel:
+                context["full_funnel"] = context_full_funnel
+            if context_budget_optimization:
+                context["budget_optimization"] = context_budget_optimization
+
+            # 6. Enhanced system prompt with comparison context
+            enhanced_prompt = f"""{CROSS_PLATFORM_SYSTEM_PROMPT}
+
+## Current Query Context:
+- Facilities analyzed: {', '.join(facilities) if facilities else 'All available'}
+- Date range: Last {days} days ({start_date.date()} to {end_date.date()})
+- Meta accounts: {len(final_meta_ids) if final_meta_ids else 'All'} accounts
+- Google campaigns: {len(final_google_ids) if final_google_ids else 'All'} campaigns
+
+## Data Available:
+- Meta Ads: {'✅ Available' if meta_data else '❌ Not available'}
+- Google Ads: {'✅ Available' if google_data else '❌ Not available'}
+
+## CRITICAL COMPARISON RULES:
+1. ALWAYS mention attribution window differences when comparing CPL/CPA
+2. Meta's shorter attribution window typically shows LOWER lead counts
+3. Google's intent-based model typically has HIGHER conversion intent
+4. Compare cost efficiency within context of lead quality
+5. Include a unified metrics table with side-by-side comparison
+"""
+
+            # 7. Generate insight using Claude
+            response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=enhanced_prompt,
+                context_data=context,
+                conversation_history=conversation_history,
+                endpoint="/llm/insights/cross-platform",
+                user_id=user_id,
+                request_type="cross_platform_insight",
+                extra_data={"facilities": facilities, "days": days}
+            )
+
+            # 8. Build response summary
+            data_summary = {
+                "time_period_days": days,
+                "date_range": {
+                    "start": start_date.isoformat(),
+                    "end": end_date.isoformat()
+                },
+                "platforms_compared": {
+                    "meta": {
+                        "available": meta_data is not None,
+                        "accounts": len(final_meta_ids) if final_meta_ids else "All",
+                        "campaigns": len(meta_data.get("campaigns", [])) if meta_data else 0,
+                        "total_spend": meta_data.get("summary", {}).get("total_spend", 0) if meta_data else 0,
+                        "total_leads": meta_data.get("summary", {}).get("total_leads", 0) if meta_data else 0
+                    },
+                    "google": {
+                        "available": google_data is not None,
+                        "campaigns": len(final_google_ids) if final_google_ids else "All",
+                        "total_spend": google_data.get("summary", {}).get("total_cost", 0) if google_data else 0,
+                        "total_conversions": google_data.get("summary", {}).get("total_conversions", 0) if google_data else 0
+                    }
+                },
+                "comparison_summary": comparison_summary,
+                "facilities_analyzed": facilities
+            }
+
+            return {
+                "response": response,
+                "data_summary": data_summary,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+        except Exception as e:
+            logger.error(f"Error generating cross-platform insight: {str(e)}")
+            raise
+
+    def _build_cross_platform_comparison(
+        self,
+        meta_data: Optional[Dict],
+        google_data: Optional[Dict],
+        days: int
+    ) -> Dict[str, Any]:
+        """
+        Build a unified comparison summary between platforms.
+
+        Returns structured comparison data for Claude to analyze.
+        """
+        comparison = {
+            "platforms_available": [],
+            "unified_metrics": {},
+            "meta_summary": None,
+            "google_summary": None,
+            "performance_indicators": {}
+        }
+
+        # Meta summary
+        if meta_data and meta_data.get("summary"):
+            meta_summary = meta_data["summary"]
+            comparison["platforms_available"].append("Meta (Facebook/Instagram)")
+            comparison["meta_summary"] = {
+                "spend": meta_summary.get("total_spend", 0),
+                "leads": meta_summary.get("total_leads", 0),
+                "impressions": meta_summary.get("total_impressions", 0),
+                "clicks": meta_summary.get("total_clicks", 0),
+                "reach": meta_summary.get("total_reach", 0),
+                "cpl": meta_summary.get("overall_cpl"),
+                "ctr": meta_summary.get("overall_ctr", 0),
+                "cpm": meta_summary.get("overall_cpm", 0),
+                "frequency": meta_summary.get("overall_frequency", 0),
+                "attribution_window": "7-day click / 1-day view"
+            }
+
+        # Google summary
+        if google_data and google_data.get("summary"):
+            google_summary = google_data["summary"]
+            comparison["platforms_available"].append("Google Ads")
+            comparison["google_summary"] = {
+                "spend": google_summary.get("total_cost", 0),
+                "conversions": google_summary.get("total_conversions", 0),
+                "impressions": google_summary.get("total_impressions", 0),
+                "clicks": google_summary.get("total_clicks", 0),
+                "cpa": google_summary.get("overall_cpa"),
+                "ctr": google_summary.get("overall_ctr", 0),
+                "roas": google_summary.get("overall_roas", 0),
+                "attribution_window": "30-day click"
+            }
+
+        # Unified metrics (when both available)
+        if comparison["meta_summary"] and comparison["google_summary"]:
+            meta = comparison["meta_summary"]
+            google = comparison["google_summary"]
+
+            total_spend = meta["spend"] + google["spend"]
+            total_leads_conversions = (meta.get("leads", 0) or 0) + (google.get("conversions", 0) or 0)
+
+            comparison["unified_metrics"] = {
+                "total_combined_spend": round(total_spend, 2),
+                "total_combined_actions": total_leads_conversions,  # Meta leads + Google conversions
+                "spend_allocation": {
+                    "meta_percent": round((meta["spend"] / total_spend * 100), 1) if total_spend > 0 else 0,
+                    "google_percent": round((google["spend"] / total_spend * 100), 1) if total_spend > 0 else 0
+                },
+                "action_allocation": {
+                    "meta_percent": round(((meta.get("leads", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0,
+                    "google_percent": round(((google.get("conversions", 0) or 0) / total_leads_conversions * 100), 1) if total_leads_conversions > 0 else 0
+                }
+            }
+
+            # Performance indicators
+            meta_cpl = meta.get("cpl") or 0
+            google_cpa = google.get("cpa") or 0
+
+            if meta_cpl and google_cpa:
+                comparison["performance_indicators"]["cpl_cpa_comparison"] = {
+                    "meta_cpl": meta_cpl,
+                    "google_cpa": google_cpa,
+                    "difference_percent": round(((meta_cpl - google_cpa) / google_cpa * 100), 1) if google_cpa > 0 else 0,
+                    "note": "Attribution windows differ - Meta (7d click/1d view) vs Google (30d click)"
+                }
+
+            # CTR comparison
+            comparison["performance_indicators"]["ctr_comparison"] = {
+                "meta_ctr": meta.get("ctr", 0),
+                "google_ctr": google.get("ctr", 0),
+                "note": "CTR comparison is more directly comparable between platforms"
+            }
+
+        return comparison

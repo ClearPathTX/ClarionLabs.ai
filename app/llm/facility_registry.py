@@ -14,6 +14,7 @@ Usage:
 """
 
 import re
+import time
 import threading
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Set
@@ -258,7 +259,10 @@ class FacilityRegistry:
 
     @classmethod
     def get_instance(cls, db: Optional[Session] = None) -> 'FacilityRegistry':
-        """Get singleton instance of FacilityRegistry (thread-safe)."""
+        """Get singleton instance of FacilityRegistry (thread-safe).
+
+        Automatically refreshes registry data from DB if TTL has expired.
+        """
         # Double-checked locking pattern for thread safety
         if cls._instance is None:
             with cls._lock:
@@ -268,6 +272,9 @@ class FacilityRegistry:
         elif db is not None:
             # Update db session if provided
             cls._instance.db = db
+        # Auto-refresh from DB if data is stale
+        if cls._instance is not None:
+            cls._instance.refresh_if_stale()
         return cls._instance
 
     @classmethod
@@ -276,73 +283,173 @@ class FacilityRegistry:
         with cls._lock:
             cls._instance = None
 
-    def __init__(self, db: Optional[Session] = None):
+    # TTL for registry data reload from DB (15 minutes)
+    _REGISTRY_TTL_SECONDS = 900
+
+    def __init__(self, db: Optional[Session] = None, registry_data: Optional[List['FacilityMapping']] = None):
         """
         Initialize the FacilityRegistry.
 
         Args:
             db: Optional SQLAlchemy database session for loading dynamic data
+            registry_data: Optional list of FacilityMapping to use instead of
+                           hardcoded FACILITY_REGISTRY_DATA (for testing/DI).
         """
         self.db = db
+        self._registry_data_override = registry_data
         self._facilities: Dict[str, FacilityMapping] = {}
         self._variation_index: Dict[str, str] = {}  # variation -> canonical_name
+        self._loaded_at: float = 0  # epoch timestamp of last load
         self._load_facilities()
         logger.info(f"FacilityRegistry initialized with {len(self._facilities)} facilities")
 
+    def _is_stale(self) -> bool:
+        """Check if the registry data is older than TTL and should be reloaded."""
+        return (time.time() - self._loaded_at) > self._REGISTRY_TTL_SECONDS
+
+    def refresh_if_stale(self) -> None:
+        """Reload registry data from DB if the TTL has expired."""
+        if self._is_stale() and self.db:
+            logger.info("[FacilityRegistry] TTL expired, reloading from DB")
+            self._facilities.clear()
+            self._variation_index.clear()
+            self._load_facilities()
+
     def _load_facilities(self) -> None:
-        """Load facilities from hardcoded data and optionally merge with database."""
-        # Load hardcoded facility data
-        for facility in FACILITY_REGISTRY_DATA:
-            canonical_lower = facility.canonical_name.lower()
-            self._facilities[canonical_lower] = facility
+        """
+        Load facilities: DB first, hardcoded fallback.
 
-            # Index all variations for fast lookup
-            for variation in facility.variations:
-                variation_lower = variation.lower().strip()
-                self._variation_index[variation_lower] = canonical_lower
-
-                # Also index normalized version (no spaces/dashes)
-                normalized = variation_lower.replace(" ", "").replace("-", "").replace("_", "")
-                self._variation_index[normalized] = canonical_lower
-
-        # Optionally load from database to get dynamic data
-        # (keeping hardcoded as fallback)
+        Strategy:
+        1. Try to load from DB (facilities + org google/meta accounts)
+        2. Always merge hardcoded FACILITY_REGISTRY_DATA to fill gaps
+           (variations, campaign IDs not stored in DB)
+        3. Record load timestamp for TTL
+        """
+        db_loaded = False
         if self.db:
-            self._merge_database_data()
+            db_loaded = self._load_from_database()
 
-    def _merge_database_data(self) -> None:
-        """Merge facility data from database with hardcoded data."""
+        # Always layer hardcoded data on top (fills variations, campaign IDs, etc.)
+        self._merge_hardcoded_data()
+
+        self._loaded_at = time.time()
+        source = "DB + hardcoded" if db_loaded else "hardcoded only"
+        logger.info(f"[FacilityRegistry] Loaded {len(self._facilities)} facilities ({source})")
+
+    def _load_from_database(self) -> bool:
+        """
+        Load facility-to-account mappings from the database.
+
+        Queries:
+        - facilities table for facility names
+        - organization_google_ads_accounts for Google customer IDs
+        - organization_meta_ads_accounts for Meta account IDs
+
+        Returns True if DB data was successfully loaded.
+        """
         try:
-            from app.models.sqlalchemy_models import MetaAdsAccount, CampaignPerformance
+            from app.models.sqlalchemy_models import (
+                Facility as FacilityModel,
+                OrganizationGoogleAdsAccount,
+                OrganizationMetaAdsAccount,
+            )
 
-            # Load Meta accounts from database
-            meta_accounts = self.db.query(MetaAdsAccount).all()
-            for acc in meta_accounts:
-                # Try to match to existing facility
-                acc_name_lower = acc.name.lower()
-                matched = False
+            # Load all active facilities
+            db_facilities = self.db.query(FacilityModel).filter(
+                FacilityModel.is_active == True
+            ).all()
 
-                for canonical_lower, facility in self._facilities.items():
-                    if acc.account_id in facility.meta_account_ids:
-                        matched = True
-                        break
-                    # Check if account name matches any variation
-                    for variation in facility.variations:
-                        if self._calculate_similarity(acc_name_lower, variation) > 0.8:
-                            if acc.account_id not in facility.meta_account_ids:
-                                facility.meta_account_ids.append(acc.account_id)
-                            matched = True
-                            break
-                    if matched:
-                        break
+            if not db_facilities:
+                logger.info("[FacilityRegistry] No facilities in DB, using hardcoded only")
+                return False
 
-                if not matched:
-                    logger.debug(f"Meta account '{acc.name}' not matched to any facility")
+            # Build org_id -> google customer IDs map
+            google_rows = self.db.query(OrganizationGoogleAdsAccount).filter(
+                OrganizationGoogleAdsAccount.is_active == True
+            ).all()
+            org_google: Dict[str, List[str]] = {}
+            for row in google_rows:
+                org_google.setdefault(row.organization_id, []).append(str(row.customer_id))
 
-            logger.info(f"Merged database data with {len(meta_accounts)} Meta accounts")
+            # Build org_id -> meta account IDs map
+            meta_rows = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            ).all()
+            org_meta: Dict[str, List[str]] = {}
+            for row in meta_rows:
+                org_meta.setdefault(row.organization_id, []).append(row.account_id)
+
+            # Create FacilityMapping for each DB facility
+            for fac in db_facilities:
+                canonical_lower = fac.name.lower()
+                google_ids = org_google.get(fac.organization_id, [])
+                meta_ids = org_meta.get(fac.organization_id, [])
+
+                mapping = FacilityMapping(
+                    canonical_name=fac.name,
+                    variations=[canonical_lower],  # minimal — hardcoded merge adds full list
+                    google_customer_ids=google_ids,
+                    meta_account_ids=meta_ids,
+                    is_active=fac.is_active,
+                )
+                self._facilities[canonical_lower] = mapping
+                self._variation_index[canonical_lower] = canonical_lower
+
+            logger.info(
+                f"[FacilityRegistry] Loaded {len(db_facilities)} facilities from DB "
+                f"({len(google_rows)} Google accounts, {len(meta_rows)} Meta accounts)"
+            )
+            return True
 
         except Exception as e:
-            logger.warning(f"Could not merge database data: {e}")
+            logger.warning(f"[FacilityRegistry] DB load failed, falling back to hardcoded: {e}")
+            return False
+
+    def _merge_hardcoded_data(self) -> None:
+        """
+        Merge hardcoded FACILITY_REGISTRY_DATA into the registry.
+
+        If registry_data was injected via __init__ (for testing), uses that
+        instead of the module-level FACILITY_REGISTRY_DATA.
+
+        For each facility:
+        - If already loaded from DB, merge variations + campaign IDs
+        - If not in DB, add it as a new entry
+        """
+        source = self._registry_data_override if self._registry_data_override is not None else FACILITY_REGISTRY_DATA
+        for facility in source:
+            canonical_lower = facility.canonical_name.lower()
+
+            if canonical_lower in self._facilities:
+                # Merge: add any hardcoded IDs / variations not already present
+                existing = self._facilities[canonical_lower]
+
+                for v in facility.variations:
+                    if v not in existing.variations:
+                        existing.variations.append(v)
+
+                for cid in facility.google_customer_ids:
+                    if cid not in existing.google_customer_ids:
+                        existing.google_customer_ids.append(cid)
+
+                for cid in facility.google_campaign_ids:
+                    if cid not in existing.google_campaign_ids:
+                        existing.google_campaign_ids.append(cid)
+
+                for mid in facility.meta_account_ids:
+                    if mid not in existing.meta_account_ids:
+                        existing.meta_account_ids.append(mid)
+            else:
+                # Not in DB — add the full hardcoded entry
+                self._facilities[canonical_lower] = facility
+
+            # Index all variations for fast lookup
+            target = self._facilities[canonical_lower]
+            for variation in target.variations:
+                variation_lower = variation.lower().strip()
+                self._variation_index[variation_lower] = canonical_lower
+                normalized = variation_lower.replace(" ", "").replace("-", "").replace("_", "")
+                self._variation_index[normalized] = canonical_lower
 
     def find_facility(
         self,

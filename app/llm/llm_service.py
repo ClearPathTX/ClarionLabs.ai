@@ -40,22 +40,42 @@ class ClaudeService:
             cls._instance = super(ClaudeService, cls).__new__(cls)
         return cls._instance
 
-    def __init__(self):
-        """Initialize the Claude service with API credentials (only once)."""
+    def __init__(self, client=None, model: Optional[str] = None):
+        """Initialize the Claude service with API credentials (only once).
+
+        Args:
+            client: Optional pre-configured Anthropic client (for testing/DI).
+                    If provided, skips API key lookup.
+            model: Optional model override. Defaults to settings.ANTHROPIC_MODEL.
+        """
         # Skip re-initialization if already initialized
         if ClaudeService._initialized:
             return
 
-        self.api_key = settings.ANTHROPIC_API_KEY
-        if not self.api_key:
-            logger.warning("ANTHROPIC_API_KEY not found in environment variables")
-            raise ValueError("ANTHROPIC_API_KEY must be set in environment")
+        if client is not None:
+            # Dependency injection path — skip env-var config
+            self.client = client
+            self.model = model or "claude-sonnet-4-5-20250929"
+            self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
+            self.api_key = "injected"
+        else:
+            self.api_key = settings.ANTHROPIC_API_KEY
+            if not self.api_key:
+                logger.warning("ANTHROPIC_API_KEY not found in environment variables")
+                raise ValueError("ANTHROPIC_API_KEY must be set in environment")
 
-        self.client = anthropic.Anthropic(api_key=self.api_key)
-        self.model = settings.ANTHROPIC_MODEL
-        self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
+            self.client = anthropic.Anthropic(api_key=self.api_key)
+            self.model = model or settings.ANTHROPIC_MODEL
+            self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
+
         ClaudeService._initialized = True
         logger.info(f"ClaudeService initialized (singleton) with model: {self.model}")
+
+    @classmethod
+    def reset(cls) -> None:
+        """Reset singleton state. Use in tests to inject a fresh instance."""
+        cls._instance = None
+        cls._initialized = False
 
     async def generate_insight(
         self,

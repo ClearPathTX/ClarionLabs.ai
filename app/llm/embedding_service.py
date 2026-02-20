@@ -21,6 +21,14 @@ from tenacity import (
 import os
 
 
+# Embedding model version tracking.
+# Bump this when changing the model so tables storing embeddings can detect
+# stale vectors and trigger re-embedding.
+EMBEDDING_MODEL_NAME = "text-embedding-3-small"
+EMBEDDING_MODEL_VERSION = "oai-te3s-v1"  # provider-model-revision
+EMBEDDING_DIMENSIONS = 1536
+
+
 class EmbeddingService:
     """Singleton service for generating embeddings using OpenAI."""
 
@@ -35,18 +43,34 @@ class EmbeddingService:
                     cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self):
-        """Initialize OpenAI client if not already initialized."""
-        if not hasattr(self, "client"):
-            self.api_key = os.getenv("OPENAI_API_KEY")
-            if not self.api_key:
-                raise ValueError("OPENAI_API_KEY environment variable not set")
+    def __init__(self, client=None):
+        """Initialize OpenAI client if not already initialized.
 
-            # Use OpenAI client for embeddings
-            self.client = openai.OpenAI(api_key=self.api_key)
-            self.model = "text-embedding-3-small"
-            self.embedding_dim = 1536
-            logger.info(f"✓ EmbeddingService initialized (model: {self.model}, dims: {self.embedding_dim})")
+        Args:
+            client: Optional pre-configured OpenAI client (for testing/DI).
+                    If provided, skips API key lookup.
+        """
+        if not hasattr(self, "client"):
+            if client is not None:
+                # Dependency injection path
+                self.client = client
+                self.api_key = "injected"
+            else:
+                self.api_key = os.getenv("OPENAI_API_KEY")
+                if not self.api_key:
+                    raise ValueError("OPENAI_API_KEY environment variable not set")
+                self.client = openai.OpenAI(api_key=self.api_key)
+
+            self.model = EMBEDDING_MODEL_NAME
+            self.model_version = EMBEDDING_MODEL_VERSION
+            self.embedding_dim = EMBEDDING_DIMENSIONS
+            logger.info(f"EmbeddingService initialized (model: {self.model}, version: {self.model_version}, dims: {self.embedding_dim})")
+
+    @classmethod
+    def reset(cls) -> None:
+        """Reset singleton state. Use in tests to inject a fresh instance."""
+        with cls._lock:
+            cls._instance = None
 
     @retry(
         stop=stop_after_attempt(3),

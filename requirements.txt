@@ -43,3 +43,4 @@ google-auth==2.36.0
 elevenlabs==1.50.0
 pgvector>=0.2.0
 tenacity>=8.2.0
+cachetools>=5.3
