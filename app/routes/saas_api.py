@@ -129,6 +129,12 @@ class ServiceConnectionStatus(BaseModel):
     error_message: Optional[str] = None
 
 
+class DiscoveredAccount(BaseModel):
+    """A single discovered account within a connection"""
+    id: str
+    name: Optional[str] = None
+
+
 class ServiceConnectionDetail(BaseModel):
     """Detailed info for a single OAuth connection"""
     id: str
@@ -142,11 +148,13 @@ class ServiceConnectionDetail(BaseModel):
     last_refresh: Optional[datetime] = None
     error_message: Optional[str] = None
     discovered_accounts_count: int = 0
+    discovered_accounts: list[DiscoveredAccount] = []
 
 
 class ConnectionStatusResponse(BaseModel):
     """All service connections status"""
     google_ads: ServiceConnectionStatus
+    ga4: ServiceConnectionStatus
     meta_ads: ServiceConnectionStatus
     ctm: ServiceConnectionStatus
     salesforce: ServiceConnectionStatus
@@ -663,7 +671,11 @@ async def google_ads_authorize(
     params = {
         "client_id": settings.GOOGLE_SAAS_CLIENT_ID,
         "redirect_uri": settings.GOOGLE_ADS_OAUTH_REDIRECT_URI,
-        "scope": "https://www.googleapis.com/auth/adwords",
+        "scope": " ".join([
+            "https://www.googleapis.com/auth/adwords",
+            "https://www.googleapis.com/auth/analytics.readonly",
+            "https://www.googleapis.com/auth/analytics",
+        ]),
         "response_type": "code",
         "state": state_token,
         "access_type": "offline",
@@ -759,12 +771,18 @@ async def google_ads_callback(
             OrganizationOAuthConnection.organization_id == org_id,
         ).first()
 
+    google_scopes = [
+        "https://www.googleapis.com/auth/adwords",
+        "https://www.googleapis.com/auth/analytics.readonly",
+        "https://www.googleapis.com/auth/analytics",
+    ]
+
     if conn:
         # Reconnect: update existing connection
         conn.set_access_token(access_token)
         if refresh_token:
             conn.set_refresh_token(refresh_token)
-        conn.scopes = ["https://www.googleapis.com/auth/adwords"]
+        conn.scopes = google_scopes
         conn.is_connected = True
         conn.is_healthy = True
         conn.connected_at = now
@@ -778,7 +796,7 @@ async def google_ads_callback(
             organization_id=org_id,
             connected_by_user_id=user_id,
             service="google_ads",
-            scopes=["https://www.googleapis.com/auth/adwords"],
+            scopes=google_scopes,
             is_connected=True,
             is_healthy=True,
             connected_at=now,
@@ -790,12 +808,49 @@ async def google_ads_callback(
         db.add(conn)
         db.flush()  # Get the ID for discovery
 
+    # Also create/update a GA4 connection with the same tokens
+    ga4_conn = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "ga4",
+    ).first()
+
+    if ga4_conn:
+        ga4_conn.set_access_token(access_token)
+        if refresh_token:
+            ga4_conn.set_refresh_token(refresh_token)
+        ga4_conn.scopes = google_scopes
+        ga4_conn.is_connected = True
+        ga4_conn.is_healthy = True
+        ga4_conn.connected_at = now
+        ga4_conn.last_refresh_at = now
+        ga4_conn.error_message = None
+        ga4_conn.updated_at = now
+        ga4_conn.connected_by_user_id = user_id
+    else:
+        ga4_conn = OrganizationOAuthConnection(
+            organization_id=org_id,
+            connected_by_user_id=user_id,
+            service="ga4",
+            scopes=google_scopes,
+            is_connected=True,
+            is_healthy=True,
+            connected_at=now,
+            last_refresh_at=now,
+        )
+        ga4_conn.set_access_token(access_token)
+        if refresh_token:
+            ga4_conn.set_refresh_token(refresh_token)
+        db.add(ga4_conn)
+        db.flush()
+
     db.commit()
     connection_id = conn.id
-    logger.info(f"Google Ads OAuth connected for org {org_id}, connection {connection_id}")
+    ga4_connection_id = ga4_conn.id
+    logger.info(f"Google Ads+GA4 OAuth connected for org {org_id}, ads={connection_id}, ga4={ga4_connection_id}")
 
-    # Run account discovery in background
+    # Run account discovery for both Google Ads and GA4 in background
     background_tasks.add_task(_discover_google_ads_accounts, org_id, connection_id)
+    background_tasks.add_task(_discover_ga4_properties, org_id, ga4_connection_id)
 
     redirect_after = state_data.get("redirect_after")
     if redirect_after:
@@ -1276,40 +1331,50 @@ async def get_connection_status(
             error_message=error_msg,
         )
 
-    # Build detailed connections list with account counts
-    account_counts = {}
-    # Count Google Ads accounts per connection
-    gads_counts = db.query(
+    # Build discovered accounts lists per connection
+    discovered_accounts_map: dict[str, list[DiscoveredAccount]] = {}
+
+    # Google Ads accounts
+    gads_rows = db.query(
         OrganizationGoogleAdsAccount.oauth_connection_id,
-        sa_func.count(OrganizationGoogleAdsAccount.id),
+        OrganizationGoogleAdsAccount.customer_id,
+        OrganizationGoogleAdsAccount.customer_name,
     ).filter(
         OrganizationGoogleAdsAccount.organization_id == org_id,
         OrganizationGoogleAdsAccount.oauth_connection_id.isnot(None),
-    ).group_by(OrganizationGoogleAdsAccount.oauth_connection_id).all()
-    for conn_id, cnt in gads_counts:
-        account_counts[conn_id] = cnt
+    ).all()
+    for conn_id, cust_id, cust_name in gads_rows:
+        discovered_accounts_map.setdefault(conn_id, []).append(
+            DiscoveredAccount(id=str(cust_id), name=cust_name)
+        )
 
-    # Count Meta Ads accounts per connection
-    meta_counts = db.query(
+    # Meta Ads accounts
+    meta_rows = db.query(
         OrganizationMetaAdsAccount.oauth_connection_id,
-        sa_func.count(OrganizationMetaAdsAccount.id),
+        OrganizationMetaAdsAccount.account_id,
+        OrganizationMetaAdsAccount.account_name,
     ).filter(
         OrganizationMetaAdsAccount.organization_id == org_id,
         OrganizationMetaAdsAccount.oauth_connection_id.isnot(None),
-    ).group_by(OrganizationMetaAdsAccount.oauth_connection_id).all()
-    for conn_id, cnt in meta_counts:
-        account_counts[conn_id] = cnt
+    ).all()
+    for conn_id, acct_id, acct_name in meta_rows:
+        discovered_accounts_map.setdefault(conn_id, []).append(
+            DiscoveredAccount(id=acct_id, name=acct_name)
+        )
 
-    # Count GA4 accounts per connection
-    ga4_counts = db.query(
+    # GA4 accounts
+    ga4_rows = db.query(
         OrganizationGA4Account.oauth_connection_id,
-        sa_func.count(OrganizationGA4Account.id),
+        OrganizationGA4Account.property_id,
+        OrganizationGA4Account.property_name,
     ).filter(
         OrganizationGA4Account.organization_id == org_id,
         OrganizationGA4Account.oauth_connection_id.isnot(None),
-    ).group_by(OrganizationGA4Account.oauth_connection_id).all()
-    for conn_id, cnt in ga4_counts:
-        account_counts[conn_id] = cnt
+    ).all()
+    for conn_id, prop_id, prop_name in ga4_rows:
+        discovered_accounts_map.setdefault(conn_id, []).append(
+            DiscoveredAccount(id=prop_id, name=prop_name)
+        )
 
     connections_detail = [
         ServiceConnectionDetail(
@@ -1323,13 +1388,15 @@ async def get_connection_status(
             connected_at=c.connected_at,
             last_refresh=c.last_refresh_at,
             error_message=c.error_message,
-            discovered_accounts_count=account_counts.get(c.id, 0),
+            discovered_accounts=discovered_accounts_map.get(c.id, []),
+            discovered_accounts_count=len(discovered_accounts_map.get(c.id, [])),
         )
         for c in all_connections
     ]
 
     return ConnectionStatusResponse(
         google_ads=get_status("google_ads"),
+        ga4=get_status("ga4"),
         meta_ads=get_status("meta_ads"),
         ctm=get_status("ctm"),
         salesforce=get_status("salesforce"),
@@ -2210,6 +2277,7 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         # Step 2: For each, check if MCC or regular account
         mcc_id = None
+        mcc_name = None
         regular_accounts = []
 
         for resource_name in resource_names:
@@ -2229,7 +2297,8 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
                 for row in response:
                     if row.customer.manager:
                         mcc_id = str(row.customer.id)
-                        logger.info(f"Found MCC account: {mcc_id} ({row.customer.descriptive_name})")
+                        mcc_name = row.customer.descriptive_name
+                        logger.info(f"Found MCC account: {mcc_id} ({mcc_name})")
                     elif row.customer.status.name == "ENABLED":
                         regular_accounts.append({
                             "customer_id": row.customer.id,
@@ -2270,9 +2339,12 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
         # Step 4: Upsert accounts and create backfill jobs
-        # Set connection label to authenticated email if available
-        if oauth_conn and not oauth_conn.label and oauth_conn.account_name:
-            oauth_conn.label = oauth_conn.account_name
+        # Store MCC info on the connection record for display
+        if oauth_conn and mcc_id:
+            oauth_conn.account_id = mcc_id
+            oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
 
         for acct in regular_accounts:
             existing = db.query(OrganizationGoogleAdsAccount).filter(
@@ -2408,10 +2480,24 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
 
         logger.info(f"GA4 discovery: found {len(discovered_properties)} properties for org {organization_id}")
 
+        # Store GA4 account info on the connection record so users can identify it
+        if accounts and oauth_conn:
+            if len(accounts) == 1:
+                acct_name = accounts[0].display_name
+                acct_id = accounts[0].account.split("/")[-1] if accounts[0].account else None
+            else:
+                # Multiple GA4 accounts — use first name + count
+                acct_name = f"{accounts[0].display_name} (+{len(accounts) - 1} more)"
+                acct_id = accounts[0].account.split("/")[-1] if accounts[0].account else None
+
+            if not oauth_conn.account_name:
+                oauth_conn.account_name = acct_name
+            if not oauth_conn.account_id and acct_id:
+                oauth_conn.account_id = acct_id
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
+
         # Step 2: Upsert properties and create backfill jobs
-        # Set connection label if not already set
-        if oauth_conn and not oauth_conn.label and oauth_conn.account_name:
-            oauth_conn.label = oauth_conn.account_name
 
         for prop in discovered_properties:
             existing = db.query(OrganizationGA4Account).filter(

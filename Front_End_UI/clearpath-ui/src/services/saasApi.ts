@@ -40,6 +40,11 @@ export interface ServiceConnection {
   error_message?: string
 }
 
+export interface DiscoveredAccount {
+  id: string
+  name?: string
+}
+
 export interface ServiceConnectionDetail {
   id: string
   service: string
@@ -52,10 +57,12 @@ export interface ServiceConnectionDetail {
   last_refresh?: string
   error_message?: string
   discovered_accounts_count: number
+  discovered_accounts: DiscoveredAccount[]
 }
 
 export interface ConnectionStatus {
   google_ads: ServiceConnection
+  ga4: ServiceConnection
   meta_ads: ServiceConnection
   ctm: ServiceConnection
   salesforce: ServiceConnection

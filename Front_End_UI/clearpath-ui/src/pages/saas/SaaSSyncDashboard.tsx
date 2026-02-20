@@ -35,6 +35,7 @@ import {
   RotateCcw,
   ExternalLink,
 } from 'lucide-react'
+import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -609,18 +610,21 @@ export const SaaSSyncDashboard = () => {
                 </p>
               </div>
             </div>
-            <Button
-              variant="tertiary"
-              size="sm"
-              onClick={handleRefresh}
-              disabled={refreshing}
-              className="flex items-center gap-2"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
-              />
-              Refresh
-            </Button>
+            <div className="flex items-center gap-3">
+              <Button
+                variant="tertiary"
+                size="sm"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="flex items-center gap-2"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`}
+                />
+                Refresh
+              </Button>
+              <SaaSProfileButton />
+            </div>
           </div>
         </div>
       </div>

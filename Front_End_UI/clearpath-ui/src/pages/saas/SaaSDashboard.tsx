@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Settings, LogOut, Link2 } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
+import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
 export const SaaSDashboard = () => {
   const navigate = useNavigate()
@@ -30,11 +31,6 @@ export const SaaSDashboard = () => {
     } finally {
       setLoading(false)
     }
-  }
-
-  const handleLogout = async () => {
-    await saasApi.logout()
-    navigate('/saas/login')
   }
 
   // SaaS modules - limited to Analyst, Dashboard, Meta Dashboard
@@ -250,29 +246,7 @@ export const SaaSDashboard = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate('/saas/connections')}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-cyan-400 hover:text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 rounded-lg border border-cyan-500/30 transition-colors"
-            >
-              <Link2 className="w-4 h-4" />
-              <span className="hidden sm:inline">Connect Data</span>
-            </button>
-            <button
-              onClick={() => navigate('/saas/profile')}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-gray-300 hover:text-white bg-navy-800/50 hover:bg-navy-700/50 rounded-lg border border-navy-600/30 transition-colors"
-            >
-              <Settings className="w-4 h-4" />
-              <span className="hidden sm:inline">Settings</span>
-            </button>
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:text-red-300 bg-navy-800/50 hover:bg-red-500/10 rounded-lg border border-navy-600/30 hover:border-red-500/30 transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
-          </div>
+          <SaaSProfileButton />
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
