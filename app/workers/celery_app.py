@@ -32,6 +32,7 @@ celery_app = Celery(
         'app.workers.ctm_call_sync_tasks',
         'app.workers.insight_digest_tasks',
         'app.workers.learning_quality_tasks',
+        'app.workers.connection_health_tasks',
     ]
 )
 
@@ -59,6 +60,11 @@ celery_app.conf.beat_schedule = {
     'measure-recommendation-outcomes': {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
     },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
@@ -268,5 +274,20 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
         'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
         'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # CONNECTION HEALTH MONITORING (Phase 7)
+    # =========================================================================
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
 }
