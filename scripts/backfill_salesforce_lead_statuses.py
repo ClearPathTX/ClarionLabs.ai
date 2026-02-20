@@ -423,6 +423,7 @@ async def run_backfill(
     dry_run: bool = True,
     facility_names: Optional[List[str]] = None,
     batch_size: int = 50,
+    status_only: bool = False,
 ):
     mode = "(DRY RUN)" if dry_run else "(EXECUTING)"
     logger.info(f"=== Salesforce Lead Status Backfill {mode} ===")
@@ -504,8 +505,15 @@ async def run_backfill(
                     if not lead:
                         continue
 
-                    action = apply_status_logic(lead, sf_status, dry_run)
-                    _track_action(action, stats)
+                    if status_only:
+                        if not dry_run:
+                            lead.sf_status_override = sf_status
+                            lead.updated_at = datetime.utcnow()
+                        action = f"status-only: '{sf_status}'"
+                        stats["dialable_no_change"] += 1
+                    else:
+                        action = apply_status_logic(lead, sf_status, dry_run)
+                        _track_action(action, stats)
 
                     logger.info(
                         f"  Lead {lead_id} ({lead.facility_name or 'N/A'}) "
@@ -578,8 +586,15 @@ async def run_backfill(
                         lead.salesforce_link_source = "status_backfill"
                         lead.salesforce_last_sync_at = datetime.utcnow()
 
-                    action = apply_status_logic(lead, sf_status, dry_run)
-                    _track_action(action, stats)
+                    if status_only:
+                        if not dry_run:
+                            lead.sf_status_override = sf_status
+                            lead.updated_at = datetime.utcnow()
+                        action = f"status-only: '{sf_status}'"
+                        stats["dialable_no_change"] += 1
+                    else:
+                        action = apply_status_logic(lead, sf_status, dry_run)
+                        _track_action(action, stats)
 
                     logger.info(
                         f"    Lead {lead_id} ({lead.facility_name or 'N/A'}) "
@@ -667,6 +682,11 @@ def main():
         default=50,
         help="Leads per batch (default: 50)",
     )
+    parser.add_argument(
+        "--status-only",
+        action="store_true",
+        help="Only update sf_status_override, don't change keep_in_dialer or dialer_status",
+    )
     args = parser.parse_args()
 
     dry_run = not args.execute
@@ -685,6 +705,7 @@ def main():
             dry_run=dry_run,
             facility_names=args.facilities,
             batch_size=args.batch_size,
+            status_only=args.status_only,
         )
     )
 

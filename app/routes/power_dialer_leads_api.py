@@ -233,6 +233,71 @@ async def list_leads(
     return results
 
 
+@router.get("/search")
+async def search_leads(
+    q: str = Query(..., min_length=3, description="Search term (min 3 chars)"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Search all leads in the database (no facility access restrictions).
+
+    Searches across phone_number, full_name, and facility_name.
+    Available to ALL authenticated reps within the organization.
+    """
+    base_filter = [
+        PowerDialerLead.organization_id == ctx.org_id,
+        PowerDialerLead.is_duplicate == False,
+    ]
+
+    search_term = q.strip()
+    digits_only = ''.join(filter(str.isdigit, search_term))
+
+    search_conditions = []
+
+    # Phone number search: match on digit substring
+    if len(digits_only) >= 3:
+        search_conditions.append(
+            PowerDialerLead.phone_number.like(f"%{digits_only}%")
+        )
+
+    # Name search: ILIKE substring (uses pg_trgm GIN index)
+    search_conditions.append(
+        PowerDialerLead.full_name.ilike(f"%{search_term}%")
+    )
+
+    # Facility name search: ILIKE substring
+    search_conditions.append(
+        PowerDialerLead.facility_name.ilike(f"%{search_term}%")
+    )
+
+    query = db.query(PowerDialerLead).filter(
+        *base_filter,
+        or_(*search_conditions)
+    )
+
+    total = query.count()
+
+    effective_created = func.coalesce(PowerDialerLead.created_time, PowerDialerLead.created_at)
+    leads = query.order_by(effective_created.desc()).offset(offset).limit(limit).all()
+
+    results = []
+    for lead in leads:
+        response = PowerDialerLeadResponse.model_validate(lead)
+        response.max_attempts = _compute_dynamic_max_attempts(lead)
+        results.append(response)
+
+    return {
+        "leads": [r.model_dump(mode='json') for r in results],
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.get("/stats", response_model=LeadStatsResponse)
 async def get_lead_stats(
     db: Session = Depends(get_db),
