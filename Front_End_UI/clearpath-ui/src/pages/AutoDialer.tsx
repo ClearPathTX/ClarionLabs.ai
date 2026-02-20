@@ -5068,6 +5068,19 @@ export const AutoDialer = () => {
                             </td>
                             <td className="px-3 py-3">
                               <div className="flex items-center gap-1 justify-end">
+                                {/* Salesforce Link */}
+                                {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                                  <a
+                                    href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1.5 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded transition-colors"
+                                    title="View in Salesforce"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <SalesforceIcon className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
                                 {/* View Form Responses */}
                                 {lead.form_responses && Object.keys(lead.form_responses).length > 0 && (
                                   <button
