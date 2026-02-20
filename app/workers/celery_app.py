@@ -57,6 +57,11 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
     },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
+    },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
         'schedule': crontab(hour=4, minute=0),  # Run daily at 4 AM

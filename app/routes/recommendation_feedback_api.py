@@ -54,6 +54,7 @@ class RecommendationResponse(BaseModel):
     campaign_id: int
     campaign_name: Optional[str]
     source_question: Optional[str]
+    recommendation_group_id: Optional[str] = None
     recommendation_type: str
     recommendation_text: str
     recommendation_data: Optional[dict]
@@ -98,6 +99,7 @@ class CreateRecommendationRequest(BaseModel):
     source_question: Optional[str] = None
     conversation_id: Optional[int] = None
     message_id: Optional[int] = None
+    recommendation_group_id: Optional[str] = None
 
 
 @router.post("/feedback", response_model=RecommendationResponse)
@@ -131,6 +133,7 @@ async def create_recommendation(
             recommendation_text=request.recommendation_text,
             recommendation_data=request.recommendation_data,
             confidence_score=request.confidence_score,
+            recommendation_group_id=request.recommendation_group_id,
             cost_category=cost_category,
             feedback_status='pending',
             created_at=datetime.utcnow(),
