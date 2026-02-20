@@ -13,6 +13,7 @@ Usage:
     google_ids = registry.get_google_campaign_ids("Forward Recovery")
 """
 
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple, Set
@@ -602,3 +603,47 @@ class FacilityRegistry:
             if customer_id in facility.google_customer_ids:
                 return facility
         return None
+
+    def find_facilities_in_text(self, text: str) -> List[str]:
+        """
+        Extract facility names mentioned in free-form text.
+
+        Scans the input text for any known facility names or variations
+        registered in this registry. Returns canonical facility names.
+
+        This replaces the regex-based extract_facilities() from the legacy
+        QueryParser with a data-driven approach using the registry's
+        known facility names and variations.
+
+        Args:
+            text: Free-form text (e.g., user query) to scan for facility mentions
+
+        Returns:
+            List of canonical facility names found in the text
+        """
+        if not text:
+            return []
+
+        text_lower = text.lower()
+        text_normalized = text_lower.replace("-", " ").replace("_", " ")
+        found: Dict[str, float] = {}  # canonical_name -> best match score
+
+        for variation_lower, canonical_lower in self._variation_index.items():
+            facility = self._facilities[canonical_lower]
+            canonical_name = facility.canonical_name
+
+            # Skip very short variations (< 3 chars) to avoid false positives
+            if len(variation_lower) < 3:
+                continue
+
+            # Check if variation appears in the text using word boundary matching
+            # This prevents "forward" matching inside "straightforward"
+            pattern = r'\b' + re.escape(variation_lower) + r'\b'
+            if re.search(pattern, text_lower) or re.search(pattern, text_normalized):
+                # Track the longest/best match per facility
+                current_score = found.get(canonical_name, 0)
+                if len(variation_lower) > current_score:
+                    found[canonical_name] = len(variation_lower)
+
+        # Return canonical names sorted by match quality (longest match first)
+        return sorted(found.keys(), key=lambda k: found[k], reverse=True)

@@ -75,6 +75,7 @@ class ConversationContext:
     last_include_demographics: bool = False
     last_include_creatives: bool = False
     turn_count: int = 0
+    last_data_summary: Optional[Dict] = None  # Compact summary of data from previous turn
 
     def to_dict(self) -> Dict:
         """Convert to dictionary."""
@@ -87,6 +88,7 @@ class ConversationContext:
             "last_include_demographics": self.last_include_demographics,
             "last_include_creatives": self.last_include_creatives,
             "turn_count": self.turn_count,
+            "last_data_summary": self.last_data_summary,
         }
 
     def has_context(self) -> bool:
@@ -539,3 +541,182 @@ class ConversationContextExtractor:
         if parts:
             return "Previous context: " + " | ".join(parts)
         return "No previous context"
+
+    # =========================================================================
+    # Multi-Turn Data Memory (Task 3.3)
+    # =========================================================================
+
+    @staticmethod
+    def build_data_summary(comprehensive_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Build a compact summary of the data returned in the current turn.
+
+        This summary is stored in ConversationContext.last_data_summary so
+        follow-up queries can reference what was discussed previously.
+
+        The summary is intentionally compact (<500 tokens) to fit in context.
+        """
+        summary: Dict[str, Any] = {}
+
+        # Campaign names shown
+        for key in ("campaign_performance", "google_ads_data"):
+            if key in comprehensive_data and comprehensive_data[key]:
+                campaigns = comprehensive_data[key]
+                if isinstance(campaigns, list):
+                    names = list({c.get("campaign_name", "Unknown") for c in campaigns if c.get("campaign_name")})
+                    summary["campaigns_shown"] = names[:20]
+                    summary["campaign_count"] = len(campaigns)
+
+        # Keywords shown
+        if "keyword_performance" in comprehensive_data and comprehensive_data["keyword_performance"]:
+            kws = comprehensive_data["keyword_performance"]
+            summary["keywords_shown"] = [k.get("keyword_text", "") for k in kws[:20]]
+            summary["keyword_count"] = len(kws)
+
+        # Search terms shown
+        if "search_term_performance" in comprehensive_data and comprehensive_data["search_term_performance"]:
+            sts = comprehensive_data["search_term_performance"]
+            # Top 10 by cost for quick reference
+            top_by_cost = sorted(sts, key=lambda x: x.get("cost", 0), reverse=True)[:10]
+            summary["top_search_terms_by_spend"] = [
+                {"term": t["search_term"], "cost": t.get("cost", 0), "conversions": t.get("conversions", 0)}
+                for t in top_by_cost
+            ]
+            # Top 10 zero-conversion (wasteful)
+            wasteful = [t for t in sts if t.get("conversions", 0) == 0 and t.get("cost", 0) > 0]
+            wasteful.sort(key=lambda x: x.get("cost", 0), reverse=True)
+            if wasteful:
+                summary["wasteful_search_terms"] = [
+                    {"term": t["search_term"], "cost": t.get("cost", 0)}
+                    for t in wasteful[:10]
+                ]
+            summary["search_term_count"] = len(sts)
+
+        # Call data summary
+        if "call_data" in comprehensive_data and comprehensive_data["call_data"]:
+            cd = comprehensive_data["call_data"]
+            if isinstance(cd, dict):
+                summary["call_summary"] = {
+                    "total_calls": cd.get("total_calls", 0),
+                    "avg_duration": cd.get("average_duration_seconds", 0),
+                    "outcomes": cd.get("call_outcomes", {}),
+                }
+
+        # CRM/lead summary
+        if "crm_data" in comprehensive_data and comprehensive_data["crm_data"]:
+            crm = comprehensive_data["crm_data"]
+            if isinstance(crm, dict):
+                summary["crm_summary"] = {
+                    "total_leads": crm.get("total_leads", 0),
+                    "admitted": crm.get("admitted", 0),
+                    "admission_rate": crm.get("admission_rate", 0),
+                    "vob_rate": crm.get("vob_verification_rate", 0),
+                }
+
+        # Admit attribution summary
+        if "admit_attribution" in comprehensive_data and comprehensive_data["admit_attribution"]:
+            attr = comprehensive_data["admit_attribution"]
+            if isinstance(attr, dict):
+                summary["attribution_summary"] = attr.get("totals", {})
+
+        # Overall summary metrics
+        if "summary" in comprehensive_data:
+            s = comprehensive_data["summary"]
+            summary["overall_metrics"] = {
+                k: v for k, v in s.items()
+                if isinstance(v, (int, float, str))
+            }
+
+        # Ad groups shown
+        if "ad_group_performance" in comprehensive_data and comprehensive_data["ad_group_performance"]:
+            ags = comprehensive_data["ad_group_performance"]
+            summary["ad_groups_shown"] = [ag.get("ad_group_name", "") for ag in ags[:15]]
+
+        # Meta campaigns/ads (when Meta data is nested)
+        if "meta_data" in comprehensive_data:
+            meta = comprehensive_data["meta_data"]
+            if isinstance(meta, dict):
+                if meta.get("campaigns"):
+                    summary["meta_campaigns_shown"] = [c.get("name", "") for c in meta["campaigns"][:15]]
+                if meta.get("ads"):
+                    summary["meta_ads_shown"] = [a.get("name", "") for a in meta["ads"][:15]]
+
+        return summary
+
+    @staticmethod
+    def format_data_summary_for_prompt(data_summary: Optional[Dict]) -> str:
+        """
+        Format the previous turn's data summary into a prompt section.
+
+        This is injected into follow-up queries so Claude knows what data
+        was discussed in the previous turn.
+        """
+        if not data_summary:
+            return ""
+
+        parts = ["## Previous Turn Data Context"]
+        parts.append("The following data was shown in the previous response:\n")
+
+        if "campaigns_shown" in data_summary:
+            parts.append(f"- **Campaigns discussed:** {', '.join(data_summary['campaigns_shown'][:10])}")
+            if data_summary.get("campaign_count", 0) > 10:
+                parts.append(f"  ({data_summary['campaign_count']} total)")
+
+        if "keywords_shown" in data_summary:
+            parts.append(f"- **Keywords shown:** {', '.join(data_summary['keywords_shown'][:10])}")
+            if data_summary.get("keyword_count", 0) > 10:
+                parts.append(f"  ({data_summary['keyword_count']} total)")
+
+        if "top_search_terms_by_spend" in data_summary:
+            terms = data_summary["top_search_terms_by_spend"]
+            term_strs = [f'"{t["term"]}" (${t["cost"]:.2f})' for t in terms[:5]]
+            parts.append(f"- **Top search terms by spend:** {', '.join(term_strs)}")
+            if data_summary.get("search_term_count", 0) > 5:
+                parts.append(f"  ({data_summary['search_term_count']} total search terms)")
+
+        if "wasteful_search_terms" in data_summary:
+            w = data_summary["wasteful_search_terms"]
+            w_strs = [f'"{t["term"]}" (${t["cost"]:.2f} wasted)' for t in w[:5]]
+            parts.append(f"- **Wasteful terms (0 conversions):** {', '.join(w_strs)}")
+
+        if "call_summary" in data_summary:
+            cs = data_summary["call_summary"]
+            parts.append(
+                f"- **Calls:** {cs.get('total_calls', 0)} total, "
+                f"{cs.get('avg_duration', 0):.0f}s avg duration"
+            )
+
+        if "crm_summary" in data_summary:
+            crm = data_summary["crm_summary"]
+            parts.append(
+                f"- **Leads:** {crm.get('total_leads', 0)} leads, "
+                f"{crm.get('admitted', 0)} admitted ({crm.get('admission_rate', 0)}% rate)"
+            )
+
+        if "attribution_summary" in data_summary:
+            attr = data_summary["attribution_summary"]
+            cpa = attr.get("cost_per_admit")
+            parts.append(
+                f"- **Attribution:** {attr.get('admitted', 0)} admits, "
+                f"cost-per-admit: {'$' + str(cpa) if cpa else 'N/A'}"
+            )
+
+        if "overall_metrics" in data_summary:
+            om = data_summary["overall_metrics"]
+            if "total_cost" in om:
+                parts.append(f"- **Total spend:** ${om['total_cost']:,.2f}")
+            if "total_conversions" in om:
+                parts.append(f"- **Total conversions:** {om['total_conversions']}")
+
+        if "ad_groups_shown" in data_summary:
+            parts.append(f"- **Ad groups discussed:** {', '.join(data_summary['ad_groups_shown'][:10])}")
+
+        if "meta_campaigns_shown" in data_summary:
+            parts.append(f"- **Meta campaigns discussed:** {', '.join(data_summary['meta_campaigns_shown'][:10])}")
+
+        parts.append("")
+        parts.append('When the user says "those", "them", "the bottom ones", "that campaign", '
+                      'etc., resolve to the entities listed above.')
+        parts.append("")
+
+        return "\n".join(parts)

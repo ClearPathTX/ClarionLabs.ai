@@ -26,13 +26,14 @@ from app.models.messenger_schemas import (
     ConversationListResponse,
     MessengerStats,
     SendMessageResponse,
+    SalesforceTriggerRequest,
 )
 from app.core.config import settings
 from app.services.message_provider_exceptions import (
     MacMiniAllDevicesFailedError,
 )
 from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
-from app.core.security import get_current_user
+from app.core.security import get_current_user, verify_salesforce_webhook
 from app.models.sqlalchemy_models import User
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
@@ -708,3 +709,131 @@ async def send_direct_message(
         error_trace = traceback.format_exc()
         logger.error(f"send-direct error: {e}\n{error_trace}")
         raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+
+@router.post("/salesforce-trigger")
+async def salesforce_trigger_message(
+    request: SalesforceTriggerRequest,
+    _auth: str = Depends(verify_salesforce_webhook),
+    db: Session = Depends(get_db),
+):
+    """
+    Salesforce button webhook — sends Template 4 (rep outreach) to a lead.
+
+    Called when a Salesforce rep presses the "Send Welcome SMS" button.
+    Auth: ?secret=SALESFORCE_WEBHOOK_SECRET, X-Webhook-Secret header, or X-API-Key header.
+    """
+    import re
+
+    # Normalize phone
+    phone_clean = re.sub(r'[^\d+]', '', request.lead_phone)
+    if not phone_clean.startswith('+'):
+        if len(phone_clean) == 10:
+            phone_clean = '+1' + phone_clean
+        elif len(phone_clean) == 11 and phone_clean.startswith('1'):
+            phone_clean = '+' + phone_clean
+
+    # Resolve organization_id
+    org_id = request.organization_id or '00000000-0000-4000-a000-000000000001'
+
+    # Find lead by phone number
+    lead = (
+        db.query(PowerDialerLead)
+        .filter(
+            PowerDialerLead.phone_number == phone_clean,
+            PowerDialerLead.organization_id == org_id,
+        )
+        .first()
+    )
+    if not lead:
+        raise HTTPException(status_code=404, detail=f"No lead found with phone {phone_clean}")
+
+    # Prevent duplicate — check if a salesforce_button message was already sent
+    existing = (
+        db.query(LeadMessage)
+        .filter(
+            LeadMessage.lead_id == lead.id,
+            LeadMessage.direction == 'outbound',
+            LeadMessage.status.in_(['queued', 'sent', 'delivered']),
+        )
+        .first()
+    )
+    if existing:
+        return {
+            "success": False,
+            "reason": "duplicate",
+            "detail": f"Lead {lead.id} already has an outbound message (id={existing.id}, status={existing.status})",
+        }
+
+    # Build Salesforce button message (Template 4)
+    from app.workers.mac_mini_polling_tasks import get_welcome_message
+    first_name = (lead.full_name or "").split()[0] if lead.full_name else ""
+    facility = request.facility_name or lead.facility_name or "our facility"
+
+    message_content, template_type = get_welcome_message(
+        facility_name=facility,
+        first_name=first_name,
+        template_type="salesforce_button",
+        organization_id=org_id,
+        db=db,
+    )
+
+    # Select device (conversation pinning + geographic routing)
+    from app.services.location_service import LocationService
+
+    lead_location = LocationService.detect_lead_location(
+        lead_phone=lead.phone_number,
+        lead_address=getattr(lead, 'address', None),
+        form_responses=getattr(lead, 'form_responses', None),
+        lead_city=getattr(lead, 'city', None),
+    )
+
+    prior_msg = (
+        db.query(LeadMessage)
+        .filter(
+            LeadMessage.lead_id == lead.id,
+            LeadMessage.direction == 'outbound',
+            LeadMessage.mac_mini_device_id.isnot(None),
+        )
+        .order_by(LeadMessage.created_at.desc())
+        .first()
+    )
+    pinned_device_id = prior_msg.mac_mini_device_id if prior_msg else None
+
+    fleet = get_mac_mini_fleet_manager()
+    selected = fleet.select_device(
+        lead_location=lead_location,
+        pinned_device_id=pinned_device_id,
+    )
+
+    # Queue message
+    db_message = LeadMessage(
+        lead_id=lead.id,
+        organization_id=org_id,
+        direction='outbound',
+        content=message_content,
+        message_provider='mac_mini',
+        mac_mini_device_id=selected['device_id'],
+        mac_mini_phone_number=selected['from_phone'],
+        status='queued',
+        to_phone=lead.phone_number,
+        routing_type=selected.get('routing_type'),
+        routing_state=selected.get('device_state'),
+        created_at=datetime.utcnow(),
+    )
+    db.add(db_message)
+    db.commit()
+
+    logger.info(
+        f"Salesforce trigger: queued Template 4 for lead {lead.id} ({lead.full_name}) "
+        f"→ Device {selected['device_id']}"
+    )
+
+    return {
+        "success": True,
+        "lead_id": lead.id,
+        "message_id": db_message.id,
+        "device_id": selected['device_id'],
+        "template_type": template_type,
+        "status": "queued",
+    }

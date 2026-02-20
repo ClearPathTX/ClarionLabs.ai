@@ -106,3 +106,13 @@ class SendMessageResponse(BaseModel):
     success: bool
     message: Optional[MessageResponse] = None
     error: Optional[str] = None
+
+
+# Salesforce trigger
+class SalesforceTriggerRequest(BaseModel):
+    """Request from Salesforce button to send a welcome message to a lead"""
+    lead_phone: str
+    lead_name: Optional[str] = None
+    facility_name: Optional[str] = None
+    salesforce_lead_id: Optional[str] = None
+    organization_id: Optional[str] = None

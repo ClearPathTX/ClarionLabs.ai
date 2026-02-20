@@ -903,6 +903,15 @@ class ClaudeService:
                 context_parts.append(f"- Facilities: {', '.join(qu['facilities_requested'])}\n")
             context_parts.append("\n")
 
+        # Add data truncation warnings from budget system
+        if "data_truncation_notes" in context_data:
+            notes = context_data["data_truncation_notes"]
+            if notes:
+                context_parts.append("**⚠️ DATA SCOPE NOTES:**\n")
+                for note in notes:
+                    context_parts.append(f"- {note}\n")
+                context_parts.append("\n")
+
         context_parts.append("=" * 80 + "\n")
         context_parts.append("⚠️ REMINDER: Use ONLY the metrics shown above. Do not generate any other numbers.\n")
         context_parts.append("=" * 80 + "\n")

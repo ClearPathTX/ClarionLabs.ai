@@ -5,15 +5,17 @@ Mirrors the pattern of EnhancedDataFetcher for Google Ads.
 
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
-from sqlalchemy import select, func, and_, or_, desc
+from sqlalchemy import select, func, and_, or_, desc, Integer
 from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
     MetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet,
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    MetaAdsInsightsDemographics, MetaAdsImage
+    MetaAdsInsightsDemographics, MetaAdsImage,
+    PowerDialerLead,
 )
+from app.llm.data_budget import DataBudget
 
 
 class MetaDataFetcher:
@@ -32,7 +34,8 @@ class MetaDataFetcher:
         end_date: Optional[datetime] = None,
         include_demographics: bool = True,
         include_creatives: bool = True,
-        include_media: bool = False
+        include_media: bool = False,
+        data_budget: Optional[DataBudget] = None,
     ) -> Dict[str, Any]:
         """
         Fetch comprehensive Meta Ads data for AI analysis.
@@ -45,6 +48,7 @@ class MetaDataFetcher:
             include_demographics: Include demographic breakdown
             include_creatives: Include creative content data
             include_media: Include S3 media paths
+            data_budget: Optional DataBudget for token-aware limits
 
         Returns:
             Structured data dict for Claude to analyze
@@ -55,14 +59,28 @@ class MetaDataFetcher:
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
+        # Build budget if not provided
+        if data_budget is None:
+            data_budget = DataBudget.for_query(
+                tables_needed=["meta_campaigns", "meta_ad_sets", "meta_ads",
+                               "meta_daily_trends", "meta_demographics", "meta_creatives"],
+            )
+
         logger.info(f"Fetching Meta data: accounts={account_ids}, campaigns={campaign_ids}, "
                     f"dates={start_date.date()} to {end_date.date()}")
+
+        # Get budget-aware limits
+        adset_limit = data_budget.get_row_limit('meta_ad_sets')
+        ads_limit = data_budget.get_row_limit('meta_ads')
+        creative_limit = data_budget.get_row_limit('meta_creatives')
 
         # Fetch data from each source
         accounts = self._fetch_account_summary(account_ids)
         campaigns = self._fetch_campaign_performance(account_ids, campaign_ids, start_date, end_date)
-        ad_sets = self._fetch_adset_performance(account_ids, campaign_ids, start_date, end_date)
-        ads = self._fetch_ad_performance(account_ids, campaign_ids, start_date, end_date)
+        ad_sets = self._fetch_adset_performance(account_ids, campaign_ids, start_date, end_date,
+                                                limit=adset_limit)
+        ads = self._fetch_ad_performance(account_ids, campaign_ids, start_date, end_date,
+                                         limit=ads_limit)
         daily_trends = self._fetch_daily_trends(account_ids, campaign_ids, start_date, end_date)
 
         demographics = None
@@ -71,7 +89,8 @@ class MetaDataFetcher:
 
         creatives = None
         if include_creatives:
-            creatives = self._fetch_creative_performance(account_ids, campaign_ids, start_date, end_date)
+            creatives = self._fetch_creative_performance(account_ids, campaign_ids, start_date, end_date,
+                                                          limit=creative_limit)
 
         # Calculate summary
         summary = self._calculate_comprehensive_summary({
@@ -83,14 +102,25 @@ class MetaDataFetcher:
         # Get data freshness info
         data_freshness = self._get_data_freshness(account_ids, start_date, end_date)
 
+        # Record actuals and build truncation warnings
+        data_budget.record_actual('meta_campaigns', len(campaigns))
+        data_budget.record_actual('meta_ad_sets', len(ad_sets))
+        data_budget.record_actual('meta_ads', len(ads))
+        data_budget.record_actual('meta_daily_trends', len(daily_trends))
+        if demographics:
+            data_budget.record_actual('meta_demographics', len(demographics))
+        if creatives:
+            data_budget.record_actual('meta_creatives', len(creatives))
+        data_budget.log_token_usage()
+
         # Check for truncation warnings
-        data_warnings = []
-        if len(ad_sets) >= 500:
-            data_warnings.append("Ad sets limited to top 500 by spend. Some ad sets may not be shown.")
-        if len(ads) >= 1000:
-            data_warnings.append("Ads limited to top 1000 by spend. Some ads may not be shown.")
-        if creatives and len(creatives) >= 500:
-            data_warnings.append("Creatives limited to top 500 by spend. Some creatives may not be shown.")
+        data_warnings = data_budget.get_truncation_warnings()
+        if len(ad_sets) >= adset_limit:
+            data_warnings.append(f"Ad sets limited to top {adset_limit} by spend. Some ad sets may not be shown.")
+        if len(ads) >= ads_limit:
+            data_warnings.append(f"Ads limited to top {ads_limit} by spend. Some ads may not be shown.")
+        if creatives and len(creatives) >= creative_limit:
+            data_warnings.append(f"Creatives limited to top {creative_limit} by spend. Some creatives may not be shown.")
 
         result = {
             "accounts": accounts,
@@ -333,7 +363,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 500,
     ) -> List[Dict]:
         """Fetch ad set level performance with targeting info."""
         try:
@@ -375,7 +406,7 @@ class MetaDataFetcher:
                 query = query.filter(MetaAdsAdSet.campaign_id.in_(campaign_ids))
 
             # Now apply order and limit
-            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(500)
+            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             rows = query.all()
 
@@ -407,7 +438,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 1000,
     ) -> List[Dict]:
         """Fetch individual ad performance."""
         try:
@@ -454,7 +486,7 @@ class MetaDataFetcher:
                 query = query.filter(MetaAdsAd.campaign_id.in_(campaign_ids))
 
             # Now apply order and limit
-            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(1000)
+            query = query.order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             rows = query.all()
 
@@ -668,7 +700,8 @@ class MetaDataFetcher:
         account_ids: Optional[List[str]],
         campaign_ids: Optional[List[str]],
         start_date: datetime,
-        end_date: datetime
+        end_date: datetime,
+        limit: int = 500,
     ) -> List[Dict]:
         """Fetch creative content with performance metrics."""
         try:
@@ -704,7 +737,7 @@ class MetaDataFetcher:
                 MetaAdsCreative.image_hash,
                 MetaAdsCreative.video_id,
                 MetaAdsImage.s3_path
-            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(500)
+            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
 
             if account_ids:
                 query = query.filter(MetaAdsCreative.account_id.in_(account_ids))
@@ -1197,6 +1230,229 @@ class MetaDataFetcher:
             ]
         except Exception as e:
             logger.error(f"Error searching ad sets by name: {e}")
+            return []
+
+    # ----------------------------------------------------------------
+    # Admission Attribution (Phase 2)
+    # ----------------------------------------------------------------
+
+    def fetch_admit_attribution(
+        self,
+        account_ids: Optional[List[str]] = None,
+        campaign_ids: Optional[List[str]] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Dict:
+        """
+        Cost-per-admit attribution for Meta Ads.
+
+        Joins power_dialer_leads (admits/lead quality) → meta_ads_insights_daily (spend)
+        via campaign_id to compute per-campaign: admits, spend, cost_per_admit.
+        """
+        try:
+            if not end_date:
+                end_date = datetime.now()
+            if not start_date:
+                start_date = end_date - timedelta(days=30)
+
+            logger.info("Fetching Meta Ads admit attribution")
+
+            # ---- Per-campaign lead quality from power_dialer_leads ----
+            lead_query = self.db.query(
+                PowerDialerLead.campaign_id,
+                PowerDialerLead.campaign_name,
+                func.count(PowerDialerLead.id).label("total_leads"),
+                func.sum(
+                    func.cast(PowerDialerLead.admitted, Integer)
+                ).label("admitted"),
+                func.sum(
+                    func.cast(PowerDialerLead.vob_verified, Integer)
+                ).label("vob_verified"),
+                func.sum(
+                    func.cast(PowerDialerLead.is_duplicate, Integer)
+                ).label("duplicates"),
+            ).filter(
+                PowerDialerLead.created_time >= start_date,
+                PowerDialerLead.created_time <= end_date,
+                PowerDialerLead.campaign_id.isnot(None),
+            )
+
+            if campaign_ids:
+                lead_query = lead_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
+            elif account_ids:
+                # Filter by account via campaign table
+                camp_ids = [
+                    c.campaign_id for c in
+                    self.db.query(MetaAdsCampaign.campaign_id).filter(
+                        MetaAdsCampaign.account_id.in_(account_ids)
+                    ).all()
+                ]
+                if camp_ids:
+                    lead_query = lead_query.filter(PowerDialerLead.campaign_id.in_(camp_ids))
+
+            lead_query = lead_query.group_by(
+                PowerDialerLead.campaign_id, PowerDialerLead.campaign_name
+            )
+            lead_rows = lead_query.all()
+
+            if not lead_rows:
+                logger.info("No Meta leads with campaign_id found for attribution")
+                return {}
+
+            lead_campaign_ids = [r[0] for r in lead_rows if r[0]]
+
+            # ---- Per-campaign spend from meta_ads_insights_daily ----
+            spend_query = self.db.query(
+                MetaAdsInsightsDaily.campaign_id,
+                func.sum(MetaAdsInsightsDaily.spend).label("total_spend"),
+                func.sum(MetaAdsInsightsDaily.impressions).label("total_impressions"),
+                func.sum(MetaAdsInsightsDaily.clicks).label("total_clicks"),
+            ).filter(
+                MetaAdsInsightsDaily.date >= start_date,
+                MetaAdsInsightsDaily.date <= end_date,
+                MetaAdsInsightsDaily.campaign_id.in_(lead_campaign_ids),
+            )
+            spend_query = spend_query.group_by(MetaAdsInsightsDaily.campaign_id)
+            spend_map = {r[0]: r for r in spend_query.all()}
+
+            # ---- Combine ----
+            campaigns = []
+            totals = {"leads": 0, "admitted": 0, "vob_verified": 0, "spend": 0.0, "duplicates": 0}
+
+            for row in lead_rows:
+                cid, cname, leads_count, admits, vob, dupes = row
+                admits = admits or 0
+                vob = vob or 0
+                dupes = dupes or 0
+
+                spend_row = spend_map.get(cid)
+                spend = float(spend_row[1]) if spend_row and spend_row[1] else 0.0
+
+                campaigns.append({
+                    "campaign_id": cid,
+                    "campaign_name": cname or "Unknown",
+                    "leads": leads_count,
+                    "admitted": admits,
+                    "vob_verified": vob,
+                    "duplicates": dupes,
+                    "spend": round(spend, 2),
+                    "cost_per_admit": round(spend / admits, 2) if admits else None,
+                    "cost_per_lead": round(spend / leads_count, 2) if leads_count and spend else None,
+                    "lead_to_admit_rate": round(admits / leads_count * 100, 2) if leads_count else 0,
+                })
+
+                totals["leads"] += leads_count
+                totals["admitted"] += admits
+                totals["vob_verified"] += vob
+                totals["duplicates"] += dupes
+                totals["spend"] += spend
+
+            campaigns.sort(key=lambda c: c["admitted"] or 0, reverse=True)
+
+            totals["cost_per_admit"] = (
+                round(totals["spend"] / totals["admitted"], 2)
+                if totals["admitted"] else None
+            )
+            totals["lead_to_admit_rate"] = (
+                round(totals["admitted"] / totals["leads"] * 100, 2)
+                if totals["leads"] else 0
+            )
+
+            logger.info(
+                f"Meta admit attribution: {totals['admitted']} admits from "
+                f"{totals['leads']} leads across {len(campaigns)} campaigns"
+            )
+
+            return {"campaigns": campaigns, "totals": totals}
+
+        except Exception as e:
+            logger.error(f"Error fetching Meta admit attribution: {e}")
+            return {}
+
+    def fetch_ad_level_attribution(
+        self,
+        account_ids: Optional[List[str]] = None,
+        campaign_ids: Optional[List[str]] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> List[Dict]:
+        """
+        Ad-level admit attribution for Meta Ads.
+
+        Joins power_dialer_leads.ad_id → meta_ads_ads → meta_ads_insights_daily
+        for per-ad cost-per-admit.
+        """
+        try:
+            if not end_date:
+                end_date = datetime.now()
+            if not start_date:
+                start_date = end_date - timedelta(days=30)
+
+            logger.info("Fetching Meta ad-level admit attribution")
+
+            # Per-ad lead quality
+            ad_query = self.db.query(
+                PowerDialerLead.ad_id,
+                PowerDialerLead.ad_name,
+                PowerDialerLead.campaign_name,
+                func.count(PowerDialerLead.id).label("total_leads"),
+                func.sum(
+                    func.cast(PowerDialerLead.admitted, Integer)
+                ).label("admitted"),
+            ).filter(
+                PowerDialerLead.created_time >= start_date,
+                PowerDialerLead.created_time <= end_date,
+                PowerDialerLead.ad_id.isnot(None),
+            )
+
+            if campaign_ids:
+                ad_query = ad_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
+
+            ad_query = ad_query.group_by(
+                PowerDialerLead.ad_id, PowerDialerLead.ad_name, PowerDialerLead.campaign_name
+            )
+            ad_rows = ad_query.all()
+
+            if not ad_rows:
+                return []
+
+            ad_ids = [r[0] for r in ad_rows if r[0]]
+
+            # Per-ad spend
+            spend_query = self.db.query(
+                MetaAdsInsightsDaily.ad_id,
+                func.sum(MetaAdsInsightsDaily.spend).label("total_spend"),
+            ).filter(
+                MetaAdsInsightsDaily.date >= start_date,
+                MetaAdsInsightsDaily.date <= end_date,
+                MetaAdsInsightsDaily.ad_id.in_(ad_ids),
+            )
+            spend_query = spend_query.group_by(MetaAdsInsightsDaily.ad_id)
+            spend_map = {r[0]: float(r[1]) for r in spend_query.all()}
+
+            results = []
+            for row in ad_rows:
+                aid, aname, cname, leads_count, admits = row
+                admits = admits or 0
+                spend = spend_map.get(aid, 0.0)
+
+                results.append({
+                    "ad_id": aid,
+                    "ad_name": aname or "Unknown",
+                    "campaign_name": cname or "Unknown",
+                    "leads": leads_count,
+                    "admitted": admits,
+                    "spend": round(spend, 2),
+                    "cost_per_admit": round(spend / admits, 2) if admits else None,
+                    "lead_to_admit_rate": round(admits / leads_count * 100, 2) if leads_count else 0,
+                })
+
+            results.sort(key=lambda r: r["admitted"] or 0, reverse=True)
+            logger.info(f"Meta ad-level attribution: {len(results)} ads with lead data")
+            return results[:50]
+
+        except Exception as e:
+            logger.error(f"Error fetching Meta ad-level attribution: {e}")
             return []
 
     def search_by_name(

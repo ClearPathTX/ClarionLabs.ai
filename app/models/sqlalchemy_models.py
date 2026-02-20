@@ -382,6 +382,10 @@ class CRMEnhancement(Base):
     # Additional Information
     ctm_call_id = Column(String(100))
 
+    # Search Term Attribution (CTM call sync pipeline)
+    # DB column is 'searchterm' (no underscore) - map explicitly
+    search_term = Column('searchterm', String(500), index=True)
+
     # System Information
     company = Column(String(255))
     lead_record_type = Column(String(100))
@@ -460,6 +464,13 @@ class CallLevelData(Base):
     ad_group_id = Column(BigInteger, index=True)
     keyword = Column(String)
     landing_page_url = Column(String)
+    # DB column is 'searchterm' (no underscore) - map explicitly
+    search_term = Column('searchterm', String, index=True)
+    referring_url = Column(String)
+    ctm_call_id = Column(String, index=True)
+    utm_source = Column(String)
+    utm_medium = Column(String)
+    utm_campaign = Column(String)
 
     __table_args__ = (
         Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
@@ -2123,6 +2134,7 @@ class MessageTemplate(Base):
 
     # Template identification
     name = Column(String(100), nullable=False)  # e.g., "Forward Recovery Welcome"
+    template_type = Column(String(50), nullable=True, index=True)  # business_hours, after_hours_weekday, friday_weekend, salesforce_button
 
     # Matching criteria (NULL = match any)
     facility_name = Column(String(255), nullable=True, index=True)  # Match leads by facility

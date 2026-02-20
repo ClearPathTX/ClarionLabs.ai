@@ -41,6 +41,11 @@ class InsightRequest(BaseModel):
         default=True,
         description="Whether to include actionable recommendations"
     )
+    last_data_summary: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Data summary from the previous turn (context_memory from data_summary). "
+                    "Enables follow-up queries to reference previously shown data."
+    )
 
     class Config:
         json_schema_extra = {
@@ -410,6 +415,11 @@ class GoogleSmartInsightRequest(BaseModel):
     clarification_response: Optional[Dict[str, Any]] = Field(
         default=None,
         description="User's response to a previous clarification request"
+    )
+    last_data_summary: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Data summary from the previous turn (context_memory from data_summary). "
+                    "Enables follow-up queries to reference previously shown data."
     )
 
     class Config:
