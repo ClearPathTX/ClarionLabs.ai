@@ -31,6 +31,7 @@ celery_app = Celery(
         'app.workers.meta_insights_sync_tasks',
         'app.workers.ctm_call_sync_tasks',
         'app.workers.insight_digest_tasks',
+        'app.workers.learning_quality_tasks',
     ]
 )
 
@@ -257,5 +258,15 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
         'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # =========================================================================
+    # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)
+    # =========================================================================
+    # Weekly quality check: compares acceptance rate + impact scores week-over-week.
+    # Runs Sunday 6:15 AM (after Stage 3 retraining at 5 AM, after copy weights at 6 AM).
+    'evaluate-learning-quality': {
+        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
+        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
+        'options': {'expires': 3600}  # 1 hour expiry
     },
 }
