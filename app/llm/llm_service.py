@@ -496,6 +496,202 @@ class ClaudeService:
             context_parts.append(f"- Admitted: {crm.get('admitted', 0)}\n")
             context_parts.append(f"- Admission Rate: {crm.get('admission_rate', 0):.1f}%\n\n")
 
+        # Add rep performance data if present
+        if "rep_summary" in context_data:
+            rep = context_data["rep_summary"]
+            reps = rep.get("reps", [])
+            totals = rep.get("totals", {})
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📞 REP PERFORMANCE DATA - USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+            context_parts.append("**OVERALL REP METRICS:**\n")
+            context_parts.append(f"- Total Calls: {totals.get('total_calls', 0):,}\n")
+            context_parts.append(f"- Calls Answered: {totals.get('calls_answered', 0):,}\n")
+            context_parts.append(f"- Calls Transferred: {totals.get('calls_transferred', 0):,}\n")
+            context_parts.append(f"- Overall Answer Rate: {totals.get('overall_answer_rate', 0):.1f}%\n")
+            context_parts.append(f"- Overall Transfer Rate: {totals.get('overall_transfer_rate', 0):.1f}%\n")
+            context_parts.append(f"- Active Reps: {totals.get('reps_active', 0)}\n\n")
+
+            if reps:
+                context_parts.append("**PER-REP BREAKDOWN:**\n")
+                for r in reps[:15]:
+                    safe_name = sanitize_context_data(r.get("name", "Unknown"), "rep_name")
+                    context_parts.append(
+                        f"- {safe_name}: "
+                        f"{r.get('total_calls', 0):,} calls, "
+                        f"answer rate {r.get('answer_rate', 0):.1f}%, "
+                        f"transfer rate {r.get('transfer_rate', 0):.1f}%, "
+                        f"avg talk {r.get('avg_talk_time_seconds', 0)}s, "
+                        f"{r.get('days_active', 0)} days active\n"
+                    )
+                context_parts.append("\n")
+
+        if "speed_to_call" in context_data:
+            speed = context_data["speed_to_call"]
+            context_parts.append("**SPEED TO CALL (Lead Creation → First Call):**\n")
+            context_parts.append(f"- Overall Avg Response: {speed.get('overall_avg_response_minutes', 0):.1f} minutes\n")
+            context_parts.append(f"- Leads Measured: {speed.get('total_leads_measured', 0):,}\n")
+            facilities = speed.get("by_facility", [])
+            if facilities:
+                context_parts.append("By Facility:\n")
+                for f in facilities[:10]:
+                    safe_fac = sanitize_context_data(f.get("facility_name", "Unknown"), "facility_name")
+                    context_parts.append(
+                        f"  - {safe_fac}: "
+                        f"avg {f.get('avg_response_minutes', 0):.1f} min, "
+                        f"median {f.get('median_response_minutes', 0):.1f} min, "
+                        f"p90 {f.get('p90_response_minutes', 0):.1f} min "
+                        f"({f.get('leads_with_calls', 0)} leads)\n"
+                    )
+            context_parts.append("\n")
+
+        if "rep_hourly_distribution" in context_data:
+            hourly = context_data["rep_hourly_distribution"]
+            if hourly:
+                context_parts.append("**CALLING HOURS DISTRIBUTION:**\n")
+                active_hours = [h for h in hourly if h.get("total_calls", 0) > 0]
+                for h in active_hours:
+                    context_parts.append(
+                        f"  {h.get('hour_label', '??:00')}: "
+                        f"{h.get('total_calls', 0):,} calls "
+                        f"({h.get('pct_of_total', 0):.1f}%)\n"
+                    )
+                context_parts.append("\n")
+
+        if "rep_facility_breakdown" in context_data:
+            fac_breakdown = context_data["rep_facility_breakdown"]
+            if fac_breakdown:
+                context_parts.append("**CALLS BY FACILITY:**\n")
+                for fb in fac_breakdown[:15]:
+                    safe_fac = sanitize_context_data(fb.get("facility_name", "Unknown"), "facility_name")
+                    context_parts.append(
+                        f"  - {safe_fac}: "
+                        f"{fb.get('total_calls', 0):,} calls, "
+                        f"{fb.get('total_transfers', 0)} transfers, "
+                        f"transfer rate {fb.get('transfer_rate', 0):.1f}%\n"
+                    )
+                context_parts.append("\n")
+
+        # Add landing page attribution if present
+        if "landing_page_attribution" in context_data:
+            lp_data = context_data["landing_page_attribution"]
+            if lp_data:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("📄 LANDING PAGE ATTRIBUTION - SESSIONS TO ADMITS\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("| Landing Page | Sessions | Bounce% | Leads | Admits | Session→Lead% | Lead→Admit% |\n")
+                context_parts.append("|-------------|----------|---------|-------|--------|--------------|------------|\n")
+                for lp in lp_data[:20]:
+                    page = sanitize_context_data(lp.get("landing_page", "N/A")[:60], "landing_page")
+                    context_parts.append(
+                        f"| {page} | {lp.get('sessions', 0):,} | "
+                        f"{lp.get('bounce_rate', 0):.1f}% | "
+                        f"{lp.get('total_leads', 0)} | "
+                        f"{lp.get('admits', 0)} | "
+                        f"{lp.get('session_to_lead_rate', 0):.2f}% | "
+                        f"{lp.get('lead_to_admit_rate', 0):.1f}% |\n"
+                    )
+                context_parts.append("\n")
+
+        # Add full funnel data if present
+        if "full_funnel" in context_data:
+            funnel_data = context_data["full_funnel"]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("🔄 FULL-FUNNEL ATTRIBUTION VIEW\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+            for platform_key in ["google", "meta"]:
+                pf = funnel_data.get(platform_key)
+                if not pf:
+                    continue
+                label = "GOOGLE ADS" if platform_key == "google" else "META ADS"
+                context_parts.append(f"**{label} FUNNEL:**\n")
+                context_parts.append(f"  Spend: ${pf.get('spend', 0):,.2f}\n")
+                context_parts.append(f"  Impressions: {pf.get('impressions', 0):,}\n")
+                context_parts.append(f"  Clicks: {pf.get('clicks', 0):,}\n")
+                if "calls" in pf:
+                    context_parts.append(f"  Calls: {pf.get('calls', 0):,}\n")
+                context_parts.append(f"  Leads: {pf.get('leads', 0):,}\n")
+                context_parts.append(f"  VOBs: {pf.get('vobs', 0)}\n")
+                context_parts.append(f"  Admits: {pf.get('admits', 0)}\n\n")
+
+                rates = pf.get("conversion_rates", {})
+                context_parts.append(f"  Conversion Rates:\n")
+                context_parts.append(f"    Impression→Click: {rates.get('impression_to_click', 0):.2f}%\n")
+                if "click_to_call" in rates:
+                    context_parts.append(f"    Click→Call: {rates.get('click_to_call', 0):.2f}%\n")
+                context_parts.append(f"    Click→Lead: {rates.get('click_to_lead', 0):.2f}%\n")
+                context_parts.append(f"    Lead→VOB: {rates.get('lead_to_vob', 0):.1f}%\n")
+                context_parts.append(f"    VOB→Admit: {rates.get('vob_to_admit', 0):.1f}%\n")
+                context_parts.append(f"    Lead→Admit: {rates.get('lead_to_admit', 0):.1f}%\n\n")
+
+                costs = pf.get("cost_per_stage", {})
+                context_parts.append(f"  Cost Per Stage:\n")
+                context_parts.append(f"    CPC: ${costs.get('cost_per_click', 0):,.2f}\n")
+                if "cost_per_call" in costs:
+                    context_parts.append(f"    Cost/Call: ${costs.get('cost_per_call', 0):,.2f}\n")
+                context_parts.append(f"    CPL: ${costs.get('cost_per_lead', 0):,.2f}\n")
+                context_parts.append(f"    Cost/VOB: ${costs.get('cost_per_vob', 0):,.2f}\n")
+                context_parts.append(f"    Cost/Admit: ${costs.get('cost_per_admit', 0):,.2f}\n\n")
+
+            context_parts.append("=" * 80 + "\n\n")
+
+        # Add budget optimization recommendation if present
+        if "budget_optimization" in context_data:
+            bo = context_data["budget_optimization"]
+            if bo.get("has_recommendation"):
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("💰 BUDGET OPTIMIZATION RECOMMENDATION\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append(f"Confidence: {bo.get('confidence', 'unknown').upper()}\n\n")
+
+                curr = bo.get("current_allocation", {})
+                context_parts.append("**Current Allocation:**\n")
+                context_parts.append(f"  Google: ${curr.get('google_spend', 0):,.2f} ({curr.get('google_pct', 0):.1f}%)\n")
+                context_parts.append(f"  Meta: ${curr.get('meta_spend', 0):,.2f} ({curr.get('meta_pct', 0):.1f}%)\n\n")
+
+                rec = bo.get("recommended_allocation", {})
+                context_parts.append("**Recommended Allocation:**\n")
+                context_parts.append(f"  Google: ${rec.get('google_spend', 0):,.2f} ({rec.get('google_pct', 0):.1f}%)\n")
+                context_parts.append(f"  Meta: ${rec.get('meta_spend', 0):,.2f} ({rec.get('meta_pct', 0):.1f}%)\n\n")
+
+                cpa = bo.get("cpa_comparison", {})
+                context_parts.append("**CPA Comparison:**\n")
+                g_cpa = cpa.get("google_cost_per_admit")
+                m_cpa = cpa.get("meta_cost_per_admit")
+                context_parts.append(f"  Google Cost/Admit: {'${:,.2f}'.format(g_cpa) if g_cpa else 'N/A'} ({cpa.get('google_admits', 0)} admits)\n")
+                context_parts.append(f"  Meta Cost/Admit: {'${:,.2f}'.format(m_cpa) if m_cpa else 'N/A'} ({cpa.get('meta_admits', 0)} admits)\n\n")
+
+                if bo.get("shift_description"):
+                    context_parts.append(f"**Recommendation:** {bo['shift_description']}\n\n")
+
+                for warning in bo.get("warnings", []):
+                    context_parts.append(f"⚠️ {warning}\n")
+                context_parts.append("\n")
+
+        # Add insurance-by-campaign if present
+        if "insurance_by_campaign" in context_data:
+            ins_data = context_data["insurance_by_campaign"]
+            if ins_data:
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("🏥 INSURANCE COVERAGE BY CAMPAIGN\n")
+                context_parts.append("=" * 80 + "\n\n")
+                context_parts.append("| Campaign | Leads | Insured | Coverage% | Admits | Insured Admits | Admit Rate | Insured Admit Rate |\n")
+                context_parts.append("|----------|-------|---------|----------|--------|---------------|------------|-------------------|\n")
+                for ic in ins_data[:20]:
+                    safe_name = sanitize_context_data(ic.get("campaign_name", "Unknown"), "campaign_name")
+                    deductible_str = f"${ic['avg_deductible']:,.0f}" if ic.get("avg_deductible") else "N/A"
+                    context_parts.append(
+                        f"| {safe_name} | {ic.get('total_leads', 0)} | "
+                        f"{ic.get('insured_count', 0)} | "
+                        f"{ic.get('coverage_rate', 0):.1f}% | "
+                        f"{ic.get('total_admits', 0)} | "
+                        f"{ic.get('insured_admits', 0)} | "
+                        f"{ic.get('overall_admit_rate', 0):.1f}% | "
+                        f"{ic.get('insured_admit_rate', 0):.1f}% |\n"
+                    )
+                context_parts.append("\n")
+
         # Add call data if present
         if "call_data" in context_data:
             calls = context_data["call_data"]

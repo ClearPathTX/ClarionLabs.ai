@@ -26,6 +26,8 @@ from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContextExtractor, ConversationContext
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.ga4_fetcher import GA4DataFetcher
+from app.llm.rep_data_fetcher import RepDataFetcher
+from app.llm.budget_optimizer import CrossPlatformBudgetOptimizer
 from app.llm.facility_registry import FacilityRegistry
 
 
@@ -158,6 +160,10 @@ class InsightsGenerator:
         self.context_extractor = ConversationContextExtractor()
         # GA4 website analytics
         self.ga4_fetcher = GA4DataFetcher(db)
+        # Rep/dialer performance analytics
+        self.rep_data_fetcher = RepDataFetcher(db)
+        # Cross-platform budget optimizer
+        self.budget_optimizer = CrossPlatformBudgetOptimizer()
         # Facility registry for facility name extraction from text
         self._registry = FacilityRegistry.get_instance(db)
         logger.info("InsightsGenerator initialized with smart parser and conversation context support")
@@ -449,6 +455,89 @@ class InsightsGenerator:
                 except Exception as e:
                     logger.warning(f"Could not fetch GA4 data: {e}")
 
+            # 9b. Fetch rep/dialer data if query mentions rep-related terms
+            rep_trigger_terms = {'rep ', 'reps ', 'representative', 'follow up time',
+                                 'speed to call', 'response time', 'dialer', 'call back time',
+                                 'call attempts', 'answer rate', 'transfer rate', 'ring time',
+                                 'talk time', 'calls per rep', 'rep performance', 'speed to lead'}
+            if any(term in query_lower for term in rep_trigger_terms):
+                try:
+                    rep_start = (
+                        datetime.combine(start_date, datetime.min.time())
+                        if type(start_date) is date_type
+                        else start_date
+                    )
+                    rep_end = (
+                        datetime.combine(end_date, datetime.min.time())
+                        if type(end_date) is date_type
+                        else end_date
+                    )
+                    rep_data = self.rep_data_fetcher.fetch_comprehensive_rep_data(
+                        start_date=rep_start,
+                        end_date=rep_end,
+                    )
+                    comprehensive_data.update(rep_data)
+                except Exception as e:
+                    logger.warning(f"Could not fetch rep data: {e}")
+
+            # 9c. Fetch landing page attribution if query mentions page performance
+            lp_trigger_terms = {'landing page', 'which page', 'best page', 'worst page',
+                                'page convert', 'page admission', 'page lead',
+                                'page performance', 'page attribution'}
+            if any(term in query_lower for term in lp_trigger_terms):
+                try:
+                    lp_start = (
+                        datetime.combine(start_date, datetime.min.time())
+                        if type(start_date) is date_type
+                        else start_date
+                    )
+                    lp_end = (
+                        datetime.combine(end_date, datetime.min.time())
+                        if type(end_date) is date_type
+                        else end_date
+                    )
+                    lp_attribution = self.ga4_fetcher.fetch_landing_page_attribution(
+                        customer_ids=customer_ids,
+                        start_date=lp_start,
+                        end_date=lp_end,
+                    )
+                    if lp_attribution:
+                        comprehensive_data["landing_page_attribution"] = lp_attribution
+                except Exception as e:
+                    logger.warning(f"Could not fetch landing page attribution: {e}")
+
+            # 9d. Fetch insurance-by-campaign if query mentions insurance/coverage terms
+            ins_trigger_terms = {'insurance', 'coverage', 'deductible', 'oop',
+                                 'insured', 'uninsured', 'eligibility', 'vob',
+                                 'payer', 'ben ', 'b.e.n'}
+            if any(term in query_lower for term in ins_trigger_terms):
+                try:
+                    insurance_campaigns = await self.data_fetcher.fetch_insurance_by_campaign(
+                        campaign_ids=campaign_ids,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                    if insurance_campaigns:
+                        comprehensive_data["insurance_by_campaign"] = insurance_campaigns
+                except Exception as e:
+                    logger.warning(f"Could not fetch insurance by campaign: {e}")
+
+            # 9e. Fetch full funnel if query mentions funnel/pipeline terms
+            funnel_trigger_terms = {'funnel', 'full funnel', 'attribution', 'pipeline',
+                                    'spend to admit', 'end to end', 'cost per stage',
+                                    'cost per admit', 'stages', 'conversion funnel'}
+            if any(term in query_lower for term in funnel_trigger_terms):
+                try:
+                    google_funnel = await self.data_fetcher.fetch_full_funnel(
+                        campaign_ids=campaign_ids,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                    if google_funnel:
+                        comprehensive_data["full_funnel"] = {"google": google_funnel}
+                except Exception as e:
+                    logger.warning(f"Could not fetch Google funnel: {e}")
+
             # Log what data was actually fetched
             logger.info("DATA FETCHED:")
             for table_name, table_data in comprehensive_data.items():
@@ -552,6 +641,22 @@ class InsightsGenerator:
             if 'ga4_site_search' in comprehensive_data and comprehensive_data['ga4_site_search']:
                 data_sources.append(
                     f"GA4 Site Search ({len(comprehensive_data['ga4_site_search'])} on-site search terms — user intent signals)"
+                )
+            if 'rep_summary' in comprehensive_data and comprehensive_data['rep_summary']:
+                rep_info = comprehensive_data['rep_summary']
+                data_sources.append(
+                    f"Rep Performance ({len(rep_info.get('reps', []))} reps — answer rates, "
+                    f"transfer rates, avg talk time)"
+                )
+            if 'speed_to_call' in comprehensive_data and comprehensive_data['speed_to_call']:
+                stc = comprehensive_data['speed_to_call']
+                data_sources.append(
+                    f"Speed to Call (avg: {stc.get('overall_avg_response_minutes', 'N/A')} min, "
+                    f"{stc.get('total_leads_measured', 0)} leads measured)"
+                )
+            if 'rep_facility_breakdown' in comprehensive_data and comprehensive_data['rep_facility_breakdown']:
+                data_sources.append(
+                    f"Rep Facility Breakdown ({len(comprehensive_data['rep_facility_breakdown'])} facilities with call/transfer counts)"
                 )
 
             # Determine campaign context for the prompt
@@ -2127,6 +2232,71 @@ search_term_analysis
             )
             logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
 
+            # 4b. Fetch full funnels for both platforms if query mentions funnel terms
+            query_lower = user_message.lower()
+            context_full_funnel = None
+            context_budget_optimization = None
+            funnel_terms = {'funnel', 'pipeline', 'attribution', 'spend to admit',
+                            'end to end', 'cost per stage', 'cost per admit', 'stages'}
+            if any(term in query_lower for term in funnel_terms):
+                full_funnel = {}
+                try:
+                    google_funnel = await self.data_fetcher.fetch_full_funnel(
+                        campaign_ids=final_google_ids,
+                        start_date=start_date.date(),
+                        end_date=end_date.date(),
+                    )
+                    if google_funnel:
+                        full_funnel["google"] = google_funnel
+                except Exception as e:
+                    logger.warning(f"Could not fetch Google funnel: {e}")
+
+                try:
+                    meta_funnel = self.meta_data_fetcher.fetch_full_funnel(
+                        account_ids=final_meta_ids,
+                        campaign_ids=None,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                    if meta_funnel:
+                        full_funnel["meta"] = meta_funnel
+                except Exception as e:
+                    logger.warning(f"Could not fetch Meta funnel: {e}")
+
+                if full_funnel:
+                    context_full_funnel = full_funnel
+
+            # 4c. Budget optimization if query mentions budget/allocate terms
+            budget_terms = {'budget', 'allocat', 'split', 'how much', 'spend between',
+                            'rebalance', 'redistribute'}
+            if any(term in query_lower for term in budget_terms):
+                try:
+                    g_funnel = context_full_funnel.get("google") if context_full_funnel else None
+                    m_funnel = context_full_funnel.get("meta") if context_full_funnel else None
+
+                    # If funnels not already fetched, fetch them now
+                    if not g_funnel:
+                        g_funnel = await self.data_fetcher.fetch_full_funnel(
+                            campaign_ids=final_google_ids,
+                            start_date=start_date.date(),
+                            end_date=end_date.date(),
+                        )
+                    if not m_funnel:
+                        m_funnel = self.meta_data_fetcher.fetch_full_funnel(
+                            account_ids=final_meta_ids,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+
+                    budget_rec = self.budget_optimizer.recommend_allocation(
+                        google_funnel=g_funnel,
+                        meta_funnel=m_funnel,
+                    )
+                    if budget_rec:
+                        context_budget_optimization = budget_rec
+                except Exception as e:
+                    logger.warning(f"Could not generate budget optimization: {e}")
+
             # 5. Build unified comparison context
             comparison_summary = self._build_cross_platform_comparison(
                 meta_data=meta_data,
@@ -2158,6 +2328,11 @@ search_term_analysis
                     "note": "Direct CPL/CPA comparisons should account for different attribution models"
                 }
             }
+
+            if context_full_funnel:
+                context["full_funnel"] = context_full_funnel
+            if context_budget_optimization:
+                context["budget_optimization"] = context_budget_optimization
 
             # 6. Enhanced system prompt with comparison context
             enhanced_prompt = f"""{CROSS_PLATFORM_SYSTEM_PROMPT}

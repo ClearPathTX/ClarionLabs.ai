@@ -30,6 +30,7 @@ celery_app = Celery(
         'app.workers.meta_leads_sync_tasks',
         'app.workers.meta_insights_sync_tasks',
         'app.workers.ctm_call_sync_tasks',
+        'app.workers.insight_digest_tasks',
     ]
 )
 
@@ -247,5 +248,14 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(minute='*/15'),  # Every 15 minutes
         'kwargs': {'days': 1},
         'options': {'expires': 840}  # 14 min expiry (before next run)
+    },
+    # =========================================================================
+    # AI ANALYST INSIGHT DIGESTS
+    # =========================================================================
+    # Weekly performance digest for all active organizations (Monday 7 AM UTC)
+    'weekly-insight-digest': {
+        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
+        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
+        'options': {'expires': 7200}  # 2 hour expiry
     },
 }

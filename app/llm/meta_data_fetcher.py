@@ -1455,6 +1455,96 @@ class MetaDataFetcher:
             logger.error(f"Error fetching Meta ad-level attribution: {e}")
             return []
 
+    def fetch_full_funnel(
+        self,
+        account_ids: Optional[List[str]] = None,
+        campaign_ids: Optional[List[str]] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
+        """
+        Build Meta full-funnel view: Spend → Impressions → Clicks → Leads → VOBs → Admits.
+
+        Uses MetaAdsInsightsDaily for spend/clicks and PowerDialerLead for leads/vob/admits.
+        No call stage (Meta doesn't have call tracking).
+        """
+        try:
+            if not end_date:
+                end_date = datetime.now()
+            if not start_date:
+                start_date = end_date - timedelta(days=30)
+
+            logger.info(f"Fetching Meta full funnel ({start_date.date()} to {end_date.date()})")
+
+            # Stage 1: Spend, impressions, clicks from insights
+            ads_query = self.db.query(
+                func.sum(MetaAdsInsightsDaily.impressions).label("impressions"),
+                func.sum(MetaAdsInsightsDaily.clicks).label("clicks"),
+                func.sum(MetaAdsInsightsDaily.spend).label("spend"),
+            ).filter(
+                MetaAdsInsightsDaily.date >= start_date,
+                MetaAdsInsightsDaily.date <= end_date,
+            )
+            if account_ids:
+                ads_query = ads_query.filter(MetaAdsInsightsDaily.account_id.in_(account_ids))
+            if campaign_ids:
+                ads_query = ads_query.filter(MetaAdsInsightsDaily.campaign_id.in_(campaign_ids))
+
+            ads_row = ads_query.one_or_none()
+            impressions = int(ads_row.impressions or 0) if ads_row else 0
+            clicks = int(ads_row.clicks or 0) if ads_row else 0
+            spend = float(ads_row.spend or 0) if ads_row else 0
+
+            # Stage 2: Leads, VOBs, Admits from power_dialer_leads
+            leads_query = self.db.query(
+                func.count(PowerDialerLead.id).label("total_leads"),
+                func.sum(func.cast(PowerDialerLead.vob_verified == True, Integer)).label("vob_count"),
+                func.sum(func.cast(PowerDialerLead.admitted == True, Integer)).label("admit_count"),
+            ).filter(
+                PowerDialerLead.created_time >= start_date,
+                PowerDialerLead.created_time <= end_date,
+            )
+            if campaign_ids:
+                leads_query = leads_query.filter(PowerDialerLead.campaign_id.in_(campaign_ids))
+
+            leads_row = leads_query.one_or_none()
+            leads = int(leads_row.total_leads or 0) if leads_row else 0
+            vobs = int(leads_row.vob_count or 0) if leads_row else 0
+            admits = int(leads_row.admit_count or 0) if leads_row else 0
+
+            funnel = {
+                "platform": "meta",
+                "spend": round(spend, 2),
+                "impressions": impressions,
+                "clicks": clicks,
+                "leads": leads,
+                "vobs": vobs,
+                "admits": admits,
+                "conversion_rates": {
+                    "impression_to_click": round(clicks / impressions * 100, 2) if impressions else 0,
+                    "click_to_lead": round(leads / clicks * 100, 2) if clicks else 0,
+                    "lead_to_vob": round(vobs / leads * 100, 1) if leads else 0,
+                    "vob_to_admit": round(admits / vobs * 100, 1) if vobs else 0,
+                    "lead_to_admit": round(admits / leads * 100, 1) if leads else 0,
+                },
+                "cost_per_stage": {
+                    "cost_per_click": round(spend / clicks, 2) if clicks else 0,
+                    "cost_per_lead": round(spend / leads, 2) if leads else 0,
+                    "cost_per_vob": round(spend / vobs, 2) if vobs else 0,
+                    "cost_per_admit": round(spend / admits, 2) if admits else 0,
+                },
+            }
+
+            logger.info(
+                f"Meta funnel: ${spend:,.0f} spend → {clicks:,} clicks → "
+                f"{leads} leads → {vobs} VOBs → {admits} admits"
+            )
+            return funnel
+
+        except Exception as e:
+            logger.error(f"Error fetching Meta full funnel: {e}")
+            return {}
+
     def search_by_name(
         self,
         search_term: str,
