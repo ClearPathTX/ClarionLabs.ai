@@ -35,10 +35,11 @@ class Settings(BaseSettings):
                     "This application requires AWS Clarion Postgres connection.\n"
                     f"Current POSTGRES_SERVER: {self.POSTGRES_SERVER}"
                 )
-            if self.POSTGRES_DB != "clarion_postgres":
+            allowed_dbs = {"clarion_postgres", "clarion_postgres_staging"}
+            if self.POSTGRES_DB not in allowed_dbs:
                 raise ValueError(
-                    "❌ INVALID MARKETING DATABASE NAME.\n"
-                    "This application requires connection to 'clarion_postgres'.\n"
+                    "❌ INVALID DATABASE NAME.\n"
+                    f"Allowed databases: {allowed_dbs}\n"
                     f"Current POSTGRES_DB: {self.POSTGRES_DB}"
                 )
 
@@ -112,7 +113,7 @@ class Settings(BaseSettings):
 
     # Anthropic API settings
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
-    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
     # Anthropic API Pricing (cents per million tokens)
@@ -161,6 +162,9 @@ class Settings(BaseSettings):
     # Frontend URL (for password reset and email links)
     FRONTEND_URL: str = os.getenv("FRONTEND_URL", "https://www.clarionlabs.ai")
 
+    # API Base URL (for internal service-to-service calls, e.g. Celery tasks)
+    API_BASE_URL: str = os.getenv("API_BASE_URL", "https://api.clarionlabs.ai")
+
     # Inbound message notification - email domain to notify
     INBOUND_MESSAGE_NOTIFY_DOMAIN: str = os.getenv("INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
 
@@ -181,7 +185,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -200,7 +204,26 @@ class Settings(BaseSettings):
     SALESFORCE_CLIENT_SECRET: Optional[str] = os.getenv("SALESFORCE_CLIENT_SECRET")
     SALESFORCE_OAUTH_REDIRECT_URI: str = os.getenv(
         "SALESFORCE_OAUTH_REDIRECT_URI",
-        "https://www.clarionlabs.ai/api/v1/saas/oauth/salesforce/callback"
+        "https://api.clarionlabs.ai/saas/oauth/salesforce/callback"
+    )
+
+    # ==========================================================================
+    # GOOGLE ADS / GA4 OAUTH - For SaaS Client Onboarding
+    # ==========================================================================
+    # Uses the same Google OAuth Client for both Google Ads and GA4
+    # Authorized Redirect URIs must be added in Google Cloud Console
+    # ==========================================================================
+    GOOGLE_SAAS_CLIENT_ID: Optional[str] = None
+    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = None
+    GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
+    GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
+    GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GOOGLE_ADS_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/saas/oauth/google-ads/callback"
+    )
+    GA4_OAUTH_REDIRECT_URI: str = os.getenv(
+        "GA4_OAUTH_REDIRECT_URI",
+        "https://api.clarionlabs.ai/saas/oauth/ga4/callback"
     )
 
     # Salesforce Integration Features
@@ -237,14 +260,14 @@ class Settings(BaseSettings):
     # Base URL for Twilio webhooks (must be publicly accessible)
     TWILIO_WEBHOOK_BASE_URL: str = os.getenv(
         "TWILIO_WEBHOOK_BASE_URL",
-        "https://www.clarionlabs.ai/api/v1/outbound-calling"
+        "https://api.clarionlabs.ai"
     )
 
     # WebSocket host for OpenAI Real-Time API bridge
     # Must support wss:// connections
     WEBSOCKET_HOST: str = os.getenv(
         "WEBSOCKET_HOST",
-        "wss://www.clarionlabs.ai/api/v1/outbound-calling"
+        "wss://api.clarionlabs.ai"
     )
 
     # OpenAI API for Real-Time Voice API
@@ -327,6 +350,18 @@ class Settings(BaseSettings):
     MAC_MINI_DEVICE_4_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_4_SCRIPT_PATH", "/Users/johnsmith/Phone farm/send_message.scpt")
     MAC_MINI_DEVICE_4_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_4_DB_PATH", "/Users/johnsmith/Library/Messages/chat.db")
 
+    # Device 5: Florida (West Palm Beach) - second FL device
+    MAC_MINI_DEVICE_5_HOST: str = os.getenv("MAC_MINI_DEVICE_5_HOST", "")
+    MAC_MINI_DEVICE_5_PHONE: str = os.getenv("MAC_MINI_DEVICE_5_PHONE", "")
+    MAC_MINI_DEVICE_5_STATE: str = os.getenv("MAC_MINI_DEVICE_5_STATE", "FL")
+    MAC_MINI_DEVICE_5_AREA_CODE: str = os.getenv("MAC_MINI_DEVICE_5_AREA_CODE", "561")
+    MAC_MINI_DEVICE_5_LAT: float = float(os.getenv("MAC_MINI_DEVICE_5_LAT", "26.7153"))
+    MAC_MINI_DEVICE_5_LON: float = float(os.getenv("MAC_MINI_DEVICE_5_LON", "-80.0534"))
+    MAC_MINI_DEVICE_5_SSH_USER: str = os.getenv("MAC_MINI_DEVICE_5_SSH_USER", "smith")
+    MAC_MINI_DEVICE_5_SSH_PORT: str = os.getenv("MAC_MINI_DEVICE_5_SSH_PORT", "22")
+    MAC_MINI_DEVICE_5_SCRIPT_PATH: str = os.getenv("MAC_MINI_DEVICE_5_SCRIPT_PATH", "/Users/smith/Phone farm/send_message.scpt")
+    MAC_MINI_DEVICE_5_DB_PATH: str = os.getenv("MAC_MINI_DEVICE_5_DB_PATH", "/Users/smith/Library/Messages/chat.db")
+
     # Geographic Routing Toggle
     MAC_MINI_USE_GEOGRAPHIC_ROUTING: bool = os.getenv("MAC_MINI_USE_GEOGRAPHIC_ROUTING", "true").lower() == "true"
 
@@ -406,6 +441,18 @@ class Settings(BaseSettings):
                 "ssh_port": int(self.MAC_MINI_DEVICE_4_SSH_PORT),
                 "script_path": self.MAC_MINI_DEVICE_4_SCRIPT_PATH,
                 "db_path": self.MAC_MINI_DEVICE_4_DB_PATH,
+            },
+            5: {
+                "host": self.MAC_MINI_DEVICE_5_HOST,
+                "phone": self.MAC_MINI_DEVICE_5_PHONE,
+                "state": self.MAC_MINI_DEVICE_5_STATE,
+                "area_code": self.MAC_MINI_DEVICE_5_AREA_CODE,
+                "lat": self.MAC_MINI_DEVICE_5_LAT,
+                "lon": self.MAC_MINI_DEVICE_5_LON,
+                "ssh_user": self.MAC_MINI_DEVICE_5_SSH_USER,
+                "ssh_port": int(self.MAC_MINI_DEVICE_5_SSH_PORT),
+                "script_path": self.MAC_MINI_DEVICE_5_SCRIPT_PATH,
+                "db_path": self.MAC_MINI_DEVICE_5_DB_PATH,
             },
         }
 

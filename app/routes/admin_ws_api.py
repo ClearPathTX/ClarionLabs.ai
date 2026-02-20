@@ -6,9 +6,12 @@ Provides real-time updates to admin dashboard showing:
 - Dialer start/stop/pause status
 - Rep availability changes
 - Active call updates
+
+Includes Redis pub/sub listener for cross-instance WebSocket broadcasting.
 """
 
 import asyncio
+import json
 import logging
 from typing import Set, Dict, Any, Optional
 from datetime import datetime
@@ -23,6 +26,9 @@ from app.models.sqlalchemy_models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Admin WebSocket"])
+
+# Track the pub/sub listener task so we can cancel it on shutdown
+_pubsub_task: Optional[asyncio.Task] = None
 
 
 class AdminWebSocketManager:
@@ -556,3 +562,79 @@ async def broadcast_call_ended(
         'outcome': outcome,
         'duration_seconds': duration_seconds,
     })
+
+
+# =============================================================================
+# Redis Pub/Sub Listener for Cross-Instance WebSocket Broadcasting
+# =============================================================================
+
+async def start_redis_pubsub_listener():
+    """
+    Background task: subscribe to Redis dialer:events channel and forward
+    events from OTHER instances to local WebSocket clients.
+
+    This ensures admin dashboards see state changes from all backend instances,
+    not just the one they're connected to.
+    """
+    global _pubsub_task
+    from app.services.auto_dialer_service import INSTANCE_ID
+
+    try:
+        from app.services.dialer_redis_store import get_dialer_store
+        store = get_dialer_store()
+        pubsub = store.subscribe_events()
+        if pubsub is None:
+            logger.warning("[PUBSUB] Failed to subscribe to Redis events — pub/sub disabled")
+            return
+
+        logger.info("[PUBSUB] Redis pub/sub listener started for dialer:events")
+
+        while True:
+            try:
+                message = pubsub.get_message(ignore_subscribe_messages=True, timeout=0.1)
+                if message and message['type'] == 'message':
+                    try:
+                        event = json.loads(message['data'])
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+
+                    # Skip events published by THIS instance (we already broadcast locally)
+                    if event.get('source_instance') == INSTANCE_ID:
+                        continue
+
+                    # Forward to local WebSocket clients
+                    event_type = event.get('event_type', 'rep_status_update')
+                    event_data = event.get('data', {})
+
+                    admin_manager = AdminWebSocketManager.get_instance()
+                    await admin_manager.broadcast({
+                        'type': event_type,
+                        'timestamp': event.get('timestamp', datetime.utcnow().isoformat()),
+                        **event_data,
+                    })
+
+                await asyncio.sleep(0.05)
+
+            except asyncio.CancelledError:
+                logger.info("[PUBSUB] Redis pub/sub listener cancelled")
+                break
+            except Exception as e:
+                logger.warning(f"[PUBSUB] Error in pub/sub listener: {e}")
+                await asyncio.sleep(1)
+
+    except Exception as e:
+        logger.warning(f"[PUBSUB] Failed to start Redis pub/sub listener: {e}")
+    finally:
+        try:
+            if pubsub:
+                pubsub.unsubscribe()
+                pubsub.close()
+        except Exception:
+            pass
+
+
+def schedule_pubsub_listener():
+    """Schedule the Redis pub/sub listener as a background task. Call from FastAPI startup."""
+    global _pubsub_task
+    _pubsub_task = asyncio.create_task(start_redis_pubsub_listener())
+    logger.info("[PUBSUB] Scheduled Redis pub/sub listener task")

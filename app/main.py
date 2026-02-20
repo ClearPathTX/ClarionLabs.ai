@@ -12,11 +12,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_api_key
-from app.db.session import Base, engine, get_db
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, outbound_calling_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
+from app.db.session import Base, engine, get_db, SessionLocal
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
+from app.routes.device_api import router as device_router
 from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
@@ -104,9 +105,9 @@ app.include_router(meta_ml_api.router)  # Meta Ads ML - Lead prediction, fatigue
 app.include_router(ben_router)  # B.E.N. - Benefits Eligibility Navigator (modular)
 app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern analysis with Claude Vision
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
-app.include_router(outbound_calling_api.router)  # AI Outbound Calling - Vapi voice AI with HIPAA compliance
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
-app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
+app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
+app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Lead management, stats, status updates
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
@@ -115,11 +116,64 @@ app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token 
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
 app.include_router(saas_billing_api.router)  # SaaS Billing - Stripe subscription management
 app.include_router(saas_meta_api.router)  # SaaS Meta Ads - Live Meta API data for SaaS users
+app.include_router(saas_sync_api.router)  # SaaS Sync Management - Sync status, job tracking, trigger syncs
+app.include_router(sync_monitor_api.router)  # Admin Sync Monitor - Cross-org sync health monitoring
 app.include_router(meta_leads_api.router)  # Meta Lead Ads - Direct webhook from Facebook (replaces Zapier)
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy
-app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token usage tracking and cost analytics
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data
+
+
+@app.on_event("startup")
+async def startup_dialer_recovery():
+    """
+    On startup, check for orphaned dialer sessions in Redis whose owner instance
+    died (lease expired). This enables session recovery after rolling deploys.
+    """
+    import asyncio
+    try:
+        from app.services.auto_dialer_service import INSTANCE_ID
+        from app.services.dialer_redis_store import get_dialer_store
+        store = get_dialer_store()
+        logger.info(f"[STARTUP] Backend instance {INSTANCE_ID[:8]} checking for orphaned dialer sessions...")
+
+        active_reps = store.get_active_rep_ids()
+        if not active_reps:
+            logger.info("[STARTUP] No active dialer sessions found in Redis")
+            return
+
+        orphaned = []
+        for rep_id in active_reps:
+            owner = store.get_session_owner(rep_id)
+            if owner is None:  # Lease expired — previous instance died
+                state = store.get_state(rep_id)
+                if state and state.status.value in ("running", "paused"):
+                    orphaned.append(rep_id)
+
+        if orphaned:
+            logger.warning(f"[STARTUP] Found {len(orphaned)} orphaned dialer sessions: {orphaned}")
+            for rep_id in orphaned:
+                meta = store.get_meta(rep_id)
+                rep_name = meta.get("rep_name", f"Rep {rep_id}")
+                logger.info(f"[STARTUP] Claiming orphaned session for rep {rep_id} ({rep_name})")
+                if store.try_claim_session(rep_id, INSTANCE_ID):
+                    logger.info(f"[STARTUP] Claimed session for rep {rep_id} — will require rep to reconnect")
+                    # NOTE: We don't auto-restart the dialing loop here.
+                    # The rep's WebSocket reconnect or next API call will resume it.
+                    # For now, we just claim ownership so webhooks are routed correctly.
+                else:
+                    logger.info(f"[STARTUP] Could not claim session for rep {rep_id} — another instance got it")
+        else:
+            logger.info(f"[STARTUP] All {len(active_reps)} active sessions have live owners")
+    except Exception as e:
+        logger.warning(f"[STARTUP] Dialer session recovery check failed (non-fatal): {e}")
+
+    # Start Redis pub/sub listener for cross-instance WebSocket broadcasting
+    try:
+        from app.routes.admin_ws_api import schedule_pubsub_listener
+        schedule_pubsub_listener()
+    except Exception as e:
+        logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
 @app.get("/")
@@ -134,46 +188,36 @@ async def root():
 
 
 @app.get("/health")
-async def health_check(db: Session = Depends(get_db)):
+async def health_check():
     """
-    Health check endpoint
+    Health check endpoint.
+
+    IMPORTANT: Does NOT use Depends(get_db) — manages its own short-lived session.
+    If the connection pool is exhausted, returns 200 with database="degraded"
+    instead of failing. This prevents the ALB from killing the container during
+    transient pool exhaustion, which would cause cascading failures.
     """
     health_status = {
         "status": "healthy",
         "timestamp": datetime.now().isoformat(),
         "service": "ml-analytics-api",
         "version": "0.1.0",
-        "checks": {}
+        "checks": {"application": "ready"}
     }
 
     try:
-        # Database check
+        db = SessionLocal()
         try:
             result = db.execute(text("SELECT 1 as health_check"))
             row = result.fetchone()
-            if row and row[0] == 1:
-                health_status["checks"]["database"] = "healthy"
-            else:
-                health_status["checks"]["database"] = "unhealthy"
-                health_status["status"] = "unhealthy"
-        except Exception as e:
-            health_status["checks"]["database"] = f"unhealthy: {str(e)}"
-            health_status["status"] = "unhealthy"
+            health_status["checks"]["database"] = "healthy" if (row and row[0] == 1) else "degraded"
+        finally:
+            db.close()
+    except Exception:
+        # Pool exhausted or DB unreachable — report degraded but don't fail the health check
+        health_status["checks"]["database"] = "degraded"
 
-        # Application readiness
-        health_status["checks"]["application"] = "ready"
-
-        if health_status["status"] == "unhealthy":
-            raise HTTPException(status_code=503, detail=health_status)
-
-        return health_status
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        health_status["status"] = "unhealthy"
-        health_status["error"] = str(e)
-        raise HTTPException(status_code=503, detail=health_status)
+    return health_status
 
 
 if __name__ == "__main__":

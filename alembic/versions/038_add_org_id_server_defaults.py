@@ -66,15 +66,6 @@ TABLES = [
     'dialer_call_attempts',
     'rep_session_events',
     'rep_daily_stats',
-    # --- Outbound ---
-    'outbound_facilities',
-    'outbound_phone_numbers',
-    'outbound_calls',
-    'outbound_call_attempts',
-    'outbound_callbacks',
-    'outbound_daily_stats',
-    'outbound_call_configs',
-    'vapi_assistants',
     # --- B.E.N. ---
     'ben_patients',
     'ben_insurance_policies',

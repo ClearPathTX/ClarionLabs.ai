@@ -3,6 +3,9 @@ from typing import Dict, Any
 from celery.schedules import crontab
 from sqlalchemy import and_
 
+import os
+import ssl
+
 from celery import Celery
 from loguru import logger
 
@@ -30,14 +33,16 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
+        'app.workers.meta_ml_tasks',
+        'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
+        'app.workers.meta_leads_sync_tasks',
     ]
 )
 
 # Celery configuration
-celery_app.conf.update(
+celery_config = dict(
     timezone='UTC',
     enable_utc=True,
     task_serializer='json',
@@ -49,6 +54,13 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     worker_max_tasks_per_child=1000,
 )
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 
 @celery_app.task(bind=True, name='ml_analytics.example_task')
@@ -388,7 +400,55 @@ celery_app.conf.beat_schedule = {
         'task': 'ml_analytics.send_weekly_digests',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Monday 9 AM
     },
-    # Search Term Feedback Loop Tasks (Option B)
+    # =========================================================================
+    # RECOMMENDATION & ML TRAINING TASKS
+    # =========================================================================
+    'measure-recommendation-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
+        'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-manual-actions': {
+        'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4 AM
+    },
+    'retrain-ml-models': {
+        'task': 'app.workers.ml_training_tasks.retrain_ml_models',
+        'schedule': crontab(hour=2, minute=0, day_of_week=0),  # Run weekly on Sunday at 2 AM
+    },
+    'learn-from-feedback': {
+        'task': 'app.workers.ml_training_tasks.learn_from_feedback',
+        'schedule': crontab(hour=5, minute=0),  # Run daily at 5 AM
+    },
+    'link-recommendations-to-changes': {
+        'task': 'app.workers.ml_training_tasks.link_recs_to_changes',
+        'schedule': crontab(hour=3, minute=15),  # Run daily at 3:15 AM (after outcome measurement)
+    },
+    'retrain-with-feedback': {
+        'task': 'app.workers.ml_training_tasks.retrain_with_feedback',
+        'schedule': crontab(day_of_week=0, hour=5, minute=0),  # Run weekly on Sunday at 5:00 AM
+    },
+    # =========================================================================
+    # CHANGE LEARNING TASKS
+    # =========================================================================
+    'extract-change-learnings': {
+        'task': 'app.workers.change_learning_tasks.extract_change_learnings',
+        'schedule': crontab(hour=4, minute=0),  # Run daily at 4:00 AM (after linkage)
+    },
+    'analyze-recommendation-success': {
+        'task': 'app.workers.change_learning_tasks.analyze_recommendation_success_rate',
+        'schedule': crontab(hour=4, minute=30),  # Run daily at 4:30 AM (after learning extraction)
+    },
+    # =========================================================================
+    # SEARCH TERM TASKS
+    # =========================================================================
+    'optimize-search-terms-weekly': {
+        'task': 'app.workers.search_term_tasks.optimize_search_terms_weekly',
+        'schedule': crontab(day_of_week=6, hour=2, minute=30),  # Run weekly on Saturday at 2:30 AM
+    },
+    'analyze-search-term-trends': {
+        'task': 'app.workers.search_term_tasks.analyze_search_term_trends',
+        'schedule': crontab(day_of_week=0, hour=3, minute=0),  # Run weekly on Sunday at 3 AM
+    },
     'measure-search-term-recommendations': {
         'task': 'app.workers.search_term_tasks.measure_search_term_recommendations',
         'schedule': crontab(hour=6, minute=0),  # Run daily at 6 AM UTC
@@ -402,6 +462,13 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.search_term_learning_tasks.analyze_search_term_success_rate',
         'schedule': crontab(hour=7, minute=0),  # Run daily at 7:00 AM UTC (after learning extraction)
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # FIREFLIES SYNC
+    # =========================================================================
+    'sync-fireflies-daily': {
+        'task': 'app.workers.fireflies_tasks.sync_fireflies_for_all_users',
+        'schedule': crontab(hour=18, minute=0),  # Run daily at 6 PM
     },
     # Visual Analysis & Ad Grading Tasks
     'daily-visual-analysis-and-grading': {
@@ -431,34 +498,6 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.ben_eligibility_tasks.check_expiring_coverage',
         'schedule': crontab(day_of_week=1, hour=9, minute=0),  # Run weekly on Monday at 9 AM
         'kwargs': {'days_ahead': 30},
-        'options': {'expires': 3600}
-    },
-    # AI Outbound Calling System Tasks
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
         'options': {'expires': 3600}
     },
     # =========================================================================
@@ -511,5 +550,40 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
         'kwargs': {'days_to_keep': 7},
         'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META ADS ML TASKS
+    # =========================================================================
+    # Retrain all Meta ML models weekly on Sunday at 1:30 AM
+    'retrain-meta-ml-models-weekly': {
+        'task': 'retrain_all_meta_models',
+        'schedule': crontab(day_of_week=0, hour=1, minute=30),  # Weekly Sunday 1:30 AM
+        'kwargs': {'lookback_days': 120},
+        'options': {'expires': 7200}  # 2 hour expiry
+    },
+    # Daily anomaly check for all Meta Ads accounts at 10 AM
+    'meta-daily-anomaly-check': {
+        'task': 'check_meta_anomalies_daily',
+        'schedule': crontab(hour=10, minute=0),  # Daily at 10 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # CALL NOTES RAG/EMBEDDING TASKS
+    # =========================================================================
+    # Daily embedding of new call notes at 7 AM
+    'embed-new-call-notes-daily': {
+        'task': 'app.workers.call_notes_embedding_tasks.embed_new_call_notes_daily',
+        'schedule': crontab(hour=7, minute=0),  # Daily at 7 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META LEAD ADS SYNC (replaces EC2 cron job)
+    # =========================================================================
+    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    'meta-leads-sync': {
+        'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
+        'schedule': 60.0,  # Every 1 minute
+        'kwargs': {'days_back': 3},
+        'options': {'expires': 50}  # Expire before next run
     },
 }

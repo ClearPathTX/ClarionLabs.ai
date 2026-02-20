@@ -174,19 +174,18 @@ async def find_or_query_salesforce_lead_id(
     lead: PowerDialerLead,
     access_token: str,
     instance_url: str,
-    marketing_db: Session
 ) -> Optional[str]:
     """
     Get the Salesforce Lead ID for a Power Dialer lead.
 
     First checks if we've already stored the ID. If not, queries Salesforce by phone.
-    When found, saves the ID to avoid future queries.
+    Does NOT cache the result to the database — callers are responsible for persisting
+    the returned SF lead ID with a short-lived DB session.
 
     Args:
-        lead: PowerDialerLead record
+        lead: PowerDialerLead record (can be detached/expunged from session)
         access_token: Valid Salesforce access token
         instance_url: Salesforce instance URL
-        marketing_db: Marketing database session
 
     Returns:
         Salesforce Lead ID (18 characters) if found, None otherwise
@@ -261,12 +260,6 @@ async def find_or_query_salesforce_lead_id(
 
                 sf_lead_id = records[0]["Id"]
                 logger.info(f"Found Salesforce Lead by phone (fallback) for lead {lead.id}: {sf_lead_id}")
-
-            # Save to database for future use
-            lead.salesforce_lead_id = sf_lead_id
-            lead.salesforce_instance_url = instance_url
-            lead.salesforce_link_source = "api"
-            marketing_db.commit()
 
             return sf_lead_id
 
@@ -509,7 +502,7 @@ async def sync_insurance_to_salesforce(
         # 2. Fall back to phone + most recent if Meta_Lead_ID__c not yet in SF
         if not sf_lead_id:
             sf_lead_id = await find_or_query_salesforce_lead_id(
-                lead, access_token, instance_url, marketing_db
+                lead, access_token, instance_url
             )
 
         if not sf_lead_id:
@@ -930,8 +923,13 @@ async def log_call_to_salesforce_background(
 
         if not sf_lead_id:
             sf_lead_id = await find_or_query_salesforce_lead_id(
-                lead, access_token, instance_url, marketing_db
+                lead, access_token, instance_url
             )
+            if sf_lead_id and not lead.salesforce_lead_id:
+                lead.salesforce_lead_id = sf_lead_id
+                lead.salesforce_instance_url = instance_url
+                lead.salesforce_link_source = "api"
+                marketing_db.commit()
 
         if not sf_lead_id:
             logger.info(f"Lead {lead_id} not found in Salesforce, skipping activity log")
@@ -988,8 +986,13 @@ async def log_call_to_salesforce_background(
                     )
                 if not sf_lead_id:
                     sf_lead_id = await find_or_query_salesforce_lead_id(
-                        lead, access_token, instance_url, marketing_db
+                        lead, access_token, instance_url
                     )
+                    if sf_lead_id:
+                        lead.salesforce_lead_id = sf_lead_id
+                        lead.salesforce_instance_url = instance_url
+                        lead.salesforce_link_source = "api"
+                        marketing_db.commit()
 
                 if sf_lead_id:
                     # Retry with the new ID

@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
-    Index, UniqueConstraint, Numeric, func
+    Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
 # Optional pgvector support (for RAG/embeddings)
@@ -56,7 +56,7 @@ class User(Base):
     facility_address = Column(String(500), nullable=True)  # Full address
     facility_phone = Column(String(20), nullable=True)  # Contact phone
     facility_tax_id = Column(String(20), nullable=True)  # Tax ID / EIN (optional)
-    facility_service_codes = Column(ARRAY(String), nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
+    facility_service_codes = Column(JSONB, nullable=True)  # Service type codes offered (e.g., ["BJ", "AI", "MH"])
 
     # Relationship to conversations
     conversations = relationship("Conversation", back_populates="user", cascade="all, delete-orphan")
@@ -401,6 +401,8 @@ class CRMEnhancement(Base):
         Index('ix_crm_contact_email', 'contact_email'),
         Index('ix_crm_lead_created_at', 'lead_created_at'),  # Performance: analytics queries
         Index('ix_crm_embedding_generated', 'embedding_generated_at'),  # Track embedding freshness
+        Index('ix_crm_org_lead_created', 'organization_id', 'lead_created_at'),  # KPI trend queries
+        Index('ix_crm_org_campaign_lead_created', 'organization_id', 'campaign_id', 'lead_created_at'),  # Campaign-filtered KPIs
     )
 
 
@@ -432,6 +434,11 @@ class GoogleAdsData(Base):
     absolute_top_impression_percentage = Column(Double)
     date = Column(DateTime)
 
+    __table_args__ = (
+        Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
+        Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
+    )
+
 
 class CallLevelData(Base):
     __tablename__ = "call_level_data"
@@ -453,6 +460,11 @@ class CallLevelData(Base):
     ad_group_id = Column(BigInteger, index=True)
     keyword = Column(String)
     landing_page_url = Column(String)
+
+    __table_args__ = (
+        Index('ix_call_org_campaign_datetime', 'organization_id', 'campaign_id', 'call_datetime'),  # Call analytics
+        Index('ix_call_org_state', 'organization_id', 'state'),  # Geographic aggregations
+    )
 
 
 class ConversionAction(Base):
@@ -1908,6 +1920,7 @@ class PowerDialerLead(Base):
     last_outcome = Column(String(50), nullable=True)  # no-answer, busy, voicemail, answered, failed
     blocked_at = Column(DateTime(timezone=True), nullable=True)  # When added to DNC list
     blocked_reason = Column(String(200), nullable=True)  # contacted, manual, opt-out, salesforce_status:*
+    sf_status_override = Column(String(100), nullable=True)  # Raw Salesforce lead status value
 
     # Form responses (custom form questions - varies by form/sheet)
     # Stores all non-standard columns as key-value pairs for call center display
@@ -1924,7 +1937,7 @@ class PowerDialerLead(Base):
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     claimed_by_rep_id = Column(Integer, nullable=True, index=True)
     claim_reason = Column(String(50), nullable=True)  # 'connected', 'manual'
-    keep_in_dialer = Column(Boolean, default=True, server_default='true', index=True)
+    keep_in_dialer = Column(Boolean, default=False, server_default='false', index=True)
     last_connected_rep_id = Column(Integer, nullable=True)
 
     # Welcome message tracking
@@ -2272,6 +2285,33 @@ class MacMiniHealthLog(Base):
     )
 
 
+class MacMiniCommand(Base):
+    """
+    Remote command queue for Mac Mini fleet devices.
+
+    Commands are created by admins and polled by Mac Mini agents.
+    Supports: restart_messages_app, reboot, run_diagnostic.
+    """
+    __tablename__ = "mac_mini_commands"
+
+    id = Column(Integer, primary_key=True)
+    device_id = Column(Integer, ForeignKey('mac_mini_devices.id', ondelete='CASCADE'), nullable=False)
+    command_type = Column(String(50), nullable=False)  # restart_messages_app, reboot, run_diagnostic
+    payload = Column(JSON, nullable=True)  # optional parameters
+    status = Column(String(20), nullable=False, default='pending')  # pending, executing, completed, failed
+    result = Column(JSON, nullable=True)  # execution output
+    error_message = Column(Text, nullable=True)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index('ix_mac_mini_cmd_device_status', 'device_id', 'status'),
+        Index('ix_mac_mini_cmd_status_created', 'status', 'created_at'),
+    )
+
+
 # =============================================================================
 # FACILITIES MANAGEMENT (POWER DIALER)
 # =============================================================================
@@ -2463,62 +2503,6 @@ class RepActiveCallDB(Base):
 
     __table_args__ = (
         Index('ix_rep_active_calls_rep_status', 'rep_id', 'status'),
-    )
-
-
-class CTMTransferCorrelation(Base):
-    """
-    Correlation records for matching Power Dialer transfers to CTM inbound calls.
-
-    When the dialer transfers a call to CTM, Twilio uses one of ~50 state-based
-    numbers as caller ID (not the lead's phone). This table bridges the gap:
-    the dialer logs the transfer intent here, and a CTM Lambda queries our API
-    to match the incoming call to the correct lead.
-
-    Matching key: twilio_from_number + ctm_tracking_number + timestamp window
-    """
-    __tablename__ = "ctm_transfer_correlations"
-
-    id = Column(Integer, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Correlation key fields
-    twilio_from_number = Column(String(20), nullable=False, index=True)
-    ctm_tracking_number = Column(String(20), nullable=False, index=True)
-
-    # Call identifiers
-    call_sid = Column(String(50), nullable=False, unique=True, index=True)
-    rep_call_sid = Column(String(50), nullable=True, index=True)
-
-    # Lead information (denormalized for fast CTM Lambda response)
-    lead_id = Column(Integer, nullable=False, index=True)
-    lead_phone = Column(String(20), nullable=False)
-    lead_name = Column(String(500), nullable=True)
-    lead_state = Column(String(10), nullable=True)
-    facility_name = Column(String(255), nullable=True)
-
-    # Additional context for CTM activity update
-    form_responses = Column(JSONB, nullable=True)
-    campaign_name = Column(String(500), nullable=True)
-    ad_name = Column(String(500), nullable=True)
-    form_name = Column(String(500), nullable=True)
-
-    # Rep info
-    rep_id = Column(Integer, nullable=True)
-    rep_name = Column(String(255), nullable=True)
-
-    # Status tracking: pending -> claimed -> completed | expired | collision
-    status = Column(String(20), default='pending', nullable=False, index=True)
-    claimed_at = Column(DateTime(timezone=True), nullable=True)
-    completed_at = Column(DateTime(timezone=True), nullable=True)
-    expired_at = Column(DateTime(timezone=True), nullable=True)
-
-    # Timestamps
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
-
-    __table_args__ = (
-        Index('ix_ctm_correlation_lookup', 'twilio_from_number', 'ctm_tracking_number', 'status', 'created_at'),
-        Index('ix_ctm_correlation_status_created', 'status', 'created_at'),
     )
 
 
@@ -3015,435 +2999,6 @@ class BenCheckNote(Base):
     replies = relationship("BenCheckNote", backref=backref("parent", remote_side="BenCheckNote.id"))
 
 
-# =============================================================================
-# AI OUTBOUND CALLING SYSTEM MODELS
-# HIPAA Compliant: All PHI stored locally, Vapi configured with hipaaEnabled
-# =============================================================================
-
-class OutboundFacility(Base):
-    """Treatment facilities with their own AI assistants and transfer numbers"""
-    __tablename__ = "outbound_facilities"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    name = Column(String(255), nullable=False)
-    location = Column(String(255), nullable=True)
-
-    # Transfer settings
-    transfer_phone = Column(String(20), nullable=False)
-    transfer_hours_start = Column(String(10), default='10:00')  # TIME as string for SQLAlchemy
-    transfer_hours_end = Column(String(10), default='20:00')
-    transfer_timezone = Column(String(50), default='America/New_York')
-
-    # Vapi assistant for this facility
-    vapi_assistant_id = Column(String(255), nullable=True)
-
-    # Status
-    is_active = Column(Boolean, default=True, index=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    assistants = relationship("VapiAssistant", back_populates="facility")
-    calls = relationship("OutboundCall", back_populates="facility")
-    configs = relationship("OutboundCallConfig", back_populates="facility")
-    callbacks = relationship("OutboundCallback", back_populates="facility")
-    daily_stats = relationship("OutboundDailyStat", back_populates="facility")
-
-
-class OutboundPhoneNumber(Base):
-    """National phone number pool for local presence (matched to lead's area code)"""
-    __tablename__ = "outbound_phone_numbers"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Vapi phone number info
-    vapi_phone_number_id = Column(String(255), nullable=False)
-    phone_number = Column(String(20), nullable=False)
-
-    # Location info for matching
-    area_code = Column(String(10), nullable=False, index=True)
-    state = Column(String(2), nullable=True, index=True)
-    city = Column(String(100), nullable=True)
-
-    # Usage tracking
-    calls_today = Column(Integer, default=0)
-    calls_total = Column(Integer, default=0)
-    last_used_at = Column(DateTime, nullable=True)
-    last_reset_at = Column(DateTime, default=datetime.utcnow)
-
-    # Limits
-    max_calls_per_day = Column(Integer, default=200)
-
-    # Status
-    is_active = Column(Boolean, default=True, index=True)
-    flagged_as_spam = Column(Boolean, default=False)
-    flagged_at = Column(DateTime, nullable=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    calls = relationship("OutboundCall", back_populates="outbound_phone")
-    call_attempts = relationship("OutboundCallAttempt", back_populates="outbound_phone")
-
-    __table_args__ = (
-        Index('ix_phone_numbers_area_code_active', 'area_code', 'is_active'),
-        Index('ix_phone_numbers_usage', 'calls_today', 'is_active'),
-    )
-
-
-class VapiAssistant(Base):
-    """AI assistant configurations (managed via API, stored locally for HIPAA)"""
-    __tablename__ = "vapi_assistants"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    vapi_assistant_id = Column(String(255), nullable=True, unique=True, index=True)
-
-    # Basic info
-    name = Column(String(255), nullable=False)
-    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
-
-    # Script Configuration
-    system_prompt = Column(Text, nullable=False)
-    first_message = Column(Text, nullable=False)
-
-    # Voice Settings
-    voice_provider = Column(String(50), default='11labs')
-    voice_id = Column(String(100), default='jennifer')
-
-    # Call Settings
-    recording_enabled = Column(Boolean, default=True)
-    transcription_enabled = Column(Boolean, default=True)
-    max_duration_seconds = Column(Integer, default=600)
-
-    # HIPAA Settings
-    hipaa_enabled = Column(Boolean, default=True)
-
-    # Transfer Settings
-    transfer_phone = Column(String(20), nullable=True)
-    transfer_message = Column(Text, default="I'm transferring you to our admissions team now. Please hold.")
-
-    # Qualification Schema (JSON)
-    qualification_questions = Column(JSONB, nullable=True)
-    qualification_criteria = Column(JSONB, nullable=True)
-
-    # Analysis schema for structured data extraction
-    analysis_schema = Column(JSONB, nullable=True)
-
-    # Status
-    is_active = Column(Boolean, default=True, index=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    facility = relationship("OutboundFacility", back_populates="assistants")
-    configs = relationship("OutboundCallConfig", back_populates="vapi_assistant")
-
-
-class OutboundCallConfig(Base):
-    """Configuration for Google Sheet polling and call settings"""
-    __tablename__ = "outbound_call_configs"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Config scope
-    google_sheet_id = Column(String(255), nullable=True, unique=True, index=True)
-    google_sheet_name = Column(String(255), default='Sheet1')
-    name = Column(String(255), nullable=False)
-
-    # Facility assignment
-    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True)
-
-    # Vapi settings
-    vapi_assistant_id = Column(String(36), ForeignKey('vapi_assistants.id', ondelete='SET NULL'), nullable=True)
-
-    # Retry settings
-    max_attempts = Column(Integer, default=7)
-    retry_intervals = Column(ARRAY(Integer), default=[0, 15, 45, 60, 120, 240, 480])  # Minutes
-
-    # Calling hours
-    calling_hours_start = Column(String(10), default='10:00')
-    calling_hours_end = Column(String(10), default='20:00')
-    calling_timezone = Column(String(50), default='America/New_York')
-
-    # Throttling settings
-    max_concurrent_calls = Column(Integer, default=10)
-    calls_per_minute = Column(Integer, default=15)
-    stagger_seconds = Column(Integer, default=20)
-    batch_size = Column(Integer, default=100)
-
-    # Polling settings
-    poll_interval_minutes = Column(Integer, default=3)
-
-    # Sheet column mapping (JSON)
-    column_mapping = Column(JSONB, default={
-        "phone_column": "Phone",
-        "name_column": "Name",
-        "email_column": "Email",
-        "status_column": "Status",
-        "attempts_column": "Attempts",
-        "last_call_column": "Last Call",
-        "next_call_column": "Next Call",
-        "outcome_column": "Outcome",
-        "notes_column": "Notes",
-        "campaign_column": "Campaign",
-        "facility_column": "Facility"
-    })
-
-    # Active/inactive
-    is_active = Column(Boolean, default=True, index=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    facility = relationship("OutboundFacility", back_populates="configs")
-    vapi_assistant = relationship("VapiAssistant", back_populates="configs")
-
-
-class OutboundCall(Base):
-    """
-    Main table tracking outbound call campaigns for leads.
-    HIPAA: Stores PHI locally (not on Vapi servers)
-    """
-    __tablename__ = "outbound_calls"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Lead source info (from Google Sheet)
-    google_sheet_id = Column(String(255), nullable=False, index=True)
-    sheet_row_number = Column(Integer, nullable=False)
-    lead_source = Column(String(100), default='google_sheet')
-
-    # Lead contact info (PHI - stored locally for HIPAA)
-    lead_phone = Column(String(20), nullable=False, index=True)
-    lead_name = Column(String(255), nullable=True)
-    lead_email = Column(String(255), nullable=True)
-
-    # Lead metadata from sheet
-    lead_metadata = Column(JSONB, nullable=True)
-    campaign_name = Column(String(255), nullable=True)
-    ad_name = Column(String(255), nullable=True)
-
-    # Facility assignment
-    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
-
-    # Call status
-    status = Column(String(50), nullable=False, default='pending', index=True)
-    # pending, queued, calling, completed, transferred, no_answer, voicemail,
-    # failed, max_attempts, do_not_call, callback_scheduled
-
-    attempt_count = Column(Integer, default=0)
-    max_attempts = Column(Integer, default=7)
-
-    # Scheduling
-    next_call_at = Column(DateTime, nullable=True, index=True)
-    last_call_at = Column(DateTime, nullable=True)
-
-    # Phone number used
-    outbound_phone_id = Column(String(36), ForeignKey('outbound_phone_numbers.id'), nullable=True)
-
-    # Vapi tracking
-    vapi_call_id = Column(String(255), nullable=True, index=True)
-    vapi_assistant_id = Column(String(255), nullable=True)
-
-    # Outcome (PHI - stored locally for HIPAA)
-    qualified = Column(Boolean, nullable=True)
-    qualification_reason = Column(Text, nullable=True)
-    disposition = Column(String(50), nullable=True)  # qualified, not_qualified, callback, wrong_number, etc.
-
-    # Transfer info
-    transferred = Column(Boolean, default=False)
-    transfer_phone = Column(String(20), nullable=True)
-    transfer_timestamp = Column(DateTime, nullable=True)
-    transfer_status = Column(String(50), nullable=True)  # success, failed, declined
-
-    # Call content (PHI - stored locally for HIPAA)
-    call_summary = Column(Text, nullable=True)
-    call_transcript = Column(Text, nullable=True)
-    call_recording_url = Column(Text, nullable=True)  # Stored in our S3, not Vapi
-    call_duration_seconds = Column(Integer, nullable=True)
-
-    # Analysis results (from Vapi webhook)
-    analysis_results = Column(JSONB, nullable=True)
-
-    # User assignment (optional)
-    assigned_to = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
-
-    # Priority (for callbacks)
-    priority = Column(String(20), default='normal')  # high, normal, low
-
-    # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    facility = relationship("OutboundFacility", back_populates="calls")
-    outbound_phone = relationship("OutboundPhoneNumber", back_populates="calls")
-    assignee = relationship("User", backref="assigned_outbound_calls")
-    attempts = relationship("OutboundCallAttempt", back_populates="call", cascade="all, delete-orphan")
-    callbacks = relationship("OutboundCallback", back_populates="call", cascade="all, delete-orphan")
-
-    __table_args__ = (
-        Index('ix_calls_sheet', 'google_sheet_id', 'sheet_row_number'),
-        Index('ix_calls_next', 'next_call_at'),
-        Index('ix_calls_priority_status', 'priority', 'status', 'next_call_at'),
-    )
-
-
-class OutboundCallAttempt(Base):
-    """Individual call attempt records (HIPAA compliant - local storage)"""
-    __tablename__ = "outbound_call_attempts"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=False, index=True)
-
-    # Attempt info
-    attempt_number = Column(Integer, nullable=False)
-
-    # Phone number used
-    outbound_phone_id = Column(String(36), ForeignKey('outbound_phone_numbers.id'), nullable=True)
-    phone_number_used = Column(String(20), nullable=True)
-
-    # Vapi tracking
-    vapi_call_id = Column(String(255), nullable=True, index=True)
-    vapi_assistant_id = Column(String(255), nullable=True)
-
-    # Call timing
-    initiated_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
-    answered_at = Column(DateTime, nullable=True)
-    ended_at = Column(DateTime, nullable=True)
-    duration_seconds = Column(Integer, nullable=True)
-
-    # Outcome
-    status = Column(String(50), nullable=False, index=True)
-    # initiated, ringing, answered, completed, no_answer, busy, failed, voicemail, transferred
-
-    disposition = Column(String(50), nullable=True)
-    # qualified, not_qualified, callback_requested, wrong_number, do_not_call,
-    # not_interested, voicemail_left, hung_up, transfer_success, transfer_failed
-
-    # Call content (PHI - stored locally for HIPAA)
-    transcript = Column(Text, nullable=True)
-    summary = Column(Text, nullable=True)
-    recording_url = Column(Text, nullable=True)  # Stored in our S3
-
-    # Transfer info
-    transferred = Column(Boolean, default=False)
-    transfer_phone = Column(String(20), nullable=True)
-    transfer_status = Column(String(50), nullable=True)
-
-    # Analysis results
-    analysis_results = Column(JSONB, nullable=True)
-
-    # Error tracking
-    error_code = Column(String(50), nullable=True)
-    error_message = Column(Text, nullable=True)
-
-    # Raw Vapi webhook payload (for debugging)
-    vapi_webhook_payload = Column(JSONB, nullable=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-
-    # Relationships
-    call = relationship("OutboundCall", back_populates="attempts")
-    outbound_phone = relationship("OutboundPhoneNumber", back_populates="call_attempts")
-
-
-class OutboundCallback(Base):
-    """High priority callback queue (qualified leads when no agent available)"""
-    __tablename__ = "outbound_callbacks"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    call_id = Column(String(36), ForeignKey('outbound_calls.id', ondelete='CASCADE'), nullable=True)
-
-    # Lead info
-    lead_phone = Column(String(20), nullable=False)
-    lead_name = Column(String(255), nullable=True)
-
-    # Facility
-    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='SET NULL'), nullable=True, index=True)
-
-    # Priority and scheduling
-    priority = Column(String(20), default='high')  # high, normal, low
-    callback_requested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    callback_scheduled_for = Column(DateTime, nullable=False, index=True)
-    callback_completed_at = Column(DateTime, nullable=True)
-
-    # Status
-    status = Column(String(50), default='pending', index=True)  # pending, in_progress, completed, failed, cancelled
-    attempts = Column(Integer, default=0)
-    max_attempts = Column(Integer, default=3)
-
-    # Reason for callback
-    reason = Column(String(255), nullable=True)  # "No agent available", "Customer requested", etc.
-    notes = Column(Text, nullable=True)
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationships
-    call = relationship("OutboundCall", back_populates="callbacks")
-    facility = relationship("OutboundFacility", back_populates="callbacks")
-
-    __table_args__ = (
-        Index('ix_callbacks_status_scheduled', 'status', 'callback_scheduled_for'),
-        Index('ix_callbacks_priority_status', 'priority', 'status'),
-    )
-
-
-class OutboundDailyStat(Base):
-    """Daily statistics for monitoring and reporting"""
-    __tablename__ = "outbound_daily_stats"
-
-    id = Column(String(36), primary_key=True)  # UUID
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-
-    # Date and scope
-    stat_date = Column(Date, nullable=False, index=True)
-    facility_id = Column(String(36), ForeignKey('outbound_facilities.id', ondelete='CASCADE'), nullable=True, index=True)
-
-    # Call volume
-    total_calls = Column(Integer, default=0)
-    calls_answered = Column(Integer, default=0)
-    calls_no_answer = Column(Integer, default=0)
-    calls_voicemail = Column(Integer, default=0)
-    calls_failed = Column(Integer, default=0)
-
-    # Outcomes
-    leads_qualified = Column(Integer, default=0)
-    leads_transferred = Column(Integer, default=0)
-    leads_callback_scheduled = Column(Integer, default=0)
-
-    # Timing
-    total_duration_seconds = Column(Integer, default=0)
-    avg_duration_seconds = Column(Integer, default=0)
-
-    # Conversion rates
-    answer_rate = Column(Float, nullable=True)  # % of calls answered
-    qualification_rate = Column(Float, nullable=True)  # % of answered that qualified
-    transfer_rate = Column(Float, nullable=True)  # % of qualified that transferred
-
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # Relationship
-    facility = relationship("OutboundFacility", back_populates="daily_stats")
-
-    __table_args__ = (
-        UniqueConstraint('stat_date', 'facility_id', name='uq_daily_stat_date_facility'),
-        Index('ix_daily_stats_facility_date', 'facility_id', 'stat_date'),
-    )
-
 
 # =============================================================================
 # WEBSITE CONTACT FORM SUBMISSIONS
@@ -3746,8 +3301,10 @@ class Organization(Base):
     members = relationship("OrganizationMember", back_populates="organization", cascade="all, delete-orphan")
     google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="organization", cascade="all, delete-orphan")
     meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="organization", cascade="all, delete-orphan")
+    ga4_accounts = relationship("OrganizationGA4Account", back_populates="organization", cascade="all, delete-orphan")
     oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
+    data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3806,6 +3363,7 @@ class OrganizationGoogleAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     customer_id = Column(BigInteger, nullable=False)  # Google Ads customer ID
     customer_name = Column(String(255), nullable=True)
     refresh_token = Column(Text, nullable=True)  # Encrypted
@@ -3814,8 +3372,18 @@ class OrganizationGoogleAdsAccount(Base):
     last_sync = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
 
-    # Relationship
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+
+    # Relationships
     organization = relationship("Organization", back_populates="google_ads_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="google_ads_accounts", foreign_keys=[oauth_connection_id])
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'customer_id', name='uq_org_gads_org_customer'),
@@ -3835,6 +3403,7 @@ class OrganizationMetaAdsAccount(Base):
 
     id = Column(String(36), primary_key=True, default=_generate_uuid)
     organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
     account_id = Column(String(50), nullable=False)
     account_name = Column(String(255), nullable=True)
     access_token = Column(Text, nullable=True)  # Encrypted
@@ -3842,8 +3411,18 @@ class OrganizationMetaAdsAccount(Base):
     last_sync = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
 
-    # Relationship
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')  # pending, running, completed, failed
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+
+    # Relationships
     organization = relationship("Organization", back_populates="meta_ads_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="meta_ads_accounts", foreign_keys=[oauth_connection_id])
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'account_id', name='uq_org_meta_org_account'),
@@ -3851,6 +3430,46 @@ class OrganizationMetaAdsAccount(Base):
 
     def __repr__(self):
         return f"<OrganizationMetaAdsAccount(org={self.organization_id}, account_id={self.account_id})>"
+
+
+class OrganizationGA4Account(Base):
+    """
+    GA4 property connections per organization.
+
+    Links GA4 property IDs to organizations. Mirrors the pattern used
+    by OrganizationGoogleAdsAccount and OrganizationMetaAdsAccount.
+    """
+    __tablename__ = "organization_ga4_accounts"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    oauth_connection_id = Column(String(36), ForeignKey("organization_oauth_connections.id", ondelete="SET NULL"), nullable=True, index=True)
+    property_id = Column(String(50), nullable=False)  # GA4 property ID (e.g., "123456789")
+    property_name = Column(String(255), nullable=True)
+    account_id = Column(String(50), nullable=True)  # GA4 account ID
+    account_name = Column(String(255), nullable=True)
+    connected_at = Column(DateTime, default=datetime.utcnow)
+    is_active = Column(Boolean, default=True)
+
+    # Sync tracking
+    sync_enabled = Column(Boolean, default=True)
+    last_sync_at = Column(DateTime, nullable=True)
+    last_sync_status = Column(String(50), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
+    historical_sync_status = Column(String(50), default='pending')
+    historical_sync_completed_at = Column(DateTime, nullable=True)
+    consecutive_failures = Column(Integer, default=0)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="ga4_accounts")
+    oauth_connection = relationship("OrganizationOAuthConnection", back_populates="ga4_accounts", foreign_keys=[oauth_connection_id])
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'property_id', name='uq_org_ga4_org_property'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationGA4Account(org={self.organization_id}, property_id={self.property_id})>"
 
 
 class AuditLog(Base):
@@ -3930,6 +3549,9 @@ class OrganizationOAuthConnection(Base):
     last_health_check = Column(DateTime, nullable=True)
     error_message = Column(Text, nullable=True)
 
+    # Human-readable label for distinguishing multiple connections of the same service
+    label = Column(String(255), nullable=True)
+
     # Timestamps
     connected_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -3937,6 +3559,9 @@ class OrganizationOAuthConnection(Base):
 
     # Relationships
     organization = relationship("Organization", back_populates="oauth_connections")
+    google_ads_accounts = relationship("OrganizationGoogleAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationGoogleAdsAccount.oauth_connection_id]")
+    meta_ads_accounts = relationship("OrganizationMetaAdsAccount", back_populates="oauth_connection", foreign_keys="[OrganizationMetaAdsAccount.oauth_connection_id]")
+    ga4_accounts = relationship("OrganizationGA4Account", back_populates="oauth_connection", foreign_keys="[OrganizationGA4Account.oauth_connection_id]")
 
     __table_args__ = (
         UniqueConstraint('organization_id', 'service', 'account_id', name='uix_org_oauth_service_account'),
@@ -4022,3 +3647,69 @@ class OrganizationBillingEvent(Base):
 
     def __repr__(self):
         return f"<OrganizationBillingEvent(id={self.id}, type={self.event_type})>"
+
+
+# =============================================================================
+# DATA SYNC JOBS (cross-codebase sync tracking)
+# =============================================================================
+
+class DataSyncJob(Base):
+    """
+    Tracks data sync operations across all three codebases.
+
+    ClarionLabs.ai creates records (status='pending') when tenants connect accounts.
+    CPTS Backend and Meta Ads Pipeline poll for pending jobs, claim them, and
+    update progress as they execute backfills and daily syncs.
+
+    All three codebases read/write this table via the shared clarion_postgres DB.
+    """
+    __tablename__ = "data_sync_jobs"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+
+    # Job identification
+    platform = Column(String(20), nullable=False)  # google_ads, meta_ads, ga4, salesforce, ctm
+    job_type = Column(String(50), nullable=False)  # historical_backfill, daily_incremental, manual
+    account_id = Column(String(100), nullable=True)  # External account ID being synced
+
+    # Job status
+    status = Column(String(50), nullable=False, default='pending')  # pending, running, completed, failed, cancelled, rate_limited
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+
+    # Progress tracking
+    total_items = Column(Integer, nullable=True)
+    processed_items = Column(Integer, default=0)
+    failed_items = Column(Integer, default=0)
+    progress_details = Column(JSONB, nullable=True)
+
+    # Date range being synced
+    date_start = Column(Date, nullable=True)
+    date_end = Column(Date, nullable=True)
+
+    # Error handling
+    error_message = Column(Text, nullable=True)
+    error_details = Column(JSONB, nullable=True)
+    retry_count = Column(Integer, default=0)
+    max_retries = Column(Integer, default=3)
+
+    # Worker reference
+    celery_task_id = Column(String(255), nullable=True)
+    worker_codebase = Column(String(50), nullable=True)  # cpts, meta_pipeline, clarionlabs
+
+    # Timestamps
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="data_sync_jobs")
+
+    __table_args__ = (
+        Index('ix_sync_jobs_org_status', 'organization_id', 'status'),
+        Index('ix_sync_jobs_platform_status', 'platform', 'status'),
+        Index('ix_sync_jobs_org_platform', 'organization_id', 'platform'),
+    )
+
+    def __repr__(self):
+        return f"<DataSyncJob(id={self.id}, platform={self.platform}, status={self.status})>"

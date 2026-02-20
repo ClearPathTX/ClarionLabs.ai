@@ -111,7 +111,8 @@ class QueryParser:
         'ad_groups': ['ad group', 'ad groups', 'adgroup', 'adgroups', 'ad-group', 'ad-groups'],
         'ad_copy': ['ad copy', 'ad headline', 'ad text', 'ad description', 'headline', 'ad creative'],
         'ads': ['ad', 'ads', 'advertisement', 'advertisements', 'ad performance'],
-        'calls': ['call', 'calls', 'call time', 'call times', 'call duration', 'phone', 'duration', 'state']
+        'calls': ['call', 'calls', 'call time', 'call times', 'call duration', 'phone', 'duration', 'state'],
+        'changes': ['change', 'changes', 'change history', 'changed', 'modified', 'modifications', 'who changed', 'what changed', 'edits', 'updates', 'updated', 'paused', 'enabled', 'removed', 'created', 'bid change', 'budget change', 'campaign change']
     }
 
     # Report type keywords

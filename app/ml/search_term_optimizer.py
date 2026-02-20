@@ -20,6 +20,16 @@ from loguru import logger
 
 from app.ml.feature_engineering import MarketingFeatureEngineer
 
+# ---------------------------------------------------------------------------
+# Tiered learning weights (account > industry > global)
+# When tiers are missing, weights normalize proportionally among available tiers.
+# ---------------------------------------------------------------------------
+LEARNING_TIER_WEIGHTS = {
+    'account': 0.50,
+    'industry': 0.30,
+    'global': 0.20,
+}
+
 
 class SearchTermKeywordOptimizer:
     """
@@ -28,16 +38,21 @@ class SearchTermKeywordOptimizer:
     2. Search terms that should be blocked (negative keyword scoring)
     """
 
-    def __init__(self, db: Session, lookback_days: int = 30):
+    def __init__(self, db: Session, lookback_days: int = 30,
+                 organization_id: str = None, industry: str = None):
         """
         Initialize the optimizer
 
         Args:
             db: SQLAlchemy database session
             lookback_days: Number of days of historical data to analyze (default 30)
+            organization_id: Org UUID (enables account-tier learnings)
+            industry: Industry string (enables industry-tier learnings)
         """
         self.db = db
         self.lookback_days = lookback_days
+        self.organization_id = organization_id
+        self.industry = industry
         self.feature_engineer = MarketingFeatureEngineer()
         logger.info(f"SearchTermKeywordOptimizer initialized with {lookback_days} days lookback")
 
@@ -409,78 +424,112 @@ class SearchTermKeywordOptimizer:
 
     def _apply_learning_adjustments(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Apply feedback-driven learning adjustments to scoring based on past performance.
+        Apply tier-aware feedback-driven learning adjustments to scoring.
 
-        This method:
-        1. Queries search_term_learnings table for patterns from past implementations
-        2. For matching patterns, adjusts estimated_monthly_impact and confidence based on accuracy
-        3. Increases/decreases scores based on historical success rates
-
-        Learning adjustments are applied conservatively to avoid overweighting early learnings.
+        Queries all applicable tiers (account, industry, global) in one query,
+        finds the best pattern match per tier for each search term, then blends
+        adjustments using normalized weights (50/30/20 when all tiers present).
 
         Args:
             df: DataFrame with search terms and initial scores
 
         Returns:
-            DataFrame with adjusted scores based on learnings
+            DataFrame with adjusted scores based on tiered learnings
         """
         try:
-            # Try to query learnings from database
-            from sqlalchemy import text
-
             if not self.db:
                 logger.warning("No database connection for learning adjustments - skipping")
                 return df
 
-            # Get all high-confidence learnings
-            result = self.db.execute(text("""
-                SELECT pattern, success_rate, avg_accuracy, confidence
+            # Build tier-aware query for all applicable tiers
+            conditions = ["(learning_tier = 'global' AND organization_id = '__global__')"]
+            params = {}
+
+            if self.industry:
+                conditions.append("(learning_tier = 'industry' AND industry = :industry)")
+                params["industry"] = self.industry
+
+            if self.organization_id:
+                conditions.append("(learning_tier = 'account' AND organization_id = :org_id)")
+                params["org_id"] = self.organization_id
+
+            where_clause = " OR ".join(conditions)
+
+            result = self.db.execute(text(f"""
+                SELECT pattern, success_rate, avg_accuracy, confidence, learning_tier
                 FROM search_term_learnings
                 WHERE confidence >= 50
-                ORDER BY confidence DESC
-            """))
+                  AND ({where_clause})
+                ORDER BY learning_tier, confidence DESC
+            """), params)
 
-            learnings = {}
+            # Organize learnings by tier
+            learnings_by_tier = {'global': {}, 'industry': {}, 'account': {}}
+            total_patterns = 0
             for row in result.fetchall():
-                pattern, success_rate, avg_accuracy, confidence = row
-                learnings[pattern] = {
+                pattern, success_rate, avg_accuracy, confidence, tier = row
+                learnings_by_tier[tier][pattern] = {
                     'success_rate': float(success_rate),
                     'avg_accuracy': float(avg_accuracy),
-                    'confidence': int(confidence)
+                    'confidence': int(confidence),
                 }
+                total_patterns += 1
 
-            if not learnings:
+            if total_patterns == 0:
                 logger.info("No high-confidence learnings found - using base scores")
                 return df
 
-            logger.info(f"Applying adjustments from {len(learnings)} learned patterns")
+            logger.info(
+                f"Applying tiered adjustments from {total_patterns} patterns "
+                f"(account={len(learnings_by_tier['account'])}, "
+                f"industry={len(learnings_by_tier['industry'])}, "
+                f"global={len(learnings_by_tier['global'])})"
+            )
 
-            # Apply adjustments to each search term
             df = df.copy()
             df['learning_accuracy_factor'] = 1.0
             df['learning_confidence_boost'] = 0.0
 
             for idx, row in df.iterrows():
-                search_term = row['search_term']
+                search_term = row['search_term'].lower()
 
-                # Find matching learning pattern
-                for pattern_key, learning in learnings.items():
-                    if search_term.lower() in pattern_key.lower() or pattern_key.lower() in search_term.lower():
-                        # Found a matching pattern
-                        accuracy_factor = learning.get('avg_accuracy', 1.0)
-                        success_rate = learning.get('success_rate', 50.0)
-                        learning_confidence = learning.get('confidence', 0)
+                # Find best match per tier
+                matched_tiers = {}
+                for tier, patterns in learnings_by_tier.items():
+                    for pattern_key, learning in patterns.items():
+                        if search_term in pattern_key.lower() or pattern_key.lower() in search_term:
+                            matched_tiers[tier] = learning
+                            break  # Best match per tier (already sorted by confidence DESC)
 
-                        # Apply adjustments
-                        df.at[idx, 'learning_accuracy_factor'] = max(0.5, min(1.5, accuracy_factor))
-                        df.at[idx, 'learning_confidence_boost'] = (learning_confidence / 100.0) * 10  # Max +10 points
+                if not matched_tiers:
+                    continue
 
-                        logger.debug(
-                            f"Learning adjustment for '{search_term}': "
-                            f"accuracy_factor={accuracy_factor:.2f}, "
-                            f"success_rate={success_rate:.1f}%, confidence_boost={df.at[idx, 'learning_confidence_boost']:.1f}"
-                        )
-                        break
+                # Normalize weights among available tiers
+                available_weight = sum(
+                    LEARNING_TIER_WEIGHTS[t] for t in matched_tiers
+                )
+
+                blended_accuracy = 0.0
+                blended_confidence_boost = 0.0
+
+                for tier, learning in matched_tiers.items():
+                    w = LEARNING_TIER_WEIGHTS[tier] / available_weight
+
+                    accuracy = max(0.5, min(1.5, learning['avg_accuracy']))
+                    conf_boost = (learning['confidence'] / 100.0) * 10
+
+                    blended_accuracy += accuracy * w
+                    blended_confidence_boost += conf_boost * w
+
+                df.at[idx, 'learning_accuracy_factor'] = blended_accuracy
+                df.at[idx, 'learning_confidence_boost'] = blended_confidence_boost
+
+                logger.debug(
+                    f"Tiered adjustment for '{row['search_term']}' "
+                    f"(tiers={list(matched_tiers.keys())}): "
+                    f"accuracy={blended_accuracy:.2f}, "
+                    f"confidence_boost={blended_confidence_boost:.1f}"
+                )
 
             # Apply adjustments to estimated impact
             df['estimated_monthly_impact'] = (
@@ -495,12 +544,11 @@ class SearchTermKeywordOptimizer:
             # Clean up temporary columns
             df = df.drop(columns=['learning_accuracy_factor', 'learning_confidence_boost'])
 
-            logger.info("Learning adjustments applied successfully")
+            logger.info("Tiered learning adjustments applied successfully")
             return df
 
         except Exception as e:
             logger.warning(f"Error applying learning adjustments: {e}")
-            # Return original df if there's an error
             return df
 
     def _score_keyword_intent(self, search_term: str) -> float:

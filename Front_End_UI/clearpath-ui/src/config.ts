@@ -10,33 +10,17 @@ const isProduction = import.meta.env.PROD;
 /**
  * API Base URL
  * - Development: http://localhost:8000
- * - Production: Use environment variable or window.location.origin
+ * - Production: VITE_API_URL (e.g. https://api.clarionlabs.ai)
  * - Local Docker: http://localhost:8000 (when running on port 3001)
  */
 const getApiBaseUrl = () => {
-  const port = window.location.port;
-  const hostname = window.location.hostname;
-
-  // Local development (localhost ports) - prioritize this
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    if (port === '3001' || port === '3002' || port === '5173' || port === '5174' || port === '5175') {
-      return 'http://localhost:8000';
-    }
+  // Build-time env var takes priority (set by CI/CD for production/staging)
+  const envUrl = import.meta.env.VITE_API_URL;
+  if (envUrl && envUrl !== 'http://localhost:8000') {
+    return envUrl;
   }
 
-  // AWS/Production - use same origin (nginx handles routing to backend)
-  // Note: Does NOT include port 3002 (that's dev on localhost)
-  if (port === '' || port === '80' || port === '443') {
-    // Use same origin - nginx routes API calls to backend
-    return window.location.origin;
-  }
-
-  // Production build with proper domain (nginx handles routing)
-  if (isProduction) {
-    return window.location.origin;
-  }
-
-  // Development fallback
+  // Local development fallback
   return 'http://localhost:8000';
 };
 

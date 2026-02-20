@@ -27,7 +27,7 @@ SALESFORCE SETUP (Record-Triggered Flow):
    - Action: Send Outbound Message
 
 2. Outbound Message (Setup > Outbound Messages):
-   - Endpoint URL: https://www.clarionlabs.ai/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
+   - Endpoint URL: https://api.clarionlabs.ai/salesforce/dnc-webhook?secret=YOUR_SALESFORCE_WEBHOOK_SECRET
    - Fields to send: Id, Phone, MobilePhone, Status, FirstName, LastName
    - Send Session ID: unchecked
 
@@ -37,7 +37,7 @@ SALESFORCE SETUP (Record-Triggered Flow):
 import logging
 import re
 from xml.etree import ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List
 
 from fastapi import APIRouter, Request, Depends
@@ -212,13 +212,16 @@ async def salesforce_dnc_webhook(
     """
     Receive Salesforce Outbound Message for lead status changes.
 
-    Two-tier allowlist model:
+    Always stores the raw SF status in sf_status_override on matched leads.
+
+    Special case: "Attempted Contact" schedules leads for the dialer queue
+    24h after the status change (keep_in_dialer=True, dialer_status='scheduled',
+    next_retry_at=now+24h).
+
+    Three-tier allowlist model (for all other statuses):
     1. DNC statuses (SALESFORCE_DNC_STATUSES) → hard block: dialer_status='do_not_call'
     2. Dialable statuses (SALESFORCE_DIALABLE_STATUSES) → no action, lead stays in queue
     3. Any other status → soft remove: dialer_status='contacted' (safe by default)
-
-    This means any NEW status added in Salesforce that isn't on the dialable
-    allowlist is blocked by default — no code changes needed.
 
     Always returns 200 with SOAP ACK to prevent Salesforce retries.
     """
@@ -235,31 +238,24 @@ async def salesforce_dnc_webhook(
         hard_blocked_count = 0
         soft_removed_count = 0
         skipped_count = 0
+        activated_count = 0
         all_blocked_phones = []
 
         for record in records:
             status = (record.get('Status') or '').strip().lower()
+            raw_status = (record.get('Status') or '').strip()  # Preserve original case for storage
             sf_id = record.get('Id', 'unknown')
             name = f"{record.get('FirstName', '') or ''} {record.get('LastName', '') or ''}".strip()
             meta_lead_id = record.get('meta_lead_id')
 
             logger.info(f"[SF-WEBHOOK] Processing SF Lead {sf_id} ({name}): status='{status}', meta_lead_id={meta_lead_id}")
 
-            # Tier 2: Dialable status — lead stays in the dialer, no action needed
-            if status in dialable_statuses:
-                logger.info(f"[SF-WEBHOOK] Status '{status}' is dialable, no action needed")
-                skipped_count += 1
-                continue
-
-            # Match lead by meta_lead_id (unique identifier)
-            # Falls back to phone matching if meta_lead_id not present in the outbound message
+            # Build match filter (shared across all tiers)
             if meta_lead_id:
-                # Match both 'l:123' and '123' formats since DB may store either
                 id_variants = meta_lead_id_variants(meta_lead_id)
                 match_filter = PowerDialerLead.meta_lead_id.in_(id_variants)
                 match_desc = f"meta_lead_id={meta_lead_id}"
             else:
-                # Fallback: phone-based matching (for leads without backfilled meta_lead_id)
                 phones_to_check = []
                 for field in ['Phone', 'MobilePhone']:
                     raw_phone = record.get(field)
@@ -280,9 +276,58 @@ async def salesforce_dnc_webhook(
                 match_desc = f"phones={phones_to_check}"
                 logger.warning(f"[SF-WEBHOOK] No meta_lead_id for SF Lead {sf_id}, falling back to phone matching")
 
-            # Tier 1: DNC status — hard block
-            # NOTE: meta_lead_id matching is globally unique; phone matching defaults
-            # to ClearPath org until per-org Salesforce webhook secrets are added.
+            # ================================================================
+            # SPECIAL CASE: "Attempted Contact" → schedule for dialer in 24h
+            # ================================================================
+            if status == "attempted contact":
+                ac_query = db.query(PowerDialerLead).filter(match_filter)
+                if not meta_lead_id:
+                    ac_query = ac_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
+                matching_leads = ac_query.all()
+
+                if not matching_leads:
+                    logger.info(f"[SF-WEBHOOK] No matching leads for {match_desc} (attempted contact)")
+                    continue
+
+                now = datetime.utcnow()
+                activate_at = now + timedelta(hours=24)
+                for lead in matching_leads:
+                    lead.sf_status_override = raw_status
+                    lead.updated_at = now
+                    lead.keep_in_dialer = True
+                    lead.dialer_status = 'scheduled'
+                    lead.next_retry_at = activate_at
+                    lead.blocked_at = None
+                    lead.blocked_reason = None
+                    lead.attempts = 0
+                    activated_count += 1
+                    logger.info(
+                        f"[SF-WEBHOOK] SCHEDULED lead {lead.id} ({lead.phone_number}) - "
+                        f"'Attempted Contact' → will enter queue at {activate_at.isoformat()}, SF ID: {sf_id}"
+                    )
+
+                continue
+
+            # ================================================================
+            # Tier 2: Dialable status — store SF status, no other action
+            # ================================================================
+            if status in dialable_statuses:
+                dial_query = db.query(PowerDialerLead).filter(match_filter)
+                if not meta_lead_id:
+                    dial_query = dial_query.filter(PowerDialerLead.organization_id == CLEARPATH_ORG_ID)
+                matching_leads = dial_query.all()
+
+                for lead in matching_leads:
+                    lead.sf_status_override = raw_status
+                    lead.updated_at = datetime.utcnow()
+
+                logger.info(f"[SF-WEBHOOK] Status '{status}' is dialable, stored on {len(matching_leads)} lead(s)")
+                skipped_count += 1
+                continue
+
+            # ================================================================
+            # Tier 1: DNC status — hard block + store SF status
+            # ================================================================
             if status in dnc_statuses:
                 dnc_query = db.query(PowerDialerLead).filter(
                     match_filter,
@@ -301,6 +346,7 @@ async def salesforce_dnc_webhook(
                     lead.dialer_status = 'do_not_call'
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = reason
+                    lead.sf_status_override = raw_status
                     hard_blocked_count += 1
                     logger.info(
                         f"[SF-WEBHOOK] HARD BLOCK lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
@@ -311,7 +357,9 @@ async def salesforce_dnc_webhook(
 
                 continue
 
-            # Tier 3: Non-dialable status (not DNC, not dialable) — soft remove
+            # ================================================================
+            # Tier 3: Non-dialable status — soft remove + store SF status
+            # ================================================================
             soft_query = db.query(PowerDialerLead).filter(
                 match_filter,
                 PowerDialerLead.dialer_status.notin_(['do_not_call', 'contacted']),
@@ -329,6 +377,7 @@ async def salesforce_dnc_webhook(
                 lead.dialer_status = 'contacted'
                 lead.blocked_at = datetime.utcnow()
                 lead.blocked_reason = reason
+                lead.sf_status_override = raw_status
                 soft_removed_count += 1
                 logger.info(
                     f"[SF-WEBHOOK] SOFT REMOVE lead {lead.id} ({lead.phone_number}, meta_lead_id={lead.meta_lead_id}) - "
@@ -345,7 +394,8 @@ async def salesforce_dnc_webhook(
 
         logger.info(
             f"[SF-WEBHOOK] Completed: hard_blocked={hard_blocked_count}, "
-            f"soft_removed={soft_removed_count}, skipped_dialable={skipped_count}"
+            f"soft_removed={soft_removed_count}, activated={activated_count}, "
+            f"skipped_dialable={skipped_count}"
         )
 
     except Exception as e:

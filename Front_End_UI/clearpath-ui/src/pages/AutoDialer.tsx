@@ -264,6 +264,7 @@ interface DialerLead {
   // Salesforce integration
   salesforce_lead_id?: string
   salesforce_instance_url?: string
+  sf_status_override?: string
 }
 
 interface DialerCall {
@@ -378,7 +379,7 @@ interface FacilityLeadSummary {
 type LeadSourceTab = 'manual' | 'sheets' | 'crm'
 
 // Admin Tab Types
-type AutoDialerTabType = 'dialer' | 'admin' | 'facilities' | 'history'
+type AutoDialerTabType = 'dialer' | 'search' | 'admin' | 'facilities' | 'history'
 
 // Dynamic max_attempts based on lead age (mirrors backend agent_cadences.py)
 // New (0-24h): 5, Recent (24-72h): 8, Older (72-168h): 11, Stale (168h+): 13
@@ -411,7 +412,7 @@ export const AutoDialer = () => {
 
   // Age group selection state (Phase 5)
   const [selectedAgeGroup, setSelectedAgeGroup] = useState<string>('all')
-  const [ageGroupStats, setAgeGroupStats] = useState<Record<string, number>>({})
+  const [ageGroupStats, setAgeGroupStats] = useState<Record<string, { callable: number; total: number }>>({})
   const [showDecisionModal, setShowDecisionModal] = useState(false)
   const [pendingDecisionLead, setPendingDecisionLead] = useState<any>(null)
 
@@ -565,6 +566,8 @@ export const AutoDialer = () => {
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null)
   const adminWsRef = useRef<WebSocket | null>(null)
   const repWsRef = useRef<WebSocket | null>(null)
+  const wsReconnectAttempts = useRef(0)
+  const isTabVisibleRef = useRef(!document.hidden)
 
   // Admin Tab State (rep_admin only)
   const [activeTab, setActiveTab] = useState<AutoDialerTabType>('dialer')
@@ -599,6 +602,14 @@ export const AutoDialer = () => {
   const [historySearchTerm, setHistorySearchTerm] = useState('')
   const [historyOutcomeFilter, setHistoryOutcomeFilter] = useState<string>('all')
   const [historyFacilityFilter, setHistoryFacilityFilter] = useState<string>('all')
+
+  // Search Tab State (available to ALL reps)
+  const [searchLeads, setSearchLeads] = useState<any[]>([])
+  const [searchTotal, setSearchTotal] = useState(0)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchOffset, setSearchOffset] = useState(0)
+  const searchLimit = 50
 
   // Real-time transferred call notification state
   const [transferredCallNotification, setTransferredCallNotification] = useState<{
@@ -732,8 +743,10 @@ export const AutoDialer = () => {
   // Separate ref for leads fetching to allow independent polling
   const isFetchingLeadsRef = useRef(false)
 
-  // Fast poll: status + calls (every 2 seconds)
+  // Fast poll: status + calls (every 5 seconds)
   const fetchStatus = useCallback(async () => {
+    // Skip polling when tab is hidden — no point updating invisible UI
+    if (!isTabVisibleRef.current) return
     // Prevent overlapping requests (causes ERR_INSUFFICIENT_RESOURCES)
     if (isFetchingRef.current) return
     isFetchingRef.current = true
@@ -848,15 +861,16 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    // Poll every 2 seconds - balances real-time feel with resource efficiency
-    // 1 second was too aggressive and could cause ERR_INSUFFICIENT_RESOURCES
-    const interval = setInterval(fetchStatus, 2000)
+    // Poll every 5 seconds — WebSocket handles real-time call events anyway.
+    // 2 seconds was too aggressive and exhausted the backend connection pool.
+    const interval = setInterval(fetchStatus, 5000)
     return () => clearInterval(interval)
   }, [fetchStatus])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
   // Fetches leads for the selected age group to ensure we get the right leads
   const fetchLeads = useCallback(async () => {
+    if (!isTabVisibleRef.current) return
     if (isFetchingLeadsRef.current) return
     isFetchingLeadsRef.current = true
 
@@ -900,6 +914,7 @@ export const AutoDialer = () => {
           // Salesforce integration
           salesforce_lead_id: lead.salesforce_lead_id || undefined,
           salesforce_instance_url: lead.salesforce_instance_url || undefined,
+          sf_status_override: lead.sf_status_override || undefined,
           custom_data: {
             created_at: lead.created_at,
             campaign: lead.campaign_name,
@@ -1198,7 +1213,8 @@ export const AutoDialer = () => {
   // Age Group Selection Functions (Phase 5)
   // =========================================================================
 
-  const fetchAgeGroupStats = async () => {
+  const fetchAgeGroupStats = async (force = false) => {
+    if (!force && !isTabVisibleRef.current) return
     try {
       const response = await fetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
         headers: getAuthHeaders()
@@ -1661,6 +1677,7 @@ export const AutoDialer = () => {
 
       ws.onopen = () => {
         console.log('Rep WebSocket connected for call notifications')
+        wsReconnectAttempts.current = 0
       }
 
       ws.onmessage = (event) => {
@@ -1720,9 +1737,12 @@ export const AutoDialer = () => {
       ws.onclose = () => {
         console.log('Rep WebSocket disconnected')
         repWsRef.current = null
-        // Reconnect after 3 seconds if dialer is still running
+        // Reconnect with exponential backoff if dialer is still running
         if (dialerState?.status === 'running') {
-          setTimeout(connectRepWebSocket, 3000)
+          const delay = Math.min(3000 * Math.pow(2, wsReconnectAttempts.current), 60000)
+          wsReconnectAttempts.current += 1
+          console.log(`Rep WebSocket reconnecting in ${delay}ms (attempt ${wsReconnectAttempts.current})`)
+          setTimeout(connectRepWebSocket, delay)
         }
       }
 
@@ -1762,6 +1782,19 @@ export const AutoDialer = () => {
   useEffect(() => {
     fetchCurrentUser()
   }, [])
+
+  // Pause polling when tab is hidden to reduce backend load
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      isTabVisibleRef.current = !document.hidden
+      if (!document.hidden) {
+        // Tab became visible — fetch fresh data immediately
+        fetchStatus()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }, [fetchStatus])
 
   // Fetch age group stats on mount and periodically (Phase 5)
   useEffect(() => {
@@ -1953,6 +1986,59 @@ export const AutoDialer = () => {
     }
     return filtered
   }, [historyData, historySearchTerm, historyFacilityFilter])
+
+  // =========================================================================
+  // Search Tab Functions
+  // =========================================================================
+
+  const fetchSearchResults = useCallback(async (query: string, offset: number = 0) => {
+    if (query.length < 3) {
+      setSearchLeads([])
+      setSearchTotal(0)
+      return
+    }
+
+    setSearchLoading(true)
+    try {
+      const authHeaders = getAuthHeaders()
+      const params = new URLSearchParams({
+        q: query,
+        limit: String(searchLimit),
+        offset: String(offset),
+      })
+
+      const res = await fetch(`${API_BASE_URL}/power-dialer-leads/search?${params}`, {
+        headers: authHeaders,
+      })
+
+      if (res.ok) {
+        const data = await res.json()
+        setSearchLeads(data.leads || [])
+        setSearchTotal(data.total || 0)
+        setSearchOffset(offset)
+      }
+    } catch (err) {
+      console.error('Error searching leads:', err)
+    } finally {
+      setSearchLoading(false)
+    }
+  }, [])
+
+  // Debounced search - triggers 300ms after user stops typing
+  useEffect(() => {
+    if (activeTab !== 'search') return
+    if (searchQuery.length < 3) {
+      setSearchLeads([])
+      setSearchTotal(0)
+      return
+    }
+
+    const timer = setTimeout(() => {
+      fetchSearchResults(searchQuery, 0)
+    }, 300)
+
+    return () => clearTimeout(timer)
+  }, [searchQuery, activeTab, fetchSearchResults])
 
   // Computed: filtered facilities based on search and filter
   const filteredFacilities = facilitiesData.filter(facility => {
@@ -2645,6 +2731,22 @@ export const AutoDialer = () => {
               </div>
               {activeTab === 'history' && (
                 <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-emerald-500 to-teal-500" />
+              )}
+            </button>
+            <button
+              onClick={() => handleTabChange('search')}
+              className={`px-6 py-3 font-medium text-sm transition-all relative ${
+                activeTab === 'search'
+                  ? 'text-blue-400'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <Search className="w-4 h-4" />
+                Lead Search
+              </div>
+              {activeTab === 'search' && (
+                <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-indigo-500" />
               )}
             </button>
             {currentUserRole === 'rep_admin' && (
@@ -3361,7 +3463,8 @@ export const AutoDialer = () => {
             {Object.values(ageGroupConfig).map((group) => {
               const isSelected = selectedAgeGroup === group.id
               const Icon = group.icon
-              const count = ageGroupStats[group.id] || 0
+              const groupStats = ageGroupStats[group.id] || { callable: 0, total: 0 }
+              const count = groupStats.callable
 
               return (
                 <button
@@ -3393,9 +3496,10 @@ export const AutoDialer = () => {
                   <span className="text-[10px] text-gray-500 mb-2">{group.timeRange}</span>
 
                   {/* Count Badge */}
-                  <div className={`px-3 py-1 rounded-full text-lg font-bold
+                  <div className={`px-3 py-1 rounded-full font-bold flex items-baseline gap-1
                     ${isSelected ? `${group.colors.countBg} ${group.colors.text}` : 'bg-navy-600/50 text-gray-400'}`}>
-                    {count.toLocaleString()}
+                    <span className="text-lg">{count.toLocaleString()}</span>
+                    <span className={`text-xs ${isSelected ? 'opacity-60' : 'text-gray-500'}`}>/ {groupStats.total.toLocaleString()}</span>
                   </div>
                 </button>
               )
@@ -3832,7 +3936,7 @@ export const AutoDialer = () => {
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Agent</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Status</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Attempts</th>
-                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Form</th>
+                      <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">SF Status</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Insurance</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
                       <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Last Outcome</th>
@@ -3899,9 +4003,9 @@ export const AutoDialer = () => {
                           </div>
                         </td>
                         <td className="px-3 py-3">
-                          {lead.custom_data?.form_name ? (
-                            <div className="text-pink-400 text-xs truncate max-w-[120px]" title={lead.custom_data.form_name}>
-                              {lead.custom_data.form_name}
+                          {lead.sf_status_override ? (
+                            <div className="text-amber-400 text-xs truncate max-w-[140px]" title={lead.sf_status_override}>
+                              {lead.sf_status_override}
                             </div>
                           ) : (
                             <span className="text-gray-600">—</span>
@@ -4814,6 +4918,275 @@ export const AutoDialer = () => {
             {!historyLoading && filteredHistory.length > 0 && (
               <div className="text-center text-gray-500 text-sm py-2">
                 Showing {filteredHistory.length} of {historyTotal} leads
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* =========================================================================
+            SEARCH TAB CONTENT - Available to ALL reps
+        ========================================================================= */}
+        {activeTab === 'search' && (
+          <div className="space-y-6">
+            {/* Header */}
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/20 flex items-center justify-center">
+                <Search className="w-5 h-5 text-blue-400" />
+              </div>
+              <div>
+                <h2 className="text-xl font-bold text-white">Lead Search</h2>
+                <p className="text-gray-400 text-sm">
+                  {searchTotal > 0 ? `${searchTotal.toLocaleString()} results found` : 'Search any lead across all facilities'}
+                </p>
+              </div>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative max-w-xl">
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
+              <input
+                type="text"
+                placeholder="Search by name, phone number, or facility (min 3 characters)..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-12 pr-10 py-3 bg-navy-800 border border-navy-600 rounded-xl text-white text-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/50"
+                autoFocus
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => { setSearchQuery(''); setSearchLeads([]); setSearchTotal(0) }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 hover:bg-navy-700 rounded"
+                >
+                  <X className="w-4 h-4 text-gray-400" />
+                </button>
+              )}
+            </div>
+
+            {/* Min chars hint */}
+            {searchQuery.length > 0 && searchQuery.length < 3 && (
+              <p className="text-gray-500 text-sm">Type at least 3 characters to search...</p>
+            )}
+
+            {/* Loading */}
+            {searchLoading && (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+                <span className="ml-3 text-gray-400">Searching leads...</span>
+              </div>
+            )}
+
+            {/* No results */}
+            {!searchLoading && searchQuery.length >= 3 && searchLeads.length === 0 && (
+              <div className="text-center py-16">
+                <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-lg font-medium text-gray-400 mb-2">No leads found</h3>
+                <p className="text-gray-500 text-sm">Try a different search term</p>
+              </div>
+            )}
+
+            {/* Results Table */}
+            {!searchLoading && searchLeads.length > 0 && (
+              <div className="bg-navy-800/60 rounded-xl border border-navy-600 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-navy-700/80 backdrop-blur-sm">
+                      <tr className="border-b border-navy-600">
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Name</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Phone</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">State</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Facility</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">SF Status</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Dialer Status</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">In Queue</th>
+                        <th className="text-left px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Created</th>
+                        <th className="text-right px-3 py-2 text-xs font-semibold text-gray-400 uppercase tracking-wider">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-navy-700/50">
+                      {searchLeads.map((lead: any) => {
+                        const statusColors: Record<string, string> = {
+                          new: 'bg-cyan-500/20 text-cyan-400',
+                          retry: 'bg-blue-500/20 text-blue-400',
+                          scheduled: 'bg-indigo-500/20 text-indigo-400',
+                          contacted: 'bg-green-500/20 text-green-400',
+                          claimed: 'bg-purple-500/20 text-purple-400',
+                          do_not_call: 'bg-red-500/20 text-red-400',
+                          not_interested: 'bg-gray-500/20 text-gray-400',
+                          calling: 'bg-amber-500/20 text-amber-400',
+                          invalid: 'bg-red-500/20 text-red-400',
+                          duplicate: 'bg-gray-500/20 text-gray-400',
+                        }
+                        const statusStyle = statusColors[lead.dialer_status] || 'bg-gray-500/20 text-gray-400'
+
+                        return (
+                          <tr key={lead.id} className="hover:bg-navy-700/30 transition-colors">
+                            <td className="px-3 py-3">
+                              <div className="text-white font-medium">{lead.full_name || '—'}</div>
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className="text-cyan-400 font-mono text-xs">{lead.phone_number}</span>
+                            </td>
+                            <td className="px-3 py-3">
+                              {lead.state ? (
+                                <span className="inline-flex items-center px-2 py-1 rounded-md bg-blue-500/20 text-blue-400 text-xs font-medium">
+                                  {lead.state}
+                                </span>
+                              ) : (
+                                <span className="text-gray-600">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className="text-purple-400 text-xs">{lead.facility_name || '—'}</span>
+                            </td>
+                            <td className="px-3 py-3">
+                              {lead.sf_status_override ? (
+                                <div className="text-amber-400 text-xs truncate max-w-[140px]" title={lead.sf_status_override}>
+                                  {lead.sf_status_override}
+                                </div>
+                              ) : (
+                                <span className="text-gray-600">—</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${statusStyle}`}>
+                                {lead.dialer_status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className={`text-xs font-medium ${lead.keep_in_dialer ? 'text-green-400' : 'text-gray-600'}`}>
+                                {lead.keep_in_dialer ? 'Yes' : 'No'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3">
+                              <span className="text-gray-400 text-xs">
+                                {lead.created_time
+                                  ? new Date(lead.created_time).toLocaleDateString()
+                                  : lead.created_at
+                                  ? new Date(lead.created_at).toLocaleDateString()
+                                  : '—'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="flex items-center gap-1 justify-end">
+                                {/* Salesforce Link */}
+                                {lead.salesforce_lead_id && lead.salesforce_instance_url && (
+                                  <a
+                                    href={`${lead.salesforce_instance_url}/lightning/r/Lead/${lead.salesforce_lead_id}/view`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="p-1.5 bg-[#00A1E0]/20 hover:bg-[#00A1E0]/30 text-[#00A1E0] rounded transition-colors"
+                                    title="View in Salesforce"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <SalesforceIcon className="w-3.5 h-3.5" />
+                                  </a>
+                                )}
+                                {/* View Form Responses */}
+                                {lead.form_responses && Object.keys(lead.form_responses).length > 0 && (
+                                  <button
+                                    onClick={() => handleViewFormResponses({
+                                      id: String(lead.id),
+                                      phone_number: lead.phone_number,
+                                      status: lead.dialer_status,
+                                      attempts: lead.attempts || 0,
+                                      full_name: lead.full_name,
+                                      facility_name: lead.facility_name,
+                                      sheet_name: lead.sheet_name,
+                                      platform: lead.platform,
+                                      created_time: lead.created_time,
+                                      campaign_name: lead.campaign_name,
+                                      adset_name: lead.adset_name,
+                                      ad_name: lead.ad_name,
+                                      form_name: lead.form_name,
+                                      form_responses: lead.form_responses,
+                                      max_attempts: lead.max_attempts,
+                                      last_call_at: lead.last_call_at,
+                                      last_outcome: lead.last_outcome,
+                                    } as DialerLead)}
+                                    className="p-1.5 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-400 rounded transition-colors"
+                                    title="View Form Responses"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {/* Block / Unblock */}
+                                {lead.dialer_status === 'do_not_call' ? (
+                                  <button
+                                    onClick={async () => {
+                                      await handleUnblockLead(lead.phone_number)
+                                      fetchSearchResults(searchQuery, searchOffset)
+                                    }}
+                                    className="p-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-400 rounded transition-colors"
+                                    title="Unblock Lead"
+                                  >
+                                    <CheckCheck className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : lead.dialer_status !== 'contacted' && lead.dialer_status !== 'claimed' ? (
+                                  <>
+                                    <button
+                                      onClick={async () => {
+                                        await handleBlockLead(String(lead.id), 'manual')
+                                        fetchSearchResults(searchQuery, searchOffset)
+                                      }}
+                                      className="p-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded transition-colors"
+                                      title="Block / Do Not Contact"
+                                    >
+                                      <Ban className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      onClick={async () => {
+                                        await handleBlockLead(String(lead.id), 'opt-out')
+                                        fetchSearchResults(searchQuery, searchOffset)
+                                      }}
+                                      className="p-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-400 rounded transition-colors"
+                                      title="Opt-Out Request"
+                                    >
+                                      <ShieldOff className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination */}
+                <div className="flex items-center justify-between px-4 py-3 border-t border-navy-600">
+                  <span className="text-gray-500 text-sm">
+                    Showing {searchOffset + 1}–{Math.min(searchOffset + searchLimit, searchTotal)} of {searchTotal.toLocaleString()}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => fetchSearchResults(searchQuery, Math.max(0, searchOffset - searchLimit))}
+                      disabled={searchOffset === 0}
+                      className="px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-sm text-gray-300 hover:border-blue-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      onClick={() => fetchSearchResults(searchQuery, searchOffset + searchLimit)}
+                      disabled={searchOffset + searchLimit >= searchTotal}
+                      className="px-3 py-1.5 bg-navy-700 border border-navy-600 rounded-lg text-sm text-gray-300 hover:border-blue-500/50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Initial empty state */}
+            {!searchLoading && searchQuery.length === 0 && (
+              <div className="text-center py-16">
+                <Search className="w-12 h-12 text-gray-600 mx-auto mb-4" />
+                <h3 className="text-lg font-medium text-gray-400 mb-2">Search All Leads</h3>
+                <p className="text-gray-500 text-sm">
+                  Search by name, phone number, or facility name across the entire database
+                </p>
               </div>
             )}
           </div>

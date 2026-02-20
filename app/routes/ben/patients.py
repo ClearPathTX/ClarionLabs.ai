@@ -201,6 +201,7 @@ async def create_policy(
 
     db_policy = BenInsurancePolicy(
         id=str(uuid.uuid4()),
+        organization_id=ctx.org_id,
         patient_id=policy.patient_id,
         payer_id=policy.payer_id,
         payer_name=policy.payer_name,

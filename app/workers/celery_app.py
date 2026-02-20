@@ -1,6 +1,8 @@
 """
 Celery application configuration
 """
+import ssl
+
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
@@ -21,31 +23,44 @@ celery_app = Celery(
         'app.workers.ben_eligibility_tasks',
         'app.workers.visual_grading_tasks',
         'app.workers.copy_learning_tasks',
-        'app.workers.outbound_calling_tasks',
         'app.workers.activity_tasks',
         'app.workers.meta_ml_tasks',
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
+        'app.workers.meta_leads_sync_tasks',
+        'app.workers.connection_health_tasks',
     ]
 )
 
 # Celery configuration
-celery_app.conf.update(
-    task_serializer='json',
-    accept_content=['json'],
-    result_serializer='json',
-    timezone='UTC',
-    enable_utc=True,
-    task_track_started=True,
-    task_time_limit=30 * 60,  # 30 minutes max
-    task_soft_time_limit=25 * 60,  # 25 minutes soft limit
-)
+celery_config = {
+    'task_serializer': 'json',
+    'accept_content': ['json'],
+    'result_serializer': 'json',
+    'timezone': 'UTC',
+    'enable_utc': True,
+    'task_track_started': True,
+    'task_time_limit': 30 * 60,  # 30 minutes max
+    'task_soft_time_limit': 25 * 60,  # 25 minutes soft limit
+}
+
+# Enable SSL for Redis TLS (ElastiCache) — activates when broker URL uses rediss://
+if settings.CELERY_BROKER_URL.startswith("rediss://"):
+    celery_config["broker_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+    celery_config["redis_backend_use_ssl"] = {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+celery_app.conf.update(**celery_config)
 
 # Scheduled tasks
 celery_app.conf.beat_schedule = {
     'measure-recommendation-outcomes': {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
     },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
@@ -132,41 +147,6 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 7200}  # 2 hour expiry
     },
     # =========================================================================
-    # AI OUTBOUND CALLING SYSTEM TASKS
-    # =========================================================================
-    # Poll Google Sheets for new leads every 3 minutes
-    'outbound-poll-google-sheets': {
-        'task': 'app.workers.outbound_calling_tasks.poll_google_sheets',
-        'schedule': crontab(minute='*/3'),  # Every 3 minutes
-        'options': {'expires': 180}  # 3 minute expiry
-    },
-    # Process pending calls every minute
-    'outbound-process-pending-calls': {
-        'task': 'app.workers.outbound_calling_tasks.process_pending_calls',
-        'schedule': crontab(minute='*'),  # Every minute
-        'kwargs': {'batch_size': 10},
-        'options': {'expires': 60}  # 1 minute expiry
-    },
-    # Process callback queue every 5 minutes
-    'outbound-process-callbacks': {
-        'task': 'app.workers.outbound_calling_tasks.process_callbacks',
-        'schedule': crontab(minute='*/5'),  # Every 5 minutes
-        'kwargs': {'batch_size': 5},
-        'options': {'expires': 300}  # 5 minute expiry
-    },
-    # Update daily statistics every hour
-    'outbound-update-daily-stats': {
-        'task': 'app.workers.outbound_calling_tasks.update_daily_stats',
-        'schedule': crontab(minute=0),  # Every hour at :00
-        'options': {'expires': 3600}  # 1 hour expiry
-    },
-    # Reset daily phone call counts at midnight Eastern
-    'outbound-reset-daily-phone-counts': {
-        'task': 'app.workers.outbound_calling_tasks.reset_daily_phone_counts',
-        'schedule': crontab(hour=5, minute=0),  # 5 AM UTC = Midnight Eastern (winter)
-        'options': {'expires': 3600}
-    },
-    # =========================================================================
     # ACTIVITY MONITORING TASKS
     # =========================================================================
     # Batch insert queued activities every 30 seconds
@@ -241,5 +221,30 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
         'kwargs': {'days_to_keep': 7},
         'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # META LEAD ADS SYNC (replaces EC2 cron job)
+    # =========================================================================
+    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    'meta-leads-sync': {
+        'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
+        'schedule': 60.0,  # Every 1 minute
+        'kwargs': {'days_back': 3},
+        'options': {'expires': 50}  # Expire before next run
+    },
+    # =========================================================================
+    # CONNECTION HEALTH MONITORING (Phase 7)
+    # =========================================================================
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
+        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
 }

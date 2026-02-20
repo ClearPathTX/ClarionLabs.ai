@@ -15,13 +15,6 @@ from loguru import logger
 
 from app.core.config import settings
 
-logger.add(
-    "logs/call_note_analysis.log",
-    rotation="1 MB",
-    retention="7 days"
-)
-
-
 @shared_task(name="analyze_call_notes_daily")
 def analyze_call_notes_daily():
     """

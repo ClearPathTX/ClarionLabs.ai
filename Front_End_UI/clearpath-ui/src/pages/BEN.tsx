@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { API_URL } from '../config'
+import { authApi } from '../services/authApi'
 import {
   BarChart,
   Bar,
@@ -54,6 +55,15 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '.
 import type { StatePerformance } from '../services/metaAdsApi'
 
 const API_BASE = API_URL
+
+// Auth header helper - all /ben/ endpoints require JWT authentication
+const getAuthHeaders = (includeContentType = false): HeadersInit => {
+  const token = authApi.getToken()
+  const headers: HeadersInit = {}
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  if (includeContentType) headers['Content-Type'] = 'application/json'
+  return headers
+}
 
 // Types
 interface Payer {
@@ -580,7 +590,9 @@ export const BEN = () => {
   // Load filter options
   const loadFilterOptions = async () => {
     try {
-      const res = await fetch(`${API_BASE}/ben/eligibility/filter-options`)
+      const res = await fetch(`${API_BASE}/ben/eligibility/filter-options`, {
+        headers: getAuthHeaders(),
+      })
       if (res.ok) {
         const data = await res.json()
         setFilterOptions(data)
@@ -627,7 +639,8 @@ export const BEN = () => {
     setDashboardError(null)
     try {
       const res = await fetch(
-        `${API_BASE}/ben/analytics/dashboard?start_date=${dashboardStartDate}&end_date=${dashboardEndDate}`
+        `${API_BASE}/ben/analytics/dashboard?start_date=${dashboardStartDate}&end_date=${dashboardEndDate}`,
+        { headers: getAuthHeaders() }
       )
       if (!res.ok) throw new Error('Failed to load dashboard data')
       const data = await res.json()
@@ -724,7 +737,9 @@ export const BEN = () => {
     try {
       if (!query || query.length < 2) {
         // Load all payers if no search query
-        const res = await fetch(`${API_BASE}/ben/payers/all`)
+        const res = await fetch(`${API_BASE}/ben/payers/all`, {
+          headers: getAuthHeaders(),
+        })
         const data = await res.json()
         setPayers(data.payers || [])
         return
@@ -739,7 +754,9 @@ export const BEN = () => {
         params.append('member_id', formData.member_id)
       }
 
-      const res = await fetch(`${API_BASE}/ben/payers/search?${params}`)
+      const res = await fetch(`${API_BASE}/ben/payers/search?${params}`, {
+        headers: getAuthHeaders(),
+      })
       const data = await res.json()
       setPayers(data.payers || [])
     } catch (err) {
@@ -760,7 +777,9 @@ export const BEN = () => {
   const loadPayers = async () => {
     try {
       // Load all payers initially from smart payer database
-      const res = await fetch(`${API_BASE}/ben/payers/all`)
+      const res = await fetch(`${API_BASE}/ben/payers/all`, {
+        headers: getAuthHeaders(),
+      })
       const data = await res.json()
       setPayers(data.payers || [])
     } catch (err) {
@@ -770,12 +789,8 @@ export const BEN = () => {
 
   const loadFacilityServices = async () => {
     try {
-      const token = localStorage.getItem('auth_token')
       const res = await fetch(`${API_BASE}/auth/facility-services`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
+        headers: getAuthHeaders(true),
       })
       if (res.ok) {
         const data = await res.json()
@@ -788,7 +803,9 @@ export const BEN = () => {
 
   const loadRecentChecks = async () => {
     try {
-      const res = await fetch(`${API_BASE}/ben/eligibility/checks?page_size=100`)
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks?page_size=100`, {
+        headers: getAuthHeaders(),
+      })
       const data = await res.json()
       setRecentChecks(data.checks || [])
     } catch (err) {
@@ -968,7 +985,7 @@ export const BEN = () => {
       // Step 1: Create patient
       const patientRes = await fetch(`${API_BASE}/ben/patients`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           first_name: formData.first_name,
           last_name: formData.last_name,
@@ -989,7 +1006,7 @@ export const BEN = () => {
       // Step 2: Create policy
       const policyRes = await fetch(`${API_BASE}/ben/policies`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           patient_id: patient.id,
           payer_id: formData.payer_id || undefined,
@@ -1005,7 +1022,7 @@ export const BEN = () => {
       // Step 3: Run eligibility check
       const checkRes = await fetch(`${API_BASE}/ben/eligibility/check`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           patient_id: patient.id,
           policy_id: policy.id,
@@ -1079,7 +1096,7 @@ export const BEN = () => {
     try {
       const res = await fetch(`${API_BASE}/ben/insurance/discover`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           first_name: discoveryFormData.first_name,
           last_name: discoveryFormData.last_name,
@@ -1164,7 +1181,7 @@ export const BEN = () => {
 
       const res = await fetch(`${API_BASE}/ben/eligibility/batch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({
           checks,
           service_type_codes: ['30', 'MH', 'AJ'],
@@ -1192,7 +1209,9 @@ export const BEN = () => {
   // Export check to JSON/CSV from server
   const exportCheck = async (checkId: string, format: 'json' | 'csv') => {
     try {
-      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}/export/${format}`)
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}/export/${format}`, {
+        headers: getAuthHeaders(),
+      })
 
       if (!res.ok) {
         throw new Error('Export failed')
@@ -1225,7 +1244,9 @@ export const BEN = () => {
   const viewCheck = async (checkId: string) => {
     setLoading(true)
     try {
-      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}`)
+      const res = await fetch(`${API_BASE}/ben/eligibility/checks/${checkId}`, {
+        headers: getAuthHeaders(),
+      })
       const check = await res.json()
 
       // Try to get patient and policy info

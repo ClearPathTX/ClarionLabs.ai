@@ -167,6 +167,7 @@ async def get_my_dialer_status(
 @router.get("/my/leads")
 async def get_my_assigned_leads(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
     status: Optional[str] = None,
     facility: Optional[str] = None,
@@ -177,67 +178,66 @@ async def get_my_assigned_leads(
 
     Shows combined view of all assigned facilities.
     """
-    with SessionLocal() as db:
-        query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id,
-            PowerDialerLead.organization_id == ctx.org_id,
-        )
+    query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.assigned_rep_id == current_user.id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    )
 
-        if status:
-            query = query.filter(PowerDialerLead.dialer_status == status)
+    if status:
+        query = query.filter(PowerDialerLead.dialer_status == status)
 
-        if facility:
-            query = query.filter(PowerDialerLead.facility_name == facility)
+    if facility:
+        query = query.filter(PowerDialerLead.facility_name == facility)
 
-        leads = query.limit(limit).all()
+    leads = query.limit(limit).all()
 
-        return [
-            {
-                "id": lead.id,
-                "phone": lead.phone,
-                "first_name": lead.first_name,
-                "last_name": lead.last_name,
-                "facility_name": lead.facility_name,
-                "dialer_status": lead.dialer_status,
-                "call_attempts": lead.attempts or 0,
-                "last_call_at": lead.last_call_at,
-                "salesforce_lead_id": lead.salesforce_lead_id,
-                "salesforce_instance_url": lead.salesforce_instance_url,
-            }
-            for lead in leads
-        ]
+    return [
+        {
+            "id": lead.id,
+            "phone": lead.phone_number,
+            "first_name": lead.full_name,
+            "last_name": None,
+            "facility_name": lead.facility_name,
+            "dialer_status": lead.dialer_status,
+            "call_attempts": lead.attempts or 0,
+            "last_call_at": lead.last_call_at,
+            "salesforce_lead_id": lead.salesforce_lead_id,
+            "salesforce_instance_url": lead.salesforce_instance_url,
+        }
+        for lead in leads
+    ]
 
 
 @router.get("/my/facilities")
 async def get_my_facilities(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """
     Get list of facilities with leads assigned to current rep.
     """
-    with SessionLocal() as db:
-        results = db.query(
-            PowerDialerLead.facility_name,
-            func.count(PowerDialerLead.id).label('total'),
-            func.sum(
-                func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
-            ).label('pending'),
-        ).filter(
-            PowerDialerLead.assigned_rep_id == current_user.id,
-            PowerDialerLead.organization_id == ctx.org_id,
-        ).group_by(
-            PowerDialerLead.facility_name
-        ).all()
+    results = db.query(
+        PowerDialerLead.facility_name,
+        func.count(PowerDialerLead.id).label('total'),
+        func.sum(
+            func.cast(PowerDialerLead.dialer_status == 'pending', Integer)
+        ).label('pending'),
+    ).filter(
+        PowerDialerLead.assigned_rep_id == current_user.id,
+        PowerDialerLead.organization_id == ctx.org_id,
+    ).group_by(
+        PowerDialerLead.facility_name
+    ).all()
 
-        return [
-            {
-                "facility_name": row.facility_name or "Unknown",
-                "total_leads": row.total,
-                "pending_leads": row.pending or 0,
-            }
-            for row in results
-        ]
+    return [
+        {
+            "facility_name": row.facility_name or "Unknown",
+            "total_leads": row.total,
+            "pending_leads": row.pending or 0,
+        }
+        for row in results
+    ]
 
 
 # =============================================================================
@@ -502,6 +502,7 @@ async def get_my_dialer_stats(
 @router.get("/my/history")
 async def get_my_call_history(
     current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context),
     limit: int = Query(200, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -513,72 +514,69 @@ async def get_my_call_history(
     """
     from app.config.agent_cadences import get_age_group_for_lead, get_max_attempts_for_age_group
     from app.models.power_dialer_schemas import PowerDialerLeadResponse
-    from app.db.session import SessionLocal
 
-    with SessionLocal() as db:
-        # Primary filter: leads this rep actually dialed (last_connected_rep_id is
-        # stamped at call time).  For historical leads dialed before this field was
-        # populated, fall back to the rep's assigned facilities.
-        with SessionLocal() as app_db:
-            assignments = app_db.query(FacilityRepAssignmentDB.facility_name).filter(
-                FacilityRepAssignmentDB.rep_id == current_user.id,
-                FacilityRepAssignmentDB.is_active == True,
-                FacilityRepAssignmentDB.organization_id == ctx.org_id,
-            ).all()
-            assigned_facilities = [a.facility_name for a in assignments]
+    # Primary filter: leads this rep actually dialed (last_connected_rep_id is
+    # stamped at call time).  For historical leads dialed before this field was
+    # populated, fall back to the rep's assigned facilities.
+    assignments = db.query(FacilityRepAssignmentDB.facility_name).filter(
+        FacilityRepAssignmentDB.rep_id == current_user.id,
+        FacilityRepAssignmentDB.is_active == True,
+        FacilityRepAssignmentDB.organization_id == ctx.org_id,
+    ).all()
+    assigned_facilities = [a.facility_name for a in assignments]
 
-        rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
-        if assigned_facilities:
-            rep_filter = or_(
-                rep_filter,
-                and_(
-                    PowerDialerLead.last_connected_rep_id.is_(None),
-                    PowerDialerLead.facility_name.in_(assigned_facilities),
-                )
-            )
-
-        query = db.query(PowerDialerLead).filter(
-            PowerDialerLead.attempts > 0,
-            PowerDialerLead.is_duplicate == False,
-            PowerDialerLead.organization_id == ctx.org_id,
+    rep_filter = PowerDialerLead.last_connected_rep_id == current_user.id
+    if assigned_facilities:
+        rep_filter = or_(
             rep_filter,
+            and_(
+                PowerDialerLead.last_connected_rep_id.is_(None),
+                PowerDialerLead.facility_name.in_(assigned_facilities),
+            )
         )
 
-        # Optional filters
-        if outcome:
-            query = query.filter(PowerDialerLead.last_outcome == outcome)
+    query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.attempts > 0,
+        PowerDialerLead.is_duplicate == False,
+        PowerDialerLead.organization_id == ctx.org_id,
+        rep_filter,
+    )
 
-        # Get total count
-        total = query.count()
+    # Optional filters
+    if outcome:
+        query = query.filter(PowerDialerLead.last_outcome == outcome)
 
-        # Get paginated results, most recently called first
-        leads = query.order_by(
-            PowerDialerLead.last_call_at.desc().nullslast()
-        ).offset(offset).limit(limit).all()
+    # Get total count
+    total = query.count()
 
-        # Build response with dynamic max_attempts
-        now = datetime.utcnow()
-        results = []
-        for lead in leads:
-            response = PowerDialerLeadResponse.model_validate(lead)
-            # Compute dynamic max_attempts based on lead age
-            effective_created = lead.created_time or lead.created_at
-            if effective_created is None:
-                age_hours = 9999.0
-            else:
-                if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
-                    effective_created = effective_created.replace(tzinfo=None)
-                age_hours = (now - effective_created).total_seconds() / 3600
-            age_group = get_age_group_for_lead(age_hours)
-            response.max_attempts = get_max_attempts_for_age_group(age_group)
-            results.append(response)
+    # Get paginated results, most recently called first
+    leads = query.order_by(
+        PowerDialerLead.last_call_at.desc().nullslast()
+    ).offset(offset).limit(limit).all()
 
-        return {
-            "leads": results,
-            "total": total,
-            "limit": limit,
-            "offset": offset,
-        }
+    # Build response with dynamic max_attempts
+    now = datetime.utcnow()
+    results = []
+    for lead in leads:
+        response = PowerDialerLeadResponse.model_validate(lead)
+        # Compute dynamic max_attempts based on lead age
+        effective_created = lead.created_time or lead.created_at
+        if effective_created is None:
+            age_hours = 9999.0
+        else:
+            if hasattr(effective_created, 'tzinfo') and effective_created.tzinfo is not None:
+                effective_created = effective_created.replace(tzinfo=None)
+            age_hours = (now - effective_created).total_seconds() / 3600
+        age_group = get_age_group_for_lead(age_hours)
+        response.max_attempts = get_max_attempts_for_age_group(age_group)
+        results.append(response)
+
+    return {
+        "leads": results,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/my/debug")
@@ -689,11 +687,20 @@ async def get_age_group_stats(
 
     now = datetime.utcnow()
     stats = {}
-    total = 0
+    callable_total = 0
+    grand_total = 0
 
     # Use created_time if available, otherwise treat as current time (0 hours old = new)
     # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
     effective_created = func.coalesce(PowerDialerLead.created_time, now)
+    callable_statuses = ['new', 'retry', 'scheduled']
+
+    # Base filters shared by all queries
+    base_filter = and_(
+        PowerDialerLead.facility_name.in_(facility_names),
+        PowerDialerLead.organization_id == ctx.org_id,
+        PowerDialerLead.is_duplicate == False,
+    )
 
     # Query leads by facility assignment (consistent with frontend age calculation)
     for group_id, config in AGE_GROUP_CONFIGS.items():
@@ -703,30 +710,36 @@ async def get_age_group_stats(
         min_created = now - max_age
         max_created = now - min_age
 
-        count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
-            and_(
-                PowerDialerLead.facility_name.in_(facility_names),
-                PowerDialerLead.keep_in_dialer == True,
-                PowerDialerLead.organization_id == ctx.org_id,
-                effective_created >= min_created,
-                effective_created < max_created
-            )
+        age_filter = and_(effective_created >= min_created, effective_created < max_created)
+
+        # Total leads in this age group (all non-duplicate leads)
+        total_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            base_filter, age_filter
         ).scalar() or 0
 
-        stats[group_id] = count
-        total += count
-
-    # Calculate "all" count directly (total leads in assigned facilities)
-    all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
-        and_(
-            PowerDialerLead.facility_name.in_(facility_names),
+        # Callable leads in this age group (in queue with actionable status)
+        callable_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            base_filter, age_filter,
             PowerDialerLead.keep_in_dialer == True,
-            PowerDialerLead.organization_id == ctx.org_id,
-        )
-    ).scalar() or 0
-    stats["all"] = all_count
+            PowerDialerLead.dialer_status.in_(callable_statuses),
+        ).scalar() or 0
 
-    return {"stats": stats, "total": all_count}
+        stats[group_id] = {"callable": callable_count, "total": total_count}
+        callable_total += callable_count
+        grand_total += total_count
+
+    # Calculate "all" counts
+    all_total = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        base_filter
+    ).scalar() or 0
+    all_callable = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        base_filter,
+        PowerDialerLead.keep_in_dialer == True,
+        PowerDialerLead.dialer_status.in_(callable_statuses),
+    ).scalar() or 0
+    stats["all"] = {"callable": all_callable, "total": all_total}
+
+    return {"stats": stats, "total": all_total, "callable_total": all_callable}
 
 
 # =============================================================================
@@ -836,7 +849,21 @@ async def submit_lead_decision(
     marketing_db.commit()
 
     # ==========================================================================
+    # Extract lead data needed for Salesforce, then RELEASE the DB connection.
+    # SF HTTP calls are slow (10s+ each) and we must not hold a pool connection.
+    # ==========================================================================
+    lead_id = lead.id
+    lead_meta_lead_id = lead.meta_lead_id
+    lead_salesforce_lead_id = lead.salesforce_lead_id
+    lead_phone_number = lead.phone_number
+    lead_facility_name = lead.facility_name
+
+    # Expunge the lead from the session so we don't need the connection anymore
+    marketing_db.expunge(lead)
+
+    # ==========================================================================
     # Salesforce Integration: Always sync keep_in_dialer + optional fields
+    # Uses a short-lived DB session only for the small SF-linked updates.
     # ==========================================================================
     salesforce_synced = False
 
@@ -847,20 +874,44 @@ async def submit_lead_decision(
 
                 # Find Salesforce Lead ID: try meta_lead_id first, then phone+facility
                 sf_lead_id = None
-                if lead.meta_lead_id:
+                if lead_meta_lead_id:
                     sf_lead_id = await salesforce_service.find_salesforce_lead_by_meta_id(
-                        lead.meta_lead_id, access_token, instance_url
+                        lead_meta_lead_id, access_token, instance_url
                     )
-                    if sf_lead_id and not lead.salesforce_lead_id:
-                        lead.salesforce_lead_id = sf_lead_id
-                        lead.salesforce_instance_url = instance_url
-                        lead.salesforce_link_source = "meta_lead_id"
-                        marketing_db.commit()
+                    if sf_lead_id and not lead_salesforce_lead_id:
+                        # Use a short-lived session for this small update
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_lead_id: sf_lead_id,
+                                PowerDialerLead.salesforce_instance_url: instance_url,
+                                PowerDialerLead.salesforce_link_source: "meta_lead_id",
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
 
                 if not sf_lead_id:
+                    # No DB session needed — function only reads lead attributes
                     sf_lead_id = await salesforce_service.find_or_query_salesforce_lead_id(
-                        lead, access_token, instance_url, marketing_db
+                        lead, access_token, instance_url
                     )
+                    if sf_lead_id:
+                        # Cache the SF lead ID with a short-lived session
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_lead_id: sf_lead_id,
+                                PowerDialerLead.salesforce_instance_url: instance_url,
+                                PowerDialerLead.salesforce_link_source: "api",
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
 
                 if sf_lead_id:
                     sync_tasks = []
@@ -900,12 +951,21 @@ async def submit_lead_decision(
 
                     if sync_tasks:
                         salesforce_synced = True
-                        lead.salesforce_last_sync_at = datetime.utcnow()
-                        marketing_db.commit()
-                        logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead.id}")
+                        # Short-lived session for the final timestamp update
+                        sf_db = SessionLocal()
+                        try:
+                            sf_db.query(PowerDialerLead).filter(
+                                PowerDialerLead.id == lead_id
+                            ).update({
+                                PowerDialerLead.salesforce_last_sync_at: datetime.utcnow(),
+                            })
+                            sf_db.commit()
+                        finally:
+                            sf_db.close()
+                        logger.info(f"SF-CLAIM: Synced {sync_tasks} for lead {lead_id}")
 
                 else:
-                    logger.info(f"Lead {lead.id} not found in Salesforce, skipping sync")
+                    logger.info(f"Lead {lead_id} not found in Salesforce, skipping sync")
 
             except salesforce_service.SalesforceAPIError as e:
                 logger.warning(f"Failed to get Salesforce token: {e}")

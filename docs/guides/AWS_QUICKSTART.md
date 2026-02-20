@@ -1,6 +1,10 @@
 # AWS Quick Start - ClearPath ML Analytics
 
-Deploy ClearPath to AWS in under 30 minutes.
+> **NOTE:** Production now runs on **AWS ECS Fargate** (cluster: `clearpath-prod`).
+> Cluster ARN: `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
+> The EC2 setup steps below are **legacy**. See [AWS_ECS_MIGRATION_PLAN.md](../aws-infrastructure/AWS_ECS_MIGRATION_PLAN.md) for ECS architecture.
+
+Deploy ClearPath to AWS in under 30 minutes (legacy EC2 guide).
 
 ---
 

@@ -375,6 +375,8 @@ class InsightsGenerator:
                 data_sources.append("CRM Data (leads, VOB verification, admissions)")
             if 'day_of_week_performance' in comprehensive_data and comprehensive_data['day_of_week_performance']:
                 data_sources.append("Day-of-Week Performance (aggregate metrics for each weekday: Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday)")
+            if 'change_events' in comprehensive_data and comprehensive_data['change_events']:
+                data_sources.append(f"Change History ({len(comprehensive_data['change_events'])} recent changes — who changed what, when, and why)")
 
             # Determine campaign context for the prompt
             # Use parsed facilities if available, otherwise use inherited matched_campaigns
@@ -469,6 +471,16 @@ If the user asks about "search terms", you MUST analyze the search_term_performa
    - Budget reallocation suggestions
 
 Connect data across sources (e.g., "Campaign X generated Y leads with Z% admission rate") using ONLY the provided numbers.
+
+## CHANGE HISTORY ANALYSIS INSTRUCTIONS (when change_events data is provided):
+If the user asks about changes, modifications, or what happened to campaigns, analyze the change_events data:
+1. **Timeline of changes** — List changes chronologically with dates, who made them, and what was changed
+2. **Change types** — Group by resource type (CAMPAIGN, AD_GROUP, AD, KEYWORD, ASSET, etc.)
+3. **Operations** — Summarize CREATE vs UPDATE vs REMOVE operations
+4. **Who made changes** — Break down by user_email
+5. **Impact context** — If campaign performance data is also available, note whether performance shifted around change dates
+6. **Changed fields** — When changed_fields data is available, describe what specifically was modified (e.g., budget amount, bid strategy, keyword status)
+Present changes in a clear markdown table when possible with columns: Date, Who, Resource Type, Operation, Campaign, Details.
 """
 
             # Generate insight using Claude

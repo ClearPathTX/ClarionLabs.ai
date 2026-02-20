@@ -124,6 +124,28 @@ PAGE_FACILITY_MAP = {
 
 
 # =============================================================================
+# Insurance Auto-Queue Logic
+# =============================================================================
+
+# Keys in form_responses that indicate insurance provider info
+_INSURANCE_KEY_WORDS = {'insurance', 'provider', 'carrier'}
+# Insurance values that automatically qualify a lead for the dialer queue
+_AUTO_QUEUE_INSURANCES = {'ambetter', 'oscar'}
+
+
+def has_auto_queue_insurance(form_responses: Optional[dict]) -> bool:
+    """Check if form_responses contain an insurance provider that should auto-queue the lead."""
+    if not form_responses or not isinstance(form_responses, dict):
+        return False
+    for key, value in form_responses.items():
+        key_lower = key.lower()
+        if any(k in key_lower for k in _INSURANCE_KEY_WORDS):
+            if isinstance(value, str) and any(ins in value.lower() for ins in _AUTO_QUEUE_INSURANCES):
+                return True
+    return False
+
+
+# =============================================================================
 # Pydantic Models
 # =============================================================================
 
@@ -415,6 +437,19 @@ async def receive_webhook(
                             _sync_lead_to_salesforce_background,
                             lead_id=new_lead.id,
                         )
+
+                        # Queue welcome message via Mac Mini fleet
+                        from app.workers.mac_mini_polling_tasks import send_welcome_message
+                        try:
+                            send_welcome_message.delay(
+                                lead_id=new_lead.id,
+                                phone_number=new_lead.phone_number,
+                                full_name=new_lead.full_name,
+                                facility_name=new_lead.facility_name,
+                                organization_id=org_id,
+                            )
+                        except Exception as e:
+                            logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
 
                         leads_processed += 1
                         logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
@@ -784,6 +819,10 @@ async def bulk_sync_all_leads(
                                       "zip_code", "country", "street_address"}
                     form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
 
+                    # Determine keep_in_dialer: False by default, True if Ambetter/Oscar insurance
+                    lead_form_responses = form_responses if form_responses else None
+                    auto_queue = has_auto_queue_insurance(lead_form_responses)
+
                     # Create lead
                     new_lead = PowerDialerLead(
                         organization_id=ctx.org_id,
@@ -807,8 +846,9 @@ async def bulk_sync_all_leads(
                         meta_lead_status="CREATED",
                         dialer_status="new",
                         max_attempts=5,
-                        form_responses=form_responses if form_responses else None,
+                        form_responses=lead_form_responses,
                         is_duplicate=False,
+                        keep_in_dialer=auto_queue,
                     )
 
                     db.add(new_lead)
@@ -841,8 +881,8 @@ async def bulk_sync_all_leads(
                             facility_name=new_lead.facility_name,
                             organization_id=ctx.org_id,
                         )
-                    except Exception:
-                        pass  # Lead sync failure should never block the sync-all flow
+                    except Exception as e:
+                        logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
 
             # Record form result
             form_results.append(FormSyncResult(
@@ -1525,8 +1565,13 @@ async def backfill_salesforce_leads(
                 # 2. Fall back to phone + most recent
                 if not sf_lead_id:
                     sf_lead_id = await find_or_query_salesforce_lead_id(
-                        lead, access_token, instance_url, db
+                        lead, access_token, instance_url
                     )
+                    if sf_lead_id and not lead.salesforce_lead_id:
+                        lead.salesforce_lead_id = sf_lead_id
+                        lead.salesforce_instance_url = instance_url
+                        lead.salesforce_link_source = "api"
+                        db.commit()
 
                 if not sf_lead_id:
                     results["not_found_in_salesforce"] += 1

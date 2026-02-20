@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send } from 'lucide-react'
+import { Database, BarChart3, MessageSquare, Zap, Calendar, Clock, FileText, Megaphone, Users, MessagesSquare, Search, CheckSquare, Globe, Video, Facebook, Shield, Phone, Activity, Send, RefreshCw } from 'lucide-react'
 import { ProfileButton } from '../components/ProfileButton'
 import NotificationBell from '../components/NotificationBell'
 import { authApi } from '../services/authApi'
@@ -122,6 +122,15 @@ export const Home = () => {
           icon: Phone,
           path: '/rep-monitor',
           gradient: 'from-yellow-500 to-orange-600',
+          requiresAdmin: true,
+        },
+        {
+          id: 'sync-monitor',
+          title: 'Sync Monitor',
+          description: 'Cross-org sync health',
+          icon: RefreshCw,
+          path: '/sync-monitor',
+          gradient: 'from-purple-500 to-pink-600',
           requiresAdmin: true,
         },
       ]

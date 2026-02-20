@@ -1,0 +1,19 @@
+{
+  "family": "clearpath-frontend-staging",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
+  "runtimePlatform": {"cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX"},
+  "containerDefinitions": [
+    {
+      "name": "frontend",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:staging",
+      "essential": true,
+      "portMappings": [{"containerPort": 80, "protocol": "tcp"}],
+      "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-frontend-staging", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
+    }
+  ]
+}

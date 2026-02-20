@@ -93,7 +93,7 @@ class MacMiniFleetManager:
             logger.warning("Mac mini fleet disabled: missing device configuration")
             return
 
-        for device_id in range(1, 5):
+        for device_id in range(1, 6):
             config = devices_config.get(device_id)
             if not config:
                 logger.warning(f"Device {device_id} not configured, skipping")
@@ -151,6 +151,89 @@ class MacMiniFleetManager:
                 if cls._instance is None:
                     cls._instance = cls()
         return cls._instance
+
+    def select_device(
+        self,
+        lead_location: Optional[Any] = None,
+        pinned_device_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Select the best device for sending a message (no SSH, no sending).
+
+        Used by the queue-based architecture where messages are queued with
+        status='queued' and the Mac Mini agent picks them up.
+
+        Routing priority:
+        1. Conversation pinning (if pinned_device_id provided)
+        2. Geographic routing (if lead_location provided)
+        3. Round-robin fallback
+
+        Returns:
+            Dict with: device_id, from_phone, routing_type, device_state, distance_miles
+        """
+        if not self._devices:
+            raise MacMiniFleetError("No Mac mini devices configured")
+
+        # === CONVERSATION PINNING ===
+        if pinned_device_id and pinned_device_id in self._devices:
+            pinned = self._devices[pinned_device_id]
+            if pinned.is_healthy:
+                logger.info(f"Device selection: pinned to device {pinned.device_id}")
+                return {
+                    "device_id": pinned.device_id,
+                    "from_phone": pinned.phone_number,
+                    "routing_type": "conversation_pinned",
+                    "device_state": pinned.state,
+                    "distance_miles": None,
+                }
+            else:
+                logger.warning(f"Pinned device {pinned_device_id} is unhealthy, falling back")
+
+        # === GEOGRAPHIC ROUTING ===
+        if lead_location and settings.MAC_MINI_USE_GEOGRAPHIC_ROUTING:
+            from app.services.location_service import LocationService
+
+            healthy_devices = [d for d in self._devices.values() if d.is_healthy]
+            if healthy_devices:
+                closest_device, distance, strategy = LocationService.find_closest_device(
+                    lead_location, healthy_devices
+                )
+                if closest_device:
+                    logger.info(
+                        f"Device selection: geographic → device {closest_device.device_id} "
+                        f"({closest_device.state}, strategy: {strategy})"
+                    )
+                    return {
+                        "device_id": closest_device.device_id,
+                        "from_phone": closest_device.phone_number,
+                        "routing_type": strategy,
+                        "device_state": closest_device.state,
+                        "distance_miles": distance,
+                    }
+
+        # === ROUND-ROBIN FALLBACK ===
+        # Pick first healthy device from rotation queue
+        for device in self._rotation_queue:
+            if device.is_healthy:
+                logger.info(f"Device selection: round-robin → device {device.device_id}")
+                return {
+                    "device_id": device.device_id,
+                    "from_phone": device.phone_number,
+                    "routing_type": "round_robin",
+                    "device_state": device.state,
+                    "distance_miles": None,
+                }
+
+        # No healthy devices - pick first device anyway (agent will retry)
+        first_device = next(iter(self._devices.values()))
+        logger.warning(f"No healthy devices, defaulting to device {first_device.device_id}")
+        return {
+            "device_id": first_device.device_id,
+            "from_phone": first_device.phone_number,
+            "routing_type": "fallback_no_healthy",
+            "device_state": first_device.state,
+            "distance_miles": None,
+        }
 
     async def send_message(
         self,

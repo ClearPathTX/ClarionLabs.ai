@@ -1,0 +1,630 @@
+"""
+Device API - Mac Mini Agent Communication Endpoints
+
+These endpoints are called by the Mac Mini agent daemon (mac_mini_agent.py)
+running on each Mac Mini device. The agent polls for outbound messages,
+pushes inbound messages, reports send results, and sends heartbeats.
+
+Authentication: X-Device-Key header with shared secret.
+"""
+
+import logging
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.session import get_unscoped_session
+from app.models.sqlalchemy_models import (
+    LeadMessage,
+    MacMiniCommand,
+    MacMiniDevice as MacMiniDeviceModel,
+    MacMiniHealthLog,
+    Notification,
+    PowerDialerLead,
+    User,
+)
+from app.services.email_service import email_service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/device", tags=["Device"])
+
+# --- Authentication ---
+
+DEVICE_API_KEY = os.environ.get("MAC_MINI_DEVICE_API_KEY", settings.SECRET_KEY)
+
+
+def verify_device_key(x_device_key: str = Header(...)):
+    """Verify the shared device API key."""
+    if x_device_key != DEVICE_API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid device key")
+    return x_device_key
+
+
+# --- Request/Response Models ---
+
+class InboundMessage(BaseModel):
+    phone_number: str
+    text: str
+    apple_timestamp: int  # nanoseconds since 2001-01-01
+    rowid: int
+
+
+class InboundMessagesRequest(BaseModel):
+    device_id: int
+    messages: List[InboundMessage]
+
+
+class InboundMessagesResponse(BaseModel):
+    received: int
+    duplicates: int
+
+
+class OutboundMessage(BaseModel):
+    message_id: int
+    phone_number: str
+    content: str
+
+
+class SendResultRequest(BaseModel):
+    message_id: int
+    success: bool
+    provider_id: Optional[str] = None
+    error: Optional[str] = None
+
+
+class HeartbeatRequest(BaseModel):
+    device_id: int
+    messages_app_running: bool = True
+    disk_free_gb: Optional[float] = None
+
+
+# --- Helper Functions ---
+
+def _normalize_phone(phone: str) -> str:
+    """Normalize phone number to E.164 format."""
+    cleaned = re.sub(r"[^\d+]", "", phone)
+    if not cleaned.startswith("+"):
+        if len(cleaned) == 10:
+            cleaned = "+1" + cleaned
+        elif len(cleaned) == 11 and cleaned.startswith("1"):
+            cleaned = "+" + cleaned
+    return cleaned
+
+
+def _send_inbound_notifications(db: Session, messages_info: list):
+    """Send email + in-app notifications for new inbound messages."""
+    domain = getattr(settings, "INBOUND_MESSAGE_NOTIFY_DOMAIN", "clearpathtx.com")
+    recipients = (
+        db.query(User)
+        .filter(User.is_active == True, User.email.like(f"%@{domain}"))
+        .all()
+    )
+    if not recipients:
+        return
+
+    for msg_info in messages_info:
+        lead_name = msg_info["lead_name"]
+        lead_phone = msg_info["lead_phone"]
+        content = msg_info["content"]
+        lead_id = msg_info["lead_id"]
+        device_phone = msg_info["device_phone"]
+
+        subject = f"New reply from {lead_name} ({lead_phone})"
+        conversation_url = f"{settings.FRONTEND_URL}/messenger/{lead_id}"
+
+        body_html = f"""
+        <html>
+        <head>
+            <style>
+                body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
+                          color: white; padding: 20px; border-radius: 8px 8px 0 0; }}
+                .content {{ background: #f9fafb; padding: 20px; border-radius: 0 0 8px 8px;
+                           border: 1px solid #e5e7eb; }}
+                .message-box {{ background: #fff; border-left: 4px solid #06b6d4; padding: 15px;
+                               margin: 15px 0; border-radius: 4px; }}
+                .btn {{ display: inline-block; background: #667eea; color: white; padding: 12px 24px;
+                       text-decoration: none; border-radius: 6px; margin-top: 15px; }}
+                .footer {{ margin-top: 20px; font-size: 12px; color: #666; }}
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <div class="header">
+                    <h2 style="margin: 0;">New Lead Reply</h2>
+                </div>
+                <div class="content">
+                    <p><strong>{lead_name}</strong> ({lead_phone}) replied to {device_phone}:</p>
+                    <div class="message-box">
+                        <p style="margin: 0;">{content}</p>
+                    </div>
+                    <a href="{conversation_url}" class="btn">View Conversation</a>
+                    <div class="footer">
+                        <p>ClarionLabs.AI Messaging</p>
+                    </div>
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+
+        for user in recipients:
+            try:
+                notification = Notification(
+                    user_id=user.id,
+                    title=f"New reply from {lead_name}",
+                    message=f"{lead_name} ({lead_phone}): {content[:100]}",
+                    notification_type="lead_reply",
+                    severity="info",
+                    extra_data={
+                        "lead_id": lead_id,
+                        "lead_phone": lead_phone,
+                        "device_phone": device_phone,
+                        "conversation_url": f"/messenger/{lead_id}",
+                    },
+                )
+                db.add(notification)
+
+                email_service.send_email(
+                    to_email=user.email,
+                    subject=subject,
+                    body_html=body_html,
+                    body_text=f"{lead_name} ({lead_phone}) replied: {content}\n\nView: {conversation_url}",
+                )
+            except Exception as e:
+                logger.error(f"Failed to notify {user.email} about lead {lead_id}: {e}")
+
+        try:
+            db.commit()
+        except Exception as e:
+            logger.error(f"Failed to commit notifications: {e}")
+            db.rollback()
+
+
+# --- Endpoints ---
+
+@router.post("/inbound-messages", response_model=InboundMessagesResponse)
+def receive_inbound_messages(
+    payload: InboundMessagesRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Receive inbound messages pushed by a Mac Mini agent.
+
+    The agent reads chat.db on the Mac Mini and posts new inbound
+    messages here. Deduplication is done by (phone + timestamp within 5s).
+    """
+    db = get_unscoped_session()
+    try:
+        device_id = payload.device_id
+        received = 0
+        duplicates = 0
+        new_inbound_info = []
+
+        # Look up device phone number from fleet config
+        fleet_manager = None
+        device_phone = None
+        try:
+            from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+            fleet_manager = get_mac_mini_fleet_manager()
+            device = fleet_manager._devices.get(device_id)
+            if device:
+                device_phone = device.phone_number
+        except Exception:
+            logger.warning(f"Could not load fleet manager for device {device_id}")
+
+        apple_epoch = datetime(2001, 1, 1)
+
+        for msg in payload.messages:
+            phone_clean = _normalize_phone(msg.phone_number)
+            content = msg.text
+            if not phone_clean or not content:
+                continue
+
+            # Convert Apple timestamp to datetime
+            message_date = apple_epoch + timedelta(
+                seconds=msg.apple_timestamp / 1_000_000_000
+            )
+
+            # Find lead by phone number
+            lead = (
+                db.query(PowerDialerLead)
+                .filter(
+                    or_(
+                        PowerDialerLead.phone_number == phone_clean,
+                        PowerDialerLead.phone_raw == msg.phone_number,
+                    )
+                )
+                .order_by(PowerDialerLead.created_at.desc())
+                .first()
+            )
+
+            if not lead:
+                logger.warning(f"No lead found for phone {msg.phone_number} (cleaned: {phone_clean})")
+                continue
+
+            # Deduplication: check for existing message within 5s window
+            existing = (
+                db.query(LeadMessage)
+                .filter(
+                    LeadMessage.lead_id == lead.id,
+                    LeadMessage.from_phone == phone_clean,
+                    LeadMessage.direction == "inbound",
+                    LeadMessage.created_at >= message_date - timedelta(seconds=5),
+                    LeadMessage.created_at <= message_date + timedelta(seconds=5),
+                )
+                .first()
+            )
+
+            if existing:
+                duplicates += 1
+                continue
+
+            new_message = LeadMessage(
+                lead_id=lead.id,
+                organization_id=lead.organization_id,
+                direction="inbound",
+                content=content,
+                message_provider="mac_mini",
+                message_provider_id=f"mac_mini_{device_id}_{msg.rowid}",
+                mac_mini_device_id=device_id,
+                mac_mini_phone_number=device_phone,
+                status="received",
+                from_phone=phone_clean,
+                to_phone=device_phone,
+                created_at=message_date,
+                is_read=False,
+            )
+            db.add(new_message)
+            received += 1
+
+            new_inbound_info.append({
+                "lead_id": lead.id,
+                "lead_name": getattr(lead, "full_name", None) or "Unknown",
+                "lead_phone": phone_clean,
+                "content": content,
+                "device_phone": device_phone or f"device-{device_id}",
+                "device_id": device_id,
+            })
+
+        if received > 0:
+            db.commit()
+
+        # Send notifications for new messages
+        if new_inbound_info:
+            try:
+                _send_inbound_notifications(db, new_inbound_info)
+            except Exception as e:
+                logger.error(f"Failed to send inbound notifications: {e}", exc_info=True)
+
+        if received > 0:
+            logger.info(f"Device {device_id}: received {received} new inbound messages, {duplicates} duplicates")
+
+        return InboundMessagesResponse(received=received, duplicates=duplicates)
+
+    except Exception as e:
+        logger.error(f"Error processing inbound messages from device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.get("/outbound-queue/{device_id}", response_model=List[OutboundMessage])
+def get_outbound_queue(
+    device_id: int,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Return queued outbound messages for a specific device.
+
+    The Mac Mini agent polls this endpoint to pick up messages
+    that need to be sent via AppleScript.
+    """
+    db = get_unscoped_session()
+    try:
+        queued = (
+            db.query(LeadMessage)
+            .filter(
+                LeadMessage.status == "queued",
+                LeadMessage.mac_mini_device_id == device_id,
+                LeadMessage.direction == "outbound",
+            )
+            .order_by(LeadMessage.created_at.asc())
+            .limit(10)
+            .all()
+        )
+
+        results = []
+        for msg in queued:
+            phone = msg.to_phone
+            if not phone:
+                # Try to get phone from lead
+                lead = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.id == msg.lead_id
+                ).first()
+                phone = lead.phone_number if lead else None
+
+            if phone:
+                results.append(OutboundMessage(
+                    message_id=msg.id,
+                    phone_number=phone,
+                    content=msg.content,
+                ))
+
+        return results
+
+    except Exception as e:
+        logger.error(f"Error fetching outbound queue for device {device_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.post("/send-result")
+def report_send_result(
+    payload: SendResultRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Report the result of sending a message via AppleScript.
+
+    The Mac Mini agent calls this after attempting to send each
+    queued message, reporting success or failure.
+    """
+    db = get_unscoped_session()
+    try:
+        msg = db.query(LeadMessage).filter(LeadMessage.id == payload.message_id).first()
+        if not msg:
+            raise HTTPException(status_code=404, detail="Message not found")
+
+        if payload.success:
+            msg.status = "sent"
+            msg.sent_at = datetime.now(timezone.utc)
+            if payload.provider_id:
+                msg.message_provider_id = payload.provider_id
+            logger.info(f"Message {payload.message_id} sent successfully by device {msg.mac_mini_device_id}")
+        else:
+            msg.status = "failed"
+            msg.error_message = payload.error or "AppleScript execution failed"
+            logger.warning(f"Message {payload.message_id} failed on device {msg.mac_mini_device_id}: {payload.error}")
+
+        db.commit()
+        return {"status": "ok"}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error reporting send result for message {payload.message_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.post("/heartbeat")
+def device_heartbeat(
+    payload: HeartbeatRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Receive heartbeat from a Mac Mini agent.
+
+    Updates device health status. The health_check_fleet Celery task
+    checks last_health_check timestamps to determine if a device is healthy.
+    """
+    db = get_unscoped_session()
+    try:
+        # Update MacMiniDevice record
+        device = (
+            db.query(MacMiniDeviceModel)
+            .filter(MacMiniDeviceModel.id == payload.device_id)
+            .first()
+        )
+
+        if device:
+            device.is_healthy = payload.messages_app_running
+            device.last_health_check = datetime.now(timezone.utc)
+            device.updated_at = datetime.now(timezone.utc)
+
+        # Log heartbeat
+        health_log = MacMiniHealthLog(
+            device_id=payload.device_id,
+            check_type="heartbeat",
+            status="success" if payload.messages_app_running else "degraded",
+            response_time_ms=0,
+            checked_at=datetime.now(timezone.utc),
+        )
+        db.add(health_log)
+        db.commit()
+
+        # Also update in-memory fleet manager device health
+        try:
+            from app.services.mac_mini_fleet_service import get_mac_mini_fleet_manager
+            fleet = get_mac_mini_fleet_manager()
+            mem_device = fleet._devices.get(payload.device_id)
+            if mem_device:
+                mem_device.is_healthy = payload.messages_app_running
+                mem_device.last_health_check = datetime.now(timezone.utc)
+        except Exception:
+            pass  # Fleet manager may not be initialized in all contexts
+
+        return {"status": "ok", "device_id": payload.device_id}
+
+    except Exception as e:
+        logger.error(f"Error processing heartbeat from device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+# --- Remote Command System ---
+
+ALLOWED_COMMAND_TYPES = {"restart_messages_app", "reboot", "run_diagnostic"}
+
+
+class CreateCommandRequest(BaseModel):
+    device_id: int
+    command_type: str
+    payload: Optional[dict] = None
+
+
+class CommandOut(BaseModel):
+    id: int
+    command_type: str
+    payload: Optional[dict] = None
+
+
+class CommandResultRequest(BaseModel):
+    command_id: int
+    success: bool
+    result: Optional[dict] = None
+    error: Optional[str] = None
+
+
+@router.post("/commands")
+def create_command(
+    payload: CreateCommandRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Create a remote command for a Mac Mini device.
+
+    Supported command_type values: restart_messages_app, reboot, run_diagnostic.
+    The target device's agent will pick this up on its next poll cycle (~15s).
+    """
+    if payload.command_type not in ALLOWED_COMMAND_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid command_type. Allowed: {', '.join(sorted(ALLOWED_COMMAND_TYPES))}",
+        )
+
+    db = get_unscoped_session()
+    try:
+        cmd = MacMiniCommand(
+            device_id=payload.device_id,
+            command_type=payload.command_type,
+            payload=payload.payload,
+            status="pending",
+        )
+        db.add(cmd)
+        db.commit()
+        db.refresh(cmd)
+
+        logger.info(f"Created command {cmd.id}: {payload.command_type} for device {payload.device_id}")
+        return {"status": "ok", "command_id": cmd.id, "device_id": payload.device_id, "command_type": payload.command_type}
+
+    except Exception as e:
+        logger.error(f"Error creating command for device {payload.device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.get("/commands/{device_id}", response_model=List[CommandOut])
+def poll_commands(
+    device_id: int,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Poll for pending commands for a specific device.
+
+    The Mac Mini agent calls this each cycle. Returned commands are
+    marked as 'executing' so they aren't picked up again.
+    """
+    db = get_unscoped_session()
+    try:
+        pending = (
+            db.query(MacMiniCommand)
+            .filter(
+                MacMiniCommand.device_id == device_id,
+                MacMiniCommand.status == "pending",
+            )
+            .order_by(MacMiniCommand.created_at.asc())
+            .limit(5)
+            .all()
+        )
+
+        results = []
+        for cmd in pending:
+            cmd.status = "executing"
+            cmd.started_at = datetime.now(timezone.utc)
+            results.append(CommandOut(
+                id=cmd.id,
+                command_type=cmd.command_type,
+                payload=cmd.payload,
+            ))
+
+        if pending:
+            db.commit()
+            logger.info(f"Device {device_id} picked up {len(results)} commands")
+
+        return results
+
+    except Exception as e:
+        logger.error(f"Error polling commands for device {device_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+@router.post("/command-result")
+def report_command_result(
+    payload: CommandResultRequest,
+    _key: str = Depends(verify_device_key),
+):
+    """
+    Report the result of executing a remote command.
+
+    If a restart_messages_app command succeeds, the device is
+    automatically re-enabled (is_healthy=True, is_active=True).
+    """
+    db = get_unscoped_session()
+    try:
+        cmd = db.query(MacMiniCommand).filter(MacMiniCommand.id == payload.command_id).first()
+        if not cmd:
+            raise HTTPException(status_code=404, detail="Command not found")
+
+        now = datetime.now(timezone.utc)
+        if payload.success:
+            cmd.status = "completed"
+            cmd.result = payload.result
+            logger.info(f"Command {cmd.id} ({cmd.command_type}) completed on device {cmd.device_id}")
+
+            # Auto re-enable device after successful restart
+            if cmd.command_type == "restart_messages_app":
+                device = db.query(MacMiniDeviceModel).filter(MacMiniDeviceModel.id == cmd.device_id).first()
+                if device:
+                    device.is_healthy = True
+                    device.is_active = True
+                    device.updated_at = now
+                    logger.info(f"Device {cmd.device_id} re-enabled after successful Messages.app restart")
+        else:
+            cmd.status = "failed"
+            cmd.error_message = payload.error
+            logger.warning(f"Command {cmd.id} ({cmd.command_type}) failed on device {cmd.device_id}: {payload.error}")
+
+        cmd.completed_at = now
+        db.commit()
+        return {"status": "ok", "command_id": cmd.id}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error reporting command result for {payload.command_id}: {e}", exc_info=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()

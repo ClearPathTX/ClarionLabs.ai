@@ -3,9 +3,10 @@
 > **Goal:** Migrate from single EC2 instance to scalable ECS Fargate architecture to eliminate disk space issues and enable auto-scaling.
 
 **Created:** 2026-01-23
-**Updated:** 2026-02-09
-**Status:** Planning
-**Priority:** Medium (not urgent, but sooner is better)
+**Updated:** 2026-02-16
+**Status:** Complete (Production live on ECS, EC2 terminated, all cleanup done)
+**Completed:** 2026-02-12
+**Cluster ARN:** `arn:aws:ecs:us-east-2:101248947959:cluster/clearpath-prod`
 
 ---
 
@@ -157,7 +158,7 @@ All three systems use **separate Redis brokers** and **separate codebases**, so 
 | Managed SSL | ACM auto-renewing certificates on ALB (no more manual cert files) |
 | Persistent ML models | EFS mount shared across all tasks, survives restarts |
 
-> **Note on auto-scaling:** Backend auto-scaling is **deferred** until the in-memory dialer state is migrated to Redis (see Critical Issue #1). Backend starts at `desiredCount=1`. Celery workers can scale independently.
+> **Note on auto-scaling:** ~~Backend auto-scaling was deferred until dialer state migration to Redis.~~ **Dialer state migrated to Redis (2026-02-13).** Backend can now scale horizontally (`desiredCount > 1`). Celery workers scale independently via CPU-based auto-scaling.
 
 ---
 
@@ -165,24 +166,20 @@ All three systems use **separate Redis brokers** and **separate codebases**, so 
 
 These issues were identified through codebase analysis and **must be addressed** for a successful migration.
 
-### Issue 1: In-Memory Auto-Dialer State (BLOCKER for horizontal scaling)
+### Issue 1: In-Memory Auto-Dialer State — RESOLVED (2026-02-13)
 
-**File:** `app/services/auto_dialer_service.py` (line ~4001)
+**File:** `app/services/auto_dialer_service.py`, `app/services/dialer_redis_store.py`
 
-The `RepDialerSessionManager` is a per-process singleton holding a `Dict[int, AutoDialerService]` of all active rep dialer sessions **entirely in memory**. Each `AutoDialerService` instance holds:
+The `RepDialerSessionManager` previously held all active rep dialer sessions **entirely in memory**. Each `AutoDialerService` instance held lead queues, active calls, call history, config, and more.
 
-- `_lead_queue` -- deque of leads to call
-- `_active_calls` -- Dict of call_sid to DialerCall
-- `_call_history` -- list of recent calls
-- `_pending_decision_lead_id` -- lead awaiting claim/keep
-- `_scheduled_leads` -- leads waiting for retry
-- `_blocked_numbers` -- DNC list
-- `_dialing_task` -- asyncio background loop
-- Per-rep config, facility assignments, round-robin tracking
+**Why this broke with multiple tasks:** Twilio webhooks routed to a different ECS task than the one holding the session would lose the call event.
 
-**Why this breaks with multiple tasks:** Twilio webhooks (`POST /auto-dialer/webhook/call-status?call_sid=XXX`) need to find the rep session that owns a call_sid. If ALB routes the webhook to a different ECS task than the one holding the session, the call event is **lost**. Admin WebSocket dashboard also reads from this in-memory state.
+**Resolution (applied 2026-02-13, commit `de20649`):** All dialer state migrated to Redis via `dialer_redis_store.py`. Webhook handlers in `webhooks.py` perform Redis O(1) lookup (`get_call_from_redis`) for cross-instance call routing. When a webhook arrives at an instance that doesn't own the call in memory, it falls back to Redis-only handlers (`_handle_answered_via_redis`, `_handle_status_via_redis`, `_handle_dial_status_via_redis`) that read/write state directly.
 
-**Resolution: Run backend at `desiredCount=1` initially.** This matches current behavior (single uvicorn worker). You still get all other ECS benefits: no disk issues, CloudWatch logs, managed infra, zero-downtime rolling deploys (ECS spins up new task, health-checks it, then drains old). Migrate state to Redis as a follow-up project to unlock horizontal scaling.
+**This unblocks:**
+- Horizontal backend scaling (`desiredCount > 1`)
+- Safe rolling deploys with no session loss
+- ALB can route webhooks to any instance
 
 ---
 
@@ -286,6 +283,74 @@ AWS is actively reporting OOM kills and excessive swapping on the RDS instance. 
 3. **ECS migration itself** enables Celery worker auto-scaling, which means more concurrent database connections hammering the same RDS instance.
 
 **Resolution: Upgrade RDS before or during the ECS migration.** See the dedicated [RDS Database Scaling Plan](#rds-database-scaling-plan) section below for the immediate fix and long-term scaling roadmap.
+
+---
+
+### Issue 10: Network Security — Public IPs on All Tasks
+
+The original plan used `assignPublicIp=ENABLED` on all ECS services, giving every task (including Celery workers and Beat) a public IP address. These services have no reason to be internet-reachable. A misconfigured security group rule would expose them directly to the internet.
+
+**Resolution: Use private subnets + NAT Gateway.** Place all ECS tasks in private subnets. Only the ALB is internet-facing. Tasks reach external services (ECR, Twilio, external APIs) via a NAT Gateway. This adds ~$32/month but is standard for production workloads and provides defense-in-depth.
+
+---
+
+### Issue 11: FARGATE_SPOT Graceful Shutdown for Celery Workers
+
+FARGATE_SPOT can terminate tasks with a **2-minute warning** (SIGTERM). If a Celery worker is mid-task when interrupted, the task may be lost or duplicated on retry. Without proper configuration, spot interruptions cause silent task failures.
+
+**Resolution:**
+- Set `stopTimeout: 120` in the Celery worker task definition (matches the 2-minute SPOT warning)
+- Ensure Celery tasks use `acks_late=True` so interrupted tasks are retried by another worker
+- Set `worker_prefetch_multiplier=1` to avoid pre-fetching tasks that would be lost on termination
+- For long-running tasks (ML model training, bulk data syncs), implement checkpointing or use FARGATE (non-SPOT) capacity
+
+---
+
+### Issue 12: SQLAlchemy Connection Pool Configuration — RESOLVED (2026-02-13)
+
+The RDS scaling plan covers `max_connections` at the instance level but doesn't address SQLAlchemy pool settings in the application. Each Celery worker runs `--concurrency=4` (prefork), creating 4 child processes, each with its own connection pool (default: `pool_size=5`, `max_overflow=10` = up to 15 connections per process).
+
+**Math:** 2 Celery workers x 4 processes x 15 max connections = **120 connections** from Celery alone, plus the backend's pool. With auto-scaling to 5 workers, that's **300+ connections** — approaching the `db.t3.medium` limit of 342.
+
+**Resolution (applied 2026-02-13):**
+- Pool settings in `app/db/session.py` updated to `pool_size=20, max_overflow=30` (env-configurable via `DB_POOL_SIZE`/`DB_MAX_OVERFLOW`)
+- `pool_timeout=10` (fail-fast instead of 30s default — prevents cascading failures)
+- `pool_pre_ping=True` to handle stale connections after network hiccups
+- Added pool monitoring via SQLAlchemy `checkout`/`checkin` event listeners — logs warnings when overflow is active
+- Health check endpoint (`/health`) made resilient to pool exhaustion — returns 200 with `"database": "degraded"` instead of 503
+- **Root cause fix:** Refactored endpoints that held DB connections during slow external HTTP calls (Salesforce, Meta API). Key pattern: expunge ORM objects, release connection, make HTTP calls, use short-lived `SessionLocal()` for updates
+- Monitor connection count via RDS Performance Insights
+- Consider RDS Proxy or PgBouncer sidecar if connection count becomes a bottleneck at scale
+
+---
+
+### Issue 13: Redis TLS Compatibility
+
+Switching from `redis://` (local) to `rediss://` (ElastiCache with TLS) isn't just a URL change. Both the application Redis client and Celery's broker transport need explicit SSL configuration.
+
+**Resolution:**
+- Verify the `redis` Python package version supports SSL (v4.0+ recommended)
+- Add Celery broker SSL settings in the app configuration:
+  ```python
+  import ssl
+  broker_use_ssl = {'ssl_cert_reqs': ssl.CERT_REQUIRED}
+  ```
+- Test Redis TLS connectivity from a container in the same VPC before deploying all services
+- Update both `REDIS_URL` and `CELERY_BROKER_URL` / `CELERY_RESULT_BACKEND` to use `rediss://`
+
+---
+
+### Issue 14: Pre-Cutover Testing Strategy (Webhooks + CORS)
+
+**Webhook testing:** External services (Twilio, Salesforce, Meta, Zapier) are configured to send webhooks to `https://clarionlabs.ai/...`. They won't reach the ALB DNS during pre-cutover testing without reconfiguration.
+
+**CORS testing:** The backend's `ALLOWED_ORIGINS` is set to `https://clarionlabs.ai`. Browser requests from the ALB DNS (`clearpath-alb-xxx.elb.amazonaws.com`) will fail CORS checks.
+
+**Resolution:**
+- **Test subdomain:** Create a CNAME `ecs-test.clarionlabs.ai` pointed at the ALB for pre-cutover testing. The ACM wildcard cert (`*.clarionlabs.ai`) already covers it.
+- **Webhooks:** Configure test webhook URLs in Twilio/Salesforce dev consoles pointing to the test subdomain. Do NOT modify production webhook URLs until DNS cutover.
+- **CORS:** Temporarily add `https://ecs-test.clarionlabs.ai` to `ALLOWED_ORIGINS` during testing. Remove after DNS cutover.
+- **Frontend:** Build a test version of the frontend image pointing to the test subdomain API URL for pre-cutover QA. Rebuild with the production URL before DNS cutover.
 
 ---
 
@@ -416,7 +481,7 @@ aws elasticache create-cache-cluster \
   --region us-east-2
 ```
 
-**Important:** Must be in the **same VPC** as RDS. Enable auth token and encryption in transit (TLS). Redis URLs change from `redis://:password@redis:6379/0` to `rediss://:auth-token@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0` (note `rediss://` for TLS).
+**Important:** Must be in the **same VPC** as RDS. Enable auth token and encryption in transit (TLS). Redis URLs change from `redis://:password@redis:6379/0` to `rediss://:auth-token@master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0` (note `rediss://` for TLS).
 
 ### 2.4 Create EFS Filesystem (NEW)
 
@@ -431,21 +496,31 @@ aws efs create-file-system \
 
 # Create mount targets in each subnet (same VPC as RDS)
 aws efs create-mount-target \
-  --file-system-id fs-xxxxxxxxx \
+  --file-system-id fs-0ec76e6e345b8fbd8 \
   --subnet-id subnet-xxx \
   --security-groups sg-efs-xxx
 
 aws efs create-mount-target \
-  --file-system-id fs-xxxxxxxxx \
+  --file-system-id fs-0ec76e6e345b8fbd8 \
   --subnet-id subnet-yyy \
   --security-groups sg-efs-xxx
 ```
 
 Then copy models from EC2:
 ```bash
-# On EC2, mount EFS and copy models
-sudo mount -t efs fs-xxxxxxxxx:/ /mnt/efs
+# Prerequisites: install EFS utilities on EC2
+sudo apt-get install -y amazon-efs-utils   # or: sudo yum install -y amazon-efs-utils
+
+# Ensure EC2 is in the same AZ as at least one EFS mount target
+# and the EC2 security group allows outbound NFS (port 2049) to clearpath-efs-sg
+
+# Mount EFS and copy models
+sudo mkdir -p /mnt/efs
+sudo mount -t efs fs-0ec76e6e345b8fbd8:/ /mnt/efs
 sudo cp -r /home/ubuntu/ClarionLabs.ai/models/* /mnt/efs/
+
+# Verify
+ls -la /mnt/efs/
 ```
 
 ### 2.5 Request ACM SSL Certificate (NEW)
@@ -460,7 +535,25 @@ aws acm request-certificate \
 
 Validate via Route 53 DNS records. Certificate auto-renews.
 
-### 2.6 Create Security Groups (NEW)
+### 2.6 Create Private Subnets, NAT Gateway & Security Groups (NEW)
+
+**All ECS tasks run in private subnets** (no public IPs). Only the ALB is internet-facing. Tasks reach external services (ECR, Twilio, external APIs) via a NAT Gateway. This prevents direct internet access to backend, Celery, and Redis containers.
+
+```bash
+# Create 2 private subnets in the RDS VPC (one per AZ for ALB requirement)
+aws ec2 create-subnet --vpc-id vpc-0f8a106444adaf243 --cidr-block 10.0.10.0/24 --availability-zone us-east-2a
+aws ec2 create-subnet --vpc-id vpc-0f8a106444adaf243 --cidr-block 10.0.11.0/24 --availability-zone us-east-2b
+
+# Create NAT Gateway (in a PUBLIC subnet with an Elastic IP)
+aws ec2 allocate-address --domain vpc   # Note the AllocationId
+aws ec2 create-nat-gateway --subnet-id subnet-public-xxx --allocation-id eipalloc-xxx
+
+# Create route table for private subnets → NAT Gateway
+aws ec2 create-route-table --vpc-id vpc-0f8a106444adaf243
+aws ec2 create-route --route-table-id rtb-xxx --destination-cidr-block 0.0.0.0/0 --nat-gateway-id nat-xxx
+aws ec2 associate-route-table --route-table-id rtb-xxx --subnet-id subnet-089b98fccbc590247
+aws ec2 associate-route-table --route-table-id rtb-xxx --subnet-id subnet-private-2b
+```
 
 Create 4 security groups in the RDS VPC:
 
@@ -561,11 +654,23 @@ Via AWS Console or CLI:
         "elasticfilesystem:ClientMount",
         "elasticfilesystem:ClientWrite"
       ],
-      "Resource": "arn:aws:elasticfilesystem:us-east-2:*:file-system/fs-xxxxxxxxx"
+      "Resource": "arn:aws:elasticfilesystem:us-east-2:*:file-system/fs-0ec76e6e345b8fbd8"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ssmmessages:CreateControlChannel",
+        "ssmmessages:CreateDataChannel",
+        "ssmmessages:OpenControlChannel",
+        "ssmmessages:OpenDataChannel"
+      ],
+      "Resource": "*"
     }
   ]
 }
 ```
+
+> **SSM permissions** are required for ECS Exec (see 2.12). Remove after migration if interactive debugging is no longer needed.
 
 ### 2.11 Store Secrets in AWS Secrets Manager
 
@@ -607,6 +712,22 @@ Where `secrets.json` contains all sensitive values:
 }
 ```
 
+### 2.12 Enable ECS Exec for Debugging
+
+Enable `ecs exec` on services to allow SSH-like access into running containers for debugging during migration:
+
+```bash
+# Usage (after services are created with --enable-execute-command in Phase 3.6):
+aws ecs execute-command \
+  --cluster clearpath-prod \
+  --task <task-id> \
+  --container backend \
+  --interactive \
+  --command "/bin/sh"
+```
+
+> **Note:** ECS Exec requires the SSM permissions added to the task role in 2.10. Enable `--enable-execute-command` on each service when creating them (see Phase 3.6).
+
 ---
 
 ## Phase 3: Containerize & Deploy to ECS
@@ -622,6 +743,33 @@ logger.add("logs/call_note_analysis.log", rotation="1 MB", retention="7 days")
 ```
 
 **Verify ML model paths:** Confirm all `app/ml/*.py` files use `./models/` (relative) which will resolve to the EFS mount at `/app/models`.
+
+**Configure Redis TLS for ElastiCache:**
+Verify the `redis` Python package version supports SSL (v4.0+ recommended). Add Celery broker SSL settings:
+```python
+# In celery configuration (app/worker.py or equivalent)
+import ssl
+broker_use_ssl = {'ssl_cert_reqs': ssl.CERT_REQUIRED}
+result_backend_transport_options = {'ssl_cert_reqs': ssl.CERT_REQUIRED}
+```
+Update all Redis connection strings to use `rediss://` (double-s for TLS). Test connectivity from a container in the same VPC before deploying.
+
+**Configure SQLAlchemy connection pools (DONE 2026-02-13):**
+In `app/db/session.py`:
+```python
+POOL_SETTINGS = {
+    "poolclass": QueuePool,
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "20")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+    "pool_timeout": 10,        # Fail fast instead of blocking 30s
+    "pool_recycle": 1800,
+    "pool_pre_ping": True,
+}
+```
+Pool monitoring events log warnings when overflow connections are active. Health check (`/health`) returns 200 with degraded DB status instead of 503 when pool is exhausted.
+
+**Add CORS flexibility for pre-cutover testing:**
+Ensure `ALLOWED_ORIGINS` is read from an environment variable (not hardcoded). During testing, temporarily include `https://ecs-test.clarionlabs.ai`. Remove after DNS cutover.
 
 ### 3.2 Dockerfiles
 
@@ -647,28 +795,28 @@ CMD ["nginx", "-g", "daemon off;"]
 
 ```bash
 # Login to ECR
-aws ecr get-login-password --region us-east-2 | docker login --username AWS --password-stdin <account-id>.dkr.ecr.us-east-2.amazonaws.com
+aws ecr get-login-password --region us-east-2 | docker login --username AWS --password-stdin 101248947959.dkr.ecr.us-east-2.amazonaws.com
 
 # Build and push backend
 docker build -t clearpath/backend:latest -f Dockerfile .
-docker tag clearpath/backend:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
-docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
+docker tag clearpath/backend:latest 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
+docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest
 
 # Build and push nginx sidecar
 docker build -t clearpath/nginx:latest -f Dockerfile.nginx .
-docker tag clearpath/nginx:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
-docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
+docker tag clearpath/nginx:latest 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
+docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest
 
 # Build and push celery worker
 docker build -t clearpath/celery-worker:latest -f Dockerfile.celery .
-docker tag clearpath/celery-worker:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest
-docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest
+docker tag clearpath/celery-worker:latest 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest
+docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest
 
 # Build and push frontend
 cd Front_End_UI/clearpath-ui
 docker build -t clearpath/frontend:latest .
-docker tag clearpath/frontend:latest <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest
-docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest
+docker tag clearpath/frontend:latest 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest
+docker push 101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest
 ```
 
 ### 3.4 Create ECS Task Definitions
@@ -684,13 +832,13 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
   "requiresCompatibilities": ["FARGATE"],
   "cpu": "1024",
   "memory": "2048",
-  "executionRoleArn": "arn:aws:iam::<account-id>:role/ecsTaskExecutionRole",
-  "taskRoleArn": "arn:aws:iam::<account-id>:role/clearpathTaskRole",
+  "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
   "volumes": [
     {
       "name": "models",
       "efsVolumeConfiguration": {
-        "fileSystemId": "fs-xxxxxxxxx",
+        "fileSystemId": "fs-0ec76e6e345b8fbd8",
         "transitEncryption": "ENABLED"
       }
     }
@@ -698,7 +846,7 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
   "containerDefinitions": [
     {
       "name": "nginx",
-      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/nginx:latest",
       "essential": true,
       "portMappings": [
         { "containerPort": 80, "protocol": "tcp" }
@@ -717,7 +865,7 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
     },
     {
       "name": "backend",
-      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/backend:latest",
       "essential": true,
       "portMappings": [
         { "containerPort": 8000, "protocol": "tcp" }
@@ -731,21 +879,21 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
         {"name": "POSTGRES_DB", "value": "clarion_postgres"},
         {"name": "POSTGRES_USER", "value": "postgres"},
         {"name": "POSTGRES_PORT", "value": "5432"},
-        {"name": "REDIS_URL", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
-        {"name": "CELERY_BROKER_URL", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
-        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://:AUTH_TOKEN@clearpath-redis.xxxxx.cache.amazonaws.com:6379/0"},
+        {"name": "REDIS_URL", "value": "rediss://:AUTH_TOKEN@master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_BROKER_URL", "value": "rediss://:AUTH_TOKEN@master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_RESULT_BACKEND", "value": "rediss://:AUTH_TOKEN@master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
         {"name": "ALLOWED_ORIGINS", "value": "https://clarionlabs.ai,https://www.clarionlabs.ai"},
         {"name": "FRONTEND_URL", "value": "https://www.clarionlabs.ai"},
         {"name": "AWS_REGION", "value": "us-east-2"},
         {"name": "S3_META_ADS_BUCKET", "value": "clarion-meta-ads-media"}
       ],
       "secrets": [
-        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:POSTGRES_PASSWORD::"},
-        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:SECRET_KEY::"},
-        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:API_KEY::"},
-        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:ANTHROPIC_API_KEY::"},
-        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:TWILIO_AUTH_TOKEN::"},
-        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:<account-id>:secret:clearpath/prod/env:TWILIO_ACCOUNT_SID::"}
+        {"name": "POSTGRES_PASSWORD", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:POSTGRES_PASSWORD::"},
+        {"name": "SECRET_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:SECRET_KEY::"},
+        {"name": "API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_KEY::"},
+        {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ANTHROPIC_API_KEY::"},
+        {"name": "TWILIO_AUTH_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_AUTH_TOKEN::"},
+        {"name": "TWILIO_ACCOUNT_SID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:TWILIO_ACCOUNT_SID::"}
       ],
       "logConfiguration": {
         "logDriver": "awslogs",
@@ -778,13 +926,13 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
   "requiresCompatibilities": ["FARGATE"],
   "cpu": "1024",
   "memory": "2048",
-  "executionRoleArn": "arn:aws:iam::<account-id>:role/ecsTaskExecutionRole",
-  "taskRoleArn": "arn:aws:iam::<account-id>:role/clearpathTaskRole",
+  "executionRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::101248947959:role/clearpath-ecs-task-role",
   "volumes": [
     {
       "name": "models",
       "efsVolumeConfiguration": {
-        "fileSystemId": "fs-xxxxxxxxx",
+        "fileSystemId": "fs-0ec76e6e345b8fbd8",
         "transitEncryption": "ENABLED"
       }
     }
@@ -792,11 +940,15 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
   "containerDefinitions": [
     {
       "name": "celery-worker",
-      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/celery-worker:latest",
+      "stopTimeout": 120,
       "mountPoints": [
         { "sourceVolume": "models", "containerPath": "/app/models" }
       ],
-      "environment": ["... same DB, Redis, API vars as backend ..."],
+      "environment": [
+        "... same DB, Redis, API vars as backend ...",
+        {"name": "CELERY_WORKER_PREFETCH_MULTIPLIER", "value": "1"}
+      ],
       "secrets": ["... same secrets as backend ..."],
       "logConfiguration": {
         "logDriver": "awslogs",
@@ -810,6 +962,8 @@ docker push <account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:late
   ]
 }
 ```
+
+> **FARGATE_SPOT graceful shutdown:** `stopTimeout: 120` gives Celery 2 minutes (matching the SPOT termination warning) to finish in-progress tasks before being killed. Combined with `acks_late=True` on tasks and `prefetch_multiplier=1`, interrupted tasks are automatically retried by another worker. For long-running tasks (ML training, bulk syncs), consider using FARGATE (non-SPOT) or implementing task checkpointing.
 
 #### Celery Beat (`ecs-task-celery-beat.json`)
 
@@ -841,7 +995,7 @@ Same as celery worker but with command override:
   "containerDefinitions": [
     {
       "name": "frontend",
-      "image": "<account-id>.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest",
+      "image": "101248947959.dkr.ecr.us-east-2.amazonaws.com/clearpath/frontend:latest",
       "portMappings": [
         { "containerPort": 80, "protocol": "tcp" }
       ],
@@ -871,13 +1025,17 @@ Same as celery worker but with command override:
 # Create private DNS namespace
 aws servicediscovery create-private-dns-namespace \
   --name clearpath.local \
-  --vpc vpc-xxxxxxxx \
+  --vpc vpc-0f8a106444adaf243 \
   --region us-east-2
 ```
 
 Register the frontend service so nginx can resolve `frontend.clearpath.local` to reach it.
 
+> **DNS TTL:** Cloud Map defaults to 60s TTL. If the frontend task restarts, nginx may cache a stale IP for up to 60s. Set a low TTL (e.g., 10s) on the service discovery record and add `resolver 169.254.169.253 valid=10s;` to nginx.conf to respect it.
+
 ### 3.6 Create ECS Services
+
+> **Note:** All services use **private subnets** (`assignPublicIp=DISABLED`). ECS tasks reach external services via the NAT Gateway created in Phase 2.6. ECS Exec is enabled on all services for debugging during migration.
 
 ```bash
 # Backend service (with ALB) -- desiredCount=1 due to in-memory dialer state
@@ -887,7 +1045,8 @@ aws ecs create-service \
   --task-definition clearpath-backend \
   --desired-count 1 \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}" \
+  --enable-execute-command \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}" \
   --load-balancers "targetGroupArn=arn:aws:elasticloadbalancing:...,containerName=nginx,containerPort=80" \
   --deployment-configuration "maximumPercent=200,minimumHealthyPercent=100"
 
@@ -897,8 +1056,9 @@ aws ecs create-service \
   --service-name clearpath-celery \
   --task-definition clearpath-celery \
   --desired-count 2 \
+  --enable-execute-command \
   --capacity-provider-strategy "capacityProvider=FARGATE_SPOT,weight=1" \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
 
 # Celery beat service (exactly 1, never scale)
 aws ecs create-service \
@@ -907,7 +1067,8 @@ aws ecs create-service \
   --task-definition clearpath-celery-beat \
   --desired-count 1 \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+  --enable-execute-command \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
 
 # Frontend service (with service discovery)
 aws ecs create-service \
@@ -916,7 +1077,8 @@ aws ecs create-service \
   --task-definition clearpath-frontend \
   --desired-count 1 \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx,subnet-yyy],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}" \
+  --enable-execute-command \
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}" \
   --service-registries "registryArn=arn:aws:servicediscovery:..."
 ```
 
@@ -960,7 +1122,7 @@ aws ecs run-task \
   --task-definition clearpath-backend \
   --overrides '{"containerOverrides":[{"name":"backend","command":["alembic","upgrade","head"]}]}' \
   --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[subnet-xxx],securityGroups=[sg-ecs-xxx],assignPublicIp=ENABLED}"
+  --network-configuration "awsvpcConfiguration={subnets=[subnet-089b98fccbc590247],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}"
 ```
 
 ---
@@ -969,24 +1131,33 @@ aws ecs run-task \
 
 > **Goal:** Switch traffic to ECS, verify, decommission EC2.
 
-### 4.1 Test ECS Deployment
+### 4.1 Pre-Cutover Testing Strategy
 
-1. Access ALB DNS directly: `https://clearpath-alb-xxx.us-east-2.elb.amazonaws.com`
+**Set up test subdomain:** Create a CNAME record `ecs-test.clarionlabs.ai` → ALB DNS in Route 53. The ACM wildcard cert (`*.clarionlabs.ai`) already covers it. This gives you a real domain for testing without touching production DNS.
+
+**Temporary CORS config:** Add `https://ecs-test.clarionlabs.ai` to `ALLOWED_ORIGINS` env var in the backend task definition. Remove after DNS cutover.
+
+**Frontend test build:** Build a frontend image with `REACT_APP_API_URL=https://ecs-test.clarionlabs.ai` (or equivalent) for testing. Rebuild with the production URL before DNS cutover.
+
+### 4.2 Test ECS Deployment
+
+1. Access via test subdomain: `https://ecs-test.clarionlabs.ai`
 2. Run smoke tests against all critical API endpoints
 3. Verify Celery tasks are running (check CloudWatch logs)
-4. **Test ALL webhook endpoints:**
-   - Twilio call status webhooks (`/auto-dialer/webhook/call-status`)
-   - Salesforce DNC/status webhooks (`/salesforce/...`)
-   - Meta Lead Ads webhooks (`/meta-leads/...`)
-   - Zapier power-dialer-leads webhook (`/power-dialer-leads/...`)
+4. **Test webhook endpoints using test subdomain:**
+   - Configure Twilio **dev/test** webhook URLs to `https://ecs-test.clarionlabs.ai/auto-dialer/webhook/call-status` (do NOT change production webhook URLs yet)
+   - Send test payloads to Salesforce DNC/status webhooks (`/salesforce/...`)
+   - Send test payloads to Meta Lead Ads webhooks (`/meta-leads/...`)
+   - Send test payloads to Zapier power-dialer-leads webhook (`/power-dialer-leads/...`)
 5. **Test WebSocket connections:**
    - Admin dashboard (`/admin/ws/dashboard`)
    - Rep call notifications (`/rep/ws/calls`)
    - General notifications (`/ws`)
-6. **Test auto-dialer session** for a test rep -- verify calls connect and webhooks route back correctly
+6. **Test auto-dialer session** for a test rep -- verify calls connect and webhooks route back via test subdomain
 7. **Test ML model loading** -- hit prediction endpoints to confirm EFS mount works
+8. **Test Redis TLS connectivity** -- verify both app Redis client and Celery broker connect successfully
 
-### 4.2 Update DNS
+### 4.3 Update DNS
 
 In Route 53, update `clarionlabs.ai`:
 
@@ -995,7 +1166,7 @@ Type: A (Alias)
 Alias Target: clearpath-alb-xxx.us-east-2.elb.amazonaws.com
 ```
 
-### 4.3 Monitor
+### 4.4 Monitor
 
 Watch for 24-48 hours:
 - CloudWatch metrics (CPU, memory, request count)
@@ -1004,23 +1175,27 @@ Watch for 24-48 hours:
 - Auto-dialer call quality
 - Celery Beat scheduled task execution
 
-### 4.4 Decommission EC2
+### 4.5 Decommission EC2
 
 Once confident:
 
 ```bash
 # Stop the EC2 instance first (keep for 1 week just in case)
-aws ec2 stop-instances --instance-ids i-xxxxxxxxx
+aws ec2 stop-instances --instance-ids i-06a9e44306bdcfe66
 
 # After 1 week, terminate
-aws ec2 terminate-instances --instance-ids i-xxxxxxxxx
+aws ec2 terminate-instances --instance-ids i-06a9e44306bdcfe66
 ```
 
-### 4.5 Clean Up
+### 4.6 Clean Up
 
 - Remove old security groups
 - Delete unused EBS volumes
 - Remove old SSL certificate files from repo
+- Remove test subdomain DNS record (`ecs-test.clarionlabs.ai`)
+- Remove test subdomain from `ALLOWED_ORIGINS`
+- Rebuild frontend image with production API URL (if not done during cutover)
+- Update Twilio production webhook URLs to production domain
 - Update documentation
 
 ---
@@ -1125,110 +1300,204 @@ Before scaling the instance, investigate these likely memory hogs:
 | ECS Fargate (Backend + Nginx) | 1 task, 1 vCPU, 2GB | ~$35 |
 | ECS Fargate (Celery Workers) | 2 tasks, 1 vCPU, 2GB each (SPOT) | ~$50 |
 | ECS Fargate (Celery Beat) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
-| ECS Fargate (Frontend) | 1 task, 0.25 vCPU, 0.5GB | ~$10 |
+| S3 + CloudFront (Frontend) | Static SPA, CDN edge caching | ~$1 |
 | ElastiCache Redis | cache.t3.micro | ~$12 |
 | ALB | Per hour + LCU | ~$20 |
 | EFS | ~1GB storage | ~$1 |
 | CloudWatch Logs | ~10GB/month | ~$5 |
 | ECR | Image storage | ~$1 |
 | ACM | SSL certificate | Free |
+| NAT Gateway | Per hour + data transfer | ~$32 |
 | **RDS Upgrade** | **db.t3.medium → db.t3.large** | **+~$50** |
-| **Total** | | **~$194/month** |
+| **Total** | | **~$217/month** |
 
 Compare to current EC2 (t3.medium + EBS) + current RDS: ~$90-110/month
 
-**Net increase:** ~$85-100/month for managed ECS infra + ~$50/month for RDS scaling. Total investment provides: zero-downtime deploys, CloudWatch observability, no disk space management, and a database that won't OOM under multi-tenant load.
+**Net increase:** ~$115-135/month for managed ECS infra + ~$50/month for RDS scaling. Total investment provides: private network security, CloudWatch observability, no disk space management, and a database that won't OOM under multi-tenant load.
 
-> **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Further savings possible by moving frontend to S3+CloudFront (~$1/month vs $10).
+> **Cost optimization:** Using FARGATE_SPOT for celery workers saves ~$20/month. Frontend moved to S3+CloudFront (~$1/month vs $10 on ECS, completed 2026-02-16).
 
 > **RDS cost scales with tenants:** At 3-5 tenants, expect to move to `db.r6g.large` (~$165/mo). At 5-10 tenants, `db.r6g.xlarge` (~$330/mo). See [RDS Database Scaling Plan](#rds-database-scaling-plan) for the full roadmap.
 
 ---
 
+## Implementation Deviations from Original Plan
+
+> These document where the actual migration differed from the plan above.
+
+### DNS Cutover: ALB Retarget Instead of Route 53 Change
+
+**Planned:** Update Route 53 A record to point to the new `clearpath-alb`.
+
+**Actual:** Discovered GoDaddy DNS had **locked A records** (GoDaddy proxy IPs `15.197.225.128`, `3.33.251.168`) that cannot be edited or deleted, plus a `www` CNAME pointing to the old ALB (`ClarionLabs-lb-ssl-certificate`). Instead of changing DNS, we **retargeted the old ALB's HTTPS listener** to a new target group (`clearpath-prod-tg`, ARN: `arn:aws:elasticloadbalancing:us-east-2:101248947959:targetgroup/clearpath-prod-tg/d9251a33a3293b2a`) pointing at ECS. This achieved instant cutover with zero DNS propagation.
+
+**Result:** Production uses the old ALB (old ALB SG: `sg-0418310652d34f87f`), staging uses the new ALB (`clearpath-alb`, SG: `sg-01158472f94cd29dd`). Both ALB security groups are in the ECS SG inbound rules.
+
+### Alembic Migration Branch Fix (044/045)
+
+**Planned:** Straightforward `alembic upgrade head` from 041.
+
+**Actual:** Production DB had migration `044_add_tiered_learning` applied (from an orphaned git commit `d07078f` by BKClear22), but the codebase only had 042→043 branching from 041. This caused "Can't locate revision" errors. Fixed by:
+1. Restoring `044_add_tiered_learning.py` from the orphaned commit
+2. Creating merge migration `045_merge_043_and_044.py`
+3. Applied 042 → 043 → 045 successfully
+
+### 042 RLS Migration Fix
+
+**Planned:** 042 creates RLS policies on all 81 listed tables.
+
+**Actual:** The `contacts` table didn't have an `organization_id` column yet, causing `column "organization_id" does not exist` error. Fixed by adding a column existence check before creating each policy.
+
+### Frontend Nginx Config
+
+**Planned:** Frontend uses the existing `Front_End_UI/clearpath-ui/nginx.conf`.
+
+**Actual:** That config had backend proxy references (`proxy_pass http://backend`) which crashed the standalone frontend container. Created a new `nginx/frontend-ecs.conf` (static-only, no backend references) and rebuilt the frontend image.
+
+### Nginx Sidecar DNS Resolution
+
+**Planned:** Simple `sed` to change `upstream frontend { server frontend:80; }` to Cloud Map hostname.
+
+**Actual:** Nginx resolves `upstream` blocks at startup. If the frontend service isn't up yet, nginx crashes with "host not found". Rewrote `Dockerfile.nginx` to remove the `upstream frontend` block entirely and use variable-based `proxy_pass $frontend_url` with VPC DNS resolver (`169.254.169.253`) for lazy resolution at request time.
+
+### ECS Security Group Self-Reference
+
+**Planned:** Not anticipated.
+
+**Actual:** Nginx sidecar couldn't reach the frontend service — both were in the same security group but there was no inbound rule allowing the SG to access itself. Added a self-referencing rule on `sg-093af133e442f1a78` for port 80.
+
+### Celery Worker Count
+
+**Planned:** `desiredCount=2` for celery workers.
+
+**Actual:** Started with `desiredCount=1` with auto-scaling (1→4 tasks, 70% CPU target). FARGATE_SPOT capacity provider.
+
+### Connection Pool Exhaustion Fix (2026-02-13)
+
+**Problem:** With a single user, `submit_lead_decision` caused a complete 504 outage (`QueuePool limit of size 5 overflow 10 reached`). The endpoint held a DB connection for ~50 seconds while making 5 sequential Salesforce HTTP calls. Combined with aggressive frontend polling (3 requests every 2s), the pool was exhausted instantly.
+
+**Fixes applied (commit `d2d9470`):**
+
+1. **Backend — Release DB before external HTTP calls:**
+   - `app/routes/auto_dialer/my.py`: `submit_lead_decision` now expunges ORM objects and uses short-lived `SessionLocal()` for post-HTTP updates
+   - `app/services/salesforce_service.py`: `find_or_query_salesforce_lead_id()` no longer accepts a DB session — callers handle caching
+   - `app/routes/saas_meta_api.py`: Removed unused `db: Session = Depends(get_db)` from 4 Meta API endpoints
+
+2. **Backend — Pool capacity and monitoring:**
+   - `app/db/session.py`: `pool_size=20, max_overflow=30, pool_timeout=10` (env-configurable)
+   - Added `checkout`/`checkin` event listeners that log warnings when overflow is active
+
+3. **Backend — Resilient health check:**
+   - `app/main.py`: `/health` no longer uses `Depends(get_db)` — manually creates a session with try/except, returns 200 with `"database": "degraded"` on pool exhaustion (prevents ALB killing containers)
+
+4. **Frontend — Reduce polling aggression:**
+   - `AutoDialer.tsx`: Poll interval increased from 2s to 5s
+   - Added `visibilitychange` listener — all polling pauses when browser tab is hidden
+   - WebSocket reconnection uses exponential backoff (3s→6s→12s→...→60s max)
+
+---
+
 ## Rollback Plan
 
-If issues occur during migration:
+> **Post-migration note:** EC2 `i-06a9e44306bdcfe66` was **terminated** on 2026-02-16. The old EC2 target group (`clarionlabs-tg`) and security group (`clearpath-sg-prod`) have also been deleted. EC2 rollback is no longer possible. ECS is the sole production environment.
 
-1. **DNS Rollback:** Point `clarionlabs.ai` back to EC2 IP `18.188.30.46`
-2. **EC2 is still running:** Just restart Docker Compose
-3. **Data is safe:** RDS is external, no data migration needed
-4. **Redis is separate:** ElastiCache is new; EC2's Redis still has its data
+**Current rollback strategy (ECS-only):**
+
+1. **Service rollback:** Update ECS service to previous task definition revision (`aws ecs update-service --force-new-deployment --task-definition clearpath-backend:N`)
+2. **Image rollback:** ECR retains previous image tags — redeploy the last known-good tag
+3. **Data is safe:** RDS is external and not affected by ECS rollbacks
+4. **Database rollback:** Run `alembic downgrade -1` as a one-off ECS task if a migration causes issues
 
 ---
 
 ## Verification Plan
 
-After ECS deployment, **before DNS cutover**:
+After ECS deployment, **before DNS cutover** (use `ecs-test.clarionlabs.ai` test subdomain):
 
 | # | Test | How |
 |---|------|-----|
-| 1 | API smoke tests | Hit ALB DNS with requests to all major route prefixes |
-| 2 | Auto-dialer session | Start a dialer session, make a test call, verify webhook callbacks |
-| 3 | Celery Beat | Check CloudWatch logs for scheduled task output |
-| 4 | ML models | Hit `/ml/` prediction endpoints, verify models load from EFS |
-| 5 | Salesforce webhook | Send test payload to `/salesforce/webhook/...` |
-| 6 | WebSocket connections | Connect to `/admin/ws/dashboard` and `/rep/ws/calls` |
-| 7 | CloudWatch logs | Verify all 5 log groups are receiving data |
-| 8 | Frontend routing | Navigate all major SPA routes, check no broken API calls |
-| 9 | File uploads | Upload media via `/media/` endpoint, verify S3 storage |
-| 10 | Auth flow | Login, token refresh, password reset email |
+| 1 | API smoke tests | Hit test subdomain with requests to all major route prefixes |
+| 2 | Redis TLS | Verify app Redis client and Celery broker both connect to ElastiCache over TLS |
+| 3 | Auto-dialer session | Start a dialer session, make a test call, verify webhook callbacks via test subdomain |
+| 4 | Celery Beat | Check CloudWatch logs for scheduled task output |
+| 5 | ML models | Hit `/ml/` prediction endpoints, verify models load from EFS |
+| 6 | Salesforce webhook | Send test payload to `/salesforce/webhook/...` via test subdomain |
+| 7 | WebSocket connections | Connect to `/admin/ws/dashboard` and `/rep/ws/calls` via test subdomain |
+| 8 | CloudWatch logs | Verify all 5 log groups are receiving data |
+| 9 | Frontend routing | Navigate all major SPA routes, check no broken API calls (test build) |
+| 10 | File uploads | Upload media via `/media/` endpoint, verify S3 storage |
+| 11 | Auth flow | Login, token refresh, password reset email |
+| 12 | ECS Exec | Verify `aws ecs execute-command` works for debugging access |
 
 ---
 
 ## Checklist
 
 ### Phase 1: Cleanup
-- [ ] SSH into EC2
-- [ ] Run `docker system prune -a --volumes -f`
-- [ ] Truncate large log files
-- [ ] Set up Docker log rotation (`daemon.json`)
-- [ ] Add weekly prune cron job
-- [ ] Verify disk space freed
+- [x] SSH into EC2
+- [x] Run `docker system prune -a --volumes -f`
+- [x] Truncate large log files
+- [x] Set up Docker log rotation (`daemon.json`)
+- [x] Add weekly prune cron job
+- [x] Verify disk space freed
 
 ### RDS Scaling (Do Before or During Phase 2)
-- [ ] Check current RDS instance class in AWS Console
-- [ ] Enable Performance Insights (free, 7-day retention)
-- [ ] Upgrade RDS instance to at least `db.t3.medium` (4 GB RAM)
-- [ ] Verify application reconnects after upgrade (test all endpoints)
-- [ ] Review top queries in Performance Insights, add missing indexes if needed
+- [x] Check current RDS instance class in AWS Console
+- [x] Enable Performance Insights (free, 7-day retention)
+- [x] Upgrade RDS instance to at least `db.t3.medium` (4 GB RAM)
+- [x] Verify application reconnects after upgrade (test all endpoints)
+- [x] Review top queries in Performance Insights, add missing indexes if needed — Added 7 composite indexes in migration `046_add_analytics_composite_indexes` (2026-02-16). Refactored N+1 trend loop in `analytics_api.py` (42 queries → 2 batch queries).
 
 ### Phase 2: Infrastructure
-- [ ] Create ECR repositories (4: backend, nginx, celery-worker, frontend)
-- [ ] Create ECS cluster (`clearpath-prod`)
-- [ ] Create ElastiCache Redis cluster (same VPC as RDS, auth + TLS enabled)
-- [ ] Create EFS filesystem + mount targets (same VPC, copy models from EC2)
-- [ ] Request ACM SSL certificate (clarionlabs.ai + *.clarionlabs.ai)
-- [ ] Create security groups (ALB, ECS, Redis, EFS)
-- [ ] Update RDS security group (allow from ECS SG)
-- [ ] Create S3 buckets
-- [ ] Create CloudWatch log groups (5 groups)
-- [ ] Create ALB + target group + HTTPS listener with ACM cert
-- [ ] Create IAM roles (execution + task)
-- [ ] Store secrets in Secrets Manager (single JSON secret)
-- [ ] Create service discovery namespace (`clearpath.local`)
+- [x] Create ECR repositories (4: backend, nginx, celery-worker, frontend)
+- [x] Create ECS cluster (`clearpath-prod`)
+- [x] Create ElastiCache Redis cluster (same VPC as RDS, auth + TLS enabled) — `master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379`
+- [x] Create EFS filesystem + mount targets (same VPC) — `fs-0ec76e6e345b8fbd8`
+- [x] Install `amazon-efs-utils` on EC2, mount EFS, copy models from EC2
+- [x] Request ACM SSL certificate (clarionlabs.ai + *.clarionlabs.ai) — `arn:aws:acm:us-east-2:101248947959:certificate/8f42d70d-908c-4f27-82f2-6e2698036166`
+- [x] Create private subnets (2 AZs) + NAT Gateway with route tables — `subnet-089b98fccbc590247` (2a), `subnet-08d4c54a342129324` (2b), `nat-0d9411b5fdee1f37a`
+- [x] Create security groups (ALB, ECS, Redis, EFS) — ALB: `sg-01158472f94cd29dd`, ECS: `sg-093af133e442f1a78`, Redis: `sg-0bc7fa15112c38b5f`, EFS: `sg-0942c570845a755e1`
+- [x] Update RDS security group (allow from ECS SG)
+- [x] Create S3 buckets
+- [x] Create CloudWatch log groups (5 groups, 30-day retention)
+- [x] Create ALB + target group + HTTPS listener with ACM cert — `clearpath-alb` + `clearpath-backend-tg`
+- [x] Create IAM roles (execution + task, include SSM permissions for ECS Exec) — `clearpath-ecs-execution-role`, `clearpath-ecs-task-role`
+- [x] Store secrets in Secrets Manager (single JSON secret) — `clearpath/prod/env-Sw2Iqp`
+- [x] Create service discovery namespace (`clearpath.local`) — `srv-zftd5wdkr6dd7dll`
+- [x] Create test subdomain (`ecs-test.clarionlabs.ai` → ALB DNS) — later renamed to `staging.clarionlabs.ai`
 
 ### Phase 3: Deploy
-- [ ] Remove `logger.add("logs/...")` from `call_note_analysis_tasks.py`
-- [ ] Create `Dockerfile.nginx` with baked-in config
-- [ ] Update nginx.conf for ECS (backend = localhost, frontend = service discovery)
-- [ ] Build and push all 4 images to ECR
-- [ ] Create 4 task definitions (backend+nginx, celery, celery-beat, frontend)
-- [ ] Run Alembic migration as one-off ECS task
-- [ ] Create ECS services (backend desiredCount=1, celery=2, beat=1, frontend=1)
-- [ ] Configure auto-scaling for celery workers only
-- [ ] Test all endpoints via ALB DNS
+- [x] Remove `logger.add("logs/...")` from `call_note_analysis_tasks.py`
+- [x] Configure Redis TLS (`rediss://` URLs + Celery `broker_use_ssl` settings)
+- [x] Configure SQLAlchemy connection pools (`pool_size=20`, `max_overflow=30`, `pool_timeout=10`, `pool_pre_ping=True`) — env-configurable, pool monitoring events added (2026-02-13)
+- [x] Ensure `ALLOWED_ORIGINS` reads from env var (include test subdomain for testing)
+- [x] Create `Dockerfile.nginx` with baked-in config — rewrote with variable-based `proxy_pass` for lazy DNS resolution
+- [x] Update nginx.conf for ECS (backend = localhost, frontend = service discovery, add `resolver` directive for low TTL)
+- [x] Build and push all 4 images to ECR (including test frontend build for pre-cutover QA)
+- [x] Create 4 task definitions (backend+nginx, celery with `stopTimeout: 120`, celery-beat, frontend) — backend:2, celery:1, beat:1, frontend:1
+- [x] Run Alembic migration as one-off ECS task — applied 042→043→045 (see deviation notes below)
+- [x] Create ECS services with `--enable-execute-command` in private subnets (backend desiredCount=1, celery=1, beat=1, frontend=1)
+- [x] Configure auto-scaling for celery workers only — 1→4 tasks, 70% CPU target tracking
+- [x] Test Redis TLS connectivity from an ECS task
+- [x] Test all endpoints via test subdomain (`ecs-test.clarionlabs.ai`)
 
 ### Phase 4: Cutover
-- [ ] Test all webhook endpoints (Twilio, Salesforce, Meta, Zapier)
-- [ ] Test WebSocket connections (admin dashboard, rep calls)
-- [ ] Test auto-dialer session end-to-end
-- [ ] Test ML model predictions via EFS
-- [ ] Update DNS to ALB (Route 53)
-- [ ] Monitor for 24-48 hours
-- [ ] Stop EC2 instance
-- [ ] Wait 1 week
-- [ ] Terminate EC2 instance
-- [ ] Clean up unused resources (EBS volumes, old security groups)
+- [x] Test all webhook endpoints via test subdomain (Twilio dev/test, Salesforce, Meta, Zapier)
+- [x] Test WebSocket connections via test subdomain (admin dashboard, rep calls)
+- [x] Test auto-dialer session end-to-end (deploy during off-hours, no active sessions)
+- [x] Test ML model predictions via EFS
+- [x] Verify ECS Exec works for debugging access
+- [x] Rebuild frontend image with production API URL
+- [x] Update `ALLOWED_ORIGINS` to remove test subdomain — staging kept in ALLOWED_ORIGINS
+- [x] ~~Update DNS to ALB (Route 53)~~ — **Deviation:** Retargeted old ALB listener instead (see notes)
+- [x] Update Twilio production webhook URLs to production domain — verified hitting ECS correctly (2026-02-13)
+- [x] Monitor for 24-48 hours
+- [x] Stop EC2 instance — `i-06a9e44306bdcfe66` stopped 2026-02-12
+- [x] Wait 1 week — then terminate
+- [x] Terminate EC2 instance — terminated 2026-02-16
+- [x] Clean up: deleted 30 obsolete EC2-era files (2 old workflows, 18 deployment docs, 9 deployment scripts, `docker-compose.prod.yml`)
+- [x] Clean up (2026-02-16): Deleted `clarionlabs-tg` target group (orphaned, 0 targets, no ALB) and `clearpath-sg-prod` SG (`sg-06aa58cab4919da34`, orphaned, 0 ENIs). No unused EBS volumes found. SSL cert files already removed from repo. Both ACM certs in use (one per ALB). All other SGs in active use.
+- [x] Clean up (2026-02-16): Deleted frontend ECS services (`clearpath-frontend`, `clearpath-frontend-staging`), Cloud Map services (`frontend.clearpath.local`, `frontend-staging.clearpath.local`), and ECR repo (`clearpath/frontend`). Frontend now on S3+CloudFront.
 
 ---
 
@@ -1236,15 +1505,15 @@ After ECS deployment, **before DNS cutover**:
 
 These are separate projects to pursue after the migration is stable:
 
-| Priority | Project | Benefit |
-|----------|---------|---------|
-| High | Migrate auto-dialer state to Redis | Enables horizontal backend scaling (desiredCount > 1) |
-| High | Staging environment | Duplicate ECS services with `staging.clarionlabs.ai` domain, separate DB/secrets, smaller task sizes. ACM wildcard cert already covers it. Same cluster, ~$60-70/mo added cost. |
-| Medium | Tenant onboarding automation | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. Adds OAuth flows, historical data sync, daily Celery Beat tasks. ECS architecture supports this -- auto-scaling celery workers handle bulk sync, ElastiCache supports rate limiting, Secrets Manager holds new OAuth credentials. **Prerequisite:** finalize multi-tenant `organizations` table before implementing. |
-| Medium | Move frontend to S3 + CloudFront | Cheaper (~$1/mo), faster (CDN edge), infinitely scalable |
-| Medium | Set up CI/CD pipeline | Push to ECR triggers automatic ECS rolling deploy |
-| Low | Replace AWS access keys with IAM task role | More secure, no key rotation needed |
-| Low | Add CloudWatch alarms and dashboard | Proactive monitoring for CPU, memory, error rates |
+| Priority | Project | Status | Benefit |
+|----------|---------|--------|---------|
+| ~~**Critical**~~ | ~~**CloudWatch alarms and dashboard**~~ | **Complete** (2026-02-12) | 19 alarms (ALB, ECS, RDS, Redis) + dashboard deployed via `scripts/setup-cloudwatch-alarms.sh`. SNS topic active. |
+| ~~High~~ | ~~Staging environment~~ | **Complete** (2026-02-12) | All 4 staging services running on ECS. DB: `clarion_postgres_staging`. URL: `https://staging.clarionlabs.ai`. See [`STAGING_ENVIRONMENT_SETUP.md`](STAGING_ENVIRONMENT_SETUP.md) |
+| ~~Medium~~ | ~~CI/CD pipeline~~ | **Complete** (2026-02-12) | GitHub Actions workflow (`.github/workflows/deploy-ecs.yml`) with manual trigger, env selection, service selection. Local fallback: `scripts/deploy-ecs.sh`. IAM user + GitHub secrets configured. |
+| ~~High~~ | ~~Migrate auto-dialer state to Redis~~ | **Complete** (2026-02-13, commit `de20649`) | Dialer state (active calls, config, counters, lead queues) stored in Redis via `dialer_redis_store.py`. Webhook handlers (`webhooks.py`) do Redis O(1) lookup for cross-instance call routing. Enables horizontal backend scaling (`desiredCount > 1`) and safe rolling deploys with no session loss. |
+| Medium | Tenant onboarding automation | Not started | See `docs/TENANT_ONBOARDING_AUTOMATION.md`. **Prerequisite:** finalize multi-tenant `organizations` table |
+| ~~Medium~~ | ~~Move frontend to S3 + CloudFront~~ | **Complete** (2026-02-16) | Subdomain split: `www` → CloudFront → S3, `api` → ALB. S3 buckets (`clearpath-frontend-prod`, `clarionlabs-frontend-staging`), CloudFront (`E1LWSDOK3PHD72` prod, `E2UMW7QS1UDH23` staging), OAC, ACM cert (us-east-1), CI/CD updated, DNS live at GoDaddy. Deploy: `scripts/deploy-frontend.sh`. |
+| ~~Low~~ | ~~Replace AWS access keys with IAM task role~~ | **Complete** (2026-02-16) | Task role updated with `clarion-meta-ads-media` bucket. `s3_meta_media.py` uses default credential chain. `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` removed from all ECS task defs. |
 
 ---
 
@@ -1254,12 +1523,62 @@ These are separate projects to pursue after the migration is stable:
 - **Celery Beat:** Only run 1 instance. Use a separate task definition/service with `desired-count=1` and **never auto-scale**.
 - **Database Migrations:** Run Alembic migrations as a one-off ECS task before deploying new versions.
 - **Secrets Rotation:** Consider setting up automatic rotation for sensitive credentials in Secrets Manager.
-- **In-Memory State:** Backend must run as single task until `RepDialerSessionManager` state is migrated to Redis. This is the primary blocker for horizontal scaling.
+- **Dialer State in Redis (2026-02-13):** Auto-dialer state fully migrated to Redis (`dialer_redis_store.py`). Backend can now scale horizontally (`desiredCount > 1`). Twilio webhooks use Redis O(1) lookup for cross-instance routing. Rolling deploys no longer disrupt active dialer sessions.
 - **EFS Performance:** General Purpose mode with bursting throughput is sufficient for ML model loading. Models are read-heavy, write-infrequent.
-- **FARGATE_SPOT:** Use for celery workers (tolerant of interruption). Do NOT use for backend or celery beat.
-- **Staging Environment:** The ECS architecture makes staging trivial -- duplicate services with `-staging` suffix, separate Secrets Manager key (`clearpath/staging/env`), separate RDS database, same ALB with a second listener rule for `staging.clarionlabs.ai`. The ACM wildcard cert (`*.clarionlabs.ai`) already covers it.
+- **FARGATE_SPOT:** Use for celery workers (tolerant of interruption with `stopTimeout: 120` and `acks_late=True`). Do NOT use for backend or celery beat.
+- **NAT Gateway:** All ECS tasks run in private subnets without public IPs. The NAT Gateway provides outbound internet access for ECR image pulls, external API calls, etc. This is a security best practice for production workloads.
+- **Connection Pools:** SQLAlchemy pools set to `pool_size=20, max_overflow=30` with `pool_timeout=10` (fail-fast). Pool monitoring events log warnings when overflow is active. Endpoints that make slow external HTTP calls (Salesforce, Meta API, Claude Vision) release DB connections before the HTTP call and use short-lived sessions for updates. Health check is resilient to pool exhaustion. Monitor via Performance Insights and `[POOL]` log messages in CloudWatch.
+- **Staging Environment:** Fully operational as of 2026-02-12. Three ECS services (`clearpath-backend-staging`, `clearpath-celery-staging`, `clearpath-celery-beat-staging`) running on `clearpath-prod` cluster. Frontend served via S3+CloudFront (`clarionlabs-frontend-staging` → `staging.clarionlabs.ai`). Uses `clarion_postgres_staging` DB (copied from prod), Redis DB 1 (prod uses DB 0), and separate Secrets Manager key (`clearpath/staging/env`). Frontend ECS service and Cloud Map entry deleted 2026-02-16.
+- **CI/CD Pipeline:** GitHub Actions workflow at `.github/workflows/deploy-ecs.yml` with `workflow_dispatch` trigger. Supports environment selection (staging/production), service selection (all/backend/celery/frontend), and skip-build option. IAM user `github-actions-deployer` with minimum-privilege ECR + ECS permissions. Secrets stored as GitHub repository secrets. Local fallback script at `scripts/deploy-ecs.sh` for emergency deploys. GitHub runners include disk cleanup step to prevent space exhaustion during multi-image builds.
 - **Tenant Onboarding Compatibility:** The onboarding automation plan (`TENANT_ONBOARDING_AUTOMATION.md`) is fully compatible with this ECS architecture. Celery worker auto-scaling handles bulk historical syncs, ElastiCache Redis supports API rate limiting, and new OAuth secrets go into the existing Secrets Manager JSON. Key prerequisite: the `organizations` table must exist before implementing onboarding. **RDS must be scaled** to handle multi-tenant data volume — see [RDS Database Scaling Plan](#rds-database-scaling-plan) for instance sizing by tenant count.
 - **RDS is the shared bottleneck:** The database is the one resource shared by all compute services (backend, celery workers, CPTS backend). Scaling ECS without scaling RDS moves the bottleneck, it doesn't remove it. Always upgrade RDS ahead of adding tenants or scaling workers.
+
+---
+
+## AWS Resource IDs (Production)
+
+| Resource | ID / ARN |
+|----------|----------|
+| **Account** | `101248947959` |
+| **Region** | `us-east-2` |
+| **VPC** | `vpc-0f8a106444adaf243` |
+| **Private Subnets** | `subnet-089b98fccbc590247` (2a), `subnet-08d4c54a342129324` (2b) |
+| **Public Subnets** | `subnet-0639ac3a0d48fa993` (2a), `subnet-0fd6dc602d3aa440e` (2b), `subnet-03fdb706f66262fd7` (2c) |
+| **NAT Gateway** | `nat-0d9411b5fdee1f37a` |
+| **ECS Cluster** | `clearpath-prod` |
+| **Prod ALB** | `ClarionLabs-lb-ssl-certificate` (old, retargeted to ECS) |
+| **Staging ALB** | `clearpath-alb` |
+| **Prod TG** | `clearpath-prod-tg` (`arn:...targetgroup/clearpath-prod-tg/d9251a33a3293b2a`) |
+| **Staging TG** | `clearpath-backend-tg` (`arn:...targetgroup/clearpath-backend-tg/07b076e45f5aa828`) |
+| **Old EC2 TG** | `clarionlabs-tg` — **DELETED** 2026-02-16 |
+| **ALB SG (prod/old)** | `sg-0418310652d34f87f` |
+| **ALB SG (staging/new)** | `sg-01158472f94cd29dd` |
+| **ECS SG** | `sg-093af133e442f1a78` |
+| **Redis SG** | `sg-0bc7fa15112c38b5f` |
+| **EFS SG** | `sg-0942c570845a755e1` |
+| **EFS** | `fs-0ec76e6e345b8fbd8` |
+| **Redis** | `master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379` |
+| **ACM Cert** | `arn:aws:acm:us-east-2:101248947959:certificate/8f42d70d-908c-4f27-82f2-6e2698036166` |
+| **Execution Role** | `arn:aws:iam::101248947959:role/clearpath-ecs-execution-role` |
+| **Task Role** | `arn:aws:iam::101248947959:role/clearpath-ecs-task-role` |
+| **Secrets** | `arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp` |
+| **Service Discovery** | `clearpath.local` namespace (Cloud Map). Frontend entries **deleted** 2026-02-16. |
+| **EC2 (terminated)** | `i-06a9e44306bdcfe66` — terminated 2026-02-16 |
+| **Task Defs (prod)** | `clearpath-backend:4`, `clearpath-celery:5`, `clearpath-celery-beat:5` |
+| **Task Defs (staging)** | `clearpath-backend-staging:2`, `clearpath-celery-staging:2`, `clearpath-celery-beat-staging:2` |
+| **Staging DB** | `clarion_postgres_staging` (same RDS instance) |
+| **Staging Secrets** | `clearpath/staging/env` |
+| **S3 Frontend (prod)** | `clearpath-frontend-prod` (us-east-1) |
+| **S3 Frontend (staging)** | `clarionlabs-frontend-staging` (us-east-1) |
+| **CloudFront (prod)** | `E1LWSDOK3PHD72` → `dyini7ajcuyv4.cloudfront.net` (www.clarionlabs.ai) |
+| **CloudFront (staging)** | `E2UMW7QS1UDH23` → `d1rvgrpthmjov.cloudfront.net` (staging.clarionlabs.ai) |
+| **CloudFront OAC** | `E3VB5K4EDZUJEW` |
+| **ACM Cert (us-east-1)** | `arn:aws:acm:us-east-1:101248947959:certificate/fd81fd28-e3b0-4587-ada4-05e869cb0d0c` |
+| **GitHub Actions IAM User** | `github-actions-deployer` (ECR push + ECS deploy + S3 sync + CF invalidation) |
+| **GitHub Actions Workflow** | `.github/workflows/deploy-ecs.yml` (manual trigger) |
+| **Local Deploy Script** | `scripts/deploy-ecs.sh` (emergency/local fallback) |
+| **Frontend Deploy Script** | `scripts/deploy-frontend.sh` (S3 sync + CloudFront invalidation) |
+| **DB Migration Head** | `046_add_analytics_composite_indexes` |
 
 ---
 

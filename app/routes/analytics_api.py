@@ -5,7 +5,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, Query, Path
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import func, distinct, Integer
+from sqlalchemy import func, distinct, Integer, case, cast, Date
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
@@ -498,91 +498,77 @@ async def get_kpis(
         total_clicks_prev = int(ads_prev_query.with_entities(func.sum(GoogleAdsData.clicks)).scalar() or 0)
         click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.0
 
-        # Get trend data (last 7 days)
+        # Get trend data (last 7 days) — batch queries instead of N+1 loop
         trend_days = min(days, 7)
-        trends = {}
+        trend_start = end_date - timedelta(days=trend_days)
 
-        for metric in ['leads', 'vob', 'admissions']:
-            trend_data = []
-            for i in range(trend_days):
-                day_start = end_date - timedelta(days=trend_days - i)
-                day_end = day_start + timedelta(days=1)
+        # Build date list for consistent output (fill zeros for missing days)
+        trend_dates = [
+            (trend_start + timedelta(days=i)).date()
+            for i in range(trend_days)
+        ]
 
-                if metric == 'leads':
-                    q = db.query(func.count(CRMEnhancement.id)).filter(
-                        CRMEnhancement.organization_id == ctx.org_id,
-                        CRMEnhancement.lead_created_at >= day_start,
-                        CRMEnhancement.lead_created_at < day_end
-                    )
-                elif metric == 'vob':
-                    q = db.query(func.count(CRMEnhancement.id)).filter(
-                        CRMEnhancement.organization_id == ctx.org_id,
-                        CRMEnhancement.lead_created_at >= day_start,
-                        CRMEnhancement.lead_created_at < day_end,
-                        CRMEnhancement.vob_verified == True
-                    )
-                else:  # admissions
-                    q = db.query(func.count(CRMEnhancement.id)).filter(
-                        CRMEnhancement.organization_id == ctx.org_id,
-                        CRMEnhancement.lead_created_at >= day_start,
-                        CRMEnhancement.lead_created_at < day_end,
-                        CRMEnhancement.admitted == True
-                    )
+        # Single query: leads + vob + admissions grouped by day
+        crm_trend_query = db.query(
+            cast(CRMEnhancement.lead_created_at, Date).label('day'),
+            func.count(CRMEnhancement.id).label('leads'),
+            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob'),
+            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions'),
+        ).filter(
+            CRMEnhancement.organization_id == ctx.org_id,
+            CRMEnhancement.lead_created_at >= trend_start,
+            CRMEnhancement.lead_created_at < end_date,
+        )
+        crm_trend_query = add_campaign_filter(crm_trend_query, CRMEnhancement)
+        crm_trend_rows = crm_trend_query.group_by(
+            cast(CRMEnhancement.lead_created_at, Date)
+        ).all()
 
-                q = add_campaign_filter(q, CRMEnhancement)
-                trend_data.append(float(q.scalar() or 0))
+        # Index by date for O(1) lookup
+        crm_by_day = {row.day: row for row in crm_trend_rows}
 
-            trends[metric] = trend_data
+        trends = {
+            'leads': [float(crm_by_day[d].leads) if d in crm_by_day else 0.0 for d in trend_dates],
+            'vob': [float(crm_by_day[d].vob) if d in crm_by_day else 0.0 for d in trend_dates],
+            'admissions': [float(crm_by_day[d].admissions) if d in crm_by_day else 0.0 for d in trend_dates],
+        }
 
-        # Ads metrics trends
-        for metric in ['cost_per_conversion', 'roas']:
-            trend_data = []
-            for i in range(trend_days):
-                day_start = end_date - timedelta(days=trend_days - i)
-                day_end = day_start + timedelta(days=1)
+        # Single query: ads metrics (cost_per_conversion, roas, clicks) grouped by day
+        ads_trend_query = db.query(
+            cast(GoogleAdsData.date, Date).label('day'),
+            func.avg(GoogleAdsData.cost_per_conversion).label('cost_per_conversion'),
+            func.avg(GoogleAdsData.return_on_ad_spend).label('roas'),
+            func.sum(GoogleAdsData.clicks).label('clicks'),
+        ).filter(
+            GoogleAdsData.organization_id == ctx.org_id,
+            GoogleAdsData.date >= trend_start,
+            GoogleAdsData.date < end_date,
+        )
+        ads_trend_query = add_campaign_filter(ads_trend_query, GoogleAdsData)
+        ads_trend_rows = ads_trend_query.group_by(
+            cast(GoogleAdsData.date, Date)
+        ).all()
 
-                q = db.query(
-                    func.avg(GoogleAdsData.cost_per_conversion if metric == 'cost_per_conversion' else GoogleAdsData.return_on_ad_spend)
-                ).filter(
-                    GoogleAdsData.organization_id == ctx.org_id,
-                    GoogleAdsData.date >= day_start,
-                    GoogleAdsData.date < day_end
-                )
-                q = add_campaign_filter(q, GoogleAdsData)
-                value = q.scalar()
-                trend_data.append(float(value or 0))
+        ads_by_day = {row.day: row for row in ads_trend_rows}
 
-            trends[metric] = trend_data
+        trends['cost_per_conversion'] = [
+            float(ads_by_day[d].cost_per_conversion or 0) if d in ads_by_day else 0.0
+            for d in trend_dates
+        ]
+        trends['roas'] = [
+            float(ads_by_day[d].roas or 0) if d in ads_by_day else 0.0
+            for d in trend_dates
+        ]
 
-        # Click-to-lead rate trend
-        click_to_lead_trend = []
-        for i in range(trend_days):
-            day_start = end_date - timedelta(days=trend_days - i)
-            day_end = day_start + timedelta(days=1)
-
-            # Get leads for this day
-            leads_q = db.query(func.count(CRMEnhancement.id)).filter(
-                CRMEnhancement.organization_id == ctx.org_id,
-                CRMEnhancement.lead_created_at >= day_start,
-                CRMEnhancement.lead_created_at < day_end
+        # Click-to-lead rate: combine CRM leads per day with ads clicks per day
+        trends['click_to_lead_rate'] = [
+            (
+                (crm_by_day[d].leads / float(ads_by_day[d].clicks) * 100)
+                if d in crm_by_day and d in ads_by_day and ads_by_day[d].clicks
+                else 0.0
             )
-            leads_q = add_campaign_filter(leads_q, CRMEnhancement)
-            day_leads = leads_q.scalar() or 0
-
-            # Get clicks for this day
-            clicks_q = db.query(func.sum(GoogleAdsData.clicks)).filter(
-                GoogleAdsData.organization_id == ctx.org_id,
-                GoogleAdsData.date >= day_start,
-                GoogleAdsData.date < day_end
-            )
-            clicks_q = add_campaign_filter(clicks_q, GoogleAdsData)
-            day_clicks = clicks_q.scalar() or 0
-
-            # Calculate rate
-            rate = (day_leads / day_clicks * 100) if day_clicks > 0 else 0.0
-            click_to_lead_trend.append(rate)
-
-        trends['click_to_lead_rate'] = click_to_lead_trend
+            for d in trend_dates
+        ]
 
         # Build response
         response = {

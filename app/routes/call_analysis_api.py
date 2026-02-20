@@ -578,6 +578,26 @@ IMPORTANT - Keyword Formatting:
 
 Keep responses concise but comprehensive."""
 
+        # Inject proven combination patterns into system prompt if available
+        try:
+            combo_rows = db.execute(text("""
+                SELECT group_pattern, success_count, avg_impact_score, confidence
+                FROM ml_change_learnings
+                WHERE is_combination = true AND confidence >= 50
+                ORDER BY avg_impact_score DESC
+                LIMIT 10
+            """)).fetchall()
+
+            if combo_rows:
+                combo_lines = []
+                for pattern, count, avg_impact, conf in combo_rows:
+                    display = pattern.replace('+', ' + ')
+                    success_pct = round(avg_impact * 100)
+                    combo_lines.append(f'- "{display}" → {success_pct}% avg impact ({count} samples)')
+                system_prompt += "\n\n## Proven Combination Patterns\nThese action combinations have historically worked well together:\n" + "\n".join(combo_lines)
+        except Exception as e:
+            logger.debug(f"Could not load combination patterns: {e}")
+
         user_message = f"""Question: {request.question}
 
 Available Data:
@@ -627,7 +647,11 @@ Please analyze the data and provide a clear, actionable answer."""
             try:
                 # Parse recommendations from response
                 import re
+                import uuid
                 from app.models.recommendation_feedback import RecommendationFeedback
+
+                # Generate ONE group_id for all recommendations from this Claude response
+                recommendation_group_id = str(uuid.uuid4())
 
                 # Only capture truly actionable recommendations
                 # Look for numbered action items with verbs
@@ -867,6 +891,7 @@ Please analyze the data and provide a clear, actionable answer."""
                                 campaign_id=target_campaign_id,
                                 campaign_name=target_campaign_name,
                                 source_question=request.question,  # Save the original question
+                                recommendation_group_id=recommendation_group_id,
                                 recommendation_type=rec_type,
                                 recommendation_text=rec_text,
                                 feedback_status='pending',

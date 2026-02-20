@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import contextvars
+import os
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.declarative import declarative_base
@@ -17,9 +20,9 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": 10,           # Keep 10 connections ready
-    "max_overflow": 20,        # Allow up to 30 total (10 + 20)
-    "pool_timeout": 30,        # Wait up to 30s for connection
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "20")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+    "pool_timeout": 10,        # Fail fast (10s) instead of blocking 30s — prevents cascading
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": True,     # Verify connection is alive
 }
@@ -47,6 +50,28 @@ def set_pg_session_options(dbapi_conn, connection_record):
 engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
 event.listen(engine, "connect", set_pg_session_options)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+# ============================================================================
+# Connection Pool Monitoring
+# Logs pool usage on checkout/checkin to detect exhaustion early.
+# ============================================================================
+@event.listens_for(engine, "checkout")
+def _on_checkout(dbapi_conn, connection_record, connection_proxy):
+    pool = engine.pool
+    checked_out = pool.checkedout()
+    total = pool.size() + pool.overflow()
+    if checked_out > pool.size():
+        logger.warning(f"[POOL] checkout: {checked_out}/{total} connections in use (overflow active)")
+
+
+@event.listens_for(engine, "checkin")
+def _on_checkin(dbapi_conn, connection_record):
+    pool = engine.pool
+    checked_out = pool.checkedout()
+    total = pool.size() + pool.overflow()
+    if checked_out > pool.size():
+        logger.warning(f"[POOL] checkin: {checked_out}/{total} connections still in use (overflow active)")
 
 # Base for SQLAlchemy models
 Base = declarative_base()

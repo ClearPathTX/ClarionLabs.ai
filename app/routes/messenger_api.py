@@ -167,27 +167,32 @@ async def list_conversations(
 @router.get("/stats", response_model=MessengerStats)
 async def get_stats(ctx: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
     """Get messenger statistics"""
+    from datetime import date, timezone as tz
+
     org_id = ctx.org_id
+    today_start = datetime.combine(date.today(), datetime.min.time())
 
-    # Total messages sent (outbound)
-    total_sent = db.query(func.count(LeadMessage.id)).filter(
+    # Messages sent today (outbound)
+    messages_sent_today = db.query(func.count(LeadMessage.id)).filter(
         LeadMessage.organization_id == org_id,
-        LeadMessage.direction == 'outbound'
+        LeadMessage.direction == 'outbound',
+        LeadMessage.created_at >= today_start,
     ).scalar() or 0
 
-    # Total messages received (inbound)
-    total_received = db.query(func.count(LeadMessage.id)).filter(
+    # Replies received today (inbound)
+    replies_received_today = db.query(func.count(LeadMessage.id)).filter(
         LeadMessage.organization_id == org_id,
-        LeadMessage.direction == 'inbound'
+        LeadMessage.direction == 'inbound',
+        LeadMessage.created_at >= today_start,
     ).scalar() or 0
 
-    # Total conversations (leads with at least one message)
-    total_conversations = db.query(func.count(func.distinct(LeadMessage.lead_id))).filter(
-        LeadMessage.organization_id == org_id
+    # Active conversations (leads with at least one message)
+    active_conversations = db.query(func.count(func.distinct(LeadMessage.lead_id))).filter(
+        LeadMessage.organization_id == org_id,
     ).scalar() or 0
 
-    # Unread conversations
-    unread_conversations = (
+    # Pending replies (leads with unread inbound messages)
+    pending_replies = (
         db.query(func.count(func.distinct(LeadMessage.lead_id)))
         .filter(
             LeadMessage.organization_id == org_id,
@@ -197,25 +202,11 @@ async def get_stats(ctx: TenantContext = Depends(get_tenant_context), db: Sessio
         .scalar() or 0
     )
 
-    # Pending messages
-    pending = db.query(func.count(LeadMessage.id)).filter(
-        LeadMessage.organization_id == org_id,
-        LeadMessage.status == 'pending'
-    ).scalar() or 0
-
-    # Failed messages
-    failed = db.query(func.count(LeadMessage.id)).filter(
-        LeadMessage.organization_id == org_id,
-        LeadMessage.status == 'failed'
-    ).scalar() or 0
-
     return MessengerStats(
-        total_messages_sent=total_sent,
-        total_messages_received=total_received,
-        total_conversations=total_conversations,
-        unread_conversations=unread_conversations,
-        pending_messages=pending,
-        failed_messages=failed,
+        messages_sent_today=messages_sent_today,
+        replies_received_today=replies_received_today,
+        active_conversations=active_conversations,
+        pending_replies=pending_replies,
     )
 
 
@@ -295,7 +286,7 @@ async def send_message(
         prior_message = db.query(LeadMessage).filter(
             LeadMessage.lead_id == lead_id,
             LeadMessage.direction == 'outbound',
-            LeadMessage.status == 'sent',
+            LeadMessage.status.in_(['sent', 'queued']),
             LeadMessage.mac_mini_device_id.isnot(None),
         ).order_by(LeadMessage.created_at.desc()).first()
 
@@ -303,8 +294,7 @@ async def send_message(
         if pinned_device_id:
             logger.info(f"Lead {lead_id}: pinning to device {pinned_device_id} from prior conversation")
 
-        # === MAC MINI FLEET (with geographic routing) ===
-        # Detect lead location for geographic routing
+        # === SELECT DEVICE (geographic routing + conversation pinning) ===
         from app.services.location_service import LocationService
 
         lead_location = LocationService.detect_lead_location(
@@ -314,42 +304,31 @@ async def send_message(
             lead_city=getattr(lead, 'city', None),
         )
 
-        logger.info(
-            f"Sending to lead {lead_id} via Mac mini fleet "
-            f"(detected location: {lead_location.state if lead_location else 'unknown'})"
-        )
-
         fleet = get_mac_mini_fleet_manager()
-        result = await fleet.send_message(
-            to_phone=lead.phone_number,
-            content=message.content,
-            media_url=message.media_url,
+        selected = fleet.select_device(
             lead_location=lead_location,
-            use_geographic_routing=True,
             pinned_device_id=pinned_device_id,
         )
 
-        # Update message with Mac mini response
+        # Queue message for Mac Mini agent to pick up
         db_message.message_provider = 'mac_mini'
-        db_message.message_provider_id = result.get('message_id')
-        db_message.mac_mini_device_id = result.get('device_id')
-        db_message.mac_mini_phone_number = result.get('from_phone')
-        db_message.status = 'sent'
-        db_message.sent_at = datetime.utcnow()
+        db_message.mac_mini_device_id = selected['device_id']
+        db_message.mac_mini_phone_number = selected['from_phone']
+        db_message.status = 'queued'
 
         # Store routing information
-        db_message.routing_type = result.get('routing_type')
-        db_message.routing_state = result.get('device_state')
+        db_message.routing_type = selected.get('routing_type')
+        db_message.routing_state = selected.get('device_state')
         if lead_location:
             db_message.routing_source = lead_location.source
-            db_message.routing_distance_miles = result.get('distance_miles')
+            db_message.routing_distance_miles = selected.get('distance_miles')
 
         db.commit()
         db.refresh(db_message)
 
         logger.info(
-            f"Message sent to lead {lead_id} via Device {result.get('device_id')} "
-            f"({result.get('routing_type')})"
+            f"Message queued for lead {lead_id} → Device {selected['device_id']} "
+            f"({selected.get('routing_type')})"
         )
 
         return SendMessageResponse(
@@ -357,26 +336,13 @@ async def send_message(
             message=MessageResponse.model_validate(db_message),
         )
 
-    except MacMiniAllDevicesFailedError as e:
-        db_message.status = 'failed'
-        db_message.error_message = str(e)
-        db.commit()
-        db.refresh(db_message)
-
-        logger.error(f"Failed to send message to lead {lead_id}: {e.technical_msg}")
-
-        return SendMessageResponse(
-            success=False,
-            message=MessageResponse.model_validate(db_message),
-            error="All Mac mini devices failed. Please try again."
-        )
     except Exception as e:
         db_message.status = 'failed'
         db_message.error_message = str(e)
         db.commit()
         db.refresh(db_message)
 
-        logger.error(f"Unexpected error sending message to lead {lead_id}: {e}", exc_info=True)
+        logger.error(f"Error queuing message for lead {lead_id}: {e}", exc_info=True)
 
         return SendMessageResponse(
             success=False,
@@ -446,22 +412,22 @@ async def list_leads_for_messaging(
 
     org_id = ctx.org_id
 
-    # Build base WHERE clause
+    # Build base WHERE clauses (plain for COUNT, p.-prefixed for JOIN query)
     where_clauses = ["phone_number IS NOT NULL", "is_duplicate = false", "organization_id = :org_id"]
+    where_clauses_p = ["p.phone_number IS NOT NULL", "p.is_duplicate = false", "p.organization_id = :org_id"]
     params = {"org_id": org_id}
 
     if facility_name:
         where_clauses.append("facility_name = :facility_name")
+        where_clauses_p.append("p.facility_name = :facility_name")
         params["facility_name"] = facility_name
 
     if search:
         where_clauses.append("(full_name ILIKE :search OR phone_number ILIKE :search)")
+        where_clauses_p.append("(p.full_name ILIKE :search OR p.phone_number ILIKE :search)")
         params["search"] = f"%{search}%"
 
-    where_sql = " AND ".join(where_clauses)
-
     # For filter_type, we need to first get lead IDs from message stats
-    # since leads and messages are in different databases
     lead_ids_to_include = None
     lead_ids_to_exclude = None
 
@@ -491,46 +457,49 @@ async def list_leads_for_messaging(
                 leads_with_no_reply.add(stat.lead_id)
 
         if filter_type == "new":
-            # New = leads NOT in leads_with_messages
             lead_ids_to_exclude = leads_with_messages
         elif filter_type == "replied":
-            # Replied = leads with inbound messages
             lead_ids_to_include = leads_with_replies
         elif filter_type == "no_reply":
-            # No reply = leads we messaged but no inbound
             lead_ids_to_include = leads_with_no_reply
 
     # Build the final query with ID filtering
-    # Using parameterized queries to prevent SQL injection
     if lead_ids_to_include is not None:
         if not lead_ids_to_include:
-            # No leads match the filter
             return ConversationListResponse(conversations=[], total=0)
-        # Add IN clause for included IDs using parameterized query
         where_clauses.append("id = ANY(:include_ids)")
+        where_clauses_p.append("p.id = ANY(:include_ids)")
         params["include_ids"] = list(lead_ids_to_include)
 
     if lead_ids_to_exclude is not None and lead_ids_to_exclude:
-        # Add NOT IN clause for excluded IDs using parameterized query
         where_clauses.append("NOT (id = ANY(:exclude_ids))")
+        where_clauses_p.append("NOT (p.id = ANY(:exclude_ids))")
         params["exclude_ids"] = list(lead_ids_to_exclude)
 
     where_sql = " AND ".join(where_clauses)
+    where_sql_p = " AND ".join(where_clauses_p)
 
     # Get total count (with filter applied)
     count_sql = f"SELECT COUNT(*) FROM power_dialer_leads WHERE {where_sql}"
     total = db.execute(text(count_sql), params).scalar() or 0
 
-    # Get leads with pagination
+    # Get leads with pagination — sort by unread replies first, then latest activity
     params["skip"] = skip
     params["limit"] = limit
     leads_sql = f"""
-        SELECT id, full_name, phone_number, facility_name, dialer_status, created_at,
-               state, sheet_name, platform, campaign_name, adset_name, ad_name,
-               form_name, form_responses, attempts, max_attempts, last_outcome, last_call_at
-        FROM power_dialer_leads
-        WHERE {where_sql}
-        ORDER BY created_at DESC
+        SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,
+               p.state, p.sheet_name, p.platform, p.campaign_name, p.adset_name, p.ad_name,
+               p.form_name, p.form_responses, p.attempts, p.max_attempts, p.last_outcome, p.last_call_at
+        FROM power_dialer_leads p
+        LEFT JOIN (
+            SELECT lead_id,
+                   MAX(created_at) AS last_msg_at,
+                   SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread
+            FROM lead_messages
+            GROUP BY lead_id
+        ) m ON m.lead_id = p.id
+        WHERE {where_sql_p}
+        ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_at) DESC
         OFFSET :skip LIMIT :limit
     """
     leads_result = db.execute(text(leads_sql), params).fetchall()
@@ -697,43 +666,41 @@ async def send_direct_message(
             prior_msg = db.query(LeadMessage).filter(
                 LeadMessage.lead_id == lead.id,
                 LeadMessage.direction == 'outbound',
-                LeadMessage.status == 'sent',
+                LeadMessage.status.in_(['sent', 'queued']),
                 LeadMessage.mac_mini_device_id.isnot(None),
             ).order_by(LeadMessage.created_at.desc()).first()
 
             pinned_id = prior_msg.mac_mini_device_id if prior_msg else None
 
-            # Use Mac Mini fleet for sending
+            # Select device and queue message for Mac Mini agent
             fleet_manager = get_mac_mini_fleet_manager()
-            result = await fleet_manager.send_message(
-                to_phone=phone_clean,
-                content=content,
-                pinned_device_id=pinned_id,
-            )
+            selected = fleet_manager.select_device(pinned_device_id=pinned_id)
 
             db_message.message_provider = 'mac_mini'
-            db_message.mac_mini_device_id = result.get('device_id')
-            db_message.mac_mini_phone_number = result.get('from_phone')
-            db_message.status = 'sent'
-            db_message.sent_at = datetime.utcnow()
+            db_message.mac_mini_device_id = selected['device_id']
+            db_message.mac_mini_phone_number = selected['from_phone']
+            db_message.status = 'queued'
+            db_message.routing_type = selected.get('routing_type')
+            db_message.routing_state = selected.get('device_state')
             db.commit()
 
             return {
                 "success": True,
                 "message_provider": "mac_mini",
-                "device_id": result.get('device_id'),
+                "device_id": selected['device_id'],
                 "lead_id": lead.id,
                 "phone": phone_clean,
+                "status": "queued",
             }
 
-        except MacMiniAllDevicesFailedError as e:
+        except Exception as e:
             db_message.status = 'failed'
             db_message.error_message = str(e)
             db.commit()
 
             return {
                 "success": False,
-                "error": "Failed to send message via Mac mini fleet. Please try again.",
+                "error": f"Failed to queue message: {str(e)}",
                 "lead_id": lead.id,
             }
 

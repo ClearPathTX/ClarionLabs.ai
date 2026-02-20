@@ -216,7 +216,7 @@ def filter_output(response: str) -> str:
                 f"Potential system prompt leakage detected and redacted | "
                 f"Pattern: {pattern.pattern}"
             )
-            filtered = pattern.sub("[Content redacted for security]", filtered)
+            return "Content redacted for security. I can only provide marketing analytics insights."
 
     return filtered
 

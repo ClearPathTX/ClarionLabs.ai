@@ -15,9 +15,10 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
+from pydantic import BaseModel, Field
 
-from app.db.session import get_db, SessionLocal
+from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     FacilityRepAssignmentDB,
@@ -85,32 +86,31 @@ async def get_current_active_user(current_user: User = Depends(get_current_user)
 # =============================================================================
 
 def _get_facility_lead_stats(db: Session, facility_name: str, organization_id: str = None) -> dict:
-    """Helper to get lead stats for a facility from marketing database."""
+    """Helper to get lead stats for a facility."""
     try:
-        with SessionLocal() as mkt_db:
-            # Get today's start timestamp (UTC)
-            today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        # Get today's start timestamp (UTC)
+        today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
-            base_filters = [PowerDialerLead.facility_name == facility_name]
-            if organization_id:
-                base_filters.append(PowerDialerLead.organization_id == organization_id)
+        base_filters = [PowerDialerLead.facility_name == facility_name]
+        if organization_id:
+            base_filters.append(PowerDialerLead.organization_id == organization_id)
 
-            total = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                *base_filters
-            ).scalar() or 0
+        total = db.query(func.count(PowerDialerLead.id)).filter(
+            *base_filters
+        ).scalar() or 0
 
-            pending = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                *base_filters,
-                PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
-            ).scalar() or 0
+        pending = db.query(func.count(PowerDialerLead.id)).filter(
+            *base_filters,
+            PowerDialerLead.dialer_status.in_(['pending', 'new', 'retry', 'retry_scheduled'])
+        ).scalar() or 0
 
-            # Count leads that were called today (have last_call_at >= today)
-            calls_today = mkt_db.query(func.count(PowerDialerLead.id)).filter(
-                *base_filters,
-                PowerDialerLead.last_call_at >= today_start
-            ).scalar() or 0
+        # Count leads that were called today (have last_call_at >= today)
+        calls_today = db.query(func.count(PowerDialerLead.id)).filter(
+            *base_filters,
+            PowerDialerLead.last_call_at >= today_start
+        ).scalar() or 0
 
-            return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
+        return {"total_leads": total, "pending_leads": pending, "calls_today": calls_today}
     except Exception as e:
         logger.warning(f"Could not fetch lead stats for facility {facility_name}: {e}")
         return {"total_leads": 0, "pending_leads": 0, "calls_today": 0}
@@ -387,6 +387,80 @@ async def update_facility(
     return _build_facility_response(facility, db, include_stats=True, organization_id=ctx.org_id)
 
 
+class UpdateTransferNumberRequest(BaseModel):
+    transfer_number: str = Field(..., description="Transfer phone number for this facility")
+
+
+class UpdateTransferNumberResponse(BaseModel):
+    facility_name: str
+    transfer_number: str
+    leads_updated: int
+
+
+@router.patch("/facilities/{facility_name}/transfer-number", response_model=UpdateTransferNumberResponse)
+async def update_facility_transfer_number(
+    facility_name: str,
+    request: UpdateTransferNumberRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Update a facility's transfer number.
+
+    Updates the Facility table and backfills all leads so the auto-dialer
+    routes calls to the correct number.
+
+    Requires rep_admin role.
+    """
+    transfer_number = request.transfer_number.strip()
+    if not transfer_number:
+        raise HTTPException(status_code=400, detail="Transfer number cannot be empty")
+
+    # Update or create the facility record
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.name == facility_name,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
+    if facility:
+        facility.transfer_number = transfer_number
+    else:
+        facility = FacilityDB(
+            id=str(uuid.uuid4()),
+            name=facility_name,
+            transfer_number=transfer_number,
+            is_active=True,
+            organization_id=ctx.org_id,
+            created_at=datetime.utcnow(),
+        )
+        db.add(facility)
+
+    # Backfill all leads for this facility
+    leads_query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.facility_name == facility_name,
+        or_(
+            PowerDialerLead.facility_transfer_number.is_(None),
+            PowerDialerLead.facility_transfer_number != transfer_number,
+        )
+    )
+    if ctx.org_id:
+        leads_query = leads_query.filter(PowerDialerLead.organization_id == ctx.org_id)
+    leads_updated = leads_query.update(
+        {PowerDialerLead.facility_transfer_number: transfer_number},
+        synchronize_session=False,
+    )
+
+    db.commit()
+
+    logger.info(f"Updated transfer number for '{facility_name}' to {transfer_number}, backfilled {leads_updated} leads")
+
+    return UpdateTransferNumberResponse(
+        facility_name=facility_name,
+        transfer_number=transfer_number,
+        leads_updated=leads_updated,
+    )
+
+
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)
 async def assign_reps_to_facility(
     facility_id: str,
@@ -458,36 +532,35 @@ async def assign_reps_to_facility(
 
     db.commit()
 
-    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # Sync to legacy FacilityRepAssignmentDB table
     # This table is used by power_dialer_leads_api.py for lead filtering
     if assigned_rep_info:
         try:
-            with SessionLocal() as mkt_db:
-                for rep_id, rep_name in assigned_rep_info:
-                    # Check if record exists
-                    existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
-                        FacilityRepAssignmentDB.facility_name == facility.name,
-                        FacilityRepAssignmentDB.rep_id == rep_id
-                    ).first()
+            for rep_id, rep_name in assigned_rep_info:
+                # Check if record exists
+                existing_legacy = db.query(FacilityRepAssignmentDB).filter(
+                    FacilityRepAssignmentDB.facility_name == facility.name,
+                    FacilityRepAssignmentDB.rep_id == rep_id
+                ).first()
 
-                    if existing_legacy:
-                        # Reactivate if was deactivated
-                        existing_legacy.is_active = True
-                        existing_legacy.rep_name = rep_name
-                        existing_legacy.updated_at = datetime.utcnow()
-                    else:
-                        # Create new assignment
-                        legacy_assignment = FacilityRepAssignmentDB(
-                            facility_name=facility.name,
-                            rep_id=rep_id,
-                            rep_name=rep_name,
-                            is_active=True,
-                            organization_id=ctx.org_id,
-                        )
-                        mkt_db.add(legacy_assignment)
+                if existing_legacy:
+                    # Reactivate if was deactivated
+                    existing_legacy.is_active = True
+                    existing_legacy.rep_name = rep_name
+                    existing_legacy.updated_at = datetime.utcnow()
+                else:
+                    # Create new assignment
+                    legacy_assignment = FacilityRepAssignmentDB(
+                        facility_name=facility.name,
+                        rep_id=rep_id,
+                        rep_name=rep_name,
+                        is_active=True,
+                        organization_id=ctx.org_id,
+                    )
+                    db.add(legacy_assignment)
 
-                mkt_db.commit()
-                logger.info(f"Synced {len(assigned_rep_info)} rep assignments to legacy FacilityRepAssignmentDB")
+            db.commit()
+            logger.info(f"Synced {len(assigned_rep_info)} rep assignments to legacy FacilityRepAssignmentDB")
         except Exception as e:
             logger.error(f"Failed to sync to legacy FacilityRepAssignmentDB: {e}")
             # Don't fail the request - the primary FacilityRep table was updated successfully
@@ -592,20 +665,19 @@ async def remove_rep_from_facility(
     assignment.is_active = False
     db.commit()
 
-    # Sync to legacy FacilityRepAssignmentDB table (in marketing_db)
+    # Sync to legacy FacilityRepAssignmentDB table
     # This table is used by power_dialer_leads_api.py for lead filtering
     try:
-        with SessionLocal() as mkt_db:
-            existing_legacy = mkt_db.query(FacilityRepAssignmentDB).filter(
-                FacilityRepAssignmentDB.facility_name == facility.name,
-                FacilityRepAssignmentDB.rep_id == rep_id
-            ).first()
+        existing_legacy = db.query(FacilityRepAssignmentDB).filter(
+            FacilityRepAssignmentDB.facility_name == facility.name,
+            FacilityRepAssignmentDB.rep_id == rep_id
+        ).first()
 
-            if existing_legacy:
-                existing_legacy.is_active = False
-                existing_legacy.updated_at = datetime.utcnow()
-                mkt_db.commit()
-                logger.info(f"Deactivated rep {rep_id} in legacy FacilityRepAssignmentDB for facility '{facility.name}'")
+        if existing_legacy:
+            existing_legacy.is_active = False
+            existing_legacy.updated_at = datetime.utcnow()
+            db.commit()
+            logger.info(f"Deactivated rep {rep_id} in legacy FacilityRepAssignmentDB for facility '{facility.name}'")
     except Exception as e:
         logger.error(f"Failed to sync removal to legacy FacilityRepAssignmentDB: {e}")
         # Don't fail the request - the primary FacilityRep table was updated successfully

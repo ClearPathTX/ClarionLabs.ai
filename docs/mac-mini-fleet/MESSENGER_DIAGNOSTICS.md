@@ -178,7 +178,7 @@ WHERE status = 'pending';
 ### Check if application is running on EC2
 ```bash
 # SSH into your AWS server
-ssh ec2-user@18.188.30.46
+ssh ec2-user@your-ecs-host  # Legacy EC2 - production now on ECS Fargate (cluster: clearpath-prod)
 
 # Check Docker containers
 docker ps | grep -E 'messenger|api|celery'
@@ -279,7 +279,7 @@ ORDER BY failure_pct DESC;
 **Solution:**
 1. Check if Celery workers are running:
    ```bash
-   ssh ec2-user@18.188.30.46
+   ssh ec2-user@your-ecs-host  # Legacy EC2 - production now on ECS Fargate (cluster: clearpath-prod)
    docker ps | grep celery
    ```
 
@@ -356,13 +356,13 @@ To verify the entire flow is working:
 
 ```bash
 # 1. Get your auth token
-TOKEN=$(curl -s http://18.188.30.46/auth/login \
+TOKEN=$(curl -s https://www.clarionlabs.ai/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"your-password"}' \
   | jq -r '.access_token')
 
 # 2. Send a test message
-curl -X POST http://18.188.30.46/api/messenger/send-direct \
+curl -X POST https://www.clarionlabs.ai/api/messenger/send-direct \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
