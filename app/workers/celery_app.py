@@ -28,7 +28,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
-        'app.workers.meta_insights_sync_tasks',
+        'app.workers.connection_health_tasks',
     ]
 )
 
@@ -56,6 +56,11 @@ celery_app.conf.beat_schedule = {
     'measure-recommendation-outcomes': {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
     },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
@@ -228,13 +233,18 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 50}  # Expire before next run
     },
     # =========================================================================
-    # META ADS INSIGHTS SYNC
+    # CONNECTION HEALTH MONITORING (Phase 7)
     # =========================================================================
-    # Sync Meta Ads performance data (campaigns, ads, daily insights) every 6 hours
-    'meta-insights-sync': {
-        'task': 'app.workers.meta_insights_sync_tasks.sync_meta_insights',
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
         'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
-        'kwargs': {'days_back': 30},
-        'options': {'expires': 21600}  # 6 hour expiry
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
 }

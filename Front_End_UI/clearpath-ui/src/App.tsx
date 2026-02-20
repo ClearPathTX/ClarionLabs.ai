@@ -34,6 +34,7 @@ import { AutoDialer } from './pages/AutoDialer'
 import { ActivityDashboard } from './pages/ActivityDashboard'
 import { RepMonitor } from './pages/RepMonitor'
 import { SMSInbox } from './pages/SMSInbox'
+import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
 import { authApi } from './services/authApi'
 
 // SaaS Platform imports
@@ -44,6 +45,7 @@ import { SaaSProfile } from './pages/saas/SaaSProfile'
 import SaaSCheckoutSuccess from './pages/saas/SaaSCheckoutSuccess'
 import { MetaAccountPicker } from './pages/saas/MetaAccountPicker'
 import { SaaSMetaDashboard } from './pages/saas/SaaSMetaDashboard'
+import { SaaSSyncDashboard } from './pages/saas/SaaSSyncDashboard'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
@@ -136,6 +138,9 @@ function App() {
         {/* Rep Monitor - admin only */}
         <Route path="/rep-monitor" element={<ProtectedRoute><MediaGeneratorGuard><AdminOnlyGuard><RepMonitor /></AdminOnlyGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
+        {/* Sync Monitor - admin only (unified sync dashboard) */}
+        <Route path="/sync-monitor" element={<ProtectedRoute><AdminOnlyGuard><AdminSyncDashboard /></AdminOnlyGuard></ProtectedRoute>} />
+
         {/* SaaS Platform routes */}
         <Route path="/saas/register" element={<SaaSRegister />} />
         {/* Redirect /saas/login to unified login - all users login the same way */}
@@ -150,6 +155,7 @@ function App() {
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />

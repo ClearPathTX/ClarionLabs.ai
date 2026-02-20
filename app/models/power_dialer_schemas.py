@@ -286,6 +286,7 @@ class PowerDialerLeadResponse(BaseModel):
     salesforce_sync_error: Optional[str] = None
     salesforce_instance_url: Optional[str] = None
     salesforce_link_source: Optional[str] = None
+    sf_status_override: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

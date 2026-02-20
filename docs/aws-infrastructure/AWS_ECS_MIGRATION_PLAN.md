@@ -1564,8 +1564,8 @@ These are separate projects to pursue after the migration is stable:
 | **Secrets** | `arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp` |
 | **Service Discovery** | `clearpath.local` namespace (Cloud Map). Frontend entries **deleted** 2026-02-16. |
 | **EC2 (terminated)** | `i-06a9e44306bdcfe66` — terminated 2026-02-16 |
-| **Task Defs (prod)** | `clearpath-backend:3`, `clearpath-celery:5`, `clearpath-celery-beat:5` |
-| **Task Defs (staging)** | `clearpath-backend-staging:1`, `clearpath-celery-staging:1`, `clearpath-celery-beat-staging:1` |
+| **Task Defs (prod)** | `clearpath-backend:4`, `clearpath-celery:5`, `clearpath-celery-beat:5` |
+| **Task Defs (staging)** | `clearpath-backend-staging:2`, `clearpath-celery-staging:2`, `clearpath-celery-beat-staging:2` |
 | **Staging DB** | `clarion_postgres_staging` (same RDS instance) |
 | **Staging Secrets** | `clearpath/staging/env` |
 | **S3 Frontend (prod)** | `clearpath-frontend-prod` (us-east-1) |

@@ -149,10 +149,20 @@ def cleanup_old_activities(retention_days: int = 90) -> Dict[str, Any]:
         total_deleted = 0
 
         while total_deleted < to_delete:
-            deleted = (
-                db.query(UserActivity)
+            # Select IDs first, then delete — .limit().delete() is not supported
+            ids_to_delete = [
+                row[0]
+                for row in db.query(UserActivity.id)
                 .filter(UserActivity.created_at < cutoff_date)
                 .limit(batch_size)
+                .all()
+            ]
+            if not ids_to_delete:
+                break
+
+            deleted = (
+                db.query(UserActivity)
+                .filter(UserActivity.id.in_(ids_to_delete))
                 .delete(synchronize_session=False)
             )
             db.commit()
