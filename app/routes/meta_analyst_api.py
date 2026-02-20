@@ -1485,6 +1485,13 @@ async def get_cross_platform_summary(
         # Internal users bypass RLS to see all Meta data across organizations
         _bypass_rls_for_internal_user(marketing_db, current_user)
 
+        # Block media_generator users from cross-platform comparison
+        if current_user.role == "media_generator":
+            raise HTTPException(
+                status_code=403,
+                detail="Your account can only access Meta Ads data. Cross-platform comparison is not available for your account type."
+            )
+
         fetcher_meta = MetaDataFetcher(marketing_db)
         matcher = FacilityMatcher(marketing_db)
 

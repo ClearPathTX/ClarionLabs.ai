@@ -49,6 +49,8 @@ export interface Facility {
 export interface AnalyticsApiOptions {
   days?: number
   campaign_ids?: number[]
+  start_date?: string
+  end_date?: string
 }
 
 // Admin Sync Monitor types
@@ -179,17 +181,32 @@ class AnalyticsApiService {
   }
 
   /**
+   * Fetch with automatic 401 handling — clears auth and redirects to login on expired/invalid token.
+   */
+  private async fetchWithAuth(url: string): Promise<Response> {
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+
+    if (response.status === 401) {
+      authApi.logout()
+      window.location.href = '/login'
+      throw new Error('Session expired. Please log in again.')
+    }
+
+    return response
+  }
+
+  /**
    * Get list of facilities/customers
    */
   async getFacilities(): Promise<Facility[]> {
     try {
-      const response = await fetch(`${this.baseUrl}/analytics/facilities`, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      const response = await this.fetchWithAuth(`${this.baseUrl}/analytics/facilities`)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch facilities: ${response.statusText}`)
@@ -217,15 +234,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/kpis${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/kpis${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch KPIs: ${response.statusText}`)
@@ -253,15 +271,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/campaigns${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/campaigns${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch campaigns: ${response.statusText}`)
@@ -289,15 +308,16 @@ class AnalyticsApiService {
         params.append('campaign_ids', options.campaign_ids.join(','))
       }
 
-      const url = `${this.baseUrl}/analytics/timeseries${params.toString() ? '?' + params.toString() : ''}`
+      if (options.start_date) {
+        params.append('start_date', options.start_date)
+      }
 
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      if (options.end_date) {
+        params.append('end_date', options.end_date)
+      }
+
+      const url = `${this.baseUrl}/analytics/timeseries${params.toString() ? '?' + params.toString() : ''}`
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         throw new Error(`Failed to fetch time series: ${response.statusText}`)
@@ -322,14 +342,7 @@ class AnalyticsApiService {
       params.append('days', days.toString())
 
       const url = `${this.baseUrl}/analytics/campaigns/${campaignId}/details?${params.toString()}`
-
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Authorization': this.getAuthHeader(),
-          'Content-Type': 'application/json',
-        },
-      })
+      const response = await this.fetchWithAuth(url)
 
       if (!response.ok) {
         if (response.status === 404) {
