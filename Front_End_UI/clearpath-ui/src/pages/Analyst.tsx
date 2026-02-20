@@ -549,15 +549,47 @@ export const Analyst = () => {
 
     try {
       // Detect if this is a call notes / admission barriers question (RAG-powered)
-      const callNotesKeywords = [
-        'call note', 'barrier', 'admission', 'admit', 'conversion',
-        'voicemail', 'insurance', 'medicaid', 'family', 'substance',
-        'alcohol', 'meth', 'cocaine', 'marijuana', 'opioid', 'benzo',
-        'court', 'legal', 'employer', 'why aren\'t', 'preventing admission',
-        'call analysis', 'call pattern', 'quick win', 'simple fix',
-        'cost barrier', 'mental health', 'not interested'
+      // NOTE: admits/admissions are CONTEXTUAL — they could be ad attribution
+      // (cost per admit, admit rate by campaign) or call content analysis
+      // (why patients aren't admitted, barriers). We check context to decide.
+      const msgLower = messageText.toLowerCase()
+
+      // Primary call notes keywords (unambiguously call content)
+      const primaryCallNotesKeywords = [
+        'call note', 'barrier', 'voicemail', 'lvm',
+        'substance', 'alcohol', 'meth', 'cocaine', 'marijuana', 'opioid', 'benzo',
+        'medicaid', 'insurance problem', 'cost concern', 'mental health',
+        'not interested', 'call analysis', 'call pattern',
       ]
-      const isCallNotesQuestion = callNotesKeywords.some(keyword => messageText.toLowerCase().includes(keyword))
+      const hasPrimaryCallNotes = primaryCallNotesKeywords.some(k => msgLower.includes(k))
+
+      // Contextual keywords (admits — need disambiguation)
+      const hasAdmitKeyword = /\badmission|admit/i.test(msgLower)
+      // Ad performance context signals that admits = attribution metric
+      const adPerformanceKeywords = [
+        'cost per', 'cpa', 'cpl', 'spend', 'budget', 'campaign',
+        'ad ', 'ads ', 'adset', 'roas', 'roi', 'performance',
+        'by campaign', 'per campaign',
+      ]
+      const hasAdPerformance = adPerformanceKeywords.some(k => msgLower.includes(k))
+      const hasMetaKeyword = /\bmeta\b|facebook|instagram|\bfb\b|\big\b/i.test(msgLower)
+      // Call content context signals that admits = qualitative analysis
+      const callContentKeywords = ['why', 'blocking', 'preventing', 'pattern', 'reason', 'call']
+      const hasCallContent = callContentKeywords.some(k => msgLower.includes(k))
+
+      // Decision: admits + ad/meta context → NOT call notes; admits + call content → call notes
+      let isCallNotesQuestion = false
+      if (hasPrimaryCallNotes) {
+        isCallNotesQuestion = true
+      } else if (hasAdmitKeyword) {
+        if (hasAdPerformance || hasMetaKeyword) {
+          isCallNotesQuestion = false // Ad attribution query
+        } else if (hasCallContent) {
+          isCallNotesQuestion = true // Call content query
+        } else {
+          isCallNotesQuestion = false // Default: let backend handle via ad analyzer
+        }
+      }
 
       // Detect if this is a call-related question (ML call prediction)
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
