@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_api_key
 from app.db.session import Base, engine, get_db, SessionLocal
-from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
+from app.routes import ml_api, data_api, llm_api, database_explorer, analytics_api, conversation_api, auth_api, notification_api, data_validation, blogpost_api, googleads_api, call_analysis_api, crm_lead_response_metrics, recommendation_feedback_api, manual_actions_api, search_term_optimizer_api, messaging_api, change_history_api, tasks_api, media_api, job_status_api, meta_api, meta_analyst_api, meta_ml_api, ai_analytics_api, visual_patterns_api, power_dialer_leads_api, admin_ws_api, activity_api, saas_api, saas_billing_api, saas_meta_api, saas_sync_api, sync_monitor_api, meta_leads_api, message_templates_api, messenger_api, salesforce_webhook_api, legal_api, token_usage_api, call_notes_analytics
 from app.routes.website_builder import router as website_builder_router
 from app.routes.ben import router as ben_router
 from app.routes.prospector import router as prospector_router
@@ -107,7 +107,7 @@ app.include_router(ai_analytics_api.router)  # AI Analytics - Visual pattern ana
 app.include_router(visual_patterns_api.router)  # Visual Patterns - Winning pattern discovery for Media Generator
 app.include_router(auto_dialer_router)  # Auto-Dialer - Transfer dialer for live reps (modular)
 app.include_router(device_router)  # Device API - Mac Mini agent communication (heartbeat, message queue)
-app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Zapier webhook for Meta Ads leads
+app.include_router(power_dialer_leads_api.router)  # Power Dialer Leads - Lead management, stats, status updates
 app.include_router(message_templates_api.router)  # Message Templates - Mac Mini iMessage auto-messaging for leads
 app.include_router(messenger_api.router)  # Messenger Dialer - Two-way SMS/iMessage conversations with leads
 app.include_router(admin_ws_api.router)  # Admin WebSocket - Real-time dialer dashboard for rep admins
@@ -116,6 +116,8 @@ app.include_router(token_usage_api.router)  # Token Usage Analytics - LLM token 
 app.include_router(saas_api.router)  # SaaS Platform - Multi-tenant marketing platform onboarding
 app.include_router(saas_billing_api.router)  # SaaS Billing - Stripe subscription management
 app.include_router(saas_meta_api.router)  # SaaS Meta Ads - Live Meta API data for SaaS users
+app.include_router(saas_sync_api.router)  # SaaS Sync Management - Sync status, job tracking, trigger syncs
+app.include_router(sync_monitor_api.router)  # Admin Sync Monitor - Cross-org sync health monitoring
 app.include_router(meta_leads_api.router)  # Meta Lead Ads - Direct webhook from Facebook (replaces Zapier)
 app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Block leads from SF status changes
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy

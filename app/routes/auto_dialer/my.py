@@ -687,11 +687,20 @@ async def get_age_group_stats(
 
     now = datetime.utcnow()
     stats = {}
-    total = 0
+    callable_total = 0
+    grand_total = 0
 
     # Use created_time if available, otherwise treat as current time (0 hours old = new)
     # This matches frontend logic: if (!lead.created_time) return { hours: 0, display: '—' }
     effective_created = func.coalesce(PowerDialerLead.created_time, now)
+    callable_statuses = ['new', 'retry', 'scheduled']
+
+    # Base filters shared by all queries
+    base_filter = and_(
+        PowerDialerLead.facility_name.in_(facility_names),
+        PowerDialerLead.organization_id == ctx.org_id,
+        PowerDialerLead.is_duplicate == False,
+    )
 
     # Query leads by facility assignment (consistent with frontend age calculation)
     for group_id, config in AGE_GROUP_CONFIGS.items():
@@ -701,30 +710,36 @@ async def get_age_group_stats(
         min_created = now - max_age
         max_created = now - min_age
 
-        count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
-            and_(
-                PowerDialerLead.facility_name.in_(facility_names),
-                PowerDialerLead.keep_in_dialer == True,
-                PowerDialerLead.organization_id == ctx.org_id,
-                effective_created >= min_created,
-                effective_created < max_created
-            )
+        age_filter = and_(effective_created >= min_created, effective_created < max_created)
+
+        # Total leads in this age group (all non-duplicate leads)
+        total_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            base_filter, age_filter
         ).scalar() or 0
 
-        stats[group_id] = count
-        total += count
-
-    # Calculate "all" count directly (total leads in assigned facilities)
-    all_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
-        and_(
-            PowerDialerLead.facility_name.in_(facility_names),
+        # Callable leads in this age group (in queue with actionable status)
+        callable_count = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+            base_filter, age_filter,
             PowerDialerLead.keep_in_dialer == True,
-            PowerDialerLead.organization_id == ctx.org_id,
-        )
-    ).scalar() or 0
-    stats["all"] = all_count
+            PowerDialerLead.dialer_status.in_(callable_statuses),
+        ).scalar() or 0
 
-    return {"stats": stats, "total": all_count}
+        stats[group_id] = {"callable": callable_count, "total": total_count}
+        callable_total += callable_count
+        grand_total += total_count
+
+    # Calculate "all" counts
+    all_total = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        base_filter
+    ).scalar() or 0
+    all_callable = marketing_db.query(func.count(PowerDialerLead.id)).filter(
+        base_filter,
+        PowerDialerLead.keep_in_dialer == True,
+        PowerDialerLead.dialer_status.in_(callable_statuses),
+    ).scalar() or 0
+    stats["all"] = {"callable": all_callable, "total": all_total}
+
+    return {"stats": stats, "total": all_total, "callable_total": all_callable}
 
 
 # =============================================================================

@@ -15,7 +15,8 @@ from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Depends, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_
+from pydantic import BaseModel, Field
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
@@ -384,6 +385,80 @@ async def update_facility(
     logger.info(f"Facility '{facility.name}' (ID: {facility_id}) updated by user {current_user.id}")
 
     return _build_facility_response(facility, db, include_stats=True, organization_id=ctx.org_id)
+
+
+class UpdateTransferNumberRequest(BaseModel):
+    transfer_number: str = Field(..., description="Transfer phone number for this facility")
+
+
+class UpdateTransferNumberResponse(BaseModel):
+    facility_name: str
+    transfer_number: str
+    leads_updated: int
+
+
+@router.patch("/facilities/{facility_name}/transfer-number", response_model=UpdateTransferNumberResponse)
+async def update_facility_transfer_number(
+    facility_name: str,
+    request: UpdateTransferNumberRequest,
+    current_user: User = Depends(require_rep_admin),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Update a facility's transfer number.
+
+    Updates the Facility table and backfills all leads so the auto-dialer
+    routes calls to the correct number.
+
+    Requires rep_admin role.
+    """
+    transfer_number = request.transfer_number.strip()
+    if not transfer_number:
+        raise HTTPException(status_code=400, detail="Transfer number cannot be empty")
+
+    # Update or create the facility record
+    facility = db.query(FacilityDB).filter(
+        FacilityDB.name == facility_name,
+        FacilityDB.organization_id == ctx.org_id,
+    ).first()
+    if facility:
+        facility.transfer_number = transfer_number
+    else:
+        facility = FacilityDB(
+            id=str(uuid.uuid4()),
+            name=facility_name,
+            transfer_number=transfer_number,
+            is_active=True,
+            organization_id=ctx.org_id,
+            created_at=datetime.utcnow(),
+        )
+        db.add(facility)
+
+    # Backfill all leads for this facility
+    leads_query = db.query(PowerDialerLead).filter(
+        PowerDialerLead.facility_name == facility_name,
+        or_(
+            PowerDialerLead.facility_transfer_number.is_(None),
+            PowerDialerLead.facility_transfer_number != transfer_number,
+        )
+    )
+    if ctx.org_id:
+        leads_query = leads_query.filter(PowerDialerLead.organization_id == ctx.org_id)
+    leads_updated = leads_query.update(
+        {PowerDialerLead.facility_transfer_number: transfer_number},
+        synchronize_session=False,
+    )
+
+    db.commit()
+
+    logger.info(f"Updated transfer number for '{facility_name}' to {transfer_number}, backfilled {leads_updated} leads")
+
+    return UpdateTransferNumberResponse(
+        facility_name=facility_name,
+        transfer_number=transfer_number,
+        leads_updated=leads_updated,
+    )
 
 
 @router.post("/facilities/{facility_id}/assign-reps", response_model=FacilityAssignRepsResponse)

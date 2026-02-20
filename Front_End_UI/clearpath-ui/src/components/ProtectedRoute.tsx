@@ -26,6 +26,21 @@ function isSaaSToken(token: string): boolean {
 }
 
 /**
+ * Check if a JWT token has expired by decoding the exp claim.
+ * Returns true if expired or unparseable.
+ */
+function isTokenExpired(token: string): boolean {
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return true
+    const payload = JSON.parse(atob(parts[1]))
+    return payload.exp ? payload.exp * 1000 < Date.now() : false
+  } catch {
+    return true
+  }
+}
+
+/**
  * ProtectedRoute - Ensures user is authenticated before rendering children.
  * Redirects to login page if not authenticated.
  * Preserves the attempted URL so user can be redirected back after login.
@@ -48,6 +63,12 @@ export const ProtectedRoute = ({ children }: ProtectedRouteProps) => {
   const isSaaSUserMarker = localStorage.getItem('is_saas_user') === 'true'
   if (isSaaSUserMarker) {
     return <Navigate to="/saas/dashboard" replace />
+  }
+
+  // Check if token is expired — clear auth and redirect to login
+  if (token && isTokenExpired(token)) {
+    authApi.logout()
+    return <Navigate to="/login" state={{ from: location.pathname }} replace />
   }
 
   if (!authApi.isAuthenticated()) {
