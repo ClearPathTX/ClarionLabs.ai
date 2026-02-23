@@ -62,21 +62,11 @@ TEMPLATE_FRIDAY_WEEKEND = (
     "If there's anything you want to share before then, you can text me here anytime \U0001f90d"
 )
 
-TEMPLATE_SALESFORCE_BUTTON = (
-    "Hey, thank you for reaching out to {facility_name} and taking the first step "
-    "toward your recovery. That takes real courage, and we're honored you contacted us.\n\n"
-    "Our team is available Monday\u2013Friday, 10 AM\u20136 PM EST. One of our admissions "
-    "specialists will try calling soon. Is there a best time to reach you?\n\n"
-    "You can reply to this message anytime, and someone will follow up shortly. "
-    "We're here to help."
-)
-
 # Map template_type values to hardcoded fallback strings
 _TEMPLATE_FALLBACKS = {
     "business_hours": TEMPLATE_BUSINESS_HOURS,
     "after_hours_weekday": TEMPLATE_AFTER_HOURS_WEEKDAY,
     "friday_weekend": TEMPLATE_FRIDAY_WEEKEND,
-    "salesforce_button": TEMPLATE_SALESFORCE_BUTTON,
 }
 
 
@@ -118,8 +108,7 @@ def get_welcome_message(
     Args:
         facility_name: Facility name for placeholder substitution
         first_name: Lead first name for placeholder substitution
-        template_type: Override template type (e.g. 'salesforce_button').
-                       If None, auto-detected from current time.
+        template_type: Override template type. If None, auto-detected from current time.
         organization_id: Organization for DB template lookup
         db: Optional DB session for template lookup
 
