@@ -35,6 +35,7 @@ import { ActivityDashboard } from './pages/ActivityDashboard'
 import { RepMonitor } from './pages/RepMonitor'
 import { SMSInbox } from './pages/SMSInbox'
 import { AdminSyncDashboard } from './pages/AdminSyncDashboard'
+import { MessengerInbox } from './pages/MessengerInbox'
 import { authApi } from './services/authApi'
 
 // SaaS Platform imports
@@ -131,6 +132,9 @@ function App() {
 
         {/* SMS Inbox - SendBlue messaging for Meta leads */}
         <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><SMSInbox /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+
+        {/* Messenger Inbox - Facebook Messenger conversations with leads */}
+        <Route path="/messenger-inbox" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><MessengerInbox /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Activity Dashboard - admin only */}
         <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />

@@ -230,6 +230,16 @@ export const Home = () => {
           requiresAdmin: true,
           repAdminAccessible: true,
         },
+        {
+          id: 'messenger-inbox',
+          title: 'Messenger Inbox',
+          description: 'Facebook Messenger leads',
+          icon: Facebook,
+          path: '/messenger-inbox',
+          gradient: 'from-blue-600 to-indigo-700',
+          requiresAdmin: true,
+          repAdminAccessible: true,
+        },
       ]
     }
   }

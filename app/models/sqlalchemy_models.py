@@ -1957,6 +1957,12 @@ class PowerDialerLead(Base):
     welcome_message_status = Column(String(50), nullable=True)  # sent, delivered, failed
     welcome_message_error = Column(Text, nullable=True)  # Error message if failed
 
+    # Facebook Messenger tracking
+    meta_psid = Column(String(50), nullable=True, index=True)  # Page-Scoped User ID for Messenger
+    messenger_opted_in = Column(Boolean, default=False, server_default='false')
+    messenger_welcome_sent_at = Column(DateTime(timezone=True), nullable=True)
+    messenger_welcome_status = Column(String(50), nullable=True)  # sent, delivered, failed, matched, no_match
+
     # Timestamps
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

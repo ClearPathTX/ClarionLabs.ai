@@ -75,6 +75,8 @@ class DateRange:
             "last_7_days": (today - timedelta(days=7), today),
             "last_14_days": (today - timedelta(days=14), today),
             "last_30_days": (today - timedelta(days=30), today),
+            "last_90_days": (today - timedelta(days=90), today),
+            "all_time": (today - timedelta(days=730), today),  # ~2 years of data
             "last_week": self._get_last_week(today),
             "this_week": self._get_this_week(today),
             "last_month": self._get_last_month(today),
@@ -210,7 +212,7 @@ JSON SCHEMA:
   "metrics": {metrics_list},
   "date_range": {{
     "type": "relative|absolute",
-    "value": "yesterday|today|last_7_days|last_14_days|last_30_days|last_90_days|this_week|last_week|this_month|last_month|null",
+    "value": "yesterday|today|last_7_days|last_14_days|last_30_days|last_90_days|this_week|last_week|this_month|last_month|all_time|null",
     "start_date": "YYYY-MM-DD or null",
     "end_date": "YYYY-MM-DD or null"
   }},
@@ -321,17 +323,20 @@ EXAMPLES:
 # Platform-specific metric configurations
 PLATFORM_METRICS = {
     "meta": {
-        "list": '["cpl", "leads", "spend", "ctr", "reach", "impressions", "clicks", "cpm", "frequency"]',
+        "list": '["cpl", "leads", "spend", "ctr", "reach", "impressions", "clicks", "cpm", "frequency", "admits", "admissions", "cost_per_admit", "admission_rate"]',
         "rules": """   - "CPL", "cost per lead", "lead cost" → cpl
    - "CTR", "click rate", "click through" → ctr
    - "spend", "cost", "budget" → spend
    - "leads", "conversions", "form fills" → leads
    - "reach", "unique users" → reach
    - "frequency", "times shown" → frequency
-   - "CPM", "cost per thousand" → cpm"""
+   - "CPM", "cost per thousand" → cpm
+   - "admits", "admissions", "admitted", "admission count" → admits
+   - "cost per admit", "cost per admission" → cost_per_admit
+   - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     },
     "google": {
-        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms"]',
+        "list": '["cost", "conversions", "cpa", "roas", "clicks", "impressions", "ctr", "quality_score", "keywords", "search_terms", "admits", "admissions", "cost_per_admit", "admission_rate"]',
         "rules": """   - "CPA", "cost per conversion", "cost per acquisition" → cpa
    - "ROAS", "return on ad spend", "return" → roas
    - "CTR", "click rate", "click through" → ctr
@@ -339,7 +344,10 @@ PLATFORM_METRICS = {
    - "conversions", "leads", "calls" → conversions
    - "quality score", "QS" → quality_score
    - "keywords", "keyword performance" → keywords
-   - "search terms", "search queries", "what people searched" → search_terms"""
+   - "search terms", "search queries", "what people searched" → search_terms
+   - "admits", "admissions", "admitted", "admission count" → admits
+   - "cost per admit", "cost per admission" → cost_per_admit
+   - "admission rate", "admit rate", "conversion to admit" → admission_rate"""
     }
 }
 

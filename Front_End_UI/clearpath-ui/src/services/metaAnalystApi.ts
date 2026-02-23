@@ -220,30 +220,35 @@ export interface CreativeAnalysisResponse {
 
 export type Platform = 'google' | 'meta' | 'both'
 
-const META_KEYWORDS = [
-  'meta', 'facebook', 'fb', 'instagram', 'ig', 'lead ad', 'lead ads',
-  'reels', 'stories', 'cpl', 'cost per lead', 'facebook ad', 'instagram ad',
-  'meta ad', 'social media ad', 'social ad'
+// Use word-boundary regex for short keywords that could match inside other words
+// e.g. 'ig' must not match 'campaign', 'fb' must not match 'feedback', 'vs' must not match 'canvas'
+const META_PATTERNS: RegExp[] = [
+  /\bmeta\b/, /\bfacebook\b/, /\bfb\b/, /\binstagram\b/, /\big\b/,
+  /\blead ads?\b/, /\breels\b/, /\bstories\b/, /\bcpl\b/, /\bcost per lead\b/,
+  /\bfacebook ad\b/, /\binstagram ad\b/, /\bmeta ad\b/,
+  /\bsocial media ads?\b/, /\bsocial ads?\b/,
 ]
 
-const GOOGLE_KEYWORDS = [
-  'google', 'google ads', 'adwords', 'search ads', 'search ad',
-  'keywords', 'quality score', 'gclid', 'ppc', 'search campaign'
+const GOOGLE_PATTERNS: RegExp[] = [
+  /\bgoogle\b/, /\bgoogle ads\b/, /\badwords\b/, /\bsearch ads?\b/,
+  /\bkeywords\b/, /\bquality score\b/, /\bgclid\b/, /\bppc\b/, /\bsearch campaign\b/,
 ]
 
-const COMPARISON_KEYWORDS = [
-  'compare', 'vs', 'versus', 'comparison', 'both platforms',
-  'cross-platform', 'cross platform', 'meta and google', 'google and meta',
-  'facebook and google', 'google and facebook'
+const COMPARISON_PATTERNS: RegExp[] = [
+  /\bcompare\b/, /\bvs\b/, /\bversus\b/, /\bcomparison\b/, /\bboth platforms\b/,
+  /\bcross[- ]platform\b/, /\bmeta and google\b/, /\bgoogle and meta\b/,
+  /\bfacebook and google\b/, /\bgoogle and facebook\b/,
 ]
 
 export function detectPlatform(query: string): Platform {
   const lowerQuery = query.toLowerCase()
 
+  const matchesAny = (patterns: RegExp[]) => patterns.some(p => p.test(lowerQuery))
+
   // Check for comparison keywords first
-  const hasComparison = COMPARISON_KEYWORDS.some(kw => lowerQuery.includes(kw))
-  const hasMeta = META_KEYWORDS.some(kw => lowerQuery.includes(kw))
-  const hasGoogle = GOOGLE_KEYWORDS.some(kw => lowerQuery.includes(kw))
+  const hasComparison = matchesAny(COMPARISON_PATTERNS)
+  const hasMeta = matchesAny(META_PATTERNS)
+  const hasGoogle = matchesAny(GOOGLE_PATTERNS)
 
   if (hasComparison || (hasMeta && hasGoogle)) {
     return 'both'

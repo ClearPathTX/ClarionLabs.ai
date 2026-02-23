@@ -343,20 +343,21 @@ async def generate_smart_meta_insights(
 
 def _is_call_notes_query(message: str) -> bool:
     """
-    Detect call notes queries using hybrid approach:
-    1. Require PRIMARY call-notes keyword (high confidence)
-    2. Exclude if has META-SPECIFIC keywords (strong signal it's NOT call notes)
-    3. Use word boundaries to avoid partial matches
+    Detect call notes queries using hybrid approach with admit disambiguation:
+    1. PRIMARY call-notes keywords → always call notes
+    2. CONTEXTUAL keywords (admits/admissions) → disambiguate by surrounding context
+    3. META-SPECIFIC keywords → route to Meta ads
+    4. SECONDARY keywords → route to call notes
 
-    This prevents false positives where Meta ads queries like
-    "What's my Facebook CTR this month?" get routed to call notes.
+    Admits/admissions are contextual because they can mean:
+    - Ad attribution: "cost per admit by campaign" → Meta ads analyzer
+    - Call content: "why aren't people being admitted?" → call notes analyzer
     """
     import re
 
     message_lower = message.lower()
 
     # META-SPECIFIC keywords (strong signal it's NOT call notes)
-    # If present without call-specific keywords, route to Meta ads analyzer
     meta_keywords = [
         r'\bmeta\b', r'\bfacebook\b', r'\binstagram\b', r'\bfb\b', r'\big\b',
         r'\bcampaign\b', r'\bcreative\b', r'\bad\sperformance\b',
@@ -366,11 +367,21 @@ def _is_call_notes_query(message: str) -> bool:
 
     has_meta = any(re.search(pattern, message_lower) for pattern in meta_keywords)
 
-    # PRIMARY call notes keywords (high confidence - direct call notes terms)
-    # Note: patterns include optional 's' for plurals (e.g., "barriers" for "barrier")
+    # AD PERFORMANCE keywords (signal that admits are in a metrics/attribution context)
+    ad_performance_keywords = [
+        r'\bcost\sper\b', r'\bcpa\b', r'\bcpl\b', r'\bspend\b', r'\bbudget\b',
+        r'\bcampaign\b', r'\bads?\b', r'\badset\b',
+        r'\broas\b', r'\broi\b', r'\bperformance\b',
+        r'\bby\scampaign\b', r'\bper\scampaign\b',
+    ]
+
+    has_ad_performance = any(re.search(pattern, message_lower) for pattern in ad_performance_keywords)
+
+    # PRIMARY call notes keywords (high confidence - unambiguously call content)
+    # NOTE: admits/admissions moved to CONTEXTUAL (below) for disambiguation
     primary_call_keywords = [
         r'\bcall\snotes?\b', r'\bcall\sanalysis\b', r'\bcall\spatterns?\b',
-        r'\badmissions?\b', r'\badmits?\b', r'\badmitted\b',
+        r'\bnot\s+admitted\b',
         r'\bbarriers?\b', r'\brejections?\b', r'\bnot\sinterested\b',
         r'\bvoicemails?\b', r'\blvm\b',
         r'\bsubstances?\b', r'\balcohols?\b', r'\bmeths?\b', r'\bcocaines?\b',
@@ -381,6 +392,22 @@ def _is_call_notes_query(message: str) -> bool:
 
     has_primary = any(re.search(pattern, message_lower) for pattern in primary_call_keywords)
 
+    # CONTEXTUAL keywords (admits/admissions - could be attribution or call content)
+    contextual_keywords = [
+        r'\badmissions?\b', r'\badmits?\b', r'\badmitted\b',
+    ]
+
+    has_contextual = any(re.search(pattern, message_lower) for pattern in contextual_keywords)
+
+    # CALL CONTENT keywords (signal that admits are in a qualitative/content context)
+    call_content_keywords = [
+        r'\bpatterns?\b', r'\breasons?\b', r'\bwhy\b',
+        r'\bblocking\b', r'\bpreventing\b', r'\bcall\b',
+        r'\bsubstances?\b', r'\binsurance\b', r'\bmotivat',
+    ]
+
+    has_call_content = any(re.search(pattern, message_lower) for pattern in call_content_keywords)
+
     # SECONDARY keywords (lower confidence - need context)
     secondary_keywords = [
         r'\btreatment\b', r'\blead\b', r'\bfacility\b'
@@ -389,19 +416,31 @@ def _is_call_notes_query(message: str) -> bool:
     has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
 
     # Decision logic:
-    # 1. If has primary call notes keyword → Always route to call notes
+
+    # 1. Primary call notes keyword → always call notes
     if has_primary:
         return True
 
-    # 2. If has meta-specific keywords → Route to Meta ads (unless also has secondary treatment keywords)
-    if has_meta:
-        return has_secondary  # Only route to call notes if also has treatment context
+    # 2. Contextual admits disambiguation
+    if has_contextual:
+        # Admits + ad performance/meta context → Meta ads analyzer (attribution data)
+        if has_ad_performance or has_meta:
+            return False
+        # Admits + call content context → call notes analyzer
+        if has_call_content:
+            return True
+        # Admits alone → Meta ads analyzer (fetches admit attribution by default)
+        return False
 
-    # 3. If has secondary keywords without meta → Route to call notes
+    # 3. Meta-specific keywords → Meta ads (unless also has secondary treatment keywords)
+    if has_meta:
+        return has_secondary
+
+    # 4. Secondary keywords without meta → call notes
     if has_secondary:
         return True
 
-    # 4. Default: Route to Meta ads analyzer
+    # 5. Default: Meta ads analyzer
     return False
 
 

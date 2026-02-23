@@ -5,6 +5,7 @@ Provides Google Ads insight generation methods for the InsightsGenerator class.
 Includes campaign, keyword, search term, smart, and general insights.
 """
 
+import re
 from typing import Optional, Dict, Any, List
 from datetime import datetime, date as date_type, timedelta
 from loguru import logger
@@ -262,6 +263,16 @@ class GoogleInsightsMixin:
 
             # 7. Determine metrics focus from parsed intent
             metrics_focus = parsed.metrics if parsed.metrics else ['performance']
+
+            # Safety net: if query mentions admits/admissions, ensure admit metric is included
+            # (LLM parser may extract only one metric for multi-metric queries)
+            import re
+            query_lower = user_message.lower()
+            if re.search(r'\badmit|admissions?\b', query_lower) and not any(
+                m in metrics_focus for m in ('admits', 'admit', 'admissions', 'cost_per_admit', 'admission_rate')
+            ):
+                metrics_focus.append('admits')
+                logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
 
             logger.info("=" * 80)
             logger.info("INSIGHTS GENERATOR - Smart Query Context")
@@ -1126,6 +1137,13 @@ search_term_analysis
                 metrics_focus.append('search_terms')
             if should_include_calls:
                 metrics_focus.append('calls')
+
+            # Safety net: if query mentions admits/admissions, ensure admit metric is included
+            if re.search(r'\badmit|admissions?\b', user_message.lower()) and not any(
+                m in metrics_focus for m in ('admits', 'admit', 'admissions', 'cost_per_admit', 'admission_rate')
+            ):
+                metrics_focus.append('admits')
+                logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
 
             # 11. Fetch comprehensive Google data
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(

@@ -438,7 +438,7 @@ async def receive_webhook(
                             lead_id=new_lead.id,
                         )
 
-                        # Queue welcome message via Mac Mini fleet
+                        # Queue welcome message via Mac Mini fleet (iMessage)
                         from app.workers.mac_mini_polling_tasks import send_welcome_message
                         try:
                             send_welcome_message.delay(
@@ -449,7 +449,20 @@ async def receive_webhook(
                                 organization_id=org_id,
                             )
                         except Exception as e:
-                            logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
+                            logger.warning(f"Failed to queue iMessage welcome for lead {new_lead.id}: {e}")
+
+                        # Queue welcome message via Facebook Messenger
+                        from app.workers.mac_mini_polling_tasks import send_messenger_welcome
+                        try:
+                            send_messenger_welcome.delay(
+                                lead_id=new_lead.id,
+                                phone_number=new_lead.phone_number,
+                                full_name=new_lead.full_name,
+                                facility_name=new_lead.facility_name,
+                                organization_id=org_id,
+                            )
+                        except Exception as e:
+                            logger.warning(f"Failed to queue Messenger welcome for lead {new_lead.id}: {e}")
 
                         leads_processed += 1
                         logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
