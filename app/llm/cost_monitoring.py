@@ -83,6 +83,12 @@ class CostMonitor:
         self._initialized = True
         logger.info("CostMonitor initialized for AI usage tracking")
 
+    @classmethod
+    def reset_instance(cls) -> None:
+        """Reset singleton state. Use in tests to inject a fresh instance."""
+        with cls._lock:
+            cls._instance = None
+
     def record_usage(
         self,
         model: str,

@@ -310,6 +310,113 @@ class GA4DataFetcher:
             logger.warning(f"Error fetching GA4 site search: {e}")
             return []
 
+    def fetch_landing_page_attribution(
+        self,
+        customer_ids: Optional[List[int]] = None,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+        limit: int = 30,
+    ) -> List[Dict]:
+        """
+        Landing page attribution: join GA4 sessions to CRM admits via call_level_data.
+
+        GA4 gives sessions/bounce per page. call_level_data.landing_page_url links
+        to crm_enhancement.gclid to get lead/admit counts per page.
+        Returns per-page: sessions, bounce_rate, leads, admits, session_to_lead_rate.
+        """
+        try:
+            if not end_date:
+                end_date = datetime.now()
+            if not start_date:
+                start_date = end_date - timedelta(days=30)
+
+            logger.info(f"Fetching landing page attribution ({start_date.date()} to {end_date.date()})")
+
+            property_filter = ""
+            params: dict = {"start_date": start_date, "end_date": end_date, "limit": limit}
+
+            if customer_ids:
+                property_filter = """
+                    AND lp.property_mapping_id IN (
+                        SELECT id FROM ga4_property_mapping
+                        WHERE google_ads_customer_id = ANY(:customer_ids)
+                    )
+                """
+                params["customer_ids"] = [str(c) for c in customer_ids]
+
+            rows = self.db.execute(text(f"""
+                WITH ga4_pages AS (
+                    SELECT
+                        lp.landing_page,
+                        SUM(lp.sessions) AS sessions,
+                        AVG(lp.bounce_rate) AS avg_bounce_rate,
+                        AVG(lp.engagement_rate) AS avg_engagement_rate,
+                        AVG(lp.avg_session_duration) AS avg_session_duration,
+                        SUM(lp.conversions) AS ga4_conversions
+                    FROM ga4_landing_pages_extended_daily lp
+                    WHERE lp.date >= :start_date
+                      AND lp.date <= :end_date
+                      {property_filter}
+                    GROUP BY lp.landing_page
+                    HAVING SUM(lp.sessions) >= 5
+                ),
+                page_leads AS (
+                    SELECT
+                        cld.landing_page_url,
+                        COUNT(DISTINCT cld.gclid) AS total_leads,
+                        COUNT(DISTINCT CASE WHEN ce.vob_verified = true THEN cld.gclid END) AS vob_leads,
+                        COUNT(DISTINCT CASE WHEN ce.admitted = true THEN cld.gclid END) AS admits
+                    FROM call_level_data cld
+                    INNER JOIN crm_enhancement ce ON ce.gclid = cld.gclid
+                    WHERE cld.call_datetime >= :start_date
+                      AND cld.call_datetime <= :end_date
+                      AND cld.landing_page_url IS NOT NULL
+                      AND cld.gclid IS NOT NULL
+                    GROUP BY cld.landing_page_url
+                )
+                SELECT
+                    gp.landing_page,
+                    gp.sessions,
+                    gp.avg_bounce_rate,
+                    gp.avg_engagement_rate,
+                    gp.avg_session_duration,
+                    gp.ga4_conversions,
+                    COALESCE(pl.total_leads, 0) AS total_leads,
+                    COALESCE(pl.vob_leads, 0) AS vob_leads,
+                    COALESCE(pl.admits, 0) AS admits
+                FROM ga4_pages gp
+                LEFT JOIN page_leads pl ON pl.landing_page_url ILIKE '%%' || gp.landing_page || '%%'
+                ORDER BY gp.sessions DESC
+                LIMIT :limit
+            """), params).fetchall()
+
+            results = []
+            for row in rows:
+                (page, sessions, bounce, engagement, avg_dur, ga4_conv,
+                 leads, vob, admits) = row
+                sessions = sessions or 0
+                leads = leads or 0
+                results.append({
+                    "landing_page": page,
+                    "sessions": sessions,
+                    "bounce_rate": round(float(bounce) * 100, 1) if bounce else 0,
+                    "engagement_rate": round(float(engagement) * 100, 1) if engagement else 0,
+                    "avg_session_duration": round(float(avg_dur), 1) if avg_dur else 0,
+                    "ga4_conversions": ga4_conv or 0,
+                    "total_leads": leads,
+                    "vob_leads": vob or 0,
+                    "admits": admits or 0,
+                    "session_to_lead_rate": round(leads / sessions * 100, 2) if sessions else 0,
+                    "lead_to_admit_rate": round(admits / leads * 100, 1) if leads else 0,
+                })
+
+            logger.info(f"Landing page attribution: {len(results)} pages with lead/admit data")
+            return results
+
+        except Exception as e:
+            logger.warning(f"Error fetching landing page attribution: {e}")
+            return []
+
     def fetch_comprehensive_ga4_data(
         self,
         customer_ids: Optional[List[int]] = None,

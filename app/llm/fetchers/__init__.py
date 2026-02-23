@@ -1,0 +1,41 @@
+"""
+Fetcher mixins for the Enhanced Data Fetcher and Meta Data Fetcher.
+
+Each mixin provides domain-specific data fetching methods that
+can be composed into the main EnhancedDataFetcher or MetaDataFetcher class.
+"""
+
+# Google Ads fetcher mixins
+from app.llm.fetchers.campaign_fetcher import CampaignFetcherMixin
+from app.llm.fetchers.keyword_fetcher import KeywordFetcherMixin
+from app.llm.fetchers.call_fetcher import CallFetcherMixin
+from app.llm.fetchers.search_term_fetcher import SearchTermFetcherMixin
+from app.llm.fetchers.crm_fetcher import CrmFetcherMixin
+from app.llm.fetchers.admission_fetcher import AdmissionFetcherMixin
+from app.llm.fetchers.geographic_fetcher import GeographicFetcherMixin
+from app.llm.fetchers.funnel_fetcher import FunnelFetcherMixin
+from app.llm.fetchers.ad_fetcher import AdFetcherMixin
+from app.llm.fetchers.change_fetcher import ChangeFetcherMixin
+
+# Meta Ads fetcher mixins
+from app.llm.fetchers.meta_campaign_fetcher import MetaCampaignFetcherMixin
+from app.llm.fetchers.meta_creative_fetcher import MetaCreativeFetcherMixin
+from app.llm.fetchers.meta_attribution_fetcher import MetaAttributionFetcherMixin
+
+__all__ = [
+    # Google Ads
+    "CampaignFetcherMixin",
+    "KeywordFetcherMixin",
+    "CallFetcherMixin",
+    "SearchTermFetcherMixin",
+    "CrmFetcherMixin",
+    "AdmissionFetcherMixin",
+    "GeographicFetcherMixin",
+    "FunnelFetcherMixin",
+    "AdFetcherMixin",
+    "ChangeFetcherMixin",
+    # Meta Ads
+    "MetaCampaignFetcherMixin",
+    "MetaCreativeFetcherMixin",
+    "MetaAttributionFetcherMixin",
+]

@@ -1,0 +1,395 @@
+"""
+Automated Insight Digest — Weekly AI-generated performance summaries.
+
+Queries active organizations, fetches 7-day cross-platform data,
+generates a concise digest via Claude, stores as Notification, and emails.
+"""
+
+import json
+from datetime import datetime, timedelta
+from loguru import logger
+from sqlalchemy import text
+
+from app.workers.celery_app import celery_app
+from app.db.session import get_unscoped_session, get_org_scoped_session
+
+
+DIGEST_PROMPT = """You are generating a weekly performance digest for a behavioral health marketing team.
+Based on the data provided, create a concise digest (300 words max) with:
+
+## 3 Wins This Week
+- Highlight the top 3 positive metrics or improvements, with exact numbers.
+
+## 3 Concerns
+- Flag the top 3 areas that need attention, with exact numbers.
+
+## 1 Top Recommendation
+- Give one specific, actionable recommendation for next week.
+
+Rules:
+- Use exact numbers from the data. Never estimate.
+- Keep bullet points short (1-2 sentences each).
+- Focus on week-over-week changes when data is available.
+- If a metric is missing, skip it — don't mention data you don't have.
+"""
+
+
+@celery_app.task(
+    name="app.workers.insight_digest_tasks.generate_weekly_digests",
+    bind=True,
+    max_retries=2,
+    soft_time_limit=600,
+    time_limit=660,
+)
+def generate_weekly_digests(self):
+    """
+    Generate weekly insight digests for all active organizations.
+
+    Fetches 7-day data from both Google Ads and Meta Ads,
+    calls Claude for a structured digest, stores as Notification,
+    and sends email to org admins/owners.
+    """
+    db = get_unscoped_session()
+    try:
+        logger.info("Starting weekly insight digest generation")
+
+        # 1. Get all active organizations with connected ad accounts
+        orgs = db.execute(text("""
+            SELECT DISTINCT o.id, o.name
+            FROM organizations o
+            WHERE o.status = 'active'
+              AND (
+                  EXISTS (SELECT 1 FROM organization_google_ads_accounts g
+                          WHERE g.organization_id = o.id AND g.is_active = true)
+                  OR EXISTS (SELECT 1 FROM organization_meta_ads_accounts m
+                             WHERE m.organization_id = o.id AND m.is_active = true)
+              )
+        """)).fetchall()
+
+        if not orgs:
+            logger.info("No active organizations with ad accounts found")
+            return {"status": "no_orgs", "count": 0}
+
+        logger.info(f"Found {len(orgs)} active organizations for digest generation")
+
+        end_date = datetime.utcnow()
+        start_date = end_date - timedelta(days=7)
+        results = {"generated": 0, "failed": 0, "skipped": 0}
+
+        for org_id, org_name in orgs:
+            try:
+                _generate_digest_for_org(
+                    org_id=org_id,
+                    org_name=org_name,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                results["generated"] += 1
+            except Exception as e:
+                logger.error(f"Failed to generate digest for org {org_name} ({org_id}): {e}")
+                results["failed"] += 1
+
+        logger.info(
+            f"Weekly digest complete: {results['generated']} generated, "
+            f"{results['failed']} failed, {results['skipped']} skipped"
+        )
+        return results
+
+    except Exception as e:
+        logger.error(f"Weekly digest generation failed: {e}")
+        raise self.retry(exc=e, countdown=300)
+    finally:
+        db.close()
+
+
+def _generate_digest_for_org(
+    org_id: str,
+    org_name: str,
+    start_date: datetime,
+    end_date: datetime,
+):
+    """Generate and store a digest for a single organization."""
+    db = get_org_scoped_session(org_id)
+    try:
+        logger.info(f"Generating digest for {org_name} ({org_id})")
+
+        # Get connected account IDs
+        google_accounts = db.execute(text("""
+            SELECT customer_id FROM organization_google_ads_accounts
+            WHERE organization_id = :org_id AND is_active = true
+        """), {"org_id": org_id}).fetchall()
+
+        meta_accounts = db.execute(text("""
+            SELECT account_id FROM organization_meta_ads_accounts
+            WHERE organization_id = :org_id AND is_active = true
+        """), {"org_id": org_id}).fetchall()
+
+        google_ids = [r[0] for r in google_accounts] if google_accounts else []
+        meta_ids = [r[0] for r in meta_accounts] if meta_accounts else []
+
+        if not google_ids and not meta_ids:
+            logger.info(f"Skipping {org_name}: no active ad accounts")
+            return
+
+        # Fetch cross-platform summary data
+        digest_data = _fetch_digest_data(db, google_ids, meta_ids, start_date, end_date)
+
+        if not digest_data:
+            logger.info(f"Skipping {org_name}: no data for last 7 days")
+            return
+
+        # Generate digest via Claude
+        digest_text = _call_claude_for_digest(digest_data, org_name)
+
+        if not digest_text:
+            logger.warning(f"Claude returned empty digest for {org_name}")
+            return
+
+        # Store as Notification for org admins/owners
+        _store_digest_notifications(db, org_id, org_name, digest_text, digest_data)
+
+        # Email org admins
+        _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data)
+
+        db.commit()
+        logger.info(f"Digest generated and stored for {org_name}")
+
+    except Exception as e:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def _fetch_digest_data(
+    db, google_ids, meta_ids, start_date, end_date
+) -> dict:
+    """Fetch lightweight summary data for the digest (no full context needed)."""
+    data = {}
+
+    # Google Ads summary
+    if google_ids:
+        google_row = db.execute(text("""
+            SELECT
+                SUM(cost_micros) / 1000000.0 AS total_spend,
+                SUM(clicks) AS total_clicks,
+                SUM(impressions) AS total_impressions,
+                SUM(conversions) AS total_conversions,
+                CASE WHEN SUM(conversions) > 0
+                     THEN SUM(cost_micros) / 1000000.0 / SUM(conversions)
+                     ELSE 0 END AS avg_cpa
+            FROM campaign_performance
+            WHERE date >= :start_date AND date <= :end_date
+        """), {"start_date": start_date, "end_date": end_date}).fetchone()
+
+        if google_row and google_row[0]:
+            data["google"] = {
+                "spend": round(float(google_row[0] or 0), 2),
+                "clicks": int(google_row[1] or 0),
+                "impressions": int(google_row[2] or 0),
+                "conversions": round(float(google_row[3] or 0), 1),
+                "avg_cpa": round(float(google_row[4] or 0), 2),
+            }
+
+    # Meta Ads summary
+    if meta_ids:
+        meta_row = db.execute(text("""
+            SELECT
+                SUM(spend) AS total_spend,
+                SUM(clicks) AS total_clicks,
+                SUM(impressions) AS total_impressions
+            FROM meta_ads_insights_daily
+            WHERE date >= :start_date AND date <= :end_date
+              AND account_id = ANY(:meta_ids)
+        """), {"start_date": start_date, "end_date": end_date, "meta_ids": meta_ids}).fetchone()
+
+        if meta_row and meta_row[0]:
+            data["meta"] = {
+                "spend": round(float(meta_row[0] or 0), 2),
+                "clicks": int(meta_row[1] or 0),
+                "impressions": int(meta_row[2] or 0),
+            }
+
+    # CRM leads summary
+    crm_row = db.execute(text("""
+        SELECT
+            COUNT(*) AS total_leads,
+            COUNT(CASE WHEN vob_verified = true THEN 1 END) AS vob_count,
+            COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
+        FROM crm_enhancement
+        WHERE lead_created_at >= :start_date AND lead_created_at <= :end_date
+    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+
+    if crm_row and crm_row[0]:
+        data["crm"] = {
+            "total_leads": int(crm_row[0] or 0),
+            "vob_verified": int(crm_row[1] or 0),
+            "admitted": int(crm_row[2] or 0),
+        }
+
+    # Meta leads
+    meta_leads_row = db.execute(text("""
+        SELECT
+            COUNT(*) AS total_leads,
+            COUNT(CASE WHEN vob_verified = true THEN 1 END) AS vob_count,
+            COUNT(CASE WHEN admitted = true THEN 1 END) AS admit_count
+        FROM power_dialer_leads
+        WHERE created_time >= :start_date AND created_time <= :end_date
+    """), {"start_date": start_date, "end_date": end_date}).fetchone()
+
+    if meta_leads_row and meta_leads_row[0]:
+        data["meta_leads"] = {
+            "total_leads": int(meta_leads_row[0] or 0),
+            "vob_verified": int(meta_leads_row[1] or 0),
+            "admitted": int(meta_leads_row[2] or 0),
+        }
+
+    return data
+
+
+def _call_claude_for_digest(digest_data: dict, org_name: str) -> str:
+    """Call Claude to generate the digest text."""
+    try:
+        import anthropic
+        from app.core.config import settings
+
+        client = anthropic.Anthropic(api_key=settings.ANTHROPIC_API_KEY)
+
+        # Format data as structured text
+        data_text = f"Organization: {org_name}\nPeriod: Last 7 days\n\n"
+
+        if "google" in digest_data:
+            g = digest_data["google"]
+            data_text += "GOOGLE ADS:\n"
+            data_text += f"  Spend: ${g['spend']:,.2f}\n"
+            data_text += f"  Clicks: {g['clicks']:,}\n"
+            data_text += f"  Impressions: {g['impressions']:,}\n"
+            data_text += f"  Conversions: {g['conversions']:.1f}\n"
+            data_text += f"  Avg CPA: ${g['avg_cpa']:,.2f}\n\n"
+
+        if "meta" in digest_data:
+            m = digest_data["meta"]
+            data_text += "META ADS:\n"
+            data_text += f"  Spend: ${m['spend']:,.2f}\n"
+            data_text += f"  Clicks: {m['clicks']:,}\n"
+            data_text += f"  Impressions: {m['impressions']:,}\n\n"
+
+        if "crm" in digest_data:
+            c = digest_data["crm"]
+            data_text += "GOOGLE ADS LEADS (CRM):\n"
+            data_text += f"  Total Leads: {c['total_leads']}\n"
+            data_text += f"  VOB Verified: {c['vob_verified']}\n"
+            data_text += f"  Admitted: {c['admitted']}\n\n"
+
+        if "meta_leads" in digest_data:
+            ml = digest_data["meta_leads"]
+            data_text += "META ADS LEADS:\n"
+            data_text += f"  Total Leads: {ml['total_leads']}\n"
+            data_text += f"  VOB Verified: {ml['vob_verified']}\n"
+            data_text += f"  Admitted: {ml['admitted']}\n\n"
+
+        response = client.messages.create(
+            model="claude-sonnet-4-5-20250929",
+            max_tokens=800,
+            system=DIGEST_PROMPT,
+            messages=[{"role": "user", "content": data_text}],
+        )
+
+        return response.content[0].text if response.content else ""
+
+    except Exception as e:
+        logger.error(f"Claude digest generation failed: {e}")
+        return ""
+
+
+def _store_digest_notifications(db, org_id, org_name, digest_text, digest_data):
+    """Store the digest as a Notification for org admins/owners."""
+    # Get admin/owner user IDs for this org
+    admin_rows = db.execute(text("""
+        SELECT om.user_id
+        FROM organization_members om
+        WHERE om.organization_id = :org_id
+          AND om.role IN ('owner', 'admin')
+    """), {"org_id": org_id}).fetchall()
+
+    if not admin_rows:
+        logger.info(f"No admins found for org {org_name}, skipping notification storage")
+        return
+
+    for (user_id,) in admin_rows:
+        db.execute(text("""
+            INSERT INTO notifications (organization_id, user_id, title, message,
+                                       notification_type, severity, extra_data, created_at)
+            VALUES (:org_id, :user_id, :title, :message,
+                    'weekly_digest', 'info', :extra_data, :created_at)
+        """), {
+            "org_id": org_id,
+            "user_id": user_id,
+            "title": f"Weekly Performance Digest — {org_name}",
+            "message": digest_text,
+            "extra_data": json.dumps(digest_data),
+            "created_at": datetime.utcnow(),
+        })
+
+    logger.info(f"Stored digest notifications for {len(admin_rows)} admins in {org_name}")
+
+
+def _email_digest_to_admins(db, org_id, org_name, digest_text, digest_data):
+    """Email the digest to org admins."""
+    try:
+        from app.services.email_service import EmailService
+
+        email_service = EmailService()
+
+        # Get admin emails
+        admin_rows = db.execute(text("""
+            SELECT u.email, u.full_name
+            FROM organization_members om
+            JOIN users u ON u.id = om.user_id
+            WHERE om.organization_id = :org_id
+              AND om.role IN ('owner', 'admin')
+              AND u.email IS NOT NULL
+        """), {"org_id": org_id}).fetchall()
+
+        if not admin_rows:
+            return
+
+        # Build summary_data for the email template
+        total_spend = 0
+        total_conversions = 0
+        total_leads = 0
+        total_admits = 0
+
+        if "google" in digest_data:
+            total_spend += digest_data["google"].get("spend", 0)
+            total_conversions += digest_data["google"].get("conversions", 0)
+        if "meta" in digest_data:
+            total_spend += digest_data["meta"].get("spend", 0)
+        if "crm" in digest_data:
+            total_leads += digest_data["crm"].get("total_leads", 0)
+            total_admits += digest_data["crm"].get("admitted", 0)
+        if "meta_leads" in digest_data:
+            total_leads += digest_data["meta_leads"].get("total_leads", 0)
+            total_admits += digest_data["meta_leads"].get("admitted", 0)
+
+        summary_for_email = {
+            "total_spend": total_spend,
+            "total_conversions": total_conversions,
+            "total_leads": total_leads,
+            "total_admits": total_admits,
+            "digest_text": digest_text,
+        }
+
+        for email, name in admin_rows:
+            try:
+                email_service.send_weekly_digest_email(
+                    to_email=email,
+                    user_name=name or "Team",
+                    summary_data=summary_for_email,
+                )
+                logger.info(f"Digest email sent to {email} for {org_name}")
+            except Exception as e:
+                logger.warning(f"Failed to send digest email to {email}: {e}")
+
+    except Exception as e:
+        logger.warning(f"Email digest delivery failed for {org_name}: {e}")

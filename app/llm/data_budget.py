@@ -44,6 +44,15 @@ SOURCE_TOKEN_PROFILES: Dict[str, Dict[str, float]] = {
     "meta_daily_trends":      {"tokens_per_row": 50,  "avg_columns": 6},
     "meta_demographics":      {"tokens_per_row": 45,  "avg_columns": 6},
     "meta_creatives":         {"tokens_per_row": 100, "avg_columns": 10},
+    # Rep/Dialer sources
+    "rep_summary":            {"tokens_per_row": 80,  "avg_columns": 12},
+    "speed_to_call":          {"tokens_per_row": 65,  "avg_columns": 8},
+    "rep_hourly_distribution":{"tokens_per_row": 30,  "avg_columns": 4},
+    "rep_facility_breakdown": {"tokens_per_row": 45,  "avg_columns": 5},
+    # Landing page attribution
+    "landing_page_attribution": {"tokens_per_row": 75, "avg_columns": 10},
+    # Insurance by campaign
+    "insurance_by_campaign":   {"tokens_per_row": 70,  "avg_columns": 10},
 }
 
 # Default total data budget (tokens) — leaves room for system prompt (~10K),
@@ -114,6 +123,19 @@ INTENT_RELEVANCE: Dict[str, Dict[str, float]] = {
     "change_analysis": {
         "change_events": RELEVANCE_PRIMARY,
         "campaign_performance": RELEVANCE_SECONDARY,
+    },
+    "rep_analysis": {
+        "rep_summary": RELEVANCE_PRIMARY,
+        "speed_to_call": RELEVANCE_PRIMARY,
+        "rep_hourly_distribution": RELEVANCE_SECONDARY,
+        "rep_facility_breakdown": RELEVANCE_SECONDARY,
+        "call_data": RELEVANCE_TERTIARY,
+    },
+    "funnel_analysis": {
+        "admit_attribution": RELEVANCE_PRIMARY,
+        "crm_data": RELEVANCE_PRIMARY,
+        "call_data": RELEVANCE_PRIMARY,
+        "campaign_performance": RELEVANCE_PRIMARY,
     },
 }
 
@@ -274,6 +296,17 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "budget": "cost_analysis",
         "roas": "cost_analysis",
         "conversions": "conversion_analysis",
+        "rep": "rep_analysis",
+        "reps": "rep_analysis",
+        "representative": "rep_analysis",
+        "speed_to_call": "rep_analysis",
+        "dialer": "rep_analysis",
+        "answer_rate": "rep_analysis",
+        "transfer_rate": "rep_analysis",
+        "funnel": "funnel_analysis",
+        "pipeline": "funnel_analysis",
+        "spend_to_admit": "funnel_analysis",
+        "cost_per_admit": "funnel_analysis",
     }
     for metric in metrics_focus:
         if metric in intent_keywords:
