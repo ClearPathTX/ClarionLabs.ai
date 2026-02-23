@@ -69,10 +69,10 @@
 | 2.1 | Admin users see admin Dashboard | Log in as `admin`, navigate to `/dashboard` | Admin Dashboard renders (title: "Google Analytics") | |
 | 2.2 | Client users are redirected to `/client-dashboard` | Log in as `client`, navigate to `/dashboard` | Automatically redirected to `/client-dashboard` via `useEffect` | |
 | 2.3 | Client redirect uses `replace: true` | Check navigation history after redirect | Back button does NOT return to `/dashboard` (history replaced) | |
-| 2.4 | Client user sees client-filtered data | Log in as client with `allowed_campaign_ids: [123, 456]` | Only campaigns 123 and 456 appear in results | |
-| 2.5 | Client with no campaigns sees empty | Log in as client with `allowed_campaign_ids: []` | Returns empty campaign list, KPIs show zeros | |
-| 2.6 | Admin sees all campaigns unfiltered | Log in as admin, load dashboard | All campaigns returned regardless of `allowed_campaign_ids` | |
-| 2.7 | API key auth bypasses campaign filter | Authenticate via API key only | All campaigns returned (no user-based filtering) | |
+| 2.4 | Client user sees org-scoped data only | Log in as client belonging to Org A, load `/client-dashboard` | Only campaigns with `organization_id` matching Org A are returned (multi-tenant isolation via `TenantContext`) | |
+| 2.5 | Client in org with no campaigns sees empty | Log in as client whose org has zero campaigns in `campaign_performance` | Returns empty campaign list, KPIs show zeros | |
+| 2.6 | Admin sees all campaigns for their org | Log in as admin, load dashboard | All campaigns for the admin's org returned (scoped by `organization_id`) | |
+| 2.7 | All analytics endpoints require JWT (no API key-only auth) | Send request with API key only (no JWT) | Returns `401 Unauthorized` — `get_tenant_context` requires a valid JWT to resolve organization membership | |
 
 ---
 
@@ -320,7 +320,7 @@
 | 17.2 | Facility name extracted from pipe separator | Campaign named `"Wellness Haven \| Leads-Search - CPTS"` | Facility name = `"Wellness Haven"` | |
 | 17.3 | Facility name extracted from dash separator | Campaign named `"ForwardRecovery-Search"` (no pipe) | Facility name = `"ForwardRecovery"` | |
 | 17.4 | Campaign IDs deduplicated per facility | Multiple campaigns for same facility | `campaign_ids` array has no duplicate IDs (`list(set(ids))`) | |
-| 17.5 | Client users see only allowed facilities | Log in as client | Only facilities with campaigns in `allowed_campaign_ids` returned | |
+| 17.5 | Client users see only org-scoped facilities | Log in as client belonging to Org A | Only facilities from campaigns with `organization_id` matching Org A returned (multi-tenant isolation via `TenantContext`) | |
 | 17.6 | Empty campaign names skipped | Campaign with `campaign_name=None` | Skipped, not included in results | |
 | 17.7 | Returns 401 without auth | Call without auth header | `401 Unauthorized` | |
 | 17.8 | Filtered by organization_id | Multi-tenant env | Only campaigns matching `ctx.org_id` returned | |
@@ -342,7 +342,7 @@
 | 18.9 | ROAS uses AVG from GoogleAdsData | Query DB: `AVG(return_on_ad_spend)` for date range | `roas.value` matches | |
 | 18.10 | Click→Lead % = (leads / total_clicks) * 100 | Calculate manually from DB | `click_to_lead_rate.value` matches formula | |
 | 18.11 | Delta = (current - previous) / previous | Calculate from two periods | Delta matches formula for all 6 metrics | |
-| 18.12 | Previous period defaults prev_count to 1 for VOB | Previous period has 0 VOB entries | `vob_prev` set to `1` (avoids division by zero), delta calculation uses 1 | |
+| 18.12 | Previous period with 0 data returns 0 delta | Previous period has 0 VOB entries | `vob_prev` defaults to `0`, delta calculation returns `0` via `if prev > 0 else 0` guard (no artificial inflation) | |
 | 18.13 | Trend has min(days, 7) data points | Request with `days=3` | Trend array length = 3 | |
 | 18.14 | Trend has 7 data points for 30-day request | Request with `days=30` | Trend array length = 7 | |
 | 18.15 | Cached for 5 minutes | Call twice within 5 minutes | Second call returns cached result (check logs: "KPIs cache hit") | |
@@ -399,9 +399,9 @@
 |---|------|-------|-----------------|-------|
 | 21.1 | Returns complete CampaignDetailResponse | `GET /analytics/campaigns/23027192055/details?days=30` | Response has: `campaign_info, kpis, keywords, ad_groups, calls, lead_funnel, time_series, recommendations` | |
 | 21.2 | 404 for non-existent campaign | `GET /analytics/campaigns/999999/details` | `404: "Campaign 999999 not found"` | |
-| 21.3 | 403 for unauthorized client | Client user requests campaign not in their `allowed_campaign_ids` | `403: "You do not have permission to view this campaign"` | |
+| 21.3 | 404 for out-of-org campaign | Client user requests campaign belonging to a different organization | `404: "Campaign {id} not found"` — query filters by `organization_id == ctx.org_id`, so out-of-org campaigns are invisible | |
 | 21.4 | Admin can view any campaign | Admin requests any campaign | `200 OK` with full detail | |
-| 21.5 | API key auth has no campaign restriction | Request with API key | `200 OK` for any valid campaign | |
+| 21.5 | API key-only auth rejected for tenant-scoped endpoints | Request with API key only (no JWT) | `401 Unauthorized` — `get_tenant_context` requires JWT to resolve organization membership; API key alone cannot determine org context | |
 | 21.6 | "All time" when days > 3650 | `GET /analytics/campaigns/{id}/details?days=9999` | No date filter applied | |
 | 21.7 | Default days is 30 | Omit days parameter | Uses 30-day lookback | |
 | 21.8 | Falls back to GoogleAdsData if CampaignPerformance empty | Campaign only in GoogleAdsData table | Still returns campaign info from GoogleAdsData | |
@@ -586,7 +586,7 @@
 | 32.4 | No custom date range | Check dropdown options | "Custom range" option NOT available | |
 | 32.5 | No "Back to Home" button | Check header | No `← Back to Home` button (logo is not clickable) | |
 | 32.6 | No sorting on campaign table | Click column headers | Headers are plain `<th>`, not `SortableHeader` — no sort functionality | |
-| 32.7 | Campaigns auto-filtered by allowed IDs | Load client dashboard | Frontend passes `authApi.getAllowedCampaignIds()` to API | |
+| 32.7 | Campaigns auto-filtered by org on backend | Load client dashboard | No frontend campaign ID filtering — backend `get_tenant_context` resolves org from JWT and filters all queries by `organization_id == ctx.org_id` | |
 | 32.8 | Export filename includes user name | Client exports CSV | Filename: `{user.full_name}_{dateRange}days.csv` | |
 | 32.9 | Same 6 KPI cards | Load client dashboard | Same metrics: Leads, VOB, Admissions, Click→Lead %, Cost/Conv, ROAS | |
 | 32.10 | Sparkline color is blue (#0080ff) | Check client sparkline | Different from admin cyan (#06b6d4) | |

@@ -95,6 +95,8 @@ export interface MetaDashboardProps {
   showHomeNav?: boolean
   /** Home URL for navigation */
   homeUrl?: string
+  /** Optional element to render in the header's right side (replaces ProfileButton) */
+  headerRight?: React.ReactNode
 }
 
 const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
@@ -104,7 +106,8 @@ export const MetaDashboard = ({
   title = 'Meta Ads Dashboard',
   subtitle = 'Facebook & Instagram Performance',
   showHomeNav = true,
-  homeUrl = '/home'
+  homeUrl = '/home',
+  headerRight
 }: MetaDashboardProps) => {
   const navigate = useNavigate()
 
@@ -321,7 +324,7 @@ export const MetaDashboard = ({
                 <p className="text-xs text-cyan-500/70 font-medium">{subtitle}</p>
               </div>
             </div>
-            <ProfileButton />
+            {headerRight || <ProfileButton />}
           </div>
 
           {/* Tabs */}

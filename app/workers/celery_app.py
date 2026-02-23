@@ -28,11 +28,9 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
-        'app.workers.meta_insights_sync_tasks',
-        'app.workers.ctm_call_sync_tasks',
+        'app.workers.connection_health_tasks',
         'app.workers.insight_digest_tasks',
         'app.workers.learning_quality_tasks',
-        'app.workers.connection_health_tasks',
     ]
 )
 
@@ -235,26 +233,6 @@ celery_app.conf.beat_schedule = {
         'schedule': 60.0,  # Every 1 minute
         'kwargs': {'days_back': 3},
         'options': {'expires': 50}  # Expire before next run
-    },
-    # =========================================================================
-    # META ADS INSIGHTS SYNC
-    # =========================================================================
-    # Sync Meta Ads performance data (campaigns, ads, daily insights) every 6 hours
-    'meta-insights-sync': {
-        'task': 'app.workers.meta_insights_sync_tasks.sync_meta_insights',
-        'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
-        'kwargs': {'days_back': 30},
-        'options': {'expires': 21600}  # 6 hour expiry
-    },
-    # =========================================================================
-    # CTM CALL SYNC (Search Term -> Admit Attribution Pipeline)
-    # =========================================================================
-    # Sync recent CTM calls every 15 minutes to capture search terms from landing URLs
-    'ctm-call-sync': {
-        'task': 'app.workers.ctm_call_sync_tasks.sync_ctm_calls',
-        'schedule': crontab(minute='*/15'),  # Every 15 minutes
-        'kwargs': {'days': 1},
-        'options': {'expires': 840}  # 14 min expiry (before next run)
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS

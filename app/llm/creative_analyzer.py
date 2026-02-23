@@ -14,6 +14,7 @@ from app.services.s3_meta_media import (
     get_image_base64_by_hash
 )
 from app.services.token_usage_service import TokenUsageTracker
+from app.llm.prompt_security import sanitize_context_data
 
 
 class CreativeAnalyzer:
@@ -71,11 +72,11 @@ class CreativeAnalyzer:
         # Build context from ad copy and performance
         context_parts = []
         if headline:
-            context_parts.append(f"**Headline:** {headline}")
+            context_parts.append(f"**Headline:** {sanitize_context_data(headline, 'headline')}")
         if body:
-            context_parts.append(f"**Body Copy:** {body}")
+            context_parts.append(f"**Body Copy:** {sanitize_context_data(body, 'body')}")
         if cta:
-            context_parts.append(f"**Call to Action:** {cta}")
+            context_parts.append(f"**Call to Action:** {sanitize_context_data(cta, 'cta')}")
         if performance_context:
             perf_parts = []
             if "ctr" in performance_context:

@@ -1769,7 +1769,7 @@ class MetaAdsAd(Base):
     creative_id = Column(String(50), nullable=True)
     name = Column(String(500), nullable=False)
     status = Column(String(50), nullable=False, index=True)
-    effective_status = Column(String(50), nullable=True)
+    effective_status = Column(String(50), nullable=True, index=True)
     # Media fields for S3 image/video lookup
     image_hash = Column(String(64), nullable=True, index=True)
     video_id = Column(String(50), nullable=True, index=True)
@@ -1777,7 +1777,7 @@ class MetaAdsAd(Base):
     meta_created_time = Column(DateTime, nullable=True)
     meta_updated_time = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, index=True)
 
 
 class MetaAdsInsightsDaily(Base):
