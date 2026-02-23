@@ -29,6 +29,8 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.connection_health_tasks',
+        'app.workers.learning_quality_tasks',
+        'app.workers.insight_digest_tasks',
     ]
 )
 
@@ -246,5 +248,23 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.connection_health_tasks.notify_failing_connections',
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ML LEARNING QUALITY EVALUATION
+    # =========================================================================
+    # Weekly evaluation of ML recommendation quality trends
+    'evaluate-learning-quality': {
+        'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
+        'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # WEEKLY INSIGHT DIGEST
+    # =========================================================================
+    # AI-generated weekly performance summary for org admins
+    'generate-weekly-digests': {
+        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
+        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Weekly Monday 7 AM UTC
+        'options': {'expires': 3600}  # 1 hour expiry
     },
 }
