@@ -45,7 +45,7 @@ export default defineConfig({
       '/saas': proxyConfig,
       '/legal': proxyConfig,
       '/message-templates': proxyConfig,
-      '/messenger': proxyConfig,
+      '/fb-messenger': proxyConfig,
       '/device': proxyConfig,
       '/activity': proxyConfig,
       '/token-usage': proxyConfig,
@@ -53,6 +53,7 @@ export default defineConfig({
 
       // --- Routes that share a prefix with SPA pages ---
       // Bypass returns index.html for browser navigation (text/html)
+      '/messenger': spaProxyConfig,
       '/database': spaProxyConfig,
       '/blogpost': spaProxyConfig,
       '/googleads': spaProxyConfig,
