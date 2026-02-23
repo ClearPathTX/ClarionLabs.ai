@@ -27,6 +27,9 @@ class RecommendationFeedback(Base):
     # Source question that generated this recommendation
     source_question = Column(Text, nullable=True)  # The user's original question
 
+    # Group tracking — all recommendations from one Claude response share a group ID
+    recommendation_group_id = Column(String(36), nullable=True, index=True)
+
     # Recommendation details
     recommendation_type = Column(String(50), nullable=False, index=True)  # 'bid_adjustment', 'keyword_pause', 'budget_shift', etc.
     recommendation_text = Column(Text, nullable=False)  # Human-readable recommendation

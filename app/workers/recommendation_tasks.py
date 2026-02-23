@@ -1,12 +1,13 @@
 """
 Celery tasks for recommendation outcome measurement
 
-This task runs daily at 3 AM to measure the outcomes of recommendations
-that were implemented 7 days ago.
+- measure_recommendation_outcomes: Runs daily at 3 AM to measure individual outcomes
+- measure_group_outcomes: Runs daily at 3:05 AM to aggregate group-level impact
 """
+import json
 from datetime import datetime, timedelta
 from loguru import logger
-from sqlalchemy import text
+from sqlalchemy import text, func
 from app.workers.celery_app import celery_app
 from app.db.session import get_db
 from app.db.session import get_unscoped_session, get_org_scoped_session
@@ -189,3 +190,130 @@ def measure_recommendation_outcomes():
     finally:
         app_db.close()
         marketing_db.close()
+
+
+@celery_app.task(name='app.workers.recommendation_tasks.measure_group_outcomes')
+def measure_group_outcomes():
+    """
+    Aggregate group-level impact for recommendation groups where ALL members
+    have been individually measured (impact_score IS NOT NULL).
+
+    For each fully-measured group:
+    1. Build a combination pattern (sorted types joined with '+')
+    2. Calculate average impact and overall success
+    3. Upsert into ml_change_learnings with is_combination=True
+    """
+    logger.info("Starting group outcome measurement task")
+
+    db = next(get_db())
+
+    try:
+        # Find groups where every member has been measured
+        # A measured recommendation has impact_score IS NOT NULL
+        group_stats = db.execute(text("""
+            SELECT
+                recommendation_group_id,
+                COUNT(*) AS total,
+                COUNT(impact_score) AS measured,
+                AVG(impact_score) AS avg_impact,
+                BOOL_AND(success) AS all_succeeded
+            FROM recommendation_feedback
+            WHERE recommendation_group_id IS NOT NULL
+              AND feedback_status = 'implemented'
+            GROUP BY recommendation_group_id
+            HAVING COUNT(*) > 1
+               AND COUNT(*) = COUNT(impact_score)
+        """)).fetchall()
+
+        logger.info(f"Found {len(group_stats)} fully-measured recommendation groups")
+
+        upserted = 0
+        for group_id, total, measured, avg_impact, all_succeeded in group_stats:
+            try:
+                # Get the distinct recommendation types in this group
+                type_rows = db.execute(text("""
+                    SELECT DISTINCT recommendation_type
+                    FROM recommendation_feedback
+                    WHERE recommendation_group_id = :gid
+                    ORDER BY recommendation_type
+                """), {"gid": group_id}).fetchall()
+
+                types = [r[0] for r in type_rows]
+                group_pattern = "+".join(types)
+
+                # Skip single-type groups (not a real combination)
+                if len(types) < 2:
+                    continue
+
+                success_count = 1 if all_succeeded else 0
+                confidence = min(100, min(85, 20 + (total * 8)))
+
+                learning_data = json.dumps({
+                    "recommendation_types": types,
+                    "group_size": total,
+                    "avg_impact": round(float(avg_impact), 4) if avg_impact else 0,
+                    "all_succeeded": bool(all_succeeded),
+                })
+
+                db.execute(text("""
+                    INSERT INTO ml_change_learnings
+                    (pattern, recommendation_type, resource_type, operation,
+                     success_count, avg_impact_score, max_impact_score, min_impact_score,
+                     success_rate, confidence, learning_data,
+                     is_combination, group_pattern,
+                     learning_tier, organization_id, industry,
+                     created_at, updated_at)
+                    VALUES (:pattern, 'combination', 'multi', 'combined_action',
+                            :success_count, :avg_impact, :avg_impact, :avg_impact,
+                            :success_rate, :confidence, :learning_data,
+                            true, :group_pattern,
+                            'global', '__global__', '__all__',
+                            NOW(), NOW())
+                    ON CONFLICT (pattern, learning_tier, organization_id, industry) DO UPDATE SET
+                        success_count = ml_change_learnings.success_count + EXCLUDED.success_count,
+                        avg_impact_score = (ml_change_learnings.avg_impact_score + EXCLUDED.avg_impact_score) / 2,
+                        max_impact_score = GREATEST(ml_change_learnings.max_impact_score, EXCLUDED.max_impact_score),
+                        min_impact_score = LEAST(ml_change_learnings.min_impact_score, EXCLUDED.min_impact_score),
+                        success_rate = CASE
+                            WHEN ml_change_learnings.success_count + EXCLUDED.success_count > 0
+                            THEN (ml_change_learnings.success_rate * ml_change_learnings.success_count
+                                  + EXCLUDED.success_rate * EXCLUDED.success_count)
+                                 / (ml_change_learnings.success_count + EXCLUDED.success_count)
+                            ELSE 0
+                        END,
+                        confidence = LEAST(100, ml_change_learnings.confidence + 5),
+                        learning_data = EXCLUDED.learning_data,
+                        is_combination = true,
+                        group_pattern = EXCLUDED.group_pattern,
+                        updated_at = NOW()
+                """), {
+                    "pattern": group_pattern,
+                    "success_count": success_count,
+                    "avg_impact": round(float(avg_impact), 4) if avg_impact else 0,
+                    "success_rate": 100.0 if all_succeeded else 0.0,
+                    "confidence": confidence,
+                    "learning_data": learning_data,
+                    "group_pattern": group_pattern,
+                })
+                upserted += 1
+
+            except Exception as e:
+                logger.error(f"Error processing group {group_id}: {e}")
+                continue
+
+        db.commit()
+        logger.info(f"Group outcome measurement complete. Upserted {upserted} combination patterns.")
+
+        return {
+            'status': 'success',
+            'groups_found': len(group_stats),
+            'combinations_upserted': upserted,
+        }
+
+    except Exception as e:
+        logger.error(f"Error in group outcome measurement task: {e}")
+        db.rollback()
+        raise
+
+    finally:
+        db.close()

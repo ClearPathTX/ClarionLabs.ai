@@ -28,10 +28,9 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
-        'app.workers.meta_insights_sync_tasks',
-        'app.workers.ctm_call_sync_tasks',
-        'app.workers.insight_digest_tasks',
+        'app.workers.connection_health_tasks',
         'app.workers.learning_quality_tasks',
+        'app.workers.insight_digest_tasks',
     ]
 )
 
@@ -59,6 +58,11 @@ celery_app.conf.beat_schedule = {
     'measure-recommendation-outcomes': {
         'task': 'app.workers.recommendation_tasks.measure_recommendation_outcomes',
         'schedule': crontab(hour=3, minute=0),  # Run daily at 3 AM
+    },
+    'measure-group-outcomes': {
+        'task': 'app.workers.recommendation_tasks.measure_group_outcomes',
+        'schedule': crontab(hour=3, minute=5),  # Run daily at 3:05 AM (after individual measurement)
+        'options': {'expires': 3600}
     },
     'measure-manual-actions': {
         'task': 'app.workers.manual_action_tasks.measure_pending_manual_actions',
@@ -231,42 +235,36 @@ celery_app.conf.beat_schedule = {
         'options': {'expires': 50}  # Expire before next run
     },
     # =========================================================================
-    # META ADS INSIGHTS SYNC
+    # CONNECTION HEALTH MONITORING (Phase 7)
     # =========================================================================
-    # Sync Meta Ads performance data (campaigns, ads, daily insights) every 6 hours
-    'meta-insights-sync': {
-        'task': 'app.workers.meta_insights_sync_tasks.sync_meta_insights',
+    # Check all org connections for stale/failing/warning states every 6 hours
+    'check-connection-health': {
+        'task': 'app.workers.connection_health_tasks.check_all_connections',
         'schedule': crontab(hour='*/6', minute=15),  # Every 6 hours at :15
-        'kwargs': {'days_back': 30},
-        'options': {'expires': 21600}  # 6 hour expiry
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # Daily summary notification to org admins about failing connections
+    'notify-failing-connections': {
+        'task': 'app.workers.connection_health_tasks.notify_failing_connections',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
     },
     # =========================================================================
-    # CTM CALL SYNC (Search Term -> Admit Attribution Pipeline)
+    # ML LEARNING QUALITY EVALUATION
     # =========================================================================
-    # Sync recent CTM calls every 15 minutes to capture search terms from landing URLs
-    'ctm-call-sync': {
-        'task': 'app.workers.ctm_call_sync_tasks.sync_ctm_calls',
-        'schedule': crontab(minute='*/15'),  # Every 15 minutes
-        'kwargs': {'days': 1},
-        'options': {'expires': 840}  # 14 min expiry (before next run)
-    },
-    # =========================================================================
-    # AI ANALYST INSIGHT DIGESTS
-    # =========================================================================
-    # Weekly performance digest for all active organizations (Monday 7 AM UTC)
-    'weekly-insight-digest': {
-        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
-        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Monday 7 AM UTC
-        'options': {'expires': 7200}  # 2 hour expiry
-    },
-    # =========================================================================
-    # ML LEARNING QUALITY EVALUATION (Phase 6 — Task 6.1)
-    # =========================================================================
-    # Weekly quality check: compares acceptance rate + impact scores week-over-week.
-    # Runs Sunday 6:15 AM (after Stage 3 retraining at 5 AM, after copy weights at 6 AM).
+    # Weekly evaluation of ML recommendation quality trends
     'evaluate-learning-quality': {
         'task': 'app.workers.learning_quality_tasks.evaluate_learning_quality',
         'schedule': crontab(day_of_week=0, hour=6, minute=15),  # Weekly Sunday 6:15 AM
+        'options': {'expires': 3600}  # 1 hour expiry
+    },
+    # =========================================================================
+    # WEEKLY INSIGHT DIGEST
+    # =========================================================================
+    # AI-generated weekly performance summary for org admins
+    'generate-weekly-digests': {
+        'task': 'app.workers.insight_digest_tasks.generate_weekly_digests',
+        'schedule': crontab(day_of_week=1, hour=7, minute=0),  # Weekly Monday 7 AM UTC
         'options': {'expires': 3600}  # 1 hour expiry
     },
 }

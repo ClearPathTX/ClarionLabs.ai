@@ -750,9 +750,9 @@ async def get_user_details(
         facility_address=user.facility_address,
         facility_phone=user.facility_phone,
         facility_tax_id=user.facility_tax_id,
-        # Access Permissions
-        allowed_campaign_ids=user.allowed_campaign_ids,
-        allowed_customer_ids=user.allowed_customer_ids,
+        # Access Permissions (legacy fields removed in multi-tenant migration)
+        allowed_campaign_ids=getattr(user, 'allowed_campaign_ids', None),
+        allowed_customer_ids=getattr(user, 'allowed_customer_ids', None),
         # Activity Stats
         total_requests_all_time=total_all_time,
         total_requests_30_days=total_30_days,
