@@ -29,8 +29,8 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.connection_health_tasks',
-        'app.workers.insight_digest_tasks',
         'app.workers.learning_quality_tasks',
+        'app.workers.insight_digest_tasks',
     ]
 )
 
