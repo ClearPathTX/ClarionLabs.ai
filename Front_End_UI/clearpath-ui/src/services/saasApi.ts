@@ -40,11 +40,33 @@ export interface ServiceConnection {
   error_message?: string
 }
 
+export interface DiscoveredAccount {
+  id: string
+  name?: string
+}
+
+export interface ServiceConnectionDetail {
+  id: string
+  service: string
+  label?: string
+  account_id?: string
+  account_name?: string
+  connected: boolean
+  healthy: boolean
+  connected_at?: string
+  last_refresh?: string
+  error_message?: string
+  discovered_accounts_count: number
+  discovered_accounts: DiscoveredAccount[]
+}
+
 export interface ConnectionStatus {
   google_ads: ServiceConnection
+  ga4: ServiceConnection
   meta_ads: ServiceConnection
   ctm: ServiceConnection
   salesforce: ServiceConnection
+  connections: ServiceConnectionDetail[]
 }
 
 export interface SaaSRegisterRequest {
@@ -58,11 +80,13 @@ export interface SaaSRegisterRequest {
 export interface CTMConnectionRequest {
   api_key: string
   api_secret: string
+  connection_id?: string
 }
 
 export interface MetaTokenConnectionRequest {
   access_token: string
   account_id: string
+  connection_id?: string
 }
 
 // Meta Ads Account types
@@ -151,6 +175,96 @@ export interface BillingEvent {
   currency?: string
   status?: string
   created_at: string
+}
+
+// Sync Dashboard types
+export interface SyncJobSummary {
+  id: string
+  platform: string
+  job_type: string
+  account_id: string | null
+  status: string
+  started_at: string | null
+  completed_at: string | null
+  processed_items: number
+  total_items: number | null
+  failed_items: number
+  error_message: string | null
+  error_details: Record<string, any> | null
+  progress_details: Record<string, any> | null
+  date_start: string | null
+  date_end: string | null
+  retry_count: number
+  max_retries: number
+  created_at: string
+  updated_at: string | null
+}
+
+export interface ConnectedAccountStatus {
+  id: string
+  platform: string
+  account_id: string
+  account_name: string | null
+  is_active: boolean
+  sync_enabled: boolean
+  last_sync_at: string | null
+  last_sync_status: string | null
+  last_sync_error: string | null
+  historical_sync_status: string | null
+  historical_sync_completed_at: string | null
+  consecutive_failures: number
+  connected_at: string | null
+}
+
+export interface SyncStatusResponse {
+  connected_accounts: ConnectedAccountStatus[]
+  recent_jobs: SyncJobSummary[]
+  active_jobs_count: number
+}
+
+export interface TriggerSyncRequest {
+  platform: string
+  account_id: string
+  job_type?: string
+  date_start?: string
+  date_end?: string
+}
+
+export interface PlatformMetrics {
+  success_rate: number | null
+  avg_duration_seconds: number | null
+  items_synced_24h: number
+}
+
+export interface SyncMetricsResponse {
+  sync_success_rate_7d: number | null
+  avg_sync_duration_seconds: number | null
+  total_items_synced_24h: number
+  total_items_synced_7d: number
+  jobs_completed_24h: number
+  jobs_failed_24h: number
+  oldest_pending_job_minutes: number | null
+  platform_breakdown: Record<string, PlatformMetrics>
+}
+
+export interface AccountHealthSummary {
+  account_id: string
+  account_name: string | null
+  platform: string
+  status: string
+  consecutive_failures: number
+  last_sync_at: string | null
+  last_sync_error: string | null
+  hours_since_sync: number | null
+}
+
+export interface TenantConnectionHealthResponse {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+  accounts: AccountHealthSummary[]
 }
 
 // =============================================================================
@@ -292,15 +406,20 @@ class SaaSApiService {
   // ===========================================================================
 
   /**
-   * Get OAuth authorization URL for a service
+   * Get OAuth authorization URL for a service.
+   * Pass connectionId to reconnect an existing connection instead of creating a new one.
    */
   async getOAuthUrl(
     service: 'google-ads' | 'meta-ads' | 'salesforce',
-    redirectAfter?: string
+    redirectAfter?: string,
+    connectionId?: string,
   ): Promise<string> {
-    const params = redirectAfter ? `?redirect_after=${encodeURIComponent(redirectAfter)}` : ''
+    const params = new URLSearchParams()
+    if (redirectAfter) params.set('redirect_after', redirectAfter)
+    if (connectionId) params.set('connection_id', connectionId)
+    const qs = params.toString() ? `?${params.toString()}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/oauth/${service}/authorize${params}`
+      `${SAAS_BASE_URL}/oauth/${service}/authorize${qs}`
     )
 
     if (!response.ok) {
@@ -330,11 +449,13 @@ class SaaSApiService {
   }
 
   /**
-   * Test a service connection
+   * Test a service connection.
+   * Pass connectionId to test a specific connection.
    */
-  async testConnection(service: string): Promise<{ service: string; healthy: boolean }> {
+  async testConnection(service: string, connectionId?: string): Promise<{ service: string; healthy: boolean; connection_id?: string }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}/test`,
+      `${SAAS_BASE_URL}/connections/${service}/test${params}`,
       { method: 'POST' }
     )
 
@@ -347,11 +468,12 @@ class SaaSApiService {
   }
 
   /**
-   * Disconnect a service
+   * Disconnect a service (all connections) or a specific connection.
    */
-  async disconnectService(service: string): Promise<void> {
+  async disconnectService(service: string, connectionId?: string): Promise<void> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
     const response = await this.authenticatedFetch(
-      `${SAAS_BASE_URL}/connections/${service}`,
+      `${SAAS_BASE_URL}/connections/${service}${params}`,
       { method: 'DELETE' }
     )
 
@@ -577,6 +699,82 @@ class SaaSApiService {
       throw new Error('Failed to fetch billing history')
     }
 
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Sync Management
+  // ===========================================================================
+
+  async getSyncStatus(): Promise<SyncStatusResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/status`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync status')
+    }
+    return response.json()
+  }
+
+  async getSyncJobs(platform?: string, status?: string, limit: number = 20): Promise<SyncJobSummary[]> {
+    const params = new URLSearchParams()
+    if (platform) params.set('platform', platform)
+    if (status) params.set('status_filter', status)
+    params.set('limit', String(limit))
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/jobs?${params}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync jobs')
+    }
+    return response.json()
+  }
+
+  async getSyncJobDetail(jobId: string): Promise<SyncJobSummary> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/jobs/${jobId}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync job detail')
+    }
+    return response.json()
+  }
+
+  async triggerSync(request: TriggerSyncRequest): Promise<SyncJobSummary> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/trigger`, {
+      method: 'POST',
+      body: JSON.stringify(request)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to trigger sync' }))
+      throw new Error(error.detail || 'Failed to trigger sync')
+    }
+    return response.json()
+  }
+
+  async getConnectedAccounts(): Promise<ConnectedAccountStatus[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/accounts`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch connected accounts')
+    }
+    return response.json()
+  }
+
+  async getSyncMetrics(): Promise<SyncMetricsResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/metrics`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch sync metrics')
+    }
+    return response.json()
+  }
+
+  async getAccountSyncHistory(accountId: string, limit: number = 20): Promise<SyncJobSummary[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/accounts/${accountId}/history?limit=${limit}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch account sync history')
+    }
+    return response.json()
+  }
+
+  async getConnectionHealth(): Promise<TenantConnectionHealthResponse> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/health`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch connection health')
+    }
     return response.json()
   }
 

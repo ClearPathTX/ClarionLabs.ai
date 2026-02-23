@@ -347,6 +347,8 @@ async def get_facilities(
 async def get_kpis(
     days: int = Query(default=30, description="Number of days for current period"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -371,6 +373,8 @@ async def get_kpis(
             CachePrefix.DASHBOARD_KPI,
             org=ctx.org_id,
             days=days,
+            start=start_date if isinstance(start_date, str) else None,
+            end=end_date if isinstance(end_date, str) else None,
             campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
         )
         cached_result = cache_get(cache_key)
@@ -379,10 +383,20 @@ async def get_kpis(
             return cached_result
 
         # Calculate date ranges
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=days)
-        prev_end_date = start_date
-        prev_start_date = prev_end_date - timedelta(days=days)
+        if start_date and end_date:
+            # Custom date range provided
+            custom_start = datetime.strptime(start_date, "%Y-%m-%d")
+            custom_end = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59)
+            period_days = (custom_end - custom_start).days or 1
+            end_date = custom_end
+            start_date = custom_start
+            prev_end_date = custom_start
+            prev_start_date = prev_end_date - timedelta(days=period_days)
+        else:
+            end_date = datetime.now()
+            start_date = end_date - timedelta(days=days)
+            prev_end_date = start_date
+            prev_start_date = prev_end_date - timedelta(days=days)
 
         # Helper to build campaign filter
         def add_campaign_filter(query, model):
@@ -405,7 +419,7 @@ async def get_kpis(
             CRMEnhancement.lead_created_at < prev_end_date
         )
         leads_prev_query = add_campaign_filter(leads_prev_query, CRMEnhancement)
-        leads_prev = leads_prev_query.scalar() or 1
+        leads_prev = leads_prev_query.scalar() or 0
 
         # Get VOB verified
         vob_query = db.query(func.count(CRMEnhancement.id)).filter(
@@ -424,7 +438,7 @@ async def get_kpis(
             CRMEnhancement.vob_verified == True
         )
         vob_prev_query = add_campaign_filter(vob_prev_query, CRMEnhancement)
-        vob_prev = vob_prev_query.scalar() or 1
+        vob_prev = vob_prev_query.scalar() or 0
 
         # Get admissions
         admissions_query = db.query(func.count(CRMEnhancement.id)).filter(
@@ -443,7 +457,7 @@ async def get_kpis(
             CRMEnhancement.admitted == True
         )
         admissions_prev_query = add_campaign_filter(admissions_prev_query, CRMEnhancement)
-        admissions_prev = admissions_prev_query.scalar() or 1
+        admissions_prev = admissions_prev_query.scalar() or 0
 
         # Get cost and conversions from GoogleAdsData
         ads_query = db.query(
@@ -472,17 +486,17 @@ async def get_kpis(
 
         # Calculate metrics
         cost_per_conversion = float(ads_current.avg_cost_per_conv or 0) if ads_current else 0
-        cost_per_conversion_prev = float(ads_prev.avg_cost_per_conv or 1) if ads_prev else 1
+        cost_per_conversion_prev = float(ads_prev.avg_cost_per_conv or 0) if ads_prev else 0
 
         roas = float(ads_current.avg_roas or 0) if ads_current else 0
-        roas_prev = float(ads_prev.avg_roas or 1) if ads_prev else 1
+        roas_prev = float(ads_prev.avg_roas or 0) if ads_prev else 0
 
         # Calculate click-to-lead rate (leads / clicks)
         total_clicks_current = int(ads_current.clicks or 0) if ads_current else 0
         click_to_lead_rate_current = (leads_current / total_clicks_current * 100) if total_clicks_current > 0 else 0.0
 
         total_clicks_prev = int(ads_prev_query.with_entities(func.sum(GoogleAdsData.clicks)).scalar() or 0)
-        click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.01
+        click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.0
 
         # Get trend data (last 7 days) — batch queries instead of N+1 loop
         trend_days = min(days, 7)
@@ -604,6 +618,8 @@ async def get_kpis(
 async def get_campaigns(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -628,6 +644,8 @@ async def get_campaigns(
             CachePrefix.ANALYTICS_CAMPAIGNS,
             org=ctx.org_id,
             days=days,
+            start=start_date if isinstance(start_date, str) else None,
+            end=end_date if isinstance(end_date, str) else None,
             campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
         )
         cached_result = cache_get(cache_key)
@@ -636,8 +654,11 @@ async def get_campaigns(
             return cached_result
 
         # Date range - use full calendar days, not hours
-        # If days > 3650 (10 years), treat as "all time" with no date filter
-        if days > 3650:
+        if start_date and end_date:
+            # Custom date range provided
+            start_date = datetime.strptime(start_date, "%Y-%m-%d")
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+        elif days > 3650:
             # No date filter for "all time"
             start_date = None
             end_date = None
@@ -716,6 +737,8 @@ async def get_campaigns(
 async def get_timeseries(
     days: int = Query(default=30, description="Number of days to look back"),
     campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
     user: Optional[User] = Depends(get_user_or_api_key),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
@@ -735,8 +758,13 @@ async def get_timeseries(
 
 
         # Date range - use full calendar days, not hours
-        end_date = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
-        start_date = (end_date - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+        if start_date and end_date:
+            # Custom date range provided
+            start_date = datetime.strptime(start_date, "%Y-%m-%d")
+            end_date = datetime.strptime(end_date, "%Y-%m-%d").replace(hour=23, minute=59, second=59, microsecond=999999)
+        else:
+            end_date = datetime.now().replace(hour=23, minute=59, second=59, microsecond=999999)
+            start_date = (end_date - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
 
         # Query aggregated by date
         query = db.query(
