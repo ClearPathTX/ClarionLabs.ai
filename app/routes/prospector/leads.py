@@ -360,22 +360,25 @@ async def bulk_delete_leads(
             Prospect.updated_at: datetime.utcnow()
         }, synchronize_session=False)
     else:
-        # Hard delete - first delete related records
-        prospect_ids_to_delete = [p.id for p in prospects_query.all()]
+        # Hard delete - use subquery to keep IDs in database
+        id_subquery = db.query(Prospect.id).filter(
+            Prospect.id.in_(request.prospect_ids),
+            Prospect.user_id == current_user.id
+        )
 
         # Delete folder assignments
         db.query(ProspectorFolderAssignment).filter(
-            ProspectorFolderAssignment.prospect_id.in_(prospect_ids_to_delete)
+            ProspectorFolderAssignment.prospect_id.in_(id_subquery)
         ).delete(synchronize_session=False)
 
         # Delete custom column values
         db.query(ProspectorCustomColumnValue).filter(
-            ProspectorCustomColumnValue.prospect_id.in_(prospect_ids_to_delete)
+            ProspectorCustomColumnValue.prospect_id.in_(id_subquery)
         ).delete(synchronize_session=False)
 
         # Delete the prospects
         deleted_count = db.query(Prospect).filter(
-            Prospect.id.in_(prospect_ids_to_delete)
+            Prospect.id.in_(id_subquery)
         ).delete(synchronize_session=False)
 
     db.commit()

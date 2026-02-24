@@ -144,7 +144,7 @@ async def get_sync_overview(
     """Get sync health overview for ALL organizations."""
     orgs = db.query(Organization).filter(
         Organization.subscription_status == 'active'
-    ).order_by(Organization.name).all()
+    ).order_by(Organization.name).limit(500).all()
 
     now = datetime.utcnow()
     stale_cutoff = now - timedelta(hours=48)

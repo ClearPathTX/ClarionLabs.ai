@@ -5,7 +5,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, Query, Path
 from loguru import logger
 from pydantic import BaseModel
-from sqlalchemy import func, distinct, Integer, case, cast, Date
+from sqlalchemy import func, distinct, Integer, case, cast, Date, extract
 from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key, get_current_user
@@ -1162,85 +1162,101 @@ async def get_campaign_details(
         # ============================================
         # 4. CALL ANALYSIS
         # ============================================
-        calls_query = db.query(CallLevelData).filter(
+        # Shared filters for all call analysis queries
+        call_filters = [
             CallLevelData.organization_id == ctx.org_id,
-            CallLevelData.campaign_id == campaign_id
-        )
+            CallLevelData.campaign_id == campaign_id,
+        ]
         if start_date and end_date:
-            calls_query = calls_query.filter(
+            call_filters.extend([
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
-            )
-        calls_data = calls_query.all()
+                CallLevelData.call_datetime <= end_date,
+            ])
 
-        total_calls = len(calls_data)
-        avg_duration = sum(c.call_duration_seconds or 0 for c in calls_data) / total_calls if total_calls > 0 else 0.0
+        # Totals
+        totals = db.query(
+            func.count(CallLevelData.call_id).label('total_calls'),
+            func.coalesce(func.avg(CallLevelData.call_duration_seconds), 0).label('avg_duration')
+        ).filter(*call_filters).first()
+        total_calls = totals.total_calls or 0
+        avg_duration = float(totals.avg_duration)
 
         # Outcome breakdown
-        outcome_breakdown = {}
-        for call in calls_data:
-            outcome = call.call_outcome or 'Unknown'
-            outcome_breakdown[outcome] = outcome_breakdown.get(outcome, 0) + 1
+        outcome_rows = db.query(
+            func.coalesce(CallLevelData.call_outcome, 'Unknown').label('outcome'),
+            func.count(CallLevelData.call_id).label('cnt')
+        ).filter(*call_filters).group_by('outcome').all()
+        outcome_breakdown = {row.outcome: row.cnt for row in outcome_rows}
 
-        # Demographics
-        age_distribution = {}
-        gender_distribution = {}
-        location_counts = defaultdict(int)
+        # Age distribution
+        age_rows = db.query(
+            case(
+                (CallLevelData.caller_age < 25, '18-24'),
+                (CallLevelData.caller_age < 35, '25-34'),
+                (CallLevelData.caller_age < 45, '35-44'),
+                (CallLevelData.caller_age < 55, '45-54'),
+                else_='55+'
+            ).label('age_range'),
+            func.count(CallLevelData.call_id).label('cnt')
+        ).filter(*call_filters, CallLevelData.caller_age.isnot(None)).group_by('age_range').all()
+        age_distribution = {row.age_range: row.cnt for row in age_rows}
 
-        for call in calls_data:
-            # Age distribution (group into ranges)
-            if call.caller_age:
-                age = call.caller_age
-                if age < 25:
-                    age_range = "18-24"
-                elif age < 35:
-                    age_range = "25-34"
-                elif age < 45:
-                    age_range = "35-44"
-                elif age < 55:
-                    age_range = "45-54"
-                else:
-                    age_range = "55+"
-                age_distribution[age_range] = age_distribution.get(age_range, 0) + 1
+        # Gender distribution
+        gender_rows = db.query(
+            CallLevelData.caller_gender,
+            func.count(CallLevelData.call_id).label('cnt')
+        ).filter(*call_filters, CallLevelData.caller_gender.isnot(None)).group_by(CallLevelData.caller_gender).all()
+        gender_distribution = {row.caller_gender: row.cnt for row in gender_rows}
 
-            # Gender
-            if call.caller_gender:
-                gender_distribution[call.caller_gender] = gender_distribution.get(call.caller_gender, 0) + 1
-
-            # Location
-            if call.city and call.state:
-                location_key = f"{call.city}, {call.state}"
-                location_counts[location_key] += 1
-
-        # Top locations
-        top_locations = []
-        for location, count in sorted(location_counts.items(), key=lambda x: x[1], reverse=True)[:5]:
-            city, state = location.split(", ")
-            top_locations.append(LocationMetric(city=city, state=state, call_count=count))
+        # Top 5 locations
+        location_rows = db.query(
+            CallLevelData.city,
+            CallLevelData.state,
+            func.count(CallLevelData.call_id).label('cnt')
+        ).filter(
+            *call_filters,
+            CallLevelData.city.isnot(None),
+            CallLevelData.state.isnot(None),
+        ).group_by(CallLevelData.city, CallLevelData.state).order_by(
+            func.count(CallLevelData.call_id).desc()
+        ).limit(5).all()
+        top_locations = [LocationMetric(city=row.city, state=row.state, call_count=row.cnt) for row in location_rows]
 
         # Hourly distribution
-        hourly_calls = defaultdict(lambda: {'count': 0, 'total_duration': 0})
-        for call in calls_data:
-            hour = call.call_datetime.hour if call.call_datetime else 0
-            hourly_calls[hour]['count'] += 1
-            hourly_calls[hour]['total_duration'] += call.call_duration_seconds or 0
+        hourly_rows = db.query(
+            extract('hour', CallLevelData.call_datetime).label('hour'),
+            func.count(CallLevelData.call_id).label('cnt'),
+            func.coalesce(func.sum(CallLevelData.call_duration_seconds), 0).label('total_dur')
+        ).filter(*call_filters, CallLevelData.call_datetime.isnot(None)).group_by('hour').all()
 
+        hourly_map = {int(row.hour): {'count': row.cnt, 'total_duration': int(row.total_dur)} for row in hourly_rows}
         hourly_distribution = []
         for hour in range(24):
-            data = hourly_calls.get(hour, {'count': 0, 'total_duration': 0})
+            data = hourly_map.get(hour, {'count': 0, 'total_duration': 0})
             hourly_distribution.append(HourlyCallMetric(
                 hour=hour,
                 call_count=data['count'],
                 avg_duration=(data['total_duration'] / data['count']) if data['count'] > 0 else 0.0
             ))
 
-        # Recent calls (last 5)
-        recent_calls = []
-        for call in sorted(calls_data, key=lambda x: x.call_datetime if x.call_datetime else datetime.min, reverse=True)[:5]:
-            transcript_preview = None
-            if call.transcript:
-                transcript_preview = call.transcript[:200] + "..." if len(call.transcript) > 200 else call.transcript
+        # Recent calls (last 5) - only fetch needed columns, truncate transcript in SQL
+        recent_rows = db.query(
+            CallLevelData.call_id,
+            CallLevelData.call_datetime,
+            CallLevelData.call_duration_seconds,
+            CallLevelData.call_outcome,
+            CallLevelData.caller_gender,
+            CallLevelData.caller_age,
+            func.left(CallLevelData.transcript, 203).label('transcript_preview')
+        ).filter(*call_filters, CallLevelData.call_datetime.isnot(None)).order_by(CallLevelData.call_datetime.desc()).limit(5).all()
 
+        recent_calls = []
+        for call in recent_rows:
+            preview = None
+            if call.transcript_preview:
+                preview = call.transcript_preview[:200]
+                if len(call.transcript_preview) > 200:
+                    preview += "..."
             recent_calls.append(CallSummary(
                 call_id=call.call_id,
                 call_datetime=call.call_datetime.isoformat() if call.call_datetime else "",
@@ -1248,7 +1264,7 @@ async def get_campaign_details(
                 outcome=call.call_outcome,
                 caller_gender=call.caller_gender,
                 caller_age=call.caller_age,
-                transcript_preview=transcript_preview
+                transcript_preview=preview
             ))
 
         calls_analysis = CallAnalysis(

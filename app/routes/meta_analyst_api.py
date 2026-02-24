@@ -921,7 +921,7 @@ async def list_meta_accounts(
         _bypass_rls_for_internal_user(marketing_db, current_user)
         db_accounts = []
         try:
-            accounts = marketing_db.query(MetaAdsAccount).all()
+            accounts = marketing_db.query(MetaAdsAccount).order_by(MetaAdsAccount.name).limit(1000).all()
             db_accounts = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
