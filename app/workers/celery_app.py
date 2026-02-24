@@ -29,6 +29,7 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.connection_health_tasks',
+        'app.workers.webhook_health_tasks',
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
     ]
@@ -266,6 +267,15 @@ celery_app.conf.beat_schedule = {
     'notify-failing-connections': {
         'task': 'app.workers.connection_health_tasks.notify_failing_connections',
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # META WEBHOOK HEALTH MONITORING
+    # =========================================================================
+    # Check webhook is still receiving events (every 2 hours at :30)
+    'check-webhook-health': {
+        'task': 'app.workers.webhook_health_tasks.check_webhook_health',
+        'schedule': crontab(hour='*/2', minute=30),
         'options': {'expires': 3600}
     },
 }

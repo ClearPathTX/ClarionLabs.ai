@@ -22,6 +22,7 @@ import hmac
 import os
 import re
 import httpx
+import redis
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
@@ -51,6 +52,21 @@ META_APP_SECRET = os.getenv("META_APP_SECRET", "")
 META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "clearpath_meta_leads_webhook_2024")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+# Redis client for webhook health monitoring heartbeat
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+def _get_webhook_redis():
+    """Get Redis client for webhook heartbeat tracking."""
+    try:
+        client = redis.from_url(REDIS_URL, decode_responses=True)
+        client.ping()
+        return client
+    except Exception:
+        logger.warning("Redis unavailable for webhook health tracking")
+        return None
+
+_webhook_redis = _get_webhook_redis()
 
 
 # =============================================================================
@@ -156,6 +172,9 @@ class WebhookStatusResponse(BaseModel):
     verify_token_configured: bool
     app_secret_configured: bool
     access_token_configured: bool
+    last_event_at: Optional[str] = None
+    silent_hours: Optional[float] = None
+    health: str = "unknown"
 
 
 class SyncLeadsRequest(BaseModel):
@@ -317,6 +336,13 @@ async def receive_webhook(
 
     logger.debug("Meta webhook signature verified successfully")
 
+    # Record webhook heartbeat for health monitoring
+    if _webhook_redis:
+        try:
+            _webhook_redis.set("webhook:meta:last_event_at", str(int(datetime.utcnow().timestamp())))
+        except Exception:
+            pass  # Never fail the webhook for monitoring
+
     try:
         payload = await request.json()
         logger.info(f"Received Meta Lead webhook: {payload}")
@@ -330,6 +356,17 @@ async def receive_webhook(
 
         for entry in payload.get("entry", []):
             page_id = entry.get("id")
+
+            # Record per-page heartbeat
+            if _webhook_redis and page_id:
+                try:
+                    _webhook_redis.set(
+                        f"webhook:meta:page:{page_id}:last_event_at",
+                        str(int(datetime.utcnow().timestamp())),
+                        ex=604800,  # 7 day TTL
+                    )
+                except Exception:
+                    pass
 
             for change in entry.get("changes", []):
                 if change.get("field") != "leadgen":
@@ -494,15 +531,39 @@ async def receive_webhook(
 
 @router.get("/webhook-status", response_model=WebhookStatusResponse)
 async def check_webhook_status(request: Request):
-    """Check webhook configuration status"""
+    """Check webhook configuration and health status"""
     base_url = str(request.base_url).rstrip("/")
+
+    last_event_at = None
+    silent_hours = None
+    health = "unknown"
+
+    if _webhook_redis:
+        try:
+            val = _webhook_redis.get("webhook:meta:last_event_at")
+            if val:
+                last_event_dt = datetime.utcfromtimestamp(int(val))
+                last_event_at = last_event_dt.isoformat()
+                hours = (datetime.utcnow() - last_event_dt).total_seconds() / 3600
+                silent_hours = round(hours, 1)
+                if hours < 6:
+                    health = "healthy"
+                elif hours < 24:
+                    health = "warning"
+                else:
+                    health = "critical"
+        except Exception:
+            pass
 
     return WebhookStatusResponse(
         status="configured" if META_WEBHOOK_VERIFY_TOKEN else "not_configured",
         webhook_url=f"{base_url}/api/v1/meta-leads/webhook",
         verify_token_configured=bool(META_WEBHOOK_VERIFY_TOKEN),
         app_secret_configured=bool(META_APP_SECRET),
-        access_token_configured=bool(META_ACCESS_TOKEN)
+        access_token_configured=bool(META_ACCESS_TOKEN),
+        last_event_at=last_event_at,
+        silent_hours=silent_hours,
+        health=health,
     )
 
 
