@@ -9,6 +9,8 @@ interface USMapChartProps {
   data: StatePerformance[]
   cityData?: CityPerformance[]
   metric?: 'leads' | 'cpl' | 'spend'
+  selectedState?: string | null
+  onStateClick?: (stateCode: string | null) => void
 }
 
 // FIPS code to state abbreviation mapping
@@ -35,7 +37,7 @@ type TooltipData =
   | { type: 'state'; x: number; y: number; data: StatePerformance }
   | { type: 'city'; x: number; y: number; data: CityPerformance }
 
-export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChartProps) {
+export function USMapChart({ data, cityData = [], metric = 'leads', selectedState, onStateClick }: USMapChartProps) {
   const [hoveredState, setHoveredState] = useState<string | null>(null)
   const [hoveredCity, setHoveredCity] = useState<string | null>(null)
   const [tooltip, setTooltip] = useState<TooltipData | null>(null)
@@ -82,10 +84,20 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
 
   const pathGenerator = useMemo(() => geoPath().projection(projection), [projection])
 
+  // Filter cities by selected state
+  const visibleCities = selectedState
+    ? cityData.filter(c => c.state_code === selectedState)
+    : cityData
+
   // Calculate color intensity based on metric
   const getColor = (stateCode: string): string => {
     const stateData = stateDataMap.get(stateCode)
     if (!stateData) return '#374151' // gray-700 for no data
+
+    // Dim unselected states when a state is selected
+    if (selectedState && selectedState !== stateCode) {
+      return '#2d3748'
+    }
 
     const values = data.map(d => metric === 'cpl' ? d.cpl : metric === 'spend' ? d.spend : d.leads)
     const maxValue = Math.max(...values)
@@ -104,6 +116,11 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
     const b = Math.round(106 + (246 - 106) * intensity)
 
     return `rgb(${r}, ${g}, ${b})`
+  }
+
+  const handleStateClick = (stateCode: string) => {
+    if (!onStateClick) return
+    onStateClick(selectedState === stateCode ? null : stateCode)
   }
 
   const handleStateMouseEnter = (stateCode: string, e: React.MouseEvent) => {
@@ -171,14 +188,18 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
           const path = pathGenerator(state)
           if (!path) return null
 
+          const isSelected = selectedState === stateCode
+          const isHoveredState = hoveredState === stateCode
+
           return (
             <path
               key={state.id}
               d={path}
               fill={getColor(stateCode)}
-              stroke={hoveredState === stateCode ? '#06b6d4' : '#1e293b'}
-              strokeWidth={hoveredState === stateCode ? 2 : 0.5}
+              stroke={isSelected ? '#f59e0b' : isHoveredState ? '#06b6d4' : '#1e293b'}
+              strokeWidth={isSelected ? 2.5 : isHoveredState ? 2 : 0.5}
               className="cursor-pointer transition-all duration-150"
+              onClick={() => handleStateClick(stateCode)}
               onMouseEnter={(e) => handleStateMouseEnter(stateCode, e)}
               onMouseMove={handleMouseMove}
               onMouseLeave={handleMouseLeave}
@@ -187,7 +208,7 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
         })}
 
         {/* Render city markers */}
-        {cityData.map((city) => {
+        {visibleCities.map((city) => {
           const coords = projectCity(city.lat, city.lng)
           if (!coords) return null
 
@@ -196,7 +217,7 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
           const isHovered = hoveredCity === key
 
           // Size based on spend (min 6, max 20)
-          const maxSpend = Math.max(...cityData.map(c => c.spend), 1)
+          const maxSpend = Math.max(...visibleCities.map(c => c.spend), 1)
           const size = 6 + (city.spend / maxSpend) * 14
 
           return (
@@ -299,6 +320,15 @@ export function USMapChart({ data, cityData = [], metric = 'leads' }: USMapChart
             <div className="w-3 h-3 rounded-full bg-amber-500"></div>
             <span className="text-xs text-gray-400">City Target</span>
           </div>
+        )}
+        {selectedState && (
+          <button
+            onClick={() => onStateClick?.(null)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-medium hover:bg-amber-500/25 transition-colors"
+          >
+            <span>{selectedState} selected</span>
+            <span className="text-amber-300/70">&times;</span>
+          </button>
         )}
       </div>
     </div>

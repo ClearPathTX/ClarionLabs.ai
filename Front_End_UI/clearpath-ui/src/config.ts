@@ -20,8 +20,8 @@ const getApiBaseUrl = () => {
     return envUrl;
   }
 
-  // Local development fallback
-  return 'http://localhost:8000';
+  // Local development fallback — use 127.0.0.1 to avoid IPv6 conflicts (e.g. Docker)
+  return 'http://127.0.0.1:8000';
 };
 
 export const API_BASE_URL = getApiBaseUrl();
