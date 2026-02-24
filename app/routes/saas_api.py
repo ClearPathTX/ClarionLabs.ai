@@ -172,7 +172,6 @@ class CTMConnectionRequest(BaseModel):
 class MetaTokenConnectionRequest(BaseModel):
     """Meta System User Token connection request"""
     access_token: str
-    account_id: str  # The ad account ID to use (e.g., "act_123456789")
     connection_id: Optional[str] = None  # If provided, reconnects existing connection
 
 
@@ -1641,24 +1640,18 @@ async def connect_meta_with_token(
     """
     Connect Meta Ads using a System User access token.
 
-    System User tokens can be set to never expire in Meta Business Manager.
-    This is the recommended method for permanent access.
-
-    Steps for users to generate a System User token:
-    1. Go to Meta Business Manager → Business Settings
-    2. Navigate to Users → System Users
-    3. Create a new System User (or use existing)
-    4. Click "Generate Token"
-    5. Select your app and grant "ads_read" permission
-    6. Set expiration to "Never"
-    7. Copy the token and paste it here
+    Validates the token, stores the OAuth connection, and discovers
+    all accessible ad accounts. The user then selects which account(s)
+    to sync via the MetaAccountPicker (select-account endpoint).
     """
     logger.info(f"Meta token connection attempt for user: {current_user.id}")
 
-    # Validate the token by making a test API call
+    ad_accounts = []
+
+    # Validate the token and discover ad accounts
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            # First, verify the token is valid
+            # Verify the token is valid
             me_response = await client.get(
                 "https://graph.facebook.com/v18.0/me",
                 params={"access_token": request.access_token}
@@ -1673,35 +1666,36 @@ async def connect_meta_with_token(
                     detail=f"Invalid token: {error_message}"
                 )
 
-            # Verify the ad account exists and is accessible
-            account_response = await client.get(
-                f"https://graph.facebook.com/v18.0/{request.account_id}",
+            # Discover all accessible ad accounts
+            accounts_response = await client.get(
+                "https://graph.facebook.com/v18.0/me/adaccounts",
                 params={
                     "access_token": request.access_token,
                     "fields": "id,name,account_status,currency,business_name"
                 }
             )
 
-            if account_response.status_code != 200:
-                error_data = account_response.json().get("error", {})
-                error_message = error_data.get("message", "Cannot access ad account")
-                logger.warning(f"Meta ad account access failed: {error_message}")
+            if accounts_response.status_code == 200:
+                accounts_data = accounts_response.json().get("data", [])
+                ad_accounts = [
+                    {
+                        "id": acc["id"],
+                        "name": acc.get("name", "Unknown"),
+                        "business_name": acc.get("business_name"),
+                        "currency": acc.get("currency"),
+                        "status": "active" if acc.get("account_status") == 1 else "inactive",
+                    }
+                    for acc in accounts_data
+                ]
+                logger.info(f"Discovered {len(ad_accounts)} ad accounts for user {current_user.id}")
+            else:
+                logger.warning(f"Failed to fetch ad accounts: {accounts_response.text}")
+
+            if not ad_accounts:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Cannot access ad account: {error_message}. Make sure the System User has access to this ad account."
+                    detail="No ad accounts found for this token. Make sure the System User has access to at least one ad account."
                 )
-
-            account_data = account_response.json()
-            account_name = account_data.get("name", "Unknown")
-
-            # Check account status
-            if account_data.get("account_status") != 1:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="This ad account is not active. Please select an active ad account."
-                )
-
-            logger.info(f"Token validated for account: {account_name} ({request.account_id})")
 
     except HTTPException:
         raise
@@ -1727,9 +1721,9 @@ async def connect_meta_with_token(
         # Reconnect: update existing connection
         conn.set_access_token(request.access_token)
         conn.token_expires_at = None  # System User tokens don't expire
-        conn.account_id = request.account_id
-        conn.account_name = account_name
-        conn.label = account_name
+        conn.account_id = None  # Will be set when user selects account
+        conn.account_name = None
+        conn.label = None
         conn.scopes = ["ads_read", "ads_management"]
         conn.is_connected = True
         conn.is_healthy = True
@@ -1745,9 +1739,8 @@ async def connect_meta_with_token(
             connected_by_user_id=current_user.id,
             service="meta_ads",
             token_expires_at=None,  # System User tokens don't expire
-            account_id=request.account_id,
-            account_name=account_name,
-            label=account_name,
+            account_id=None,  # Will be set when user selects account
+            account_name=None,
             scopes=["ads_read", "ads_management"],
             is_connected=True,
             is_healthy=True,
@@ -1760,36 +1753,14 @@ async def connect_meta_with_token(
     db.commit()
     connection_id = conn.id
 
-    logger.info(f"Meta Ads connected via token for org {org_id}: {account_name}, connection {connection_id}")
-
-    # Store/update the meta ads account record with oauth_connection_id
-    meta_account = db.query(OrganizationMetaAdsAccount).filter(
-        OrganizationMetaAdsAccount.organization_id == org_id,
-        OrganizationMetaAdsAccount.account_id == request.account_id,
-    ).first()
-    if not meta_account:
-        meta_account = OrganizationMetaAdsAccount(
-            organization_id=org_id,
-            account_id=request.account_id,
-            account_name=account_name,
-            is_active=True,
-            sync_enabled=True,
-            oauth_connection_id=connection_id,
-        )
-        db.add(meta_account)
-    else:
-        meta_account.account_name = account_name
-        meta_account.oauth_connection_id = connection_id
-        meta_account.is_active = True
-    db.commit()
+    logger.info(f"Meta Ads connected via token for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 
     return {
-        "message": "Meta Ads connected successfully",
+        "message": "Meta Ads token validated successfully",
         "service": "meta_ads",
         "connected": True,
         "connection_id": connection_id,
-        "account_id": request.account_id,
-        "account_name": account_name,
+        "accounts": ad_accounts,
         "expires": "never"
     }
 
@@ -2125,17 +2096,24 @@ async def select_meta_ad_account(
     db: Session = Depends(get_db)
 ):
     """
-    Select which Meta ad account to use for this user.
+    Select which Meta ad account(s) to use for this connection.
+
+    Accepts a single account_id or an array of account_ids.
+    Creates OrganizationMetaAdsAccount records and triggers historical
+    backfills via DataSyncJob so the Meta Ads Pipeline picks them up.
 
     Pass connection_id query param to target a specific connection.
     """
     body = await request.json()
-    account_id = body.get("account_id")
+    # Support both single account_id and array of account_ids
+    account_ids_input = body.get("account_ids") or []
+    if not account_ids_input and body.get("account_id"):
+        account_ids_input = [body["account_id"]]
 
-    if not account_id:
+    if not account_ids_input:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="account_id is required"
+            detail="account_ids is required"
         )
 
     org_id = _get_user_org_id(current_user.id, db)
@@ -2158,9 +2136,8 @@ async def select_meta_ad_account(
             detail="No Meta Ads connection found"
         )
 
-    # Verify the account belongs to this user
+    # Verify all accounts belong to this user
     try:
-        # Get valid token (decrypts and refreshes if needed)
         access_token = await get_valid_token(connection, db)
 
         async with httpx.AsyncClient() as client:
@@ -2172,44 +2149,106 @@ async def select_meta_ad_account(
                 }
             )
 
-            if response.status_code == 200:
-                accounts = response.json().get("data", [])
-                account_ids = [acc["id"] for acc in accounts]
-
-                if account_id not in account_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="This ad account does not belong to your Meta account"
-                    )
-
-                # Find account name
-                account_name = next(
-                    (acc.get("name") for acc in accounts if acc["id"] == account_id),
-                    None
+            if response.status_code != 200:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to verify account ownership with Meta API"
                 )
 
-                # Update connection with selected account
-                connection.account_id = account_id
-                connection.account_name = account_name
-                connection.updated_at = datetime.utcnow()
-                db.commit()
+            api_accounts = response.json().get("data", [])
+            valid_account_ids = {acc["id"] for acc in api_accounts}
+            account_name_map = {acc["id"]: acc.get("name", "Unknown") for acc in api_accounts}
 
-                logger.info(f"User {current_user.id} selected Meta ad account: {account_id}")
-
-                return {
-                    "message": "Ad account selected successfully",
-                    "account_id": account_id,
-                    "account_name": account_name
-                }
+            invalid = [aid for aid in account_ids_input if aid not in valid_account_ids]
+            if invalid:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"These ad accounts do not belong to your Meta account: {', '.join(invalid)}"
+                )
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error selecting Meta ad account: {e}")
+        logger.error(f"Error verifying Meta ad accounts: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error selecting ad account"
+            detail="Error verifying ad accounts"
         )
+
+    now = datetime.utcnow()
+
+    # Update connection with first selected account (for display purposes)
+    first_id = account_ids_input[0]
+    connection.account_id = first_id
+    connection.account_name = account_name_map.get(first_id, "Unknown")
+    connection.label = account_name_map.get(first_id, "Unknown")
+    connection.updated_at = now
+    db.flush()
+
+    # Create OrganizationMetaAdsAccount + DataSyncJob for each selected account
+    results = []
+    for account_id in account_ids_input:
+        account_name = account_name_map.get(account_id, "Unknown")
+
+        meta_account = db.query(OrganizationMetaAdsAccount).filter(
+            OrganizationMetaAdsAccount.organization_id == org_id,
+            OrganizationMetaAdsAccount.account_id == account_id,
+        ).first()
+
+        if not meta_account:
+            meta_account = OrganizationMetaAdsAccount(
+                organization_id=org_id,
+                account_id=account_id,
+                account_name=account_name,
+                is_active=True,
+                sync_enabled=True,
+                oauth_connection_id=connection.id,
+            )
+            db.add(meta_account)
+        else:
+            meta_account.account_name = account_name
+            meta_account.oauth_connection_id = connection.id
+            meta_account.is_active = True
+            meta_account.sync_enabled = True
+
+        # Create DataSyncJob for historical backfill
+        existing_job = db.query(DataSyncJob).filter(
+            DataSyncJob.organization_id == org_id,
+            DataSyncJob.platform == "meta_ads",
+            DataSyncJob.account_id == account_id,
+            DataSyncJob.status.in_(["pending", "running"]),
+        ).first()
+
+        backfill_created = False
+        if not existing_job:
+            backfill_job = DataSyncJob(
+                organization_id=org_id,
+                platform="meta_ads",
+                job_type="historical_backfill",
+                account_id=account_id,
+                status="pending",
+                date_start=date.today() - timedelta(days=37 * 30),
+                date_end=date.today(),
+                worker_codebase="meta_pipeline",
+            )
+            db.add(backfill_job)
+            backfill_created = True
+            logger.info(f"Created historical backfill job for Meta account {account_id}, org {org_id}")
+
+        results.append({
+            "account_id": account_id,
+            "account_name": account_name,
+            "backfill_triggered": backfill_created,
+        })
+
+    db.commit()
+
+    logger.info(f"User {current_user.id} selected {len(account_ids_input)} Meta ad account(s): {account_ids_input}")
+
+    return {
+        "message": f"{len(results)} ad account(s) connected successfully",
+        "accounts": results,
+    }
 
 
 # =============================================================================
