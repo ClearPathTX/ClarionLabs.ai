@@ -3390,6 +3390,26 @@ class OrganizationGoogleAdsAccount(Base):
     last_sync = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
 
+    # Core account metadata (from Google Ads API)
+    currency_code = Column(String(10), nullable=True)
+    time_zone = Column(String(100), nullable=True)
+    is_manager_account = Column(Boolean, default=False)
+    is_test_account = Column(Boolean, default=False)
+    auto_tagging_enabled = Column(Boolean, default=False)
+
+    # Discovery tracking
+    discovered_via_api = Column(Boolean, default=False)
+    discovered_from_data = Column(Boolean, default=False)
+    discovered_from_ga4 = Column(Boolean, default=False)
+    discovered_at = Column(DateTime, nullable=True)
+    last_verified = Column(DateTime, nullable=True)
+    has_access = Column(Boolean, default=True)
+    access_level = Column(String(50), nullable=True)
+
+    # UI display fields
+    campaigns_count = Column(Integer, nullable=True)
+    last_30_days_spend = Column(Numeric(12, 2), nullable=True)
+
     # Sync tracking
     sync_enabled = Column(Boolean, default=True)
     last_sync_at = Column(DateTime, nullable=True)
