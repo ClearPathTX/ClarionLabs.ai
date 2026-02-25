@@ -1,21 +1,38 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
-import { afterEach, vi } from 'vitest'
+import { afterEach, beforeAll, vi } from 'vitest'
+
+// Mock localStorage (jsdom 25.x requires explicit setup)
+const createStorageMock = () => {
+  let store: Record<string, string> = {}
+  return {
+    get length() { return Object.keys(store).length },
+    clear() { store = {} },
+    getItem(key: string) { return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null },
+    setItem(key: string, value: string) { store[key] = String(value) },
+    removeItem(key: string) { delete store[key] },
+    key(index: number) { return Object.keys(store)[index] ?? null },
+  }
+}
+
+beforeAll(() => {
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: createStorageMock(),
+    writable: true,
+    configurable: true,
+  })
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    value: createStorageMock(),
+    writable: true,
+    configurable: true,
+  })
+})
 
 // Cleanup after each test
 afterEach(() => {
   cleanup()
   localStorage.clear()
   vi.restoreAllMocks()
-})
-
-// Mock import.meta.env for config.ts
-vi.stubGlobal('import.meta', {
-  env: {
-    DEV: true,
-    PROD: false,
-    VITE_API_URL: 'http://localhost:8000',
-  },
 })
 
 // Mock scrollIntoView (not available in jsdom)
