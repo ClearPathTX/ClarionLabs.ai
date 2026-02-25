@@ -83,6 +83,8 @@ export interface MetaAdsApiService {
   getQualityRankings(options?: MetaApiOptions): Promise<QualityRanking[]>
   getMediaGallery(accountId: string, limit?: number): Promise<{ account_id: string; total_images: number; images: MediaGalleryImage[] }>
   getImagePerformance(accountId: string, imageHash: string, days?: number): Promise<ImagePerformance>
+  getRadiusBandPerformance(options?: MetaApiOptions): Promise<RadiusBandPerformance[]>
+  getDMAPerformance(options?: MetaApiOptions): Promise<DMAPerformance[]>
   exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
 }
 
