@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
 from app.core.security import get_current_user
-from app.models.sqlalchemy_models import User, MetaAdsAccount, OrganizationOAuthConnection, OrganizationMember
+from app.models.sqlalchemy_models import User, MetaAdsAccount, OrganizationOAuthConnection, OrganizationMember, OrganizationMetaAdsAccount
 from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS
 from app.llm.creative_analyzer import CreativeAnalyzer
 from app.services.s3_meta_media import get_ad_media_urls
@@ -49,7 +49,12 @@ def _bypass_rls_for_internal_user(db: Session, current_user: User):
 def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
     """
     Get the list of Meta ad account IDs that a SaaS user's organization has connected.
-    Returns empty list if no Meta accounts are connected.
+
+    Queries OrganizationMetaAdsAccount directly (all active accounts) rather than reading
+    account_id from OrganizationOAuthConnection, which only stores the first selected account.
+    Inactive accounts (is_active=False) are excluded — this enforces disconnect behavior.
+
+    Returns empty list if no active Meta accounts exist.
     """
     member = db.query(OrganizationMember).filter(
         OrganizationMember.user_id == user_id,
@@ -58,13 +63,12 @@ def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
     if not member:
         return []
 
-    connections = db.query(OrganizationOAuthConnection).filter(
-        OrganizationOAuthConnection.organization_id == member.organization_id,
-        OrganizationOAuthConnection.service == "meta_ads",
-        OrganizationOAuthConnection.is_connected == True
+    accounts = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.organization_id == member.organization_id,
+        OrganizationMetaAdsAccount.is_active == True,
     ).all()
 
-    return [conn.account_id for conn in connections if conn.account_id]
+    return [a.account_id for a in accounts]
 
 
 def validate_saas_data_access(
