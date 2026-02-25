@@ -26,6 +26,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsInsightsDemographics
 )
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.schemas.meta_jsonb import extract_leads_from_actions
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 router = APIRouter(prefix="/meta", tags=["Meta Ads Dashboard"])
@@ -171,15 +172,6 @@ def get_date_range(days: int = 30, start_date: Optional[str] = None, end_date: O
     return start, end
 
 
-def extract_leads_from_actions(actions) -> int:
-    """Extract lead count from actions JSONB field"""
-    if not actions:
-        return 0
-    if isinstance(actions, list):
-        for action in actions:
-            if action.get('action_type') in ['lead', 'leadgen', 'omni_lead_gen', 'onsite_conversion.lead_grouped']:
-                return int(action.get('value', 0))
-    return 0
 
 
 async def get_user_or_none(
