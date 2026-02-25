@@ -264,6 +264,29 @@ export interface CityPerformance {
   impressions: number
 }
 
+export interface RadiusBandPerformance {
+  band: string
+  band_min: number
+  city_count: number
+  leads: number
+  spend: number
+  cpl: number
+  impressions: number
+  percentage: number
+}
+
+export interface DMAPerformance {
+  dma_name: string
+  dma_code: number
+  city_count: number
+  leads: number
+  spend: number
+  cpl: number
+  impressions: number
+  percentage: number
+  is_estimated: boolean
+}
+
 export interface MetaAccount {
   account_id: string
   name: string
@@ -486,6 +509,14 @@ class MetaAdsApiService {
 
   async getCityPerformance(options: MetaApiOptions = {}): Promise<CityPerformance[]> {
     return this.fetch<CityPerformance[]>('/demographics/cities', options)
+  }
+
+  async getRadiusBandPerformance(options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
+    return this.fetch<RadiusBandPerformance[]>('/demographics/cities-by-radius', options)
+  }
+
+  async getDMAPerformance(options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
+    return this.fetch<DMAPerformance[]>('/demographics/dma', options)
   }
 
   async getPerformanceByAudienceType(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
