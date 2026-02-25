@@ -46,7 +46,9 @@ export type {
   StatePerformance,
   CityPerformance,
   MetaAccount,
-  MetaApiOptions
+  MetaApiOptions,
+  RadiusBandPerformance,
+  DMAPerformance
 } from './metaAdsApi'
 
 const SAAS_BASE_URL = `${API_URL}/saas/meta`
@@ -375,6 +377,14 @@ class SaaSMetaAdsApiService {
   async getImagePerformance(_accountId: string, _imageHash: string, _days: number = 30): Promise<ImagePerformance> {
     // Not yet implemented for SaaS
     throw new Error('Image performance not yet available for SaaS users')
+  }
+
+  async getRadiusBandPerformance(_options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
+    return []
+  }
+
+  async getDMAPerformance(_options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
+    return []
   }
 
   // ============================================================================
