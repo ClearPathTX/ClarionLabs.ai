@@ -1459,6 +1459,73 @@ async def test_connection(
     return {"service": service, "connection_id": connection.id, "healthy": True, "message": "Connection test passed"}
 
 
+def _cleanup_on_disconnect(
+    db: Session,
+    org_id: str,
+    service: str,
+    connection_id: Optional[str] = None,
+) -> dict:
+    """
+    Clean up account records and sync jobs when a service is disconnected.
+
+    - Cancels pending/running DataSyncJobs for the service
+    - Deactivates discovered account records
+    - Returns counts of affected records
+    """
+    # Map service to platform name used in DataSyncJob
+    platform_map = {
+        "google_ads": "google_ads",
+        "ga4": "ga4",
+        "meta_ads": "meta_ads",
+        "salesforce": "salesforce",
+        "ctm": "ctm",
+    }
+    platform = platform_map.get(service, service)
+
+    # 1. Cancel pending/running sync jobs for this platform
+    jobs_cancelled = db.query(DataSyncJob).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.platform == platform,
+        DataSyncJob.status.in_(["pending", "running"]),
+    ).update(
+        {"status": "cancelled", "error_message": "Disconnected by user", "updated_at": datetime.utcnow()},
+        synchronize_session="fetch",
+    )
+
+    # 2. Deactivate discovered account records
+    accounts_deactivated = 0
+    if service == "google_ads":
+        acct_filter = [OrganizationGoogleAdsAccount.organization_id == org_id]
+        if connection_id:
+            acct_filter.append(OrganizationGoogleAdsAccount.oauth_connection_id == connection_id)
+        accounts_deactivated = db.query(OrganizationGoogleAdsAccount).filter(
+            *acct_filter
+        ).update({"is_active": False, "sync_enabled": False}, synchronize_session="fetch")
+
+    elif service == "meta_ads":
+        acct_filter = [OrganizationMetaAdsAccount.organization_id == org_id]
+        if connection_id:
+            acct_filter.append(OrganizationMetaAdsAccount.oauth_connection_id == connection_id)
+        accounts_deactivated = db.query(OrganizationMetaAdsAccount).filter(
+            *acct_filter
+        ).update({"is_active": False}, synchronize_session="fetch")
+
+    elif service == "ga4":
+        acct_filter = [OrganizationGA4Account.organization_id == org_id]
+        if connection_id:
+            acct_filter.append(OrganizationGA4Account.oauth_connection_id == connection_id)
+        accounts_deactivated = db.query(OrganizationGA4Account).filter(
+            *acct_filter
+        ).update({"is_active": False}, synchronize_session="fetch")
+
+    logger.info(
+        f"Disconnect cleanup for {service} org={org_id}: "
+        f"cancelled {jobs_cancelled} jobs, deactivated {accounts_deactivated} accounts"
+    )
+
+    return {"jobs_cancelled": jobs_cancelled, "accounts_deactivated": accounts_deactivated}
+
+
 @router.delete("/connections/{service}")
 async def disconnect_service(
     service: str,
@@ -1471,6 +1538,11 @@ async def disconnect_service(
 
     Pass connection_id to disconnect a specific connection.
     Without it, disconnects ALL connections for that service.
+
+    Cleanup performed:
+    1. Cancel any pending/running DataSyncJobs for the affected accounts
+    2. Deactivate discovered account records
+    3. Delete the OAuth connection (tokens are purged)
     """
     valid_services = ["google_ads", "ga4", "salesforce", "ctm", "meta_ads"]
     if service not in valid_services:
@@ -1495,10 +1567,18 @@ async def disconnect_service(
                 detail=f"No connection found for {service} with id {connection_id}"
             )
 
+        cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
         db.delete(connection)
         db.commit()
-        logger.info(f"Disconnected {service} connection {connection_id} for user: {current_user.id}")
-        return {"message": f"{service} connection disconnected successfully", "connection_id": connection_id}
+        logger.info(
+            f"Disconnected {service} connection {connection_id} for user: {current_user.id} "
+            f"(cancelled {cleanup['jobs_cancelled']} jobs, deactivated {cleanup['accounts_deactivated']} accounts)"
+        )
+        return {
+            "message": f"{service} connection disconnected successfully",
+            "connection_id": connection_id,
+            **cleanup,
+        }
     else:
         # Disconnect ALL connections for this service (backwards compat)
         connections = db.query(OrganizationOAuthConnection).filter(
@@ -1512,6 +1592,7 @@ async def disconnect_service(
                 detail=f"No connection found for {service}"
             )
 
+        cleanup = _cleanup_on_disconnect(db, org_id, service)
         count = len(connections)
         for c in connections:
             db.delete(c)
@@ -1522,7 +1603,7 @@ async def disconnect_service(
         else:
             logger.info(f"Disconnected {service} for user: {current_user.id}")
 
-        return {"message": f"{service} disconnected successfully", "count": count}
+        return {"message": f"{service} disconnected successfully", "count": count, **cleanup}
 
 
 @router.post("/connections/ctm")
