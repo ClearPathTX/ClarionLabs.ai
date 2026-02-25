@@ -24,7 +24,9 @@ import type {
   StatePerformance,
   CityPerformance,
   MetaAccount,
-  MetaApiOptions
+  MetaApiOptions,
+  RadiusBandPerformance,
+  DMAPerformance
 } from './metaAdsApi'
 
 // Re-export types from metaAdsApi for compatibility
