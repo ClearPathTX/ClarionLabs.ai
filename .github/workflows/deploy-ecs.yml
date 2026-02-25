@@ -136,6 +136,9 @@ jobs:
     environment: ${{ inputs.environment }}
 
     steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
     - name: Configure AWS credentials
       uses: aws-actions/configure-aws-credentials@v4
       with:
@@ -152,30 +155,55 @@ jobs:
           echo "SUFFIX=-staging" >> $GITHUB_OUTPUT
         fi
 
-    - name: Force new deployment - backend
+    - name: Register backend task definition
+      if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
+      id: register-backend
+      run: |
+        TASK_DEF_ARN=$(aws ecs register-task-definition \
+          --cli-input-json file://ecs-task-defs/clearpath-backend.json \
+          --region ${{ env.AWS_REGION }} \
+          --query 'taskDefinition.taskDefinitionArn' \
+          --output text)
+        echo "TASK_DEF_ARN=$TASK_DEF_ARN" >> $GITHUB_OUTPUT
+
+    - name: Register celery task definition
+      if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
+      id: register-celery
+      run: |
+        TASK_DEF_ARN=$(aws ecs register-task-definition \
+          --cli-input-json file://ecs-task-defs/clearpath-celery.json \
+          --region ${{ env.AWS_REGION }} \
+          --query 'taskDefinition.taskDefinitionArn' \
+          --output text)
+        echo "TASK_DEF_ARN=$TASK_DEF_ARN" >> $GITHUB_OUTPUT
+
+    - name: Deploy backend
       if: ${{ inputs.services == 'all' || inputs.services == 'backend' }}
       run: |
         aws ecs update-service \
           --cluster ${{ env.ECS_CLUSTER }} \
           --service clearpath-backend${{ steps.services.outputs.SUFFIX }} \
+          --task-definition ${{ steps.register-backend.outputs.TASK_DEF_ARN }} \
           --force-new-deployment \
           --region ${{ env.AWS_REGION }}
 
-    - name: Force new deployment - celery worker
+    - name: Deploy celery worker
       if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
       run: |
         aws ecs update-service \
           --cluster ${{ env.ECS_CLUSTER }} \
           --service clearpath-celery${{ steps.services.outputs.SUFFIX }} \
+          --task-definition ${{ steps.register-celery.outputs.TASK_DEF_ARN }} \
           --force-new-deployment \
           --region ${{ env.AWS_REGION }}
 
-    - name: Force new deployment - celery beat
+    - name: Deploy celery beat
       if: ${{ inputs.services == 'all' || inputs.services == 'celery' }}
       run: |
         aws ecs update-service \
           --cluster ${{ env.ECS_CLUSTER }} \
           --service clearpath-celery-beat${{ steps.services.outputs.SUFFIX }} \
+          --task-definition ${{ steps.register-celery.outputs.TASK_DEF_ARN }} \
           --force-new-deployment \
           --region ${{ env.AWS_REGION }}
 

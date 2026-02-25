@@ -90,7 +90,30 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
   fi
 fi
 
-# Force new ECS deployments (backend + celery only, not frontend)
+# Register task definitions and deploy (backend + celery only, not frontend)
+BACKEND_TASK_DEF=""
+CELERY_TASK_DEF=""
+
+if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
+  echo "--- Registering backend task definition ---"
+  BACKEND_TASK_DEF=$(aws ecs register-task-definition \
+    --cli-input-json file://ecs-task-defs/clearpath-backend.json \
+    --region $REGION \
+    --query 'taskDefinition.taskDefinitionArn' \
+    --output text)
+  echo "Registered: $BACKEND_TASK_DEF"
+fi
+
+if [[ "$SERVICE" == "all" || "$SERVICE" == "celery" ]]; then
+  echo "--- Registering celery task definition ---"
+  CELERY_TASK_DEF=$(aws ecs register-task-definition \
+    --cli-input-json file://ecs-task-defs/clearpath-celery.json \
+    --region $REGION \
+    --query 'taskDefinition.taskDefinitionArn' \
+    --output text)
+  echo "Registered: $CELERY_TASK_DEF"
+fi
+
 SERVICES_TO_UPDATE=()
 if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
   SERVICES_TO_UPDATE+=("clearpath-backend${SUFFIX}")
@@ -101,8 +124,14 @@ fi
 
 if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
   for svc in "${SERVICES_TO_UPDATE[@]}"; do
-    echo "--- Forcing new deployment: $svc ---"
-    aws ecs update-service --cluster $CLUSTER --service $svc --force-new-deployment --region $REGION --no-cli-pager
+    echo "--- Deploying: $svc ---"
+    TASK_DEF_ARG=""
+    if [[ "$svc" == *"backend"* && -n "$BACKEND_TASK_DEF" ]]; then
+      TASK_DEF_ARG="--task-definition $BACKEND_TASK_DEF"
+    elif [[ "$svc" == *"celery"* && -n "$CELERY_TASK_DEF" ]]; then
+      TASK_DEF_ARG="--task-definition $CELERY_TASK_DEF"
+    fi
+    aws ecs update-service --cluster $CLUSTER --service $svc $TASK_DEF_ARG --force-new-deployment --region $REGION --no-cli-pager
   done
 
   if [[ "$WAIT" == "true" ]]; then

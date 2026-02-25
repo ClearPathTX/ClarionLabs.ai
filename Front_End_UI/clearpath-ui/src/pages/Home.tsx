@@ -227,8 +227,8 @@ export const Home = () => {
           icon: Send,
           path: '/sms-inbox',
           gradient: 'from-green-500 to-emerald-600',
-          requiresAdmin: true,
-          repAdminAccessible: true,
+          requiresAdmin: false,
+          repAccessible: true,
         },
         {
           id: 'messenger-inbox',
@@ -237,8 +237,8 @@ export const Home = () => {
           icon: Facebook,
           path: '/messenger-inbox',
           gradient: 'from-blue-600 to-indigo-700',
-          requiresAdmin: true,
-          repAdminAccessible: true,
+          requiresAdmin: false,
+          repAccessible: true,
         },
       ]
     }
