@@ -130,7 +130,6 @@ export const SaaSConnections = () => {
   // Meta Ads token modal state
   const [showMetaModal, setShowMetaModal] = useState(false)
   const [metaToken, setMetaToken] = useState('')
-  const [metaAccountId, setMetaAccountId] = useState('')
   const [metaConnecting, setMetaConnecting] = useState(false)
   const [metaReconnectId, setMetaReconnectId] = useState<string | null>(null)
   const [showMetaInstructions, setShowMetaInstructions] = useState(false)
@@ -244,22 +243,21 @@ export const SaaSConnections = () => {
   }
 
   const handleMetaConnect = async () => {
-    if (!metaToken || !metaAccountId) return
+    if (!metaToken) return
 
     setMetaConnecting(true)
     setError(null)
 
     try {
-      await saasApi.connectMetaWithToken({
+      const result = await saasApi.connectMetaWithToken({
         access_token: metaToken,
-        account_id: metaAccountId.startsWith('act_') ? metaAccountId : `act_${metaAccountId}`,
         connection_id: metaReconnectId || undefined,
       })
       setShowMetaModal(false)
       setMetaToken('')
-      setMetaAccountId('')
       setMetaReconnectId(null)
-      await loadStatus()
+      // Redirect to account picker with connection_id so the right connection is used
+      navigate(`/saas/meta-accounts?connected=true&count=${result.accounts.length}&connection_id=${result.connection_id}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect Meta Ads'
       setError(message)
@@ -668,9 +666,9 @@ export const SaaSConnections = () => {
                     </div>
                   </div>
 
-                  <div className="p-2.5 bg-yellow-500/5 rounded-lg border border-yellow-500/20">
-                    <p className="text-[11px] text-yellow-400/80">
-                      <span className="font-medium">Tip:</span> Your Ad Account ID is in the Ads Manager URL: <code className="bg-navy-700/50 px-1 rounded text-[10px]">act=<span className="text-cyan-400">123456789</span></code>
+                  <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
+                    <p className="text-[11px] text-cyan-400/80">
+                      <span className="font-medium">Note:</span> After connecting, you'll choose which ad account to sync from the accounts available to your System User.
                     </p>
                   </div>
                 </div>
@@ -696,17 +694,6 @@ export const SaaSConnections = () => {
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1.5">Ad Account ID</label>
-                <input
-                  type="text"
-                  value={metaAccountId}
-                  onChange={e => setMetaAccountId(e.target.value)}
-                  placeholder="123456789 or act_123456789"
-                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
-                />
-                <p className="text-[11px] text-gray-600 mt-1">We'll add the act_ prefix automatically</p>
-              </div>
             </div>
 
             {error && (
@@ -722,7 +709,6 @@ export const SaaSConnections = () => {
                 onClick={() => {
                   setShowMetaModal(false)
                   setMetaToken('')
-                  setMetaAccountId('')
                   setMetaReconnectId(null)
                   setError(null)
                   setShowMetaInstructions(true)
@@ -735,7 +721,7 @@ export const SaaSConnections = () => {
                 size="sm"
                 className="flex-1"
                 onClick={handleMetaConnect}
-                disabled={!metaToken || !metaAccountId || metaConnecting}
+                disabled={!metaToken || metaConnecting}
                 isLoading={metaConnecting}
               >
                 {metaConnecting ? 'Verifying...' : metaReconnectId ? 'Reconnect' : 'Connect Meta Ads'}

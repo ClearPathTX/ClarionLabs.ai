@@ -85,8 +85,22 @@ export interface CTMConnectionRequest {
 
 export interface MetaTokenConnectionRequest {
   access_token: string
-  account_id: string
   connection_id?: string
+}
+
+export interface MetaTokenConnectionResponse {
+  message: string
+  service: string
+  connected: boolean
+  connection_id: string
+  accounts: Array<{
+    id: string
+    name: string
+    business_name?: string
+    currency?: string
+    status: 'active' | 'inactive'
+  }>
+  expires: string
 }
 
 // Meta Ads Account types
@@ -501,12 +515,7 @@ class SaaSApiService {
   /**
    * Connect Meta Ads using a System User token (never expires)
    */
-  async connectMetaWithToken(credentials: MetaTokenConnectionRequest): Promise<{
-    message: string
-    account_id: string
-    account_name: string
-    expires: string
-  }> {
+  async connectMetaWithToken(credentials: MetaTokenConnectionRequest): Promise<MetaTokenConnectionResponse> {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/connections/meta-ads/token`, {
       method: 'POST',
       body: JSON.stringify(credentials)
@@ -527,8 +536,9 @@ class SaaSApiService {
   /**
    * Get all available Meta ad accounts for the connected user
    */
-  async getMetaAdAccounts(): Promise<MetaAccountsResponse> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/accounts`)
+  async getMetaAdAccounts(connectionId?: string): Promise<MetaAccountsResponse> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/accounts${params}`)
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Failed to fetch Meta ad accounts' }))
@@ -539,17 +549,21 @@ class SaaSApiService {
   }
 
   /**
-   * Select which Meta ad account to use
+   * Select which Meta ad account(s) to connect and sync
    */
-  async selectMetaAdAccount(accountId: string): Promise<{ account_id: string; account_name: string }> {
-    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-account`, {
+  async selectMetaAdAccounts(accountIds: string[], connectionId?: string): Promise<{
+    message: string
+    accounts: Array<{ account_id: string; account_name: string; backfill_triggered: boolean }>
+  }> {
+    const params = connectionId ? `?connection_id=${connectionId}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/oauth/meta-ads/select-account${params}`, {
       method: 'POST',
-      body: JSON.stringify({ account_id: accountId })
+      body: JSON.stringify({ account_ids: accountIds })
     })
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ detail: 'Failed to select ad account' }))
-      throw new Error(error.detail || 'Failed to select ad account')
+      const error = await response.json().catch(() => ({ detail: 'Failed to select ad accounts' }))
+      throw new Error(error.detail || 'Failed to select ad accounts')
     }
 
     return response.json()

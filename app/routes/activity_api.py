@@ -831,7 +831,7 @@ async def get_all_users_with_activity(
             OrganizationMember.organization_id == ctx.org_id,
             OrganizationMember.status == 'active',
         )
-        users = db.query(User).filter(User.id.in_(org_user_ids)).order_by(desc(User.last_login)).all()
+        users = db.query(User).filter(User.id.in_(org_user_ids)).order_by(desc(User.last_login)).limit(500).all()
 
         # Get online users
         online_user_ids = set()

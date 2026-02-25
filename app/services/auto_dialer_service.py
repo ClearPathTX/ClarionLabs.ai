@@ -1535,45 +1535,24 @@ class AutoDialerService:
                 # Org filter for all stuck-lead queries
                 org_filter = [PowerDialerLead.organization_id == self._organization_id] if self._organization_id else []
 
-                # Find leads stuck in 'calling' status for more than 5 minutes
-                stuck_calling = db.query(PowerDialerLead).filter(
+                # Find all leads stuck in intermediate states:
+                # - calling/queued/connected: stuck for more than 5 minutes
+                # - scheduled: retry time has passed (async task lost on restart)
+                stuck_leads = db.query(PowerDialerLead).filter(
                     and_(
-                        PowerDialerLead.dialer_status == 'calling',
-                        PowerDialerLead.updated_at < cutoff_time,
+                        or_(
+                            and_(
+                                PowerDialerLead.dialer_status.in_(['calling', 'queued', 'connected']),
+                                PowerDialerLead.updated_at < cutoff_time,
+                            ),
+                            and_(
+                                PowerDialerLead.dialer_status == 'scheduled',
+                                PowerDialerLead.next_retry_at <= now,
+                            ),
+                        ),
                         *org_filter
                     )
-                ).all()
-
-                # Also find 'scheduled' leads whose retry time has passed (in case async task was lost on restart)
-                stuck_scheduled = db.query(PowerDialerLead).filter(
-                    and_(
-                        PowerDialerLead.dialer_status == 'scheduled',
-                        PowerDialerLead.next_retry_at <= now,
-                        *org_filter
-                    )
-                ).all()
-
-                # Find leads stuck in 'queued' status for more than 5 minutes
-                # (queued but never claimed/called due to crash between queue and call)
-                stuck_queued = db.query(PowerDialerLead).filter(
-                    and_(
-                        PowerDialerLead.dialer_status == 'queued',
-                        PowerDialerLead.updated_at < cutoff_time,
-                        *org_filter
-                    )
-                ).all()
-
-                # Find leads stuck in 'connected' status for more than 5 minutes
-                # (call reached in-progress but no further webhook arrived)
-                stuck_connected = db.query(PowerDialerLead).filter(
-                    and_(
-                        PowerDialerLead.dialer_status == 'connected',
-                        PowerDialerLead.updated_at < cutoff_time,
-                        *org_filter
-                    )
-                ).all()
-
-                stuck_leads = stuck_calling + stuck_scheduled + stuck_queued + stuck_connected
+                ).limit(1000).all()
 
                 if not stuck_leads:
                     sys.stderr.write("[CLEANUP] No stuck leads found\n")

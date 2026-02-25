@@ -449,7 +449,7 @@ async def get_conversion_funnel(
         ).filter(*base_filter).first()
 
         # Get leads from actions
-        all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).all()
+        all_insights = db.query(MetaAdsInsightsDaily.actions).filter(*base_filter).limit(10000).all()
         leads = sum(extract_leads_from_actions(i.actions) for i in all_insights)
 
         # Get vob_verified and admitted counts from PowerDialerLead table
@@ -507,7 +507,7 @@ async def get_timeseries(
             MetaAdsInsightsDaily.impressions,
             MetaAdsInsightsDaily.clicks,
             MetaAdsInsightsDaily.actions
-        ).filter(*base_filter).all()
+        ).filter(*base_filter).limit(10000).all()
 
         # Aggregate in Python by date
         daily_data = {}

@@ -476,10 +476,11 @@ async def chat_with_assistant(
                     detail="Conversation not found or access denied"
                 )
 
-            # Load conversation history
+            # Load last 100 messages for LLM context window
             messages = app_db.query(Message).filter(
                 Message.conversation_id == conversation_id
-            ).order_by(Message.created_at).all()
+            ).order_by(Message.created_at.desc()).limit(100).all()
+            messages.reverse()
 
             conversation_history = [
                 {"role": msg.role, "content": msg.content}
@@ -604,7 +605,8 @@ async def stream_chat_with_assistant(
 
                 messages = app_db.query(Message).filter(
                     Message.conversation_id == conversation_id
-                ).order_by(Message.created_at).all()
+                ).order_by(Message.created_at.desc()).limit(100).all()
+                messages.reverse()
 
                 conversation_history = [
                     {"role": msg.role, "content": msg.content}
