@@ -209,22 +209,10 @@ def _find_org_by_stripe_subscription(db: Session, subscription_id: str) -> Optio
 
 
 def _find_org_from_metadata(db: Session, metadata: dict) -> Optional[Organization]:
-    """Find org from Stripe metadata — try organization_id first, then legacy saas_user_id."""
+    """Find org from Stripe metadata via organization_id."""
     org_id = metadata.get("organization_id")
     if org_id:
         return db.query(Organization).filter(Organization.id == org_id).first()
-
-    # Legacy fallback: find org via SaaSUser -> User -> OrganizationMember
-    saas_user_id = metadata.get("saas_user_id")
-    if saas_user_id:
-        user = db.query(User).filter(User.legacy_saas_user_id == saas_user_id).first()
-        if user:
-            member = db.query(OrganizationMember).filter(
-                OrganizationMember.user_id == user.id,
-                OrganizationMember.status == 'active'
-            ).first()
-            if member:
-                return db.query(Organization).filter(Organization.id == member.organization_id).first()
     return None
 
 

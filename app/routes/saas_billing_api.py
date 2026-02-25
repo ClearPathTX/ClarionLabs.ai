@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationBillingEvent
 )
-from app.models.saas_models import SaaSBillingEvent
+
 from app.core.saas_security import get_current_saas_user
 from app.services.stripe_service import (
     StripeService,
@@ -227,14 +227,10 @@ async def stripe_webhook(
 
     logger.info(f"Processing Stripe webhook: {event.type}")
 
-    # Check for duplicate event (check both old and new tables)
+    # Check for duplicate event
     existing = db.query(OrganizationBillingEvent).filter(
         OrganizationBillingEvent.stripe_event_id == event.id
     ).first()
-    if not existing:
-        existing = db.query(SaaSBillingEvent).filter(
-            SaaSBillingEvent.stripe_event_id == event.id
-        ).first()
     if existing:
         logger.info(f"Duplicate webhook event ignored: {event.id}")
         return {"status": "already_processed"}

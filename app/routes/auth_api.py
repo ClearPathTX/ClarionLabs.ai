@@ -10,7 +10,7 @@ from loguru import logger
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import User, FacilityService
-from app.models.saas_models import SaaSUser
+
 from app.core.saas_security import (
     verify_password as verify_saas_password,
     create_saas_access_token,
@@ -270,59 +270,7 @@ async def login(
                     user_type="internal"
                 )
 
-        # Fallback: check legacy saas_users table (transition safety net)
-        saas_user = db.query(SaaSUser).filter(SaaSUser.email == credentials.email).first()
-
-        if saas_user:
-            logger.info(f"Legacy SaaS user found: {saas_user.email} (ID: {saas_user.id})")
-
-            if not verify_saas_password(credentials.password, saas_user.hashed_password):
-                logger.warning(f"Password verification failed for legacy SaaS user: {credentials.email}")
-                SecurityService.log_failed_login_event(
-                    db, ip_address, credentials.email, user_agent
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Incorrect email or password",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
-
-            if not saas_user.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Inactive user account"
-                )
-
-            clear_failed_logins(ip_address)
-            saas_user.last_login = datetime.utcnow()
-            db.commit()
-
-            logger.warning(
-                f"SaaS user {saas_user.email} logged in via legacy table. "
-                f"Run migration 041 to migrate to unified users table."
-            )
-
-            access_token = create_saas_access_token(
-                user_id=str(saas_user.id),
-                email=saas_user.email
-            )
-
-            return Token(
-                access_token=access_token,
-                token_type="bearer",
-                expires_in=SAAS_TOKEN_EXPIRE_MINUTES * 60,
-                user={
-                    "id": str(saas_user.id),
-                    "email": saas_user.email,
-                    "full_name": f"{saas_user.first_name or ''} {saas_user.last_name or ''}".strip(),
-                    "is_active": saas_user.is_active,
-                    "role": "saas_user",
-                    "company_name": saas_user.company_name,
-                },
-                user_type="saas"
-            )
-
-        # User not found in either table
+        # User not found
         logger.warning(f"User not found in any table: {credentials.email}")
         SecurityService.log_failed_login_event(
             db, ip_address, credentials.email, user_agent
