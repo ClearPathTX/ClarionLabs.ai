@@ -13,6 +13,7 @@ from app.models.sqlalchemy_models import (
     MetaAdsImage, MetaAdsAccount, MetaAdsCampaign,
     MetaAdsAdSet,
 )
+from app.schemas.meta_jsonb import extract_leads_from_actions as _shared_extract_leads
 
 
 class MetaCreativeFetcherMixin:
@@ -285,53 +286,11 @@ class MetaCreativeFetcherMixin:
             return {}
 
     def _extract_leads_from_actions(self, actions_json: Optional[Any]) -> int:
+        """Extract lead count from JSONB actions field.
+
+        Delegates to the shared validated implementation in app.schemas.meta_jsonb.
         """
-        Extract lead count from JSONB actions field.
-
-        IMPORTANT: Meta reports the same lead under multiple action types
-        (lead, onsite_conversion.lead_grouped, offsite_*_add_meta_leads, etc.)
-        We ONLY use the FIRST match from priority list to avoid double-counting.
-
-        Priority order (first match wins):
-        1. lead - Meta's canonical lead action (most common)
-        2. onsite_conversion.lead_grouped - Grouped lead conversions
-        3. onsite_web_lead - Web-based lead form submissions
-        4. offsite_conversion.fb_pixel_lead - Pixel-tracked leads
-        5. offline_conversion.lead - Offline/CRM imported leads
-        6. omni_complete_registration - Some accounts use this for leads
-        """
-        if not actions_json:
-            return 0
-
-        # Priority order - use FIRST one found (they represent the same leads)
-        # DO NOT sum multiple types - they are duplicates!
-        lead_action_types = [
-            "lead",                                # Primary canonical lead action
-            "onsite_conversion.lead_grouped",      # Grouped lead conversions
-            "onsite_web_lead",                     # Web-based lead forms
-            "offsite_conversion.fb_pixel_lead",    # Pixel-tracked leads
-            "offline_conversion.lead",             # Offline/CRM imported leads
-            "omni_complete_registration",          # Registration-based leads
-            "complete_registration",               # Legacy registration action
-        ]
-
-        try:
-            if isinstance(actions_json, list):
-                # Check each lead type in priority order
-                for lead_type in lead_action_types:
-                    for action in actions_json:
-                        if isinstance(action, dict):
-                            if action.get("action_type") == lead_type:
-                                return int(action.get("value", 0))
-            elif isinstance(actions_json, dict):
-                # Check each lead type in priority order
-                for lead_type in lead_action_types:
-                    if lead_type in actions_json:
-                        return int(actions_json[lead_type])
-        except (TypeError, ValueError) as e:
-            logger.warning(f"Error extracting leads from actions: {e}")
-
-        return 0
+        return _shared_extract_leads(actions_json)
 
     def get_action_type_summary(
         self,

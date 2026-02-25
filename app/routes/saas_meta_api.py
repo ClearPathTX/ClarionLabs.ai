@@ -20,6 +20,7 @@ from app.models.sqlalchemy_models import User, OrganizationOAuthConnection, Orga
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.schemas.meta_jsonb import extract_leads_from_actions
 
 router = APIRouter(prefix="/saas/meta", tags=["SaaS Meta Ads"])
 
@@ -162,14 +163,6 @@ async def require_meta_connection(
     return MetaConnectionWithToken(connection, access_token)
 
 
-def extract_leads_from_actions(actions: List[Dict]) -> int:
-    """Extract lead count from Meta API actions array"""
-    if not actions:
-        return 0
-    for action in actions:
-        if action.get('action_type') in ['lead', 'leadgen', 'omni_lead_gen', 'onsite_conversion.lead_grouped']:
-            return int(action.get('value', 0))
-    return 0
 
 
 # =============================================================================
