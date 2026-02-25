@@ -2140,7 +2140,7 @@ class MessageTemplate(Base):
 
     # Template identification
     name = Column(String(100), nullable=False)  # e.g., "Forward Recovery Welcome"
-    template_type = Column(String(50), nullable=True, index=True)  # business_hours, after_hours_weekday, friday_weekend, salesforce_button
+    template_type = Column(String(50), nullable=True, index=True)  # business_hours, after_hours_weekday, friday_weekend
 
     # Matching criteria (NULL = match any)
     facility_name = Column(String(255), nullable=True, index=True)  # Match leads by facility

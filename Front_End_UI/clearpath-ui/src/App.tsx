@@ -130,11 +130,11 @@ function App() {
         {/* Auto-Dialer - accessible to reps (but still requires auth) */}
         <Route path="/auto-dialer" element={<ProtectedRoute><MediaGeneratorGuard><AutoDialer /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* SMS Inbox - SendBlue messaging for Meta leads */}
-        <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><SMSInbox /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* SMS Inbox - SendBlue messaging for Meta leads (accessible to all reps) */}
+        <Route path="/sms-inbox" element={<ProtectedRoute><MediaGeneratorGuard><SMSInbox /></MediaGeneratorGuard></ProtectedRoute>} />
 
-        {/* Messenger Inbox - Facebook Messenger conversations with leads */}
-        <Route path="/messenger-inbox" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><MessengerInbox /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
+        {/* Messenger Inbox - Facebook Messenger conversations with leads (accessible to all reps) */}
+        <Route path="/messenger-inbox" element={<ProtectedRoute><MediaGeneratorGuard><MessengerInbox /></MediaGeneratorGuard></ProtectedRoute>} />
 
         {/* Activity Dashboard - admin only */}
         <Route path="/activity" element={<ProtectedRoute><MediaGeneratorGuard><RepGuard><ActivityDashboard /></RepGuard></MediaGeneratorGuard></ProtectedRoute>} />
