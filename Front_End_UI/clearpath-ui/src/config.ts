@@ -16,11 +16,16 @@ const isProduction = import.meta.env.PROD;
 const getApiBaseUrl = () => {
   // Build-time env var takes priority (set by CI/CD for production/staging)
   const envUrl = import.meta.env.VITE_API_URL;
-  if (envUrl && envUrl !== 'http://localhost:8000') {
+  if (envUrl) {
     return envUrl;
   }
 
-  // Local development fallback
+  // Dev mode: empty string = same-origin (requests proxied by Vite dev server)
+  if (isDevelopment) {
+    return '';
+  }
+
+  // Local development fallback (running backend locally)
   return 'http://localhost:8000';
 };
 

@@ -90,6 +90,7 @@ interface Lead {
   facility_name: string | null
   dialer_status: string | null
   created_at: string
+  created_time: string | null  // Meta Ads submission time (more accurate)
   // Additional fields for Lead Information modal
   state: string | null
   sheet_name: string | null
@@ -316,7 +317,8 @@ export const MessengerInbox = () => {
   }
 
   const getLeadAge = (lead: Lead) => {
-    const created = new Date(lead.created_at)
+    // Use Meta Ads submission time when available, fall back to DB insertion time
+    const created = new Date(lead.created_time || lead.created_at)
     const now = new Date()
     const diffMs = now.getTime() - created.getTime()
     const diffMins = Math.floor(diffMs / 60000)
