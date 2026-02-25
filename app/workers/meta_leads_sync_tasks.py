@@ -7,11 +7,23 @@ lost when production moved to ECS Fargate.
 """
 import os
 
+import redis
 import requests
 from loguru import logger
 
 from app.core.task_manager import celery_app
 from app.core.config import settings
+
+# Redis heartbeat — read by meta_sync_health_tasks.check_meta_sync_health
+_REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+
+def _get_redis():
+    try:
+        client = redis.from_url(_REDIS_URL, decode_responses=True)
+        client.ping()
+        return client
+    except Exception:
+        return None
 
 
 # Internal service token (user_id=1, type=internal, expires Jan 2027)
@@ -64,6 +76,18 @@ def sync_meta_leads(self, days_back: int = 3):
                 f"Meta leads sync complete: {synced} synced, "
                 f"{duplicates} duplicates, {errors} errors"
             )
+
+            # Write heartbeat for health monitoring
+            r = _get_redis()
+            if r:
+                try:
+                    import time
+                    r.set("meta_sync:last_run_at", str(int(time.time())))
+                    r.set("meta_sync:last_run_synced", str(synced))
+                    r.set("meta_sync:last_run_status", "success")
+                except Exception:
+                    pass
+
             return {
                 "status": "success",
                 "synced": synced,

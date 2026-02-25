@@ -52,6 +52,8 @@ import type {
   ImagePerformance,
   StatePerformance,
   CityPerformance,
+  RadiusBandPerformance,
+  DMAPerformance,
   MetaAccount,
   MetaApiOptions
 } from '../services/metaAdsApi'
@@ -148,6 +150,9 @@ export const MetaDashboard = ({
   const [locationPerformance, setLocationPerformance] = useState<DemographicPerformance[]>([])
   const [statePerformance, setStatePerformance] = useState<StatePerformance[]>([])
   const [cityPerformance, setCityPerformance] = useState<CityPerformance[]>([])
+  const [radiusBandPerformance, setRadiusBandPerformance] = useState<RadiusBandPerformance[]>([])
+  const [dmaPerformance, setDmaPerformance] = useState<DMAPerformance[]>([])
+  const [selectedState, setSelectedState] = useState<string | null>(null)
 
   // Data state - Creative
   const [ctaPerformance, setCtaPerformance] = useState<CTAPerformance[]>([])
@@ -265,7 +270,7 @@ export const MetaDashboard = ({
           api.getPerformanceByInterest(options),
           api.getPerformanceByLocation(options),
           api.getStatePerformance(options),
-          api.getCityPerformance(options)
+          api.getCityPerformance(options),
         ])
         setAgePerformance(age)
         setGenderPerformance(gender)
@@ -274,6 +279,14 @@ export const MetaDashboard = ({
         setLocationPerformance(locations)
         setStatePerformance(states)
         setCityPerformance(cities)
+
+        // Fetch new geo drill-down data independently (don't break existing data if these fail)
+        const [radiusBands, dmas] = await Promise.all([
+          api.getRadiusBandPerformance(options).catch(() => [] as RadiusBandPerformance[]),
+          api.getDMAPerformance(options).catch(() => [] as DMAPerformance[])
+        ])
+        setRadiusBandPerformance(radiusBands)
+        setDmaPerformance(dmas)
       } else if (activeTab === 'creative') {
         const [cta, quality] = await Promise.all([
           api.getPerformanceByCTA(options),
@@ -603,6 +616,10 @@ export const MetaDashboard = ({
                 locationPerformance={locationPerformance}
                 statePerformance={statePerformance}
                 cityPerformance={cityPerformance}
+                radiusBandPerformance={radiusBandPerformance}
+                dmaPerformance={dmaPerformance}
+                selectedState={selectedState}
+                onStateClick={setSelectedState}
               />
             )}
 
@@ -1030,9 +1047,27 @@ interface AudienceTabProps {
   locationPerformance: DemographicPerformance[]
   statePerformance: StatePerformance[]
   cityPerformance: CityPerformance[]
+  radiusBandPerformance: RadiusBandPerformance[]
+  dmaPerformance: DMAPerformance[]
+  selectedState: string | null
+  onStateClick: (stateCode: string | null) => void
 }
 
-const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance }: AudienceTabProps) => {
+// State code → name reverse mapping
+const STATE_NAMES: Record<string, string> = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California',
+  CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida',
+  GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana',
+  IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine',
+  MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi',
+  MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire',
+  NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota',
+  OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island',
+  SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+  VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
+}
+
+const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance, radiusBandPerformance, dmaPerformance, selectedState, onStateClick }: AudienceTabProps) => {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1208,19 +1243,31 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
             <h3 className="text-lg font-bold text-white">Performance by Interest</h3>
           </div>
           <div className="p-6">
-            <div className="h-64 min-w-0">
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <BarChart data={interestPerformance} layout="vertical">
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e3a5f" />
-                  <XAxis type="number" stroke="#64748b" fontSize={12} />
-                  <YAxis dataKey="segment" type="category" stroke="#64748b" fontSize={10} width={100} />
-                  <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', border: '1px solid #1e3a5f', borderRadius: '12px' }}
-                  />
-                  <Bar dataKey="leads" fill="#8b5cf6" name="Leads" />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+            {interestPerformance.length > 0 ? (
+              <div className="space-y-2">
+                {interestPerformance.map((interest, index) => {
+                  const maxLeads = Math.max(...interestPerformance.map(i => i.leads), 1)
+                  const barWidth = (interest.leads / maxLeads) * 100
+                  return (
+                    <div key={interest.segment} className="flex items-center gap-3">
+                      <span className="w-5 text-xs text-gray-500 text-right flex-shrink-0">{index + 1}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-sm text-gray-200 truncate">{interest.segment}</span>
+                          <span className="text-sm font-medium text-violet-400 ml-2 flex-shrink-0">{interest.leads} leads</span>
+                        </div>
+                        <div className="w-full bg-navy-700/50 rounded-full h-2">
+                          <div className="bg-gradient-to-r from-violet-500 to-purple-500 h-2 rounded-full transition-all" style={{ width: `${barWidth}%` }} />
+                        </div>
+                      </div>
+                      <span className="text-xs text-gray-400 flex-shrink-0 w-12 text-right">{interest.percentage}%</span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="text-center text-gray-500 py-8">No interest targeting data</div>
+            )}
           </div>
         </div>
 
@@ -1239,7 +1286,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
           </div>
           <div className="p-6">
             {statePerformance.length > 0 || cityPerformance.length > 0 ? (
-              <USMapChart data={statePerformance} cityData={cityPerformance} metric="leads" />
+              <USMapChart data={statePerformance} cityData={cityPerformance} metric="leads" selectedState={selectedState} onStateClick={onStateClick} />
             ) : locationPerformance.length > 0 ? (
               <div className="space-y-3">
                 <p className="text-sm text-gray-400 mb-4">Campaigns targeting country-level (no state-specific data)</p>
@@ -1272,7 +1319,10 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500/20 to-cyan-500/20 flex items-center justify-center border border-teal-500/30">
               <BarChart3 className="w-5 h-5 text-teal-400" />
             </div>
-            <h3 className="text-lg font-bold text-white">Top States by Leads</h3>
+            <div>
+              <h3 className="text-lg font-bold text-white">Top States by Leads</h3>
+              <p className="text-xs text-gray-400">Based on geo-targeted campaigns only</p>
+            </div>
           </div>
           <div className="p-6">
             <div className="overflow-x-auto">
@@ -1289,7 +1339,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                 </thead>
                 <tbody className="divide-y divide-navy-500/20">
                   {statePerformance.slice(0, 10).map((state, index) => (
-                    <tr key={state.state_code} className="hover:bg-teal-500/5 transition-colors">
+                    <tr key={state.state_code} className="hover:bg-teal-500/5 transition-colors cursor-pointer" onClick={() => onStateClick(selectedState === state.state_code ? null : state.state_code)}>
                       <td className="px-4 py-3">
                         <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-teal-500/30 to-cyan-500/30 text-teal-400 text-xs flex items-center justify-center font-bold border border-teal-500/30">
                           {index + 1}
@@ -1300,6 +1350,155 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
                       <td className="px-4 py-3 text-right text-yellow-400">{formatCurrency(state.spend)}</td>
                       <td className="px-4 py-3 text-right text-blue-400">{formatCurrency(state.cpl)}</td>
                       <td className="px-4 py-3 text-right text-gray-300">{state.percentage}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* State Drill-Down: Cities in Selected State */}
+      {selectedState && (() => {
+        const filteredCities = cityPerformance.filter(c => c.state_code === selectedState)
+        if (filteredCities.length === 0) return null
+        return (
+          <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-amber-500/30 shadow-lg shadow-amber-500/5">
+            <div className="px-6 py-4 border-b border-amber-500/20 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-yellow-500/20 flex items-center justify-center border border-amber-500/30">
+                  <Target className="w-5 h-5 text-amber-400" />
+                </div>
+                <h3 className="text-lg font-bold text-white">
+                  Cities in {STATE_NAMES[selectedState] || selectedState}
+                </h3>
+              </div>
+              <button onClick={() => onStateClick(null)} className="text-gray-400 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/5">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6">
+              <div className="overflow-x-auto">
+                <table className="w-full">
+                  <thead>
+                    <tr className="bg-gradient-to-r from-amber-500/10 to-yellow-500/10 border-b border-amber-500/30">
+                      <th className="px-4 py-3 text-left text-xs font-bold text-amber-400 uppercase">City</th>
+                      <th className="px-4 py-3 text-right text-xs font-bold text-amber-400 uppercase">Radius</th>
+                      <th className="px-4 py-3 text-right text-xs font-bold text-amber-400 uppercase">Leads</th>
+                      <th className="px-4 py-3 text-right text-xs font-bold text-amber-400 uppercase">Spend</th>
+                      <th className="px-4 py-3 text-right text-xs font-bold text-amber-400 uppercase">CPL</th>
+                      <th className="px-4 py-3 text-right text-xs font-bold text-amber-400 uppercase">Impressions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-navy-500/20">
+                    {filteredCities.map(city => (
+                      <tr key={`${city.city_name}|${city.state}`} className="hover:bg-amber-500/5 transition-colors">
+                        <td className="px-4 py-3 text-white font-medium">{city.city_name}</td>
+                        <td className="px-4 py-3 text-right text-amber-300">{city.radius ? `+${city.radius} mi` : 'Exact'}</td>
+                        <td className="px-4 py-3 text-right text-green-400 font-semibold">{city.leads}</td>
+                        <td className="px-4 py-3 text-right text-yellow-400">{formatCurrency(city.spend)}</td>
+                        <td className="px-4 py-3 text-right text-blue-400">{formatCurrency(city.cpl)}</td>
+                        <td className="px-4 py-3 text-right text-gray-300">{city.impressions.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* Performance by Targeting Radius */}
+      {radiusBandPerformance.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-orange-500/30 shadow-lg shadow-orange-500/5">
+          <div className="px-6 py-4 border-b border-orange-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-orange-500/20 to-amber-500/20 flex items-center justify-center border border-orange-500/30">
+              <Target className="w-5 h-5 text-orange-400" />
+            </div>
+            <h3 className="text-lg font-bold text-white">Performance by Targeting Radius</h3>
+          </div>
+          <div className="p-6">
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-gradient-to-r from-orange-500/10 to-amber-500/10 border-b border-orange-500/30">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-orange-400 uppercase">Radius Band</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-orange-400 uppercase">Cities</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-orange-400 uppercase">Leads</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-orange-400 uppercase">Spend</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-orange-400 uppercase">CPL</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-orange-400 uppercase">Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-navy-500/20">
+                  {radiusBandPerformance.map(band => (
+                    <tr key={band.band} className="hover:bg-orange-500/5 transition-colors">
+                      <td className="px-4 py-3">
+                        <span className="px-3 py-1 rounded-full text-xs font-medium bg-orange-500/10 text-orange-300 border border-orange-500/20">
+                          {band.band}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-300">{band.city_count}</td>
+                      <td className="px-4 py-3 text-right text-green-400 font-semibold">{band.leads}</td>
+                      <td className="px-4 py-3 text-right text-yellow-400">{formatCurrency(band.spend)}</td>
+                      <td className="px-4 py-3 text-right text-blue-400">{formatCurrency(band.cpl)}</td>
+                      <td className="px-4 py-3 text-right text-gray-300">{band.percentage}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top DMAs by Leads (Estimated) */}
+      {dmaPerformance.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-indigo-500/30 shadow-lg shadow-indigo-500/5">
+          <div className="px-6 py-4 border-b border-indigo-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-blue-500/20 flex items-center justify-center border border-indigo-500/30">
+              <BarChart3 className="w-5 h-5 text-indigo-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Top DMAs by Leads</h3>
+              <span className="text-xs text-indigo-300 bg-indigo-500/10 px-2 py-0.5 rounded-full border border-indigo-500/20">
+                Estimated from city targeting
+              </span>
+            </div>
+          </div>
+          <div className="p-6">
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="bg-gradient-to-r from-indigo-500/10 to-blue-500/10 border-b border-indigo-500/30">
+                    <th className="px-4 py-3 text-left text-xs font-bold text-indigo-400 uppercase">Rank</th>
+                    <th className="px-4 py-3 text-left text-xs font-bold text-indigo-400 uppercase">DMA</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-indigo-400 uppercase">Cities</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-indigo-400 uppercase">Leads</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-indigo-400 uppercase">Spend</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-indigo-400 uppercase">CPL</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold text-indigo-400 uppercase">Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-navy-500/20">
+                  {dmaPerformance.slice(0, 15).map((dma, index) => (
+                    <tr key={dma.dma_code} className="hover:bg-indigo-500/5 transition-colors">
+                      <td className="px-4 py-3">
+                        <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500/30 to-blue-500/30 text-indigo-400 text-xs flex items-center justify-center font-bold border border-indigo-500/30">
+                          {index + 1}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-white font-medium">
+                        {dma.dma_name}
+                        {dma.dma_code === 0 && <span className="ml-2 text-xs text-gray-500">(unmapped)</span>}
+                      </td>
+                      <td className="px-4 py-3 text-right text-gray-300">{dma.city_count}</td>
+                      <td className="px-4 py-3 text-right text-green-400 font-semibold">{dma.leads}</td>
+                      <td className="px-4 py-3 text-right text-yellow-400">{formatCurrency(dma.spend)}</td>
+                      <td className="px-4 py-3 text-right text-blue-400">{formatCurrency(dma.cpl)}</td>
+                      <td className="px-4 py-3 text-right text-gray-300">{dma.percentage}%</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1089,7 +1089,12 @@ async def get_performance_by_interest(
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get performance by interest targeting from adset targeting data"""
+    """Get performance by interest targeting from adset targeting data.
+
+    Splits leads/spend proportionally across co-targeted interests so that
+    an adset targeting 5 interests gives each interest 1/5 of its performance,
+    preventing inflated totals from double-counting.
+    """
     try:
         start, end = get_date_range(days, start_date, end_date)
 
@@ -1099,47 +1104,67 @@ async def get_performance_by_interest(
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
-        # Build interest -> adset_ids mapping
-        interest_adsets = {}
+        # Build adset_id -> list of interest names mapping
+        adset_interests = {}  # adset_id -> [interest_name, ...]
+        all_interest_names = set()
         for adset in adsets:
             targeting = adset.targeting or {}
+            interests_for_adset = []
             for spec in targeting.get('flexible_spec', []):
                 for interest in spec.get('interests', []):
                     name = interest.get('name', 'Unknown')
-                    if name not in interest_adsets:
-                        interest_adsets[name] = set()
-                    interest_adsets[name].add(adset.adset_id)
+                    interests_for_adset.append(name)
+                    all_interest_names.add(name)
+            if interests_for_adset:
+                adset_interests[adset.adset_id] = interests_for_adset
 
-        # Get performance for each interest by aggregating adset performance
-        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id, MetaAdsInsightsDaily.date.between(start, end)]
+        if not adset_interests:
+            return []
+
+        # Get insights for all interest-targeting adsets in one query
+        base_filter = [
+            MetaAdsInsightsDaily.organization_id == ctx.org_id,
+            MetaAdsInsightsDaily.date.between(start, end),
+            MetaAdsInsightsDaily.adset_id.in_(adset_interests.keys())
+        ]
         if account_id:
             base_filter.append(MetaAdsInsightsDaily.account_id == account_id)
         if campaign_id:
             base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
 
+        insights = db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.actions
+        ).filter(*base_filter).all()
+
+        # Distribute each insight row's performance proportionally across its interests
+        interest_data = {name: {'leads': 0.0, 'spend': 0.0} for name in all_interest_names}
+
+        for insight in insights:
+            interests_list = adset_interests.get(insight.adset_id, [])
+            if not interests_list:
+                continue
+
+            num_interests = len(interests_list)
+            leads = extract_leads_from_actions(insight.actions)
+            spend = float(insight.spend or 0)
+
+            for interest_name in interests_list:
+                interest_data[interest_name]['leads'] += leads / num_interests
+                interest_data[interest_name]['spend'] += spend / num_interests
+
+        # Build results
         results = []
-        total_leads = 0
+        total_leads = sum(d['leads'] for d in interest_data.values())
 
-        for interest_name, adset_ids in interest_adsets.items():
-            # Get insights for these adsets
-            insights = db.query(
-                MetaAdsInsightsDaily.spend,
-                MetaAdsInsightsDaily.actions
-            ).filter(
-                *base_filter,
-                MetaAdsInsightsDaily.adset_id.in_(adset_ids)
-            ).all()
-
-            spend = sum(float(i.spend or 0) for i in insights)
-            leads = sum(extract_leads_from_actions(i.actions) for i in insights)
-            total_leads += leads
-
-            if leads > 0 or spend > 100:  # Only show interests with activity
+        for name, data in interest_data.items():
+            if data['leads'] > 0 or data['spend'] > 100:
                 results.append({
-                    'segment': interest_name,
-                    'leads': leads,
-                    'spend': spend,
-                    'cpl': spend / max(leads, 1)
+                    'segment': name,
+                    'leads': round(data['leads']),
+                    'spend': round(data['spend'], 2),
+                    'cpl': data['spend'] / max(data['leads'], 1)
                 })
 
         # Add percentages and sort
@@ -1181,6 +1206,31 @@ class CityPerformance(BaseModel):
     spend: float
     cpl: float
     impressions: int
+
+
+class RadiusBandPerformance(BaseModel):
+    """Performance grouped by targeting radius band"""
+    band: str
+    band_min: int
+    city_count: int
+    leads: int
+    spend: float
+    cpl: float
+    impressions: int
+    percentage: float
+
+
+class DMAPerformance(BaseModel):
+    """Estimated performance by Designated Market Area"""
+    dma_name: str
+    dma_code: int
+    city_count: int
+    leads: int
+    spend: float
+    cpl: float
+    impressions: int
+    percentage: float
+    is_estimated: bool = True
 
 
 # State name to code mapping
@@ -1318,21 +1368,30 @@ async def get_performance_by_state(
             MetaAdsAdSet.targeting.isnot(None)
         ).all()
 
-        # Build adset -> states mapping (for proportional distribution)
+        # Build adset -> states mapping from BOTH region and city targeting
         adset_states = {}  # adset_id -> list of state codes
         for adset in adsets:
             targeting = adset.targeting or {}
             geo = targeting.get('geo_locations', {})
             regions = geo.get('regions', [])
+            cities = geo.get('cities', [])
 
-            if regions:
-                states = []
-                for region in regions:
-                    state_name = region.get('name', '')
-                    if state_name in STATE_CODES:
-                        states.append(STATE_CODES[state_name])
-                if states:
-                    adset_states[adset.adset_id] = states
+            state_codes_for_adset = set()
+
+            # From region targeting
+            for region in regions:
+                state_name = region.get('name', '')
+                if state_name in STATE_CODES:
+                    state_codes_for_adset.add(STATE_CODES[state_name])
+
+            # From city targeting — map each city's region to a state code
+            for city in cities:
+                region_name = city.get('region', '')
+                if region_name and region_name in STATE_CODES:
+                    state_codes_for_adset.add(STATE_CODES[region_name])
+
+            if state_codes_for_adset:
+                adset_states[adset.adset_id] = list(state_codes_for_adset)
 
         def get_state_insights(use_date_filter: bool = True):
             """Helper to get state insights with optional date filter."""
@@ -1395,14 +1454,16 @@ async def get_performance_by_state(
         results = []
         for state_code, data in state_data.items():
             if data['spend'] > 0 or data['leads'] > 0:
+                # Use raw fractional values for CPL and percentage before rounding leads
+                raw_leads = data['leads']
                 results.append(StatePerformance(
                     state_code=state_code,
                     state_name=code_to_name.get(state_code, state_code),
-                    leads=int(round(data['leads'])),
+                    leads=round(raw_leads),
                     spend=round(data['spend'], 2),
-                    cpl=data['spend'] / max(data['leads'], 1),
-                    impressions=int(round(data['impressions'])),
-                    percentage=round((data['leads'] / max(total_leads, 1)) * 100, 1)
+                    cpl=round(data['spend'] / max(raw_leads, 0.1), 2),
+                    impressions=round(data['impressions']),
+                    percentage=round((raw_leads / max(total_leads, 1)) * 100, 1)
                 ))
 
         # Log if we used historical fallback
@@ -1442,6 +1503,262 @@ CITY_COORDS = {
     'Kohler': (43.7394, -87.7818),
 }
 
+# City/State → Nielsen DMA mapping for approximate DMA analysis
+# Format: "CityName|StateCode" → (dma_code, "DMA Name")
+# Covers the 23 cities in CITY_COORDS plus major US metro cities
+CITY_STATE_TO_DMA = {
+    # New Jersey / New York metro
+    'Holmdel|NJ': (501, 'New York'),
+    'Kenilworth|NJ': (501, 'New York'),
+    'Roseland|NJ': (501, 'New York'),
+    'Armonk|NY': (501, 'New York'),
+    'Purchase|NY': (501, 'New York'),
+    'New York|NY': (501, 'New York'),
+    'Newark|NJ': (501, 'New York'),
+    'Jersey City|NJ': (501, 'New York'),
+    'Stamford|CT': (501, 'New York'),
+    # California
+    'Bakersfield|CA': (800, 'Bakersfield'),
+    'Rosamond|CA': (803, 'Los Angeles'),
+    'Victorville|CA': (803, 'Los Angeles'),
+    'Los Angeles|CA': (803, 'Los Angeles'),
+    'San Diego|CA': (825, 'San Diego'),
+    'San Francisco|CA': (807, 'San Francisco-Oakland-San Jose'),
+    'San Jose|CA': (807, 'San Francisco-Oakland-San Jose'),
+    'Sacramento|CA': (862, 'Sacramento-Stockton-Modesto'),
+    'Fresno|CA': (866, 'Fresno-Visalia'),
+    'Riverside|CA': (803, 'Los Angeles'),
+    'Anaheim|CA': (803, 'Los Angeles'),
+    'Long Beach|CA': (803, 'Los Angeles'),
+    'Santa Monica|CA': (803, 'Los Angeles'),
+    'Pasadena|CA': (803, 'Los Angeles'),
+    # Arkansas
+    'Bentonville|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    'Lowell|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    'Fayetteville|AR': (670, 'Fort Smith-Fayetteville-Springdale-Rogers'),
+    # Michigan
+    'Averill|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Battle Creek|MI': (563, 'Grand Rapids-Kalamazoo-Battle Creek'),
+    'Laporte|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Larkin|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Midland|MI': (513, 'Flint-Saginaw-Bay City'),
+    'Detroit|MI': (505, 'Detroit'),
+    'Grand Rapids|MI': (563, 'Grand Rapids-Kalamazoo-Battle Creek'),
+    # Minnesota
+    'Austin|MN': (611, 'Rochester-Mason City-Austin'),
+    'Minneapolis|MN': (613, 'Minneapolis-St. Paul'),
+    'St. Paul|MN': (613, 'Minneapolis-St. Paul'),
+    # Mississippi
+    'Laurel|MS': (710, 'Hattiesburg-Laurel'),
+    'Jackson|MS': (718, 'Jackson'),
+    # Nebraska
+    'Sidney|NE': (751, 'Denver'),
+    'Omaha|NE': (652, 'Omaha'),
+    # Ohio
+    'Findlay|OH': (547, 'Toledo'),
+    'Columbus|OH': (535, 'Columbus'),
+    'Cleveland|OH': (510, 'Cleveland-Akron'),
+    'Cincinnati|OH': (515, 'Cincinnati'),
+    'Toledo|OH': (547, 'Toledo'),
+    # Pennsylvania
+    'Hershey|PA': (566, 'Harrisburg-Lancaster-Lebanon-York'),
+    'Philadelphia|PA': (504, 'Philadelphia'),
+    'Pittsburgh|PA': (508, 'Pittsburgh'),
+    'Harrisburg|PA': (566, 'Harrisburg-Lancaster-Lebanon-York'),
+    # South Carolina
+    'Hartsville|SC': (570, 'Florence-Myrtle Beach'),
+    'Charleston|SC': (519, 'Charleston'),
+    'Columbia|SC': (546, 'Columbia'),
+    # Wisconsin
+    'Dodgeville|WI': (669, 'Madison'),
+    'Kohler|WI': (658, 'Green Bay-Appleton'),
+    'Milwaukee|WI': (617, 'Milwaukee'),
+    'Madison|WI': (669, 'Madison'),
+    # Florida
+    'Miami|FL': (528, 'Miami-Fort Lauderdale'),
+    'Fort Lauderdale|FL': (528, 'Miami-Fort Lauderdale'),
+    'West Palm Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Orlando|FL': (534, 'Orlando-Daytona Beach-Melbourne'),
+    'Tampa|FL': (539, 'Tampa-St. Petersburg'),
+    'Jacksonville|FL': (561, 'Jacksonville'),
+    'Delray Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Boca Raton|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Boynton Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Palm Beach|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Lake Worth|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Stuart|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Port St. Lucie|FL': (548, 'West Palm Beach-Fort Pierce'),
+    'Jupiter|FL': (548, 'West Palm Beach-Fort Pierce'),
+    # Texas
+    'Houston|TX': (618, 'Houston'),
+    'Dallas|TX': (623, 'Dallas-Fort Worth'),
+    'San Antonio|TX': (641, 'San Antonio'),
+    'Austin|TX': (635, 'Austin'),
+    'Fort Worth|TX': (623, 'Dallas-Fort Worth'),
+    # Illinois
+    'Chicago|IL': (602, 'Chicago'),
+    'Springfield|IL': (648, 'Champaign-Springfield-Decatur'),
+    # Georgia
+    'Atlanta|GA': (524, 'Atlanta'),
+    # Massachusetts
+    'Boston|MA': (506, 'Boston'),
+    # Colorado
+    'Denver|CO': (751, 'Denver'),
+    # Arizona
+    'Phoenix|AZ': (753, 'Phoenix'),
+    'Scottsdale|AZ': (753, 'Phoenix'),
+    'Tucson|AZ': (789, 'Tucson'),
+    # Washington
+    'Seattle|WA': (819, 'Seattle-Tacoma'),
+    # Oregon
+    'Portland|OR': (820, 'Portland'),
+    # Tennessee
+    'Nashville|TN': (659, 'Nashville'),
+    'Memphis|TN': (640, 'Memphis'),
+    # North Carolina
+    'Charlotte|NC': (517, 'Charlotte'),
+    'Raleigh|NC': (560, 'Raleigh-Durham'),
+    # Virginia
+    'Richmond|VA': (556, 'Richmond-Petersburg'),
+    # Maryland
+    'Baltimore|MD': (512, 'Baltimore'),
+    # Louisiana
+    'New Orleans|LA': (622, 'New Orleans'),
+    # Indiana
+    'Indianapolis|IN': (527, 'Indianapolis'),
+    # Missouri
+    'St. Louis|MO': (609, 'St. Louis'),
+    'Kansas City|MO': (616, 'Kansas City'),
+    # Kentucky
+    'Louisville|KY': (529, 'Louisville'),
+    # Nevada
+    'Las Vegas|NV': (839, 'Las Vegas'),
+}
+
+
+def _get_city_targeting_with_insights(
+    db: Session,
+    ctx,
+    start,
+    end,
+    campaign_id: Optional[str],
+    require_coords: bool = False
+) -> Dict[str, dict]:
+    """
+    Shared helper: extract city targeting from adsets, join with daily insights,
+    and proportionally distribute spend/leads/impressions.
+
+    Args:
+        require_coords: If True, only include cities with entries in CITY_COORDS
+                        (needed for map rendering). If False, include ALL cities.
+
+    Returns:
+        Dict keyed by "city_name|state" with aggregated metrics and city metadata.
+    """
+    adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+        MetaAdsAdSet.organization_id == ctx.org_id,
+        MetaAdsAdSet.targeting.isnot(None)
+    ).all()
+
+    adset_cities = {}
+    for adset in adsets:
+        targeting = adset.targeting or {}
+        geo = targeting.get('geo_locations', {})
+        cities = geo.get('cities', [])
+
+        if cities:
+            city_list = []
+            for city in cities:
+                city_name = city.get('name', '')
+                state = city.get('region', '')
+                if not state:
+                    continue
+                radius = city.get('radius')
+                state_code = STATE_CODES.get(state, '')
+
+                if require_coords:
+                    coords = CITY_COORDS.get(city_name)
+                    if not coords:
+                        continue
+                    city_list.append({
+                        'name': city_name,
+                        'state': state,
+                        'state_code': state_code,
+                        'lat': coords[0],
+                        'lng': coords[1],
+                        'radius': radius
+                    })
+                else:
+                    city_list.append({
+                        'name': city_name,
+                        'state': state,
+                        'state_code': state_code,
+                        'lat': None,
+                        'lng': None,
+                        'radius': radius
+                    })
+            if city_list:
+                adset_cities[adset.adset_id] = city_list
+
+    if not adset_cities:
+        return {}
+
+    def query_insights(use_date_filter: bool = True):
+        base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
+        if use_date_filter:
+            base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
+        if campaign_id:
+            base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
+
+        q = db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.impressions,
+            MetaAdsInsightsDaily.actions
+        ).filter(
+            MetaAdsInsightsDaily.adset_id.in_(adset_cities.keys())
+        )
+        if base_filter:
+            q = q.filter(*base_filter)
+        return q.all()
+
+    insights = query_insights(use_date_filter=True)
+    if not insights:
+        logger.info(f"No city data for {start} to {end}, falling back to all historical data")
+        insights = query_insights(use_date_filter=False)
+
+    city_data = {}
+    for insight in insights:
+        cities = adset_cities.get(insight.adset_id, [])
+        if not cities:
+            continue
+
+        num_cities = len(cities)
+        spend_per_city = float(insight.spend or 0) / num_cities
+        impressions_per_city = int(insight.impressions or 0) / num_cities
+        leads = extract_leads_from_actions(insight.actions)
+        leads_per_city = leads / num_cities
+
+        for city in cities:
+            key = f"{city['name']}|{city['state']}"
+            if key not in city_data:
+                city_data[key] = {
+                    'city_name': city['name'],
+                    'state': city['state'],
+                    'state_code': city['state_code'],
+                    'lat': city['lat'],
+                    'lng': city['lng'],
+                    'radius': city['radius'],
+                    'spend': 0,
+                    'impressions': 0,
+                    'leads': 0
+                }
+            city_data[key]['spend'] += spend_per_city
+            city_data[key]['impressions'] += impressions_per_city
+            city_data[key]['leads'] += leads_per_city
+
+    return city_data
+
 
 @router.get("/demographics/cities", response_model=List[CityPerformance])
 async def get_performance_by_city(
@@ -1459,106 +1776,9 @@ async def get_performance_by_city(
     """
     try:
         start, end = get_date_range(days, start_date, end_date)
-
-        # Get all adsets with their targeting
-        adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
-            MetaAdsAdSet.organization_id == ctx.org_id,
-            MetaAdsAdSet.targeting.isnot(None)
-        ).all()
-
-        # Build adset -> cities mapping
-        adset_cities = {}  # adset_id -> list of city info
-        for adset in adsets:
-            targeting = adset.targeting or {}
-            geo = targeting.get('geo_locations', {})
-            cities = geo.get('cities', [])
-
-            if cities:
-                city_list = []
-                for city in cities:
-                    city_name = city.get('name', '')
-                    state = city.get('region', '')
-                    radius = city.get('radius')
-
-                    # Get coordinates
-                    coords = CITY_COORDS.get(city_name)
-                    if coords and state:
-                        state_code = STATE_CODES.get(state, '')
-                        city_list.append({
-                            'name': city_name,
-                            'state': state,
-                            'state_code': state_code,
-                            'lat': coords[0],
-                            'lng': coords[1],
-                            'radius': radius
-                        })
-                if city_list:
-                    adset_cities[adset.adset_id] = city_list
-
-        if not adset_cities:
-            return []
-
-        def get_city_insights(use_date_filter: bool = True):
-            """Helper to get city insights with optional date filter."""
-            base_filter = [MetaAdsInsightsDaily.organization_id == ctx.org_id]
-            if use_date_filter:
-                base_filter.append(MetaAdsInsightsDaily.date.between(start, end))
-            if campaign_id:
-                base_filter.append(MetaAdsInsightsDaily.campaign_id == campaign_id)
-
-            query = db.query(
-                MetaAdsInsightsDaily.adset_id,
-                MetaAdsInsightsDaily.spend,
-                MetaAdsInsightsDaily.impressions,
-                MetaAdsInsightsDaily.actions
-            ).filter(
-                MetaAdsInsightsDaily.adset_id.in_(adset_cities.keys())
-            )
-
-            if base_filter:
-                query = query.filter(*base_filter)
-
-            return query.all()
-
-        # First try with the requested date range
-        insights = get_city_insights(use_date_filter=True)
-
-        # If no data in requested range, fall back to all historical data
-        if not insights:
-            logger.info(f"No city data for {start} to {end}, falling back to all historical data")
-            insights = get_city_insights(use_date_filter=False)
-
-        # Distribute performance proportionally across cities
-        city_data = {}  # key: "city_name|state" -> data
-        for insight in insights:
-            cities = adset_cities.get(insight.adset_id, [])
-            if not cities:
-                continue
-
-            # Distribute evenly across targeted cities
-            num_cities = len(cities)
-            spend_per_city = float(insight.spend or 0) / num_cities
-            impressions_per_city = int(insight.impressions or 0) / num_cities
-            leads = extract_leads_from_actions(insight.actions)
-            leads_per_city = leads / num_cities
-
-            for city in cities:
-                key = f"{city['name']}|{city['state']}"
-                if key not in city_data:
-                    city_data[key] = {
-                        'city_name': city['name'],
-                        'state': city['state'],
-                        'state_code': city['state_code'],
-                        'lat': city['lat'],
-                        'lng': city['lng'],
-                        'radius': city['radius'],
-                        'spend': 0,
-                        'impressions': 0,
-                        'leads': 0
-                    }
-                city_data[key]['spend'] += spend_per_city
-                city_data[key]['impressions'] += impressions_per_city
-                city_data[key]['leads'] += leads_per_city
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=True
+        )
 
         results = []
         for data in city_data.values():
@@ -1579,6 +1799,165 @@ async def get_performance_by_city(
         return sorted(results, key=lambda x: x.leads, reverse=True)
     except Exception as e:
         logger.error(f"Error getting city performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+RADIUS_BANDS = [
+    (0, 0, "Exact (0 mi)"),
+    (1, 10, "1–10 mi"),
+    (11, 25, "11–25 mi"),
+    (26, 50, "26–50 mi"),
+    (51, 99999, "50+ mi"),
+]
+
+
+@router.get("/demographics/cities-by-radius", response_model=List[RadiusBandPerformance])
+async def get_performance_by_radius_band(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Get performance grouped by targeting radius band.
+
+    Groups all city-targeted performance into radius bands (Exact, 1-10mi, etc.).
+    Includes ALL cities from targeting, not just those with map coordinates.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=False
+        )
+
+        if not city_data:
+            return []
+
+        # Group by radius band
+        band_data = {}
+        for band_min, band_max, band_label in RADIUS_BANDS:
+            band_data[band_label] = {
+                'band': band_label,
+                'band_min': band_min,
+                'cities': set(),
+                'leads': 0,
+                'spend': 0.0,
+                'impressions': 0,
+            }
+
+        for data in city_data.values():
+            if data['spend'] <= 0 and data['leads'] <= 0:
+                continue
+
+            radius = data['radius']
+            r = radius if radius and radius > 0 else 0
+
+            matched_band = "Exact (0 mi)"
+            for band_min, band_max, band_label in RADIUS_BANDS:
+                if band_min <= r <= band_max:
+                    matched_band = band_label
+                    break
+
+            band_data[matched_band]['cities'].add(data['city_name'])
+            band_data[matched_band]['leads'] += data['leads']
+            band_data[matched_band]['spend'] += data['spend']
+            band_data[matched_band]['impressions'] += data['impressions']
+
+        total_leads = sum(b['leads'] for b in band_data.values())
+
+        results = []
+        for bd in band_data.values():
+            if bd['leads'] > 0 or bd['spend'] > 0:
+                leads = int(round(bd['leads']))
+                results.append(RadiusBandPerformance(
+                    band=bd['band'],
+                    band_min=bd['band_min'],
+                    city_count=len(bd['cities']),
+                    leads=leads,
+                    spend=round(bd['spend'], 2),
+                    cpl=round(bd['spend'] / max(leads, 1), 2),
+                    impressions=int(round(bd['impressions'])),
+                    percentage=round(bd['leads'] / max(total_leads, 1) * 100, 1)
+                ))
+
+        return sorted(results, key=lambda x: x.band_min)
+    except Exception as e:
+        logger.error(f"Error getting radius band performance: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/demographics/dma", response_model=List[DMAPerformance])
+async def get_performance_by_dma(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    account_id: Optional[str] = Query(None),
+    campaign_id: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Get estimated performance by Designated Market Area (DMA).
+
+    Maps city targeting to Nielsen DMAs using a static lookup.
+    Results are labeled as estimated since Meta does not provide DMA-level data directly.
+    """
+    try:
+        start, end = get_date_range(days, start_date, end_date)
+        city_data = _get_city_targeting_with_insights(
+            db, ctx, start, end, campaign_id, require_coords=False
+        )
+
+        if not city_data:
+            return []
+
+        # Group by DMA
+        dma_data = {}
+        for data in city_data.values():
+            if data['spend'] <= 0 and data['leads'] <= 0:
+                continue
+
+            lookup_key = f"{data['city_name']}|{data['state_code']}"
+            dma_code, dma_name = CITY_STATE_TO_DMA.get(lookup_key, (0, 'Other / Unmapped'))
+
+            if dma_code not in dma_data:
+                dma_data[dma_code] = {
+                    'dma_name': dma_name,
+                    'dma_code': dma_code,
+                    'cities': set(),
+                    'leads': 0,
+                    'spend': 0.0,
+                    'impressions': 0,
+                }
+
+            dma_data[dma_code]['cities'].add(data['city_name'])
+            dma_data[dma_code]['leads'] += data['leads']
+            dma_data[dma_code]['spend'] += data['spend']
+            dma_data[dma_code]['impressions'] += data['impressions']
+
+        total_leads = sum(d['leads'] for d in dma_data.values())
+
+        results = []
+        for dd in dma_data.values():
+            leads = int(round(dd['leads']))
+            results.append(DMAPerformance(
+                dma_name=dd['dma_name'],
+                dma_code=dd['dma_code'],
+                city_count=len(dd['cities']),
+                leads=leads,
+                spend=round(dd['spend'], 2),
+                cpl=round(dd['spend'] / max(leads, 1), 2),
+                impressions=int(round(dd['impressions'])),
+                percentage=round(dd['leads'] / max(total_leads, 1) * 100, 1),
+                is_estimated=True
+            ))
+
+        # Sort by leads desc, but push "Other / Unmapped" to the end
+        results.sort(key=lambda x: (x.dma_code == 0, -x.leads))
+        return results[:20]
+    except Exception as e:
+        logger.error(f"Error getting DMA performance: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

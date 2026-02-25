@@ -1,31 +1,21 @@
 """
-Meta (Facebook/Instagram) Lead Ads Webhook API.
+Meta (Facebook/Instagram) Lead Ads API.
 
-Provides endpoints for receiving leads directly from Meta Lead Ads,
-eliminating the need for Google Sheets + Zapier automation.
+Provides endpoints for syncing leads from Meta Lead Ads via polling.
 
-Flow: Meta Lead Form → Facebook Webhook → power_dialer_leads → Auto-Dialer
+Flow: Celery Beat (every 60s) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
 
-Setup Requirements:
-1. Create a Facebook App at developers.facebook.com
-2. Add "Webhooks" product to your app
-3. Subscribe to "leadgen" webhook for your Page(s)
-4. Configure webhook URL: https://api.clarionlabs.ai/api/v1/meta-leads/webhook
-5. Set verify token in .env: META_WEBHOOK_VERIFY_TOKEN
-
-The webhook receives lead notifications in real-time and inserts them
-directly into the power_dialer_leads table for immediate dialing.
+Lead delivery is handled entirely by the polling sync task (meta_leads_sync_tasks.py).
+The Meta app webhook was never verified/activated — polling is the sole ingestion path.
 """
 
-import hashlib
-import hmac
 import os
 import re
 import httpx
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, BackgroundTasks
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import func, desc, and_, or_
@@ -47,8 +37,6 @@ router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
 # =============================================================================
 
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
-META_APP_SECRET = os.getenv("META_APP_SECRET", "")
-META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "clearpath_meta_leads_webhook_2024")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
 
@@ -149,15 +137,6 @@ def has_auto_queue_insurance(form_responses: Optional[dict]) -> bool:
 # Pydantic Models
 # =============================================================================
 
-class WebhookStatusResponse(BaseModel):
-    """Response for webhook status check"""
-    status: str
-    webhook_url: str
-    verify_token_configured: bool
-    app_secret_configured: bool
-    access_token_configured: bool
-
-
 class SyncLeadsRequest(BaseModel):
     """Request to sync leads from Meta API"""
     form_id: Optional[str] = None  # Specific form, or all if None
@@ -221,289 +200,6 @@ class LeadFormsResponse(BaseModel):
     total: int
 
 
-# =============================================================================
-# Webhook Endpoints
-# =============================================================================
-
-@router.get("/webhook")
-async def verify_webhook(request: Request):
-    """
-    Facebook Webhook Verification Endpoint.
-
-    Facebook sends a GET request to verify our webhook URL with these params:
-    - hub.mode: Should be "subscribe"
-    - hub.verify_token: Token we set when configuring the webhook
-    - hub.challenge: Random string Facebook expects us to echo back
-
-    This endpoint must be publicly accessible (no auth).
-    """
-    params = request.query_params
-    mode = params.get("hub.mode")
-    token = params.get("hub.verify_token")
-    challenge = params.get("hub.challenge")
-
-    logger.info(f"Webhook verification request: mode={mode}, token={token[:10] if token else 'None'}...")
-
-    if mode == "subscribe" and token == META_WEBHOOK_VERIFY_TOKEN:
-        logger.info("Webhook verified successfully")
-        return Response(content=challenge, media_type="text/plain")
-
-    logger.warning(f"Webhook verification failed: mode={mode}, token mismatch")
-    raise HTTPException(status_code=403, detail="Verification failed")
-
-
-@router.post("/webhook")
-async def receive_webhook(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db)
-):
-    """
-    Facebook Webhook Receiver for Lead Notifications.
-
-    When a user submits a lead form on Facebook/Instagram, Meta sends
-    a POST request here with the lead notification. We then fetch the
-    full lead data from the Meta API and insert it into power_dialer_leads.
-
-    Webhook payload structure:
-    {
-        "object": "page",
-        "entry": [{
-            "id": "<PAGE_ID>",
-            "time": 1234567890,
-            "changes": [{
-                "field": "leadgen",
-                "value": {
-                    "leadgen_id": "<LEAD_ID>",
-                    "page_id": "<PAGE_ID>",
-                    "form_id": "<FORM_ID>",
-                    "ad_id": "<AD_ID>",
-                    "adgroup_id": "<ADSET_ID>",
-                    "created_time": 1234567890
-                }
-            }]
-        }]
-    }
-    """
-    # ==========================================================================
-    # MANDATORY Signature Verification - Fail Closed
-    # ==========================================================================
-    body = await request.body()
-
-    # 1. Ensure META_APP_SECRET is configured (server misconfiguration if not)
-    if not META_APP_SECRET:
-        logger.error("META_APP_SECRET not configured - rejecting webhook for security")
-        raise HTTPException(
-            status_code=500,
-            detail="Webhook signature verification not configured"
-        )
-
-    # 2. Require signature header (attacker could omit it to bypass)
-    signature = request.headers.get("X-Hub-Signature-256")
-    if not signature:
-        logger.warning("Meta webhook missing X-Hub-Signature-256 header - rejecting")
-        raise HTTPException(status_code=403, detail="Missing signature header")
-
-    # 3. Validate signature matches
-    expected_sig = "sha256=" + hmac.new(
-        META_APP_SECRET.encode(),
-        body,
-        hashlib.sha256
-    ).hexdigest()
-
-    if not hmac.compare_digest(signature, expected_sig):
-        logger.warning("Invalid Meta webhook signature - rejecting")
-        raise HTTPException(status_code=403, detail="Invalid signature")
-
-    logger.debug("Meta webhook signature verified successfully")
-
-    try:
-        payload = await request.json()
-        logger.info(f"Received Meta Lead webhook: {payload}")
-
-        if payload.get("object") != "page":
-            logger.warning(f"Unexpected webhook object type: {payload.get('object')}")
-            return {"status": "ignored", "reason": "not a page event"}
-
-        leads_processed = 0
-        errors = []
-
-        for entry in payload.get("entry", []):
-            page_id = entry.get("id")
-
-            for change in entry.get("changes", []):
-                if change.get("field") != "leadgen":
-                    continue
-
-                value = change.get("value", {})
-                leadgen_id = value.get("leadgen_id")
-
-                if not leadgen_id:
-                    continue
-
-                # Check if we already have this lead (by meta_lead_id)
-                existing = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.meta_lead_id == leadgen_id
-                ).first()
-
-                if existing:
-                    logger.info(f"Lead {leadgen_id} already exists (id={existing.id}), skipping")
-                    continue
-
-                try:
-                    # Fetch full lead data from Meta API
-                    lead_data = await fetch_lead_details(leadgen_id)
-
-                    if not lead_data:
-                        logger.warning(f"Could not fetch lead details for {leadgen_id}")
-                        errors.append({"lead_id": leadgen_id, "error": "Failed to fetch lead details"})
-                        continue
-
-                    # Parse form fields
-                    field_data = parse_lead_fields(lead_data.get("field_data", []))
-
-                    # Normalize phone number
-                    phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
-                    if not phone:
-                        logger.warning(f"Lead {leadgen_id} has no valid phone number")
-                        errors.append({"lead_id": leadgen_id, "error": "No valid phone number"})
-                        continue
-
-                    # Determine facility name from form name or page
-                    # This maps the Meta form to a facility in the system
-                    form_name = lead_data.get("form_name", "")
-                    facility_name = determine_facility_from_form(form_name, page_id)
-                    org_id = resolve_organization_id(db, facility_name)
-
-                    # Look up transfer number from Facility table
-                    transfer_number = get_facility_transfer_number(facility_name)
-
-                    # Extract standard fields
-                    full_name = field_data.get("full_name") or ""
-                    if not full_name:
-                        first = field_data.get("first_name", "")
-                        last = field_data.get("last_name", "")
-                        full_name = f"{first} {last}".strip()
-
-                    # Build form_responses from non-standard fields
-                    standard_fields = {"full_name", "first_name", "last_name", "email",
-                                      "phone_number", "phone", "city", "state", "zip",
-                                      "zip_code", "country", "street_address"}
-                    form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                    # Create lead record
-                    new_lead = PowerDialerLead(
-                        organization_id=org_id,
-                        meta_lead_id=leadgen_id,
-                        form_id=value.get("form_id") or lead_data.get("form_id"),
-                        ad_id=value.get("ad_id") or lead_data.get("ad_id"),
-                        adset_id=value.get("adgroup_id") or lead_data.get("adset_id"),
-                        campaign_id=lead_data.get("campaign_id"),
-                        ad_name=lead_data.get("ad_name"),
-                        adset_name=lead_data.get("adset_name"),
-                        campaign_name=lead_data.get("campaign_name"),
-                        form_name=form_name,
-                        full_name=full_name or None,
-                        phone_number=phone,
-                        phone_raw=field_data.get("phone_number") or field_data.get("phone"),
-                        state=normalize_state(field_data.get("state")),
-                        created_time=datetime.fromtimestamp(value.get("created_time", 0))
-                                    if value.get("created_time")
-                                    else parse_iso_datetime(lead_data.get("created_time")),
-                        platform=lead_data.get("platform", "fb"),
-                        is_organic=lead_data.get("is_organic", False),
-                        sheet_name=f"meta_webhook_{form_name[:50]}" if form_name else "meta_webhook",
-                        facility_name=facility_name,
-                        facility_transfer_number=transfer_number,
-                        meta_lead_status="CREATED",
-                        dialer_status="new",
-                        max_attempts=5,
-                        form_responses=form_responses if form_responses else None,
-                        is_duplicate=False,
-                    )
-
-                    db.add(new_lead)
-                    log_audit(db, org_id, None, ACTION_CREATE, "PowerDialerLead",
-                              resource_id=leadgen_id, ip_address=get_client_ip(request))
-                    try:
-                        db.commit()
-                        db.refresh(new_lead)
-
-                        # Ensure facility exists
-                        background_tasks.add_task(ensure_facility_exists, facility_name, org_id)
-
-                        # Sync Meta Lead ID + Insurance to Salesforce (non-blocking)
-                        background_tasks.add_task(
-                            _sync_lead_to_salesforce_background,
-                            lead_id=new_lead.id,
-                        )
-
-                        # Queue welcome message via Mac Mini fleet (iMessage)
-                        from app.workers.mac_mini_polling_tasks import send_welcome_message
-                        try:
-                            send_welcome_message.delay(
-                                lead_id=new_lead.id,
-                                phone_number=new_lead.phone_number,
-                                full_name=new_lead.full_name,
-                                facility_name=new_lead.facility_name,
-                                organization_id=org_id,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Failed to queue iMessage welcome for lead {new_lead.id}: {e}")
-
-                        # Queue welcome message via Facebook Messenger
-                        from app.workers.mac_mini_polling_tasks import send_messenger_welcome
-                        try:
-                            send_messenger_welcome.delay(
-                                lead_id=new_lead.id,
-                                phone_number=new_lead.phone_number,
-                                full_name=new_lead.full_name,
-                                facility_name=new_lead.facility_name,
-                                organization_id=org_id,
-                            )
-                        except Exception as e:
-                            logger.warning(f"Failed to queue Messenger welcome for lead {new_lead.id}: {e}")
-
-                        leads_processed += 1
-                        logger.info(f"Created lead {new_lead.id} from Meta webhook: {phone}, facility={facility_name}")
-                    except IntegrityError:
-                        # Race condition: another request inserted this lead first
-                        db.rollback()
-                        logger.info(f"Lead {leadgen_id} already exists (race condition), skipping")
-                        continue
-
-                except Exception as e:
-                    logger.error(f"Error processing lead {leadgen_id}: {e}")
-                    errors.append({"lead_id": leadgen_id, "error": str(e)})
-                    db.rollback()
-
-        return {
-            "status": "ok",
-            "leads_processed": leads_processed,
-            "errors": errors
-        }
-
-    except Exception as e:
-        logger.error(f"Error processing webhook: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# =============================================================================
-# Status & Configuration Endpoints
-# =============================================================================
-
-@router.get("/webhook-status", response_model=WebhookStatusResponse)
-async def check_webhook_status(request: Request):
-    """Check webhook configuration status"""
-    base_url = str(request.base_url).rstrip("/")
-
-    return WebhookStatusResponse(
-        status="configured" if META_WEBHOOK_VERIFY_TOKEN else "not_configured",
-        webhook_url=f"{base_url}/api/v1/meta-leads/webhook",
-        verify_token_configured=bool(META_WEBHOOK_VERIFY_TOKEN),
-        app_secret_configured=bool(META_APP_SECRET),
-        access_token_configured=bool(META_ACCESS_TOKEN)
-    )
 
 
 @router.get("/forms", response_model=LeadFormsResponse)
@@ -984,13 +680,13 @@ async def bulk_sync_all_leads(
 # =============================================================================
 
 @router.get("/stats")
-async def get_webhook_stats(
+async def get_meta_leads_stats(
     days: int = Query(30, ge=1, le=365),
     facility_name: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     ctx: TenantContext = Depends(get_tenant_context)
 ):
-    """Get statistics for leads received via Meta webhook"""
+    """Get statistics for Meta leads synced via polling"""
     try:
         start_date = datetime.utcnow() - timedelta(days=days)
 
@@ -1043,7 +739,7 @@ async def get_webhook_stats(
         daily = daily.group_by(func.date(PowerDialerLead.created_at)).order_by('date').all()
 
         return {
-            "source": "meta_webhook",
+            "source": "meta_sync",
             "total_leads": total,
             "date_range": {"start": start_date.isoformat(), "days": days},
             "by_facility": {f or "Unknown": c for f, c in by_facility},

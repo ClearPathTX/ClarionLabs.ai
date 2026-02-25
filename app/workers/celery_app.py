@@ -29,6 +29,7 @@ celery_app = Celery(
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
         'app.workers.connection_health_tasks',
+        'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
     ]
@@ -267,5 +268,14 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.connection_health_tasks.notify_failing_connections',
         'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # META LEADS SYNC HEALTH MONITORING
+    # =========================================================================
+    # Check that the meta leads sync cron is running (every 15 minutes)
+    'check-meta-sync-health': {
+        'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
+        'schedule': crontab(minute='*/15'),
+        'options': {'expires': 600}
     },
 }
