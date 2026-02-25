@@ -535,5 +535,103 @@ You can now log in with your new password.
         return self.send_email(to_email, subject, body_html, body_text)
 
 
+    def send_account_lockout_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None,
+        ip_address: Optional[str] = None,
+        lockout_duration_minutes: int = 1,
+        lockout_number: int = 1,
+    ) -> bool:
+        """
+        Send notification that an account has been locked due to failed login attempts.
+
+        Args:
+            to_email: User's email address
+            user_name: User's display name (optional)
+            ip_address: IP address of the failed attempts
+            lockout_duration_minutes: How long the account is locked
+            lockout_number: Which lockout this is (1st, 2nd, etc.)
+
+        Returns:
+            bool: True if sent successfully
+        """
+        subject = "Security Alert: Your ClarionLabs.AI Account Has Been Locked"
+        display_name = user_name or "there"
+        ip_info = f" from IP address <strong>{ip_address}</strong>" if ip_address else ""
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #e53e3e 0%, #c53030 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .alert {{ background: #fed7d7; border-left: 4px solid #e53e3e;
+                             padding: 12px; margin: 20px 0; }}
+                    .info {{ background: #e2e8f0; border-left: 4px solid #4a5568;
+                            padding: 12px; margin: 20px 0; font-size: 14px; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; font-size: 14px; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Account Locked</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+
+                        <div class="alert">
+                            Your ClarionLabs.AI account has been temporarily locked after multiple
+                            failed login attempts{ip_info}.
+                        </div>
+
+                        <div class="info">
+                            <strong>Lockout details:</strong><br>
+                            Duration: <strong>{lockout_duration_minutes} minute{"s" if lockout_duration_minutes != 1 else ""}</strong><br>
+                            Lockout #{lockout_number} &mdash; repeated lockouts increase the duration.
+                        </div>
+
+                        <p>Your account will automatically unlock after the lockout period.
+                        If you need immediate access, contact your administrator.</p>
+
+                        <div class="warning">
+                            <strong>Wasn't you?</strong><br>
+                            If you did not attempt to log in, someone may be trying to access your
+                            account. We recommend changing your password as soon as the lockout expires.
+                        </div>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""
+Security Alert: Account Locked
+
+Hi {display_name},
+
+Your ClarionLabs.AI account has been temporarily locked after multiple failed login attempts{f" from IP address {ip_address}" if ip_address else ""}.
+
+Lockout details:
+- Duration: {lockout_duration_minutes} minute{"s" if lockout_duration_minutes != 1 else ""}
+- Lockout #{lockout_number} — repeated lockouts increase the duration.
+
+Your account will automatically unlock after the lockout period.
+If you need immediate access, contact your administrator.
+
+If you did not attempt to log in, someone may be trying to access your account.
+We recommend changing your password as soon as the lockout expires.
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
+
+
 # Singleton instance
 email_service = EmailService()

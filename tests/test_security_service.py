@@ -20,6 +20,13 @@ from app.services.security_service import (
     FAILED_LOGIN_TTL,
     BLOCKED_IP_TTL,
     MAX_FAILED_LOGINS,
+    ACCOUNT_FAILED_PREFIX,
+    ACCOUNT_LOCKED_PREFIX,
+    ACCOUNT_LOCKOUT_COUNT_PREFIX,
+    MAX_ACCOUNT_FAILED_LOGINS,
+    ACCOUNT_FAILED_LOGIN_TTL,
+    CAPTCHA_THRESHOLD,
+    PROGRESSIVE_LOCKOUT_DURATIONS,
 )
 
 
@@ -746,3 +753,321 @@ class TestSecurityEventQueries:
         )
         assert len(results) == 1
         assert results[0]["ip_address"] == "1.1.1.1"
+
+
+# =========================================================================
+# 3.5 Per-User Account Lockout (Redis)
+# =========================================================================
+class TestAccountLockout:
+    """Section 3.5: Per-User Account Lockout"""
+
+    # ----- record_failed_login_for_user -----
+
+    def test_3_5_1_record_failed_login_for_user_increments_counter(self, redis_client):
+        """3.5.1 — record_failed_login_for_user increments counter."""
+        count, is_locked, captcha_required = SecurityService.record_failed_login_for_user(1)
+        assert count == 1
+        assert is_locked is False
+        assert captcha_required is False
+
+    def test_3_5_2_record_failed_login_for_user_tracks_cumulative(self, redis_client):
+        """3.5.2 — record_failed_login_for_user tracks cumulative attempts."""
+        for _ in range(4):
+            SecurityService.record_failed_login_for_user(1)
+        count, is_locked, captcha_required = SecurityService.record_failed_login_for_user(1)
+        assert count == 5
+        assert is_locked is True  # 5 == MAX_ACCOUNT_FAILED_LOGINS
+
+    def test_3_5_3_captcha_required_at_threshold(self, redis_client):
+        """3.5.3 — CAPTCHA required at CAPTCHA_THRESHOLD (3)."""
+        for _ in range(2):
+            SecurityService.record_failed_login_for_user(1)
+        count, is_locked, captcha_required = SecurityService.record_failed_login_for_user(1)
+        assert count == CAPTCHA_THRESHOLD
+        assert captcha_required is True
+        assert is_locked is False
+
+    def test_3_5_4_captcha_not_required_below_threshold(self, redis_client):
+        """3.5.4 — CAPTCHA not required below threshold."""
+        for i in range(CAPTCHA_THRESHOLD - 1):
+            count, _, captcha_required = SecurityService.record_failed_login_for_user(1)
+            assert captcha_required is False
+
+    def test_3_5_5_locks_at_max_account_failed_logins(self, redis_client):
+        """3.5.5 — Locks at MAX_ACCOUNT_FAILED_LOGINS (5)."""
+        for _ in range(MAX_ACCOUNT_FAILED_LOGINS - 1):
+            SecurityService.record_failed_login_for_user(1)
+        count, is_locked, _ = SecurityService.record_failed_login_for_user(1)
+        assert count == MAX_ACCOUNT_FAILED_LOGINS
+        assert is_locked is True
+
+    def test_3_5_6_sets_ttl_on_first_attempt(self, redis_client):
+        """3.5.6 — Sets TTL on first attempt."""
+        SecurityService.record_failed_login_for_user(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_FAILED_PREFIX}1")
+        assert ttl > 0
+        assert ttl <= ACCOUNT_FAILED_LOGIN_TTL
+
+    def test_3_5_7_returns_1_false_false_when_redis_unavailable(self):
+        """3.5.7 — Returns (1, False, False) when Redis unavailable."""
+        with patch("app.services.security_service.redis_client", None):
+            count, is_locked, captcha_required = SecurityService.record_failed_login_for_user(1)
+            assert count == 1
+            assert is_locked is False
+            assert captcha_required is False
+
+    def test_3_5_8_isolates_users(self, redis_client):
+        """3.5.8 — Failed logins are isolated per user."""
+        for _ in range(3):
+            SecurityService.record_failed_login_for_user(1)
+        SecurityService.record_failed_login_for_user(2)
+        assert SecurityService.get_user_failed_login_count(1) == 3
+        assert SecurityService.get_user_failed_login_count(2) == 1
+
+    # ----- _lock_account / is_account_locked -----
+
+    def test_3_5_9_lock_creates_lock_key(self, redis_client):
+        """3.5.9 — _lock_account creates account_locked key with JSON."""
+        SecurityService._lock_account(1, email="test@test.com")
+        raw = redis_client.get(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert raw is not None
+        data = json.loads(raw)
+        assert data["user_id"] == 1
+        assert data["email"] == "test@test.com"
+        assert data["lockout_number"] == 1
+        assert data["duration_seconds"] == PROGRESSIVE_LOCKOUT_DURATIONS[0]
+        assert "locked_at" in data
+
+    def test_3_5_10_is_account_locked_returns_false_for_unlocked(self, redis_client):
+        """3.5.10 — is_account_locked returns (False, None) for unlocked user."""
+        is_locked, info = SecurityService.is_account_locked(999)
+        assert is_locked is False
+        assert info is None
+
+    def test_3_5_11_is_account_locked_returns_true_with_info(self, redis_client):
+        """3.5.11 — is_account_locked returns (True, info) for locked user."""
+        SecurityService._lock_account(1, email="test@test.com")
+        is_locked, info = SecurityService.is_account_locked(1)
+        assert is_locked is True
+        assert info is not None
+        assert "seconds_remaining" in info
+        assert info["seconds_remaining"] > 0
+
+    def test_3_5_12_is_account_locked_returns_false_when_redis_unavailable(self):
+        """3.5.12 — is_account_locked returns (False, None) when Redis unavailable."""
+        with patch("app.services.security_service.redis_client", None):
+            is_locked, info = SecurityService.is_account_locked(1)
+            assert is_locked is False
+            assert info is None
+
+    # ----- Progressive lockout durations -----
+
+    def test_3_5_13_first_lockout_is_60s(self, redis_client):
+        """3.5.13 — First lockout duration is 60s."""
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 55 <= ttl <= 60
+
+    def test_3_5_14_second_lockout_is_300s(self, redis_client):
+        """3.5.14 — Second lockout duration is 300s."""
+        # First lockout
+        SecurityService._lock_account(1)
+        # Clear lock to simulate expired
+        redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}1")
+        # Second lockout
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 295 <= ttl <= 300
+
+    def test_3_5_15_third_lockout_is_900s(self, redis_client):
+        """3.5.15 — Third lockout duration is 900s."""
+        for i in range(2):
+            SecurityService._lock_account(1)
+            redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}1")
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 895 <= ttl <= 900
+
+    def test_3_5_16_fourth_lockout_is_3600s(self, redis_client):
+        """3.5.16 — Fourth+ lockout caps at 3600s."""
+        for i in range(3):
+            SecurityService._lock_account(1)
+            redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}1")
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 3595 <= ttl <= 3600
+
+    def test_3_5_17_fifth_lockout_still_caps_at_3600s(self, redis_client):
+        """3.5.17 — Fifth lockout still caps at 3600s (no further escalation)."""
+        for i in range(4):
+            SecurityService._lock_account(1)
+            redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}1")
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 3595 <= ttl <= 3600
+
+    def test_3_5_18_lock_clears_failed_attempts_counter(self, redis_client):
+        """3.5.18 — _lock_account clears the failed attempts counter."""
+        # Build up failed attempts
+        for _ in range(MAX_ACCOUNT_FAILED_LOGINS):
+            SecurityService.record_failed_login_for_user(1)
+        # After lockout, the counter should be cleared
+        assert SecurityService.get_user_failed_login_count(1) == 0
+
+    # ----- get_user_failed_login_count -----
+
+    def test_3_5_19_get_user_failed_login_count_returns_current(self, redis_client):
+        """3.5.19 — get_user_failed_login_count returns current count."""
+        for _ in range(3):
+            SecurityService.record_failed_login_for_user(1)
+        assert SecurityService.get_user_failed_login_count(1) == 3
+
+    def test_3_5_20_get_user_failed_login_count_returns_0_for_clean_user(self, redis_client):
+        """3.5.20 — get_user_failed_login_count returns 0 for clean user."""
+        assert SecurityService.get_user_failed_login_count(999) == 0
+
+    def test_3_5_21_get_user_failed_login_count_returns_0_when_redis_unavailable(self):
+        """3.5.21 — get_user_failed_login_count returns 0 when Redis unavailable."""
+        with patch("app.services.security_service.redis_client", None):
+            assert SecurityService.get_user_failed_login_count(1) == 0
+
+    # ----- requires_captcha -----
+
+    def test_3_5_22_requires_captcha_false_below_threshold(self, redis_client):
+        """3.5.22 — requires_captcha returns False below threshold."""
+        for _ in range(CAPTCHA_THRESHOLD - 1):
+            SecurityService.record_failed_login_for_user(1)
+        assert SecurityService.requires_captcha(1) is False
+
+    def test_3_5_23_requires_captcha_true_at_threshold(self, redis_client):
+        """3.5.23 — requires_captcha returns True at threshold."""
+        for _ in range(CAPTCHA_THRESHOLD):
+            SecurityService.record_failed_login_for_user(1)
+        assert SecurityService.requires_captcha(1) is True
+
+    def test_3_5_24_requires_captcha_true_above_threshold(self, redis_client):
+        """3.5.24 — requires_captcha returns True above threshold."""
+        for _ in range(CAPTCHA_THRESHOLD + 1):
+            SecurityService.record_failed_login_for_user(1)
+        assert SecurityService.requires_captcha(1) is True
+
+    # ----- clear_user_failed_logins -----
+
+    def test_3_5_25_clear_user_failed_logins_resets_counter(self, redis_client):
+        """3.5.25 — clear_user_failed_logins clears failed count."""
+        for _ in range(3):
+            SecurityService.record_failed_login_for_user(1)
+        result = SecurityService.clear_user_failed_logins(1)
+        assert result is True
+        assert SecurityService.get_user_failed_login_count(1) == 0
+
+    def test_3_5_26_clear_user_failed_logins_removes_lock(self, redis_client):
+        """3.5.26 — clear_user_failed_logins also removes lock key."""
+        SecurityService._lock_account(1)
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is True
+
+        SecurityService.clear_user_failed_logins(1)
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is False
+
+    def test_3_5_27_clear_user_failed_logins_preserves_lockout_count(self, redis_client):
+        """3.5.27 — clear_user_failed_logins does NOT clear lockout_count (progressive escalation persists)."""
+        SecurityService._lock_account(1)  # lockout_count becomes 1
+        SecurityService.clear_user_failed_logins(1)
+        # lockout_count should still be 1
+        count = redis_client.get(f"{ACCOUNT_LOCKOUT_COUNT_PREFIX}1")
+        assert count is not None
+        assert int(count) == 1
+
+    def test_3_5_28_clear_user_failed_logins_returns_false_when_redis_unavailable(self):
+        """3.5.28 — clear_user_failed_logins returns False when Redis unavailable."""
+        with patch("app.services.security_service.redis_client", None):
+            result = SecurityService.clear_user_failed_logins(1)
+            assert result is False
+
+    # ----- unlock_account (admin) -----
+
+    def test_3_5_29_unlock_account_clears_all_keys(self, redis_client):
+        """3.5.29 — unlock_account clears failed count, lock, AND lockout_count."""
+        # Build up state: failed logins → lockout → lockout_count
+        for _ in range(MAX_ACCOUNT_FAILED_LOGINS):
+            SecurityService.record_failed_login_for_user(1)
+
+        # Verify locked
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is True
+        # Verify lockout_count exists
+        assert redis_client.exists(f"{ACCOUNT_LOCKOUT_COUNT_PREFIX}1") == 1
+
+        result = SecurityService.unlock_account(1)
+        assert result is True
+
+        # All keys should be gone
+        assert redis_client.exists(f"{ACCOUNT_FAILED_PREFIX}1") == 0
+        assert redis_client.exists(f"{ACCOUNT_LOCKED_PREFIX}1") == 0
+        assert redis_client.exists(f"{ACCOUNT_LOCKOUT_COUNT_PREFIX}1") == 0
+
+    def test_3_5_30_unlock_account_resets_progressive_escalation(self, redis_client):
+        """3.5.30 — unlock_account resets progressive escalation so next lockout is 60s again."""
+        # Lock twice to get to 300s lockout
+        SecurityService._lock_account(1)
+        redis_client.delete(f"{ACCOUNT_LOCKED_PREFIX}1")
+        SecurityService._lock_account(1)
+
+        # Admin unlocks
+        SecurityService.unlock_account(1)
+
+        # Next lockout should be back to 60s (first lockout)
+        SecurityService._lock_account(1)
+        ttl = redis_client.ttl(f"{ACCOUNT_LOCKED_PREFIX}1")
+        assert 55 <= ttl <= 60
+
+    def test_3_5_31_unlock_account_returns_false_when_redis_unavailable(self):
+        """3.5.31 — unlock_account returns False when Redis unavailable."""
+        with patch("app.services.security_service.redis_client", None):
+            result = SecurityService.unlock_account(1)
+            assert result is False
+
+    # ----- Auto-unlock after TTL -----
+
+    def test_3_5_32_account_auto_unlocks_after_ttl(self, redis_client):
+        """3.5.32 — Locked account auto-unlocks after TTL expires."""
+        # Manually set a lock with 1s TTL
+        redis_client.setex(
+            f"{ACCOUNT_LOCKED_PREFIX}1", 1,
+            json.dumps({"user_id": 1, "locked_at": datetime.utcnow().isoformat()})
+        )
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is True
+
+        time.sleep(1.5)
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is False
+
+    # ----- Integration: full lockout → login → re-lockout flow -----
+
+    def test_3_5_33_full_lockout_flow(self, redis_client):
+        """3.5.33 — Integration: 5 failures → lock → clear on login → next lock is progressive."""
+        # 5 failed attempts → locked
+        for _ in range(MAX_ACCOUNT_FAILED_LOGINS):
+            SecurityService.record_failed_login_for_user(1, email="test@test.com")
+
+        is_locked, info = SecurityService.is_account_locked(1)
+        assert is_locked is True
+        assert info["lockout_number"] == 1
+        assert info["duration_seconds"] == 60
+
+        # Simulate successful login (clear lock + failed count, NOT lockout_count)
+        SecurityService.clear_user_failed_logins(1)
+        is_locked, _ = SecurityService.is_account_locked(1)
+        assert is_locked is False
+
+        # 5 more failures → second lockout (should be 300s)
+        for _ in range(MAX_ACCOUNT_FAILED_LOGINS):
+            SecurityService.record_failed_login_for_user(1, email="test@test.com")
+
+        is_locked, info = SecurityService.is_account_locked(1)
+        assert is_locked is True
+        assert info["lockout_number"] == 2
+        assert info["duration_seconds"] == 300
