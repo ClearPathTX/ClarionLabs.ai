@@ -13,6 +13,8 @@ Tasks:
 from datetime import datetime, timedelta
 from loguru import logger
 
+import httpx
+
 from app.workers.celery_app import celery_app
 from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import (
@@ -20,9 +22,11 @@ from app.models.sqlalchemy_models import (
     OrganizationMember,
     OrganizationMetaAdsAccount,
     OrganizationGoogleAdsAccount,
+    OrganizationOAuthConnection,
     DataSyncJob,
     Notification,
 )
+from app.core.encryption import decrypt_token, is_encrypted
 from sqlalchemy import func
 
 
@@ -101,6 +105,43 @@ def _check_org_connections(org_id: str, db) -> dict:
         results.append(_get_account_health(acct, "meta_ads"))
     for acct in google_accounts:
         results.append(_get_account_health(acct, "google_ads"))
+
+    # CTM connections — validate API credentials are still accepted
+    ctm_connections = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.service == "ctm",
+        OrganizationOAuthConnection.is_connected == True,
+    ).all()
+
+    for conn in ctm_connections:
+        conn_label = conn.label or conn.account_name or "CTM"
+        healthy = False
+        try:
+            raw_creds = conn.access_token_encrypted
+            if raw_creds and is_encrypted(raw_creds):
+                raw_creds = decrypt_token(raw_creds)
+            if not raw_creds:
+                raise ValueError("No credentials stored")
+            r = httpx.get(
+                "https://api.calltrackingmetrics.com/api/v1/accounts.json",
+                headers={"Authorization": f"Basic {raw_creds}"},
+                timeout=5.0,
+            )
+            healthy = r.status_code == 200
+            conn.is_healthy = healthy
+            conn.error_message = None if healthy else f"CTM API returned {r.status_code}"
+        except Exception as e:
+            conn.is_healthy = False
+            conn.error_message = f"Health check failed: {str(e)[:200]}"
+        conn.last_health_check = datetime.utcnow()
+        results.append({
+            "account_id": conn.account_id or conn.id,
+            "account_name": conn_label,
+            "platform": "ctm",
+            "status": "healthy" if healthy else "failing",
+            "consecutive_failures": 0 if healthy else 1,
+            "last_sync_at": conn.last_health_check,
+        })
 
     # Categorize
     failing = [r for r in results if r["status"] == "failing"]
