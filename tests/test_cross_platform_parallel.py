@@ -459,3 +459,225 @@ class TestBudgetOptimizationFetch:
         assert "response" in result
         ctx = _claude_context(s)
         assert "budget_optimization" not in ctx
+
+    async def test_funnels_not_re_fetched_when_cached_from_4b(self):
+        """
+        When a query has both funnel AND budget keywords, 4b fetches the funnels and
+        4c must reuse them — fetch_full_funnel is called exactly once per platform.
+        """
+        s = _make_subject()
+        meta_calls = []
+
+        async def meta_fetch(method_name, **kwargs):
+            meta_calls.append(method_name)
+            return _META_DATA if method_name == "fetch_comprehensive_data" else _META_FUNNEL
+
+        with patch.object(s, "_run_meta_in_thread", side_effect=meta_fetch):
+            await s.generate_cross_platform_insight(
+                user_message="Show the full funnel and how should we allocate the budget?",
+                days=30,
+            )
+
+        assert meta_calls.count("fetch_full_funnel") == 1, \
+            "Meta funnel re-fetched in 4c even though 4b already cached it"
+        s.data_fetcher.fetch_full_funnel.assert_called_once()
+
+    async def test_budget_none_recommendation_absent_from_context(self):
+        """When recommend_allocation returns None, budget_optimization is not in context_data."""
+        s = _make_subject()
+        s.budget_optimizer.recommend_allocation.return_value = None
+
+        async def meta_fetch(method_name, **kwargs):
+            return _META_DATA if method_name == "fetch_comprehensive_data" else _META_FUNNEL
+
+        with patch.object(s, "_run_meta_in_thread", side_effect=meta_fetch):
+            await s.generate_cross_platform_insight(
+                user_message="How should we allocate the budget?", days=30
+            )
+
+        ctx = _claude_context(s)
+        assert "budget_optimization" not in ctx
+
+
+# ---------------------------------------------------------------------------
+# Response shape and parameter forwarding
+# ---------------------------------------------------------------------------
+class TestResponseShape:
+
+    async def test_top_level_keys_always_present(self):
+        """Return dict always contains response, data_summary, attribution_disclaimer, timestamp."""
+        s = _make_subject()
+        with patch.object(s, "_run_meta_in_thread", new_callable=AsyncMock, return_value=_META_DATA):
+            result = await s.generate_cross_platform_insight(
+                user_message="How are we doing?", days=30
+            )
+        assert "response" in result
+        assert "data_summary" in result
+        assert "attribution_disclaimer" in result
+        assert "timestamp" in result
+
+    async def test_data_summary_includes_time_period_and_comparison(self):
+        """data_summary carries time_period_days and comparison_summary."""
+        s = _make_subject()
+        with patch.object(s, "_run_meta_in_thread", new_callable=AsyncMock, return_value=_META_DATA):
+            result = await s.generate_cross_platform_insight(
+                user_message="Compare platforms", days=14
+            )
+        ds = result["data_summary"]
+        assert ds["time_period_days"] == 14
+        assert "comparison_summary" in ds
+        assert "platforms_compared" in ds
+
+    async def test_conversation_history_forwarded_to_claude(self):
+        """conversation_history param reaches generate_insight kwargs."""
+        s = _make_subject()
+        history = [{"role": "user", "content": "what about last week?"}]
+        with patch.object(s, "_run_meta_in_thread", new_callable=AsyncMock, return_value=_META_DATA):
+            await s.generate_cross_platform_insight(
+                user_message="Continue the analysis", days=30,
+                conversation_history=history,
+            )
+        assert s.claude_service.generate_insight.call_args.kwargs["conversation_history"] == history
+
+    async def test_user_id_forwarded_to_claude(self):
+        """user_id param reaches generate_insight kwargs for quota tracking."""
+        s = _make_subject()
+        with patch.object(s, "_run_meta_in_thread", new_callable=AsyncMock, return_value=_META_DATA):
+            await s.generate_cross_platform_insight(
+                user_message="Question", days=30, user_id=99
+            )
+        assert s.claude_service.generate_insight.call_args.kwargs["user_id"] == 99
+
+    async def test_claude_exception_propagates(self):
+        """When claude_service.generate_insight raises, the error is re-raised (not swallowed)."""
+        s = _make_subject()
+        s.claude_service.generate_insight = AsyncMock(side_effect=RuntimeError("Claude unavailable"))
+        with patch.object(s, "_run_meta_in_thread", new_callable=AsyncMock, return_value=_META_DATA):
+            with pytest.raises(RuntimeError, match="Claude unavailable"):
+                await s.generate_cross_platform_insight(
+                    user_message="Compare platforms", days=30
+                )
+
+
+# ---------------------------------------------------------------------------
+# _build_cross_platform_comparison — pure-logic unit tests (no mocks needed)
+# ---------------------------------------------------------------------------
+class TestComparisonBuilder:
+
+    def test_both_platforms_spend_allocation_percentages(self):
+        """Spend allocation percentages are correctly proportioned between platforms."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=_META_DATA, google_data=_GOOGLE_DATA, days=30
+        )
+        alloc = result["unified_metrics"]["spend_allocation"]
+        # Meta: 3000, Google: 5000, Total: 8000
+        assert alloc["meta_percent"] == 37.5
+        assert alloc["google_percent"] == 62.5
+
+    def test_both_platforms_action_allocation_percentages(self):
+        """Action allocation uses Meta leads + Google conversions as the denominator."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=_META_DATA, google_data=_GOOGLE_DATA, days=30
+        )
+        alloc = result["unified_metrics"]["action_allocation"]
+        # Meta leads: 20, Google conversions: 10, Total: 30
+        assert alloc["meta_percent"] == round(20 / 30 * 100, 1)
+        assert alloc["google_percent"] == round(10 / 30 * 100, 1)
+
+    def test_both_platforms_cpl_cpa_comparison(self):
+        """CPL/CPA comparison direction and magnitude are computed correctly."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=_META_DATA, google_data=_GOOGLE_DATA, days=30
+        )
+        cmp = result["performance_indicators"]["cpl_cpa_comparison"]
+        assert cmp["meta_cpl"] == 150
+        assert cmp["google_cpa"] == 500
+        # (150 - 500) / 500 * 100 = -70.0
+        assert cmp["difference_percent"] == -70.0
+
+    def test_both_platforms_ctr_comparison_present(self):
+        """CTR comparison is always built when both platforms have data."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=_META_DATA, google_data=_GOOGLE_DATA, days=30
+        )
+        ctr = result["performance_indicators"]["ctr_comparison"]
+        assert ctr["meta_ctr"] == 0.6
+        assert ctr["google_ctr"] == 0.5
+
+    def test_only_meta_no_unified_metrics(self):
+        """When only Meta is present, unified_metrics is empty and google_summary is None."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=_META_DATA, google_data=None, days=30
+        )
+        assert result["unified_metrics"] == {}
+        assert result["meta_summary"] is not None
+        assert result["google_summary"] is None
+        assert "Meta (Facebook/Instagram)" in result["platforms_available"]
+        assert "Google Ads" not in result["platforms_available"]
+
+    def test_only_google_no_unified_metrics(self):
+        """When only Google is present, unified_metrics is empty and meta_summary is None."""
+        s = _make_subject()
+        result = s._build_cross_platform_comparison(
+            meta_data=None, google_data=_GOOGLE_DATA, days=30
+        )
+        assert result["unified_metrics"] == {}
+        assert result["google_summary"] is not None
+        assert result["meta_summary"] is None
+        assert "Google Ads" in result["platforms_available"]
+        assert "Meta (Facebook/Instagram)" not in result["platforms_available"]
+
+    def test_zero_total_spend_no_division_error(self):
+        """Zero combined spend yields 0% allocations without ZeroDivisionError."""
+        s = _make_subject()
+        zero_meta = {
+            "campaigns": [],
+            "summary": {
+                "total_spend": 0, "total_leads": 5, "overall_cpl": None,
+                "overall_ctr": 0, "overall_cpm": 0, "overall_frequency": 0,
+                "total_impressions": 0, "total_clicks": 0, "total_reach": 0,
+            },
+        }
+        zero_google = {
+            "campaign_performance": [],
+            "summary": {
+                "total_cost": 0, "total_conversions": 3, "overall_cpa": None,
+                "overall_ctr": 0, "overall_roas": 0,
+                "total_impressions": 0, "total_clicks": 0,
+            },
+        }
+        result = s._build_cross_platform_comparison(
+            meta_data=zero_meta, google_data=zero_google, days=30
+        )
+        assert result["unified_metrics"]["spend_allocation"]["meta_percent"] == 0
+        assert result["unified_metrics"]["spend_allocation"]["google_percent"] == 0
+
+    def test_zero_total_actions_no_division_error(self):
+        """Zero combined leads/conversions yields 0% allocations without ZeroDivisionError."""
+        s = _make_subject()
+        no_action_meta = {
+            "campaigns": [],
+            "summary": {
+                "total_spend": 1000, "total_leads": 0, "overall_cpl": None,
+                "overall_ctr": 0, "overall_cpm": 10, "overall_frequency": 1,
+                "total_impressions": 50_000, "total_clicks": 100, "total_reach": 30_000,
+            },
+        }
+        no_action_google = {
+            "campaign_performance": [],
+            "summary": {
+                "total_cost": 1000, "total_conversions": 0, "overall_cpa": None,
+                "overall_ctr": 0, "overall_roas": 0,
+                "total_impressions": 60_000, "total_clicks": 120,
+            },
+        }
+        result = s._build_cross_platform_comparison(
+            meta_data=no_action_meta, google_data=no_action_google, days=30
+        )
+        assert result["unified_metrics"]["action_allocation"]["meta_percent"] == 0
+        assert result["unified_metrics"]["action_allocation"]["google_percent"] == 0
