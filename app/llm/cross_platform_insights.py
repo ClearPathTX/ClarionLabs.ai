@@ -195,7 +195,7 @@ class CrossPlatformInsightsMixin:
                         {"name": c.get("campaign_name"), "campaign_id": c.get("campaign_id"), "confidence": c.get("confidence")}
                         for c in matched_google
                     ] if matched_google else [],
-                    "date_range": parsed.get("date_range", {}),
+                    "date_range": {"start": start_date.isoformat(), "end": end_date.isoformat()},
                     "days_analyzed": days
                 },
                 "attribution_disclaimer": {
@@ -272,6 +272,11 @@ class CrossPlatformInsightsMixin:
             return {
                 "response": response,
                 "data_summary": data_summary,
+                "attribution_disclaimer": {
+                    "google": "30-day click attribution window",
+                    "meta": "7-day click / 1-day view attribution window",
+                    "note": "Direct CPL/CPA comparisons are not apples-to-apples. Google captures conversions up to 30 days after a click; Meta only captures up to 7 days (click) or 1 day (view). Meta's numbers will typically appear lower as a result."
+                },
                 "timestamp": datetime.utcnow().isoformat()
             }
 

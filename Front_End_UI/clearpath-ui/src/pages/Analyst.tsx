@@ -39,6 +39,8 @@ interface Message {
   // For clarification UI
   clarificationOptions?: ClarificationOption[]
   clarificationType?: 'facility' | 'date' | 'metric' | 'intent'
+  // Attribution disclaimer for cross-platform comparisons
+  attributionDisclaimer?: { google: string; meta: string; note: string }
 }
 
 const WELCOME_MESSAGE: Message = {
@@ -676,6 +678,7 @@ export const Analyst = () => {
                          (response.data_summary.platforms_compared.google?.total_spend || 0),
             }
           } as InsightResponse['data_summary'],
+          attributionDisclaimer: response.attribution_disclaimer,
         }
       } else if (platform === 'meta') {
         // Meta (Facebook/Instagram) Ads analysis
@@ -1134,6 +1137,20 @@ export const Analyst = () => {
                     )}
 
                     {/* Data Summary */}
+                    {message.attributionDisclaimer && !message.error && (
+                      <div className="mt-4 bg-amber-950/40 border border-amber-500/40 rounded-xl p-4 flex gap-3">
+                        <span className="text-amber-400 text-base mt-0.5 shrink-0">⚠️</span>
+                        <div>
+                          <p className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">Attribution Window Difference</p>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-amber-200/80 mb-1.5">
+                            <span><span className="font-semibold text-amber-300">Google:</span> {message.attributionDisclaimer.google}</span>
+                            <span><span className="font-semibold text-amber-300">Meta:</span> {message.attributionDisclaimer.meta}</span>
+                          </div>
+                          <p className="text-xs text-amber-200/60">{message.attributionDisclaimer.note}</p>
+                        </div>
+                      </div>
+                    )}
+
                     {message.data && !message.error && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
                         <div className="flex items-center gap-2 mb-4">

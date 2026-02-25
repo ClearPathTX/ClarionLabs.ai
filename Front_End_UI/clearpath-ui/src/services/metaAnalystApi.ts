@@ -166,6 +166,11 @@ export interface CrossPlatformCompareResponse {
     }
     facilities_analyzed: string[]
   }
+  attribution_disclaimer: {
+    google: string
+    meta: string
+    note: string
+  }
   timestamp: string
 }
 
