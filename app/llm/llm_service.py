@@ -11,6 +11,7 @@ import anthropic
 from loguru import logger
 from app.core.config import settings
 from app.services.token_usage_service import TokenUsageTracker
+from app.services.llm_quota_service import LLMQuotaService
 from app.llm.prompt_security import (
     sanitize_user_input,
     sanitize_context_data,
@@ -178,6 +179,12 @@ class ClaudeService:
                 extra_data=extra_data
             )
 
+            # Quota counters — increment after confirmed successful API call
+            if user_id:
+                total_tokens = response.usage.input_tokens + response.usage.output_tokens
+                LLMQuotaService.increment_query(user_id)
+                LLMQuotaService.increment_tokens(user_id, total_tokens)
+
             logger.info(f"Received response from Claude: {len(filtered_response)} characters")
             return filtered_response
 
@@ -294,6 +301,12 @@ class ClaudeService:
                     response_time_ms=int((time.time() - start_time) * 1000),
                     extra_data=extra_data
                 )
+
+                # Quota counters — increment after confirmed successful stream
+                if user_id:
+                    total_tokens = final_message.usage.input_tokens + final_message.usage.output_tokens
+                    LLMQuotaService.increment_query(user_id)
+                    LLMQuotaService.increment_tokens(user_id, total_tokens)
 
             logger.info("Streaming response completed")
 

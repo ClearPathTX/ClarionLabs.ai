@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from loguru import logger
 from typing import AsyncGenerator, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.db.session import get_db
 from app.core.security import verify_api_key, get_current_active_user
@@ -28,6 +28,7 @@ from app.llm.schemas import (
 from app.llm.insights_generator import InsightsGenerator
 from app.llm.llm_service import ClaudeService
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
+from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
 router = APIRouter(prefix="/llm", tags=["LLM Insights"])
 
@@ -63,7 +64,8 @@ async def generate_insight(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Generate AI-powered insights based on user query and marketing data.
@@ -132,7 +134,8 @@ async def generate_smart_google_insights(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Generate AI-powered Google Ads insights with smart query parsing and clarification.
@@ -204,7 +207,8 @@ async def stream_insight(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Stream AI-powered insights in real-time.
@@ -271,7 +275,8 @@ async def analyze_campaign(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Analyze a specific campaign's performance.
@@ -310,7 +315,8 @@ async def analyze_keywords(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Analyze keyword performance.
@@ -351,7 +357,8 @@ async def compare_performance(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     Compare performance across time periods or campaigns.
@@ -440,7 +447,8 @@ async def chat_with_assistant(
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     User-authenticated chat endpoint with automatic conversation saving.
@@ -538,7 +546,7 @@ async def chat_with_assistant(
         app_db.add(assistant_message)
 
         # Update conversation timestamp
-        conversation.updated_at = datetime.utcnow()
+        conversation.updated_at = datetime.now(timezone.utc)
 
         app_db.commit()
         app_db.refresh(conversation)
@@ -576,7 +584,8 @@ async def stream_chat_with_assistant(
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY))
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
 ):
     """
     User-authenticated streaming chat endpoint with automatic conversation saving.
@@ -670,7 +679,7 @@ async def stream_chat_with_assistant(
             )
             app_db.add(assistant_message)
 
-            conversation.updated_at = datetime.utcnow()
+            conversation.updated_at = datetime.now(timezone.utc)
             app_db.commit()
 
             logger.info(f"Streaming chat saved to conversation {conversation.id}")
@@ -684,3 +693,16 @@ async def stream_chat_with_assistant(
         generate_and_save_stream(),
         media_type="text/plain"
     )
+
+
+@router.get("/quota")
+async def get_quota_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Return current LLM quota usage and limits for the authenticated user.
+
+    Shows daily query count and monthly token usage against tier limits.
+    """
+    tier = ctx.organization.subscription_tier or "free"
+    return LLMQuotaService.get_status(user_id=ctx.user.id, tier=tier)

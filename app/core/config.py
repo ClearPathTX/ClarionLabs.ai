@@ -134,6 +134,14 @@ class Settings(BaseSettings):
         }
     }
 
+    # Per-user LLM query quota limits by subscription tier
+    # None = unlimited. daily_queries = max API calls per day, monthly_tokens = max tokens per month.
+    LLM_QUOTA_LIMITS: Dict[str, Dict] = {
+        "internal":     {"daily_queries": None,      "monthly_tokens": None},
+        "professional": {"daily_queries": 1000,      "monthly_tokens": 5_000_000},
+        "free":         {"daily_queries": 100,        "monthly_tokens": 500_000},
+    }
+
     # Google Places API settings (for Lead Prospector)
     GOOGLE_PLACES_API_KEY: Optional[str] = os.getenv("GOOGLE_PLACES_API_KEY")
 
