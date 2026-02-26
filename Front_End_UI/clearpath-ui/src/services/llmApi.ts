@@ -55,6 +55,8 @@ export interface InsightResponse {
       admission_rate?: number
       avg_quality_score?: number
     }
+    anomaly_detection_available?: boolean
+    anomaly_detection_warning?: string | null
   }
   timestamp: string
 }

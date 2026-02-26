@@ -27,12 +27,14 @@ def _fetch_recent_anomalies(
     db: Session,
     account_ids: Optional[List[str]] = None,
     days_back: int = 7,
-) -> Optional[Dict[str, Any]]:
+) -> tuple:
     """
     Fetch recent anomaly detection results for Meta Ads accounts.
 
-    Returns a compact summary suitable for injection into Claude's context,
-    or None if anomaly detection is unavailable or finds nothing.
+    Returns:
+        (anomaly_data, model_available) where:
+        - anomaly_data: compact summary dict for Claude context, or None if no anomalies found
+        - model_available: False if the model is not trained/installed, True otherwise
     """
     try:
         from app.ml.meta_anomaly_detection import MetaAnomalyDetector, MetaAnomalyAnalyzer
@@ -41,8 +43,8 @@ def _fetch_recent_anomalies(
         try:
             detector.load()
         except FileNotFoundError:
-            logger.debug("No trained anomaly model found — skipping anomaly check")
-            return None
+            logger.warning("Anomaly detection model not trained — users will not receive anomaly analysis")
+            return None, False
 
         analyzer = MetaAnomalyAnalyzer(db, detector)
 
@@ -81,16 +83,16 @@ def _fetch_recent_anomalies(
                 logger.warning(f"Anomaly check failed for account {account_id}: {e}")
 
         if not all_anomalies:
-            return None
+            return None, True
 
-        return {"anomalies": all_anomalies}
+        return {"anomalies": all_anomalies}, True
 
     except ImportError:
-        logger.debug("Meta anomaly detection not available")
-        return None
+        logger.warning("Meta anomaly detection module not available — users will not receive anomaly analysis")
+        return None, False
     except Exception as e:
         logger.warning(f"Anomaly detection error: {e}")
-        return None
+        return None, True
 
 
 def _format_anomalies_for_prompt(anomaly_data: Dict[str, Any]) -> str:
@@ -250,7 +252,9 @@ class MetaInsightsMixin:
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "data_sources": meta_data.get("data_sources", []),
-                "summary_metrics": meta_data.get("summary", {})
+                "summary_metrics": meta_data.get("summary", {}),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is only available via the smart insight endpoint.",
             }
 
             return {
@@ -376,7 +380,9 @@ class MetaInsightsMixin:
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "summary_metrics": meta_data.get("summary", {}),
-                "timestamp": datetime.now(timezone.utc).isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is only available via the smart insight endpoint.",
             }
 
             # Yield data summary as first SSE event
@@ -577,14 +583,17 @@ class MetaInsightsMixin:
 
             # 10c. Fetch recent anomalies for proactive surfacing
             anomaly_data = None
+            anomaly_model_available = True
             try:
-                anomaly_data = _fetch_recent_anomalies(
+                anomaly_data, anomaly_model_available = _fetch_recent_anomalies(
                     self.db,
                     account_ids=effective_account_ids,
                     days_back=7,
                 )
                 if anomaly_data:
                     logger.info(f"Anomalies detected for {len(anomaly_data['anomalies'])} accounts")
+                elif not anomaly_model_available:
+                    logger.info("Anomaly detection model unavailable — warning will be surfaced to user")
             except Exception as e:
                 logger.warning(f"Anomaly fetch failed (non-blocking): {e}")
 
@@ -671,7 +680,12 @@ class MetaInsightsMixin:
                 "data_sources": meta_data.get("data_sources", []),
                 "summary_metrics": meta_data.get("summary", {}),
                 "data_freshness": meta_data.get("data_freshness"),
-                "data_warnings": meta_data.get("data_warnings")
+                "data_warnings": meta_data.get("data_warnings"),
+                "anomaly_detection_available": anomaly_model_available,
+                "anomaly_detection_warning": (
+                    "Anomaly detection model is not yet trained — unusual metric spikes may not be surfaced automatically."
+                    if not anomaly_model_available else None
+                ),
             }
 
             return {
