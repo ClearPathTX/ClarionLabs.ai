@@ -708,6 +708,60 @@ class LLMTokenUsage(Base):
     )
 
 
+class ParserAccuracyLog(Base):
+    """
+    Tracks SmartQueryParser parse events for accuracy measurement over time.
+
+    Every call to SmartQueryParser.parse() logs a row here. When a user sends
+    a clarification response to a previous ambiguous parse, correction_received
+    is updated to True on the original row, enabling true accuracy calculation.
+
+    Accuracy formula:
+        accurate = parse_method='claude' AND confidence >= 0.75 AND NOT correction_received
+        accuracy_rate = accurate / total (rolling window)
+    """
+    __tablename__ = "parser_accuracy_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # Unique ID returned to the frontend so clarification responses can link back
+    parse_log_id = Column(String(36), nullable=False, unique=True, index=True)
+
+    # Who made the request
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
+
+    # What was parsed
+    raw_query = Column(Text, nullable=False)
+    platform = Column(String(20), nullable=False)  # 'meta' or 'google'
+
+    # Parse outcome
+    parse_method = Column(String(20), nullable=False)  # 'claude', 'timeout', 'error', 'parse_error'
+    confidence = Column(Float, nullable=False)
+    ambiguity = Column(String(30), nullable=True)   # 'facility', 'date', 'metric', 'intent', etc.
+    intent = Column(String(30), nullable=True)       # 'performance', 'comparison', etc.
+
+    # Resolution quality
+    facilities_count = Column(Integer, nullable=False, default=0)   # facilities Claude identified
+    accounts_matched = Column(Integer, nullable=False, default=0)   # accounts successfully resolved
+    needs_clarification = Column(Boolean, nullable=False, default=False)
+
+    # Performance
+    response_time_ms = Column(Integer, nullable=True)
+
+    # Correction signal — set True when user sends clarification_response referencing this parse
+    correction_received = Column(Boolean, nullable=False, default=False)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_parser_accuracy_user_created', 'user_id', 'created_at'),
+        Index('ix_parser_accuracy_org_created', 'organization_id', 'created_at'),
+        Index('ix_parser_accuracy_method_created', 'parse_method', 'created_at'),
+        Index('ix_parser_accuracy_platform_created', 'platform', 'created_at'),
+    )
+
+
 class UserEmailPreference(Base):
     """Stores user email addresses for notifications"""
     __tablename__ = "user_email_preferences"

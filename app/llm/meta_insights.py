@@ -458,14 +458,22 @@ class MetaInsightsMixin:
             # 3. Handle clarification response if provided
             if clarification_response:
                 logger.info(f"Processing clarification response: {clarification_response}")
-                # Merge clarification into the query context
-                # (The frontend would have collected the user's choice)
+                # If the frontend included the original parse_log_id, mark it as corrected
+                prev_parse_log_id = clarification_response.get("parse_log_id")
+                if prev_parse_log_id:
+                    try:
+                        from app.services.parser_accuracy_service import ParserAccuracyService
+                        ParserAccuracyService.mark_correction(prev_parse_log_id)
+                    except Exception as e:
+                        logger.warning(f"Could not mark parser correction: {e}")
 
             # 4. Parse query with Claude-powered smart parser
             parsed = await self.smart_parser.parse(
                 query=user_message,
                 available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None
+                conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                user_id=user_id,
+                organization_id=organization_id,
             )
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
