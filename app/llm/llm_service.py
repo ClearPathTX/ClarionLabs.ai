@@ -86,7 +86,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -213,7 +213,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,

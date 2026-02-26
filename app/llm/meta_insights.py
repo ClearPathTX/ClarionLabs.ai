@@ -134,7 +134,7 @@ class MetaInsightsMixin:
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta (Facebook/Instagram) Ads data.
@@ -273,7 +273,7 @@ class MetaInsightsMixin:
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ):
         """
         Stream AI insights for Meta (Facebook/Instagram) Ads data.
@@ -420,7 +420,7 @@ class MetaInsightsMixin:
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta Ads with smart parsing and clarification support.

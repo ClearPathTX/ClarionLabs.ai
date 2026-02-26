@@ -31,7 +31,7 @@ class GoogleInsightsMixin:
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about campaign performance.
@@ -95,7 +95,7 @@ class GoogleInsightsMixin:
         days: int = 30,
         limit: int = 100,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about keyword performance.
@@ -159,7 +159,7 @@ class GoogleInsightsMixin:
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
@@ -714,7 +714,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
         campaign_ids: Optional[List[int]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -932,7 +932,7 @@ search_term_analysis
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate general insights without specific campaign/keyword filters.
@@ -995,7 +995,7 @@ search_term_analysis
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Google Ads with smart parsing and clarification support.

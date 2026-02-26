@@ -29,7 +29,7 @@ class CrossPlatformInsightsMixin:
         include_demographics: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[int] = None
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate cross-platform insights comparing Google Ads and Meta Ads.
