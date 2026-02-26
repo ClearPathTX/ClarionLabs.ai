@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any, List
 import json
 from loguru import logger
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.llm.prompts import (
     META_ANALYST_SYSTEM_PROMPT,
@@ -133,7 +133,8 @@ class MetaInsightsMixin:
         include_creatives: bool = False,
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta (Facebook/Instagram) Ads data.
@@ -169,7 +170,7 @@ class MetaInsightsMixin:
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
             # 3. Calculate date range
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
@@ -230,6 +231,7 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight",
                 extra_data={"account_ids": account_ids, "days": days}
             )
@@ -254,7 +256,7 @@ class MetaInsightsMixin:
             return {
                 "response": response,
                 "data_summary": data_summary,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -270,7 +272,8 @@ class MetaInsightsMixin:
         include_creatives: bool = False,
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[int] = None
     ):
         """
         Stream AI insights for Meta (Facebook/Instagram) Ads data.
@@ -309,7 +312,7 @@ class MetaInsightsMixin:
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
             # 3. Calculate date range
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
@@ -373,7 +376,7 @@ class MetaInsightsMixin:
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "summary_metrics": meta_data.get("summary", {}),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
             # Yield data summary as first SSE event
@@ -388,6 +391,7 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights/stream",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight_stream",
                 extra_data={"account_ids": account_ids, "days": days}
             ):
@@ -415,7 +419,8 @@ class MetaInsightsMixin:
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta Ads with smart parsing and clarification support.
@@ -506,7 +511,7 @@ class MetaInsightsMixin:
                 start_date = datetime.combine(start_date_dt, datetime.min.time())
                 end_date = datetime.combine(end_date_dt, datetime.max.time())
             else:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
                 start_date = end_date - timedelta(days=days)
 
             # 9. Determine what data to include
@@ -637,6 +642,7 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight_smart",
                 extra_data={"account_ids": effective_account_ids, "days": (end_date - start_date).days}
             )
@@ -666,7 +672,7 @@ class MetaInsightsMixin:
                 "clarification": None,
                 "data_summary": data_summary,
                 "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -732,7 +738,7 @@ class MetaInsightsMixin:
             "clarification": clarification,
             "data_summary": None,
             "parsed_query": parsed.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
     def _generate_clarification_question(self, parsed: ParsedQuery) -> str:
@@ -853,5 +859,5 @@ class MetaInsightsMixin:
             },
             "search_results": results,
             "parsed_query": parsed_query.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }

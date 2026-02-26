@@ -6,7 +6,7 @@ generation methods for the InsightsGenerator class.
 """
 
 from typing import Optional, Dict, Any, List
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from loguru import logger
 
 from app.llm.prompts import CROSS_PLATFORM_SYSTEM_PROMPT, build_context_prompt
@@ -28,7 +28,8 @@ class CrossPlatformInsightsMixin:
         days: int = 30,
         include_demographics: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Generate cross-platform insights comparing Google Ads and Meta Ads.
@@ -79,7 +80,7 @@ class CrossPlatformInsightsMixin:
                 logger.info("No specific Meta accounts requested - will fetch ALL Meta accounts")
 
             # 3. Calculate date range
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch data from both platforms
@@ -239,6 +240,7 @@ class CrossPlatformInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/cross-platform",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="cross_platform_insight",
                 extra_data={"facilities": facilities, "days": days}
             )
@@ -272,7 +274,7 @@ class CrossPlatformInsightsMixin:
             return {
                 "response": response,
                 "data_summary": data_summary,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
