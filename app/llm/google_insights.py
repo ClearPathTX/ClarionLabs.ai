@@ -19,6 +19,8 @@ from app.llm.conversation_context import ConversationContextExtractor, Conversat
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.meta_query_parser import Platform
+from app.llm.tracer import llm_tracer, StatusCode, Status
+from opentelemetry import context as otel_context, trace as otel_trace
 
 
 class GoogleInsightsMixin:
@@ -210,7 +212,18 @@ class GoogleInsightsMixin:
         Returns:
             Dictionary with insight response and metadata
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "google",
+                    "llm.request_type": "google_insight_smart",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart insight generation for: {user_message}")
 
             # 1. Get available Google accounts for smart parser context
@@ -227,13 +240,20 @@ class GoogleInsightsMixin:
                 logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
 
             # 3. Parse query with Claude-powered smart parser
-            parsed = await self.google_smart_parser.parse(
-                query=user_message,
-                available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
-                user_id=user_id,
-                organization_id=organization_id,
-            )
+            with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                parse_span.set_attribute("llm.platform", "google")
+                parse_span.set_attribute("llm.query_len", len(user_message))
+                parsed = await self.google_smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    user_id=user_id,
+                    organization_id=organization_id,
+                )
+                parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
                        f"method={parsed.parse_method}")
@@ -320,13 +340,24 @@ class GoogleInsightsMixin:
             logger.info("=" * 80)
 
             # 8. Fetch comprehensive data
-            comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
-                campaign_ids=campaign_ids,
-                customer_ids=customer_ids,
-                start_date=start_date,
-                end_date=end_date,
-                metrics_focus=metrics_focus
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "google")
+                fetch_span.set_attribute("llm.date_range_days", days)
+                fetch_span.set_attribute("llm.campaign_ids_count",
+                                         len(campaign_ids) if campaign_ids else 0)
+                fetch_span.set_attribute("llm.customer_ids_count",
+                                         len(customer_ids) if customer_ids else 0)
+                comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=campaign_ids,
+                    customer_ids=customer_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    metrics_focus=metrics_focus
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(comprehensive_data.get("campaign_performance", [])))
+                fetch_span.set_attribute("llm.keywords_fetched",
+                                         len(comprehensive_data.get("keyword_performance", [])))
 
             # 9. Fetch GA4 data if the user's query mentions website/GA4-related terms
             ga4_trigger_terms = {'landing page', 'bounce rate', 'website', 'traffic source',
@@ -751,8 +782,16 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating smart insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     async def generate_search_term_insight(
         self,
@@ -1068,7 +1107,18 @@ search_term_analysis
         Returns:
             Dictionary with insight response, clarification request, or error
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "google",
+                    "llm.request_type": "google_insight_smart",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart Google insight: query='{user_message[:50]}...'")
 
             # 1. Get available Google accounts/campaigns for parsing context
@@ -1132,14 +1182,21 @@ search_term_analysis
             # 4. Parse query with Claude-powered smart parser (platform="google")
             # Only parse if we didn't already create ParsedQuery from clarification
             if parsed is None:
-                # Use cached parser instance for better performance
-                parsed = await self.google_smart_parser.parse(
-                    query=user_message,
-                    available_accounts=available_accounts,
-                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
-                    user_id=user_id,
-                    organization_id=organization_id,
-                )
+                with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                    parse_span.set_attribute("llm.platform", "google")
+                    parse_span.set_attribute("llm.query_len", len(user_message))
+                    # Use cached parser instance for better performance
+                    parsed = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                    )
+                    parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                    parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                    parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                    parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
@@ -1215,13 +1272,21 @@ search_term_analysis
                 logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
 
             # 11. Fetch comprehensive Google data
-            comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
-                campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
-                customer_ids=effective_customer_ids if effective_customer_ids else None,
-                start_date=start_date_dt,
-                end_date=end_date_dt,
-                metrics_focus=metrics_focus
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "google")
+                fetch_span.set_attribute("llm.date_range_days",
+                                         (end_date_dt - start_date_dt).days)
+                fetch_span.set_attribute("llm.campaign_ids_count", len(effective_campaign_ids))
+                fetch_span.set_attribute("llm.customer_ids_count", len(effective_customer_ids))
+                comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+                    customer_ids=effective_customer_ids if effective_customer_ids else None,
+                    start_date=start_date_dt,
+                    end_date=end_date_dt,
+                    metrics_focus=metrics_focus
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(comprehensive_data.get("campaign_performance", [])))
 
             logger.info(f"Google data fetched: campaigns={len(comprehensive_data.get('campaign_performance', []))}")
 
@@ -1297,8 +1362,16 @@ search_term_analysis
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating smart Google insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     def _build_google_clarification_response(
         self,

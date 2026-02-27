@@ -18,6 +18,8 @@ from app.llm.prompt_security import (
     filter_output,
     get_injection_defense_prompt
 )
+from app.llm.cost_monitoring import track_usage
+from app.llm.tracer import llm_tracer, StatusCode, Status
 
 
 class ClaudeService:
@@ -141,13 +143,31 @@ class ClaudeService:
 
             logger.info(f"Sending request to Claude API with {len(messages)} messages")
 
-            # Call Claude API
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=enhanced_system_prompt,
-                messages=messages
-            )
+            # Call Claude API — instrumented with an OTel span
+            with llm_tracer.start_as_current_span("llm.claude_api") as api_span:
+                api_span.set_attribute("llm.model", self.model)
+                api_span.set_attribute("llm.call_type", "non_streaming")
+                api_span.set_attribute("llm.endpoint", endpoint or "/llm/unknown")
+                api_span.set_attribute("llm.request_type", request_type or "unknown")
+                api_span.set_attribute("llm.message_count", len(messages))
+                if user_id:
+                    api_span.set_attribute("llm.user_id", str(user_id))
+
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    system=enhanced_system_prompt,
+                    messages=messages
+                )
+
+                if hasattr(response, 'usage'):
+                    api_span.set_attribute("llm.input_tokens", response.usage.input_tokens)
+                    api_span.set_attribute("llm.output_tokens", response.usage.output_tokens)
+                    api_span.set_attribute("llm.total_tokens",
+                                           response.usage.input_tokens + response.usage.output_tokens)
+                    api_span.set_attribute("llm.response_ms",
+                                           int((time.time() - start_time) * 1000))
+                api_span.set_status(Status(StatusCode.OK))
 
             # Extract text from response
             response_text = response.content[0].text
@@ -265,43 +285,60 @@ class ClaudeService:
 
             logger.info("Starting streaming request to Claude API")
 
-            # Stream response
+            # Stream response — instrumented with an OTel span
             # Note: For streaming, we can't easily filter output post-hoc,
             # but the input sanitization and defense prompt provide protection
-            with self.client.messages.stream(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=enhanced_system_prompt,
-                messages=messages
-            ) as stream:
-                # Yield text chunks as they arrive
-                for text in stream.text_stream:
-                    yield text
-
-                # After streaming completes, get final message for token counts
-                final_message = stream.get_final_message()
-
-                # Track token usage
-                TokenUsageTracker.track_usage(
-                    input_tokens=final_message.usage.input_tokens,
-                    output_tokens=final_message.usage.output_tokens,
-                    model=self.model,
-                    endpoint=endpoint or "/llm/unknown",
-                    call_type="streaming",
-                    user_id=user_id,
-                    organization_id=organization_id,
-                    conversation_id=conversation_id,
-                    message_id=message_id,
-                    request_type=request_type,
-                    response_time_ms=int((time.time() - start_time) * 1000),
-                    extra_data=extra_data
-                )
-
-                # Quota counters — increment after confirmed successful stream
+            with llm_tracer.start_as_current_span("llm.claude_api") as api_span:
+                api_span.set_attribute("llm.model", self.model)
+                api_span.set_attribute("llm.call_type", "streaming")
+                api_span.set_attribute("llm.endpoint", endpoint or "/llm/unknown")
+                api_span.set_attribute("llm.request_type", request_type or "unknown")
+                api_span.set_attribute("llm.message_count", len(messages))
                 if user_id:
-                    total_tokens = final_message.usage.input_tokens + final_message.usage.output_tokens
-                    LLMQuotaService.increment_query(user_id)
-                    LLMQuotaService.increment_tokens(user_id, total_tokens)
+                    api_span.set_attribute("llm.user_id", str(user_id))
+
+                with self.client.messages.stream(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    system=enhanced_system_prompt,
+                    messages=messages
+                ) as stream:
+                    # Yield text chunks as they arrive
+                    for text in stream.text_stream:
+                        yield text
+
+                    # After streaming completes, get final message for token counts
+                    final_message = stream.get_final_message()
+
+                    api_span.set_attribute("llm.input_tokens", final_message.usage.input_tokens)
+                    api_span.set_attribute("llm.output_tokens", final_message.usage.output_tokens)
+                    api_span.set_attribute("llm.total_tokens",
+                                           final_message.usage.input_tokens + final_message.usage.output_tokens)
+                    api_span.set_attribute("llm.response_ms",
+                                           int((time.time() - start_time) * 1000))
+                    api_span.set_status(Status(StatusCode.OK))
+
+                    # Track token usage
+                    TokenUsageTracker.track_usage(
+                        input_tokens=final_message.usage.input_tokens,
+                        output_tokens=final_message.usage.output_tokens,
+                        model=self.model,
+                        endpoint=endpoint or "/llm/unknown",
+                        call_type="streaming",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        conversation_id=conversation_id,
+                        message_id=message_id,
+                        request_type=request_type,
+                        response_time_ms=int((time.time() - start_time) * 1000),
+                        extra_data=extra_data
+                    )
+
+                    # Quota counters — increment after confirmed successful stream
+                    if user_id:
+                        total_tokens = final_message.usage.input_tokens + final_message.usage.output_tokens
+                        LLMQuotaService.increment_query(user_id)
+                        LLMQuotaService.increment_tokens(user_id, total_tokens)
 
             logger.info("Streaming response completed")
 
