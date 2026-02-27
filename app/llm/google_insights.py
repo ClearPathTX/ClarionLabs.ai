@@ -30,7 +30,8 @@ class GoogleInsightsMixin:
         campaign_ids: Optional[List[int]] = None,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about campaign performance.
@@ -67,6 +68,7 @@ class GoogleInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/campaign",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="campaign_insight",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
@@ -92,7 +94,8 @@ class GoogleInsightsMixin:
         keyword_ids: Optional[List[int]] = None,
         days: int = 30,
         limit: int = 100,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about keyword performance.
@@ -132,6 +135,7 @@ class GoogleInsightsMixin:
                 context_data=context,
                 endpoint="/llm/insights/keywords",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="keyword_insight",
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
@@ -155,6 +159,7 @@ class GoogleInsightsMixin:
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
@@ -656,6 +661,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
@@ -707,7 +713,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
         user_message: str,
         campaign_ids: Optional[List[int]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -875,6 +882,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/search-terms",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="search_term_insight",
                 extra_data={"campaign_ids": campaign_ids}
             )
@@ -923,7 +931,8 @@ search_term_analysis
         user_message: str,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate general insights without specific campaign/keyword filters.
@@ -956,6 +965,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/general",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="general_insight",
                 extra_data={"days": days}
             )
@@ -984,7 +994,8 @@ search_term_analysis
         include_calls: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Google Ads with smart parsing and clarification support.
@@ -1182,6 +1193,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/google/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": effective_campaign_ids, "days": (end_date_dt - start_date_dt).days}
             )
