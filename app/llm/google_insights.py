@@ -30,7 +30,8 @@ class GoogleInsightsMixin:
         campaign_ids: Optional[List[int]] = None,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about campaign performance.
@@ -67,6 +68,7 @@ class GoogleInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/campaign",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="campaign_insight",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
@@ -90,6 +92,8 @@ class GoogleInsightsMixin:
                     "time_period_days": days,
                     "data_points": data_points,
                     "confidence_score": confidence_score,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -105,7 +109,8 @@ class GoogleInsightsMixin:
         keyword_ids: Optional[List[int]] = None,
         days: int = 30,
         limit: int = 100,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about keyword performance.
@@ -145,6 +150,7 @@ class GoogleInsightsMixin:
                 context_data=context,
                 endpoint="/llm/insights/keywords",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="keyword_insight",
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
@@ -164,6 +170,8 @@ class GoogleInsightsMixin:
                     "time_period_days": days,
                     "campaign_id": campaign_id,
                     "confidence_score": confidence_score,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -177,6 +185,7 @@ class GoogleInsightsMixin:
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
@@ -221,7 +230,9 @@ class GoogleInsightsMixin:
             parsed = await self.google_smart_parser.parse(
                 query=user_message,
                 available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None
+                conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                user_id=user_id,
+                organization_id=organization_id,
             )
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
@@ -678,6 +689,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
@@ -713,6 +725,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # 15. Build compact data summary for multi-turn memory (Task 3.3)
             context_memory = ConversationContextExtractor.build_data_summary(comprehensive_data)
             data_summary['context_memory'] = context_memory
+            data_summary['anomaly_detection_available'] = False
+            data_summary['anomaly_detection_warning'] = "Anomaly detection is not yet available for Google Ads."
 
             # 16. Confidence score based on available data
             _campaign_list = comprehensive_data.get('campaign_performance') or comprehensive_data.get('google_ads_data') or []
@@ -745,7 +759,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
         user_message: str,
         campaign_ids: Optional[List[int]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -913,6 +928,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/search-terms",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="search_term_insight",
                 extra_data={"campaign_ids": campaign_ids}
             )
@@ -961,7 +977,8 @@ search_term_analysis
         user_message: str,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate general insights without specific campaign/keyword filters.
@@ -994,6 +1011,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/general",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="general_insight",
                 extra_data={"days": days}
             )
@@ -1002,7 +1020,9 @@ search_term_analysis
                 "response": response,
                 "data_summary": {
                     "time_period_days": days,
-                    "total_campaigns": len(campaign_data) if campaign_data else 0
+                    "total_campaigns": len(campaign_data) if campaign_data else 0,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -1022,7 +1042,8 @@ search_term_analysis
         include_calls: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Google Ads with smart parsing and clarification support.
@@ -1068,6 +1089,14 @@ search_term_analysis
             parsed = None  # Will be set by clarification or parser
             if clarification_response:
                 logger.info(f"Processing clarification response: {clarification_response}")
+                # If the frontend included the original parse_log_id, mark it as corrected
+                prev_parse_log_id = clarification_response.get("parse_log_id")
+                if prev_parse_log_id:
+                    try:
+                        from app.services.parser_accuracy_service import ParserAccuracyService
+                        ParserAccuracyService.mark_correction(prev_parse_log_id)
+                    except Exception as e:
+                        logger.warning(f"Could not mark parser correction: {e}")
                 selected_value = clarification_response.get("selected")
                 clarification_type = clarification_response.get("type", "facility")
 
@@ -1107,7 +1136,9 @@ search_term_analysis
                 parsed = await self.google_smart_parser.parse(
                     query=user_message,
                     available_accounts=available_accounts,
-                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    user_id=user_id,
+                    organization_id=organization_id,
                 )
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
@@ -1220,6 +1251,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/google/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": effective_campaign_ids, "days": (end_date_dt - start_date_dt).days}
             )
@@ -1251,6 +1283,8 @@ search_term_analysis
                     has_cost_data=bool(_smart_metrics.get("total_cost") or _smart_metrics.get("total_spend")),
                     has_conversion_data=bool(_smart_metrics.get("total_conversions") or _smart_metrics.get("total_leads")),
                 ),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
             }
 
             return {

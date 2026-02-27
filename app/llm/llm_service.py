@@ -18,7 +18,6 @@ from app.llm.prompt_security import (
     filter_output,
     get_injection_defense_prompt
 )
-from app.llm.cost_monitoring import track_usage
 
 
 class ClaudeService:
@@ -87,6 +86,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -149,15 +149,6 @@ class ClaudeService:
                 messages=messages
             )
 
-            # COST MONITORING: Track token usage and estimated cost
-            if hasattr(response, 'usage'):
-                track_usage(
-                    model=self.model,
-                    input_tokens=response.usage.input_tokens,
-                    output_tokens=response.usage.output_tokens,
-                    request_type="insight"
-                )
-
             # Extract text from response
             response_text = response.content[0].text
 
@@ -172,6 +163,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="non_streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,
@@ -197,6 +189,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="non_streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,
@@ -220,6 +213,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -295,6 +289,7 @@ class ClaudeService:
                     endpoint=endpoint or "/llm/unknown",
                     call_type="streaming",
                     user_id=user_id,
+                    organization_id=organization_id,
                     conversation_id=conversation_id,
                     message_id=message_id,
                     request_type=request_type,
@@ -319,6 +314,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,

@@ -63,6 +63,8 @@ export interface InsightResponse {
       avg_quality_score?: number
     }
     confidence_score?: ConfidenceScore
+    anomaly_detection_available?: boolean
+    anomaly_detection_warning?: string | null
   }
   timestamp: string
 }

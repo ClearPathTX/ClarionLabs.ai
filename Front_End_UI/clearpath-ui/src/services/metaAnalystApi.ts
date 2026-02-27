@@ -5,6 +5,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import type { ClarificationRequest } from './llmApi'
 
 const API_BASE_URL = API_URL
 
@@ -25,6 +26,16 @@ export interface MetaInsightRequest {
   include_demographics?: boolean
   include_creatives?: boolean
   conversation_history?: Message[]
+  clarification_response?: Record<string, unknown>
+}
+
+export interface SmartMetaInsightResponse {
+  response: string | null
+  needs_clarification: boolean
+  clarification: ClarificationRequest | null
+  data_summary: MetaDataSummary | null
+  parsed_query?: Record<string, unknown>
+  timestamp: string
 }
 
 export interface CrossPlatformCompareRequest {
@@ -165,6 +176,11 @@ export interface CrossPlatformCompareResponse {
       google_summary: Record<string, any> | null
     }
     facilities_analyzed: string[]
+  }
+  attribution_disclaimer: {
+    google: string
+    meta: string
+    note: string
   }
   timestamp: string
 }
@@ -320,7 +336,7 @@ class MetaAnalystApiService {
   async generateSmartInsight(
     request: MetaInsightRequest,
     signal?: AbortSignal
-  ): Promise<MetaInsightResponse> {
+  ): Promise<SmartMetaInsightResponse> {
     const response = await fetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
