@@ -385,3 +385,125 @@ class TestMetaLeadsSyncTasks:
                 eager = sync_meta_leads.apply(kwargs={"days_back": 3})
 
         assert eager.failed()
+
+
+# ---------------------------------------------------------------------------
+# Thread-safety: counter correctness under concurrency (task 86e03kyry)
+# ---------------------------------------------------------------------------
+
+
+class TestCounterThreadSafety:
+    """
+    Verify that _hits and _misses are accurate under concurrent access.
+
+    Strategy: spawn N threads each calling cache_get() CALLS_PER_THREAD times.
+    Half the threads look up a key that exists (hits), half look up a key that
+    doesn't (misses).  After all threads join, the counters must sum exactly
+    to N * CALLS_PER_THREAD with zero lost increments.
+    """
+
+    THREADS = 20
+    CALLS_PER_THREAD = 500
+
+    def _run_threads(self, target, n=None):
+        import threading as _threading
+        n = n or self.THREADS
+        threads = [_threading.Thread(target=target) for _ in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+    def test_total_counts_exact_under_concurrent_hits(self):
+        """All threads hit the same cached key — _hits must equal total calls."""
+        with mock.patch("app.llm.fetch_cache._get_redis", return_value=None):
+            key = ("thread_hit_key",)
+            fc.cache_set(key, {"result": "data"})
+
+            def worker():
+                for _ in range(self.CALLS_PER_THREAD):
+                    fc.cache_get(key)
+
+            self._run_threads(worker)
+
+        expected = self.THREADS * self.CALLS_PER_THREAD
+        assert fc._hits == expected, f"Expected {expected} hits, got {fc._hits} (lost {expected - fc._hits})"
+        assert fc._misses == 0
+
+    def test_total_counts_exact_under_concurrent_misses(self):
+        """All threads miss — _misses must equal total calls."""
+        with mock.patch("app.llm.fetch_cache._get_redis", return_value=None):
+            def worker():
+                for _ in range(self.CALLS_PER_THREAD):
+                    fc.cache_get(("nonexistent",))
+
+            self._run_threads(worker)
+
+        expected = self.THREADS * self.CALLS_PER_THREAD
+        assert fc._misses == expected, f"Expected {expected} misses, got {fc._misses} (lost {expected - fc._misses})"
+        assert fc._hits == 0
+
+    def test_hits_plus_misses_equals_total_calls_mixed(self):
+        """Half threads hit, half miss — hits + misses must equal total calls."""
+        with mock.patch("app.llm.fetch_cache._get_redis", return_value=None):
+            hit_key = ("exists",)
+            miss_key = ("missing",)
+            fc.cache_set(hit_key, "value")
+
+            def hit_worker():
+                for _ in range(self.CALLS_PER_THREAD):
+                    fc.cache_get(hit_key)
+
+            def miss_worker():
+                for _ in range(self.CALLS_PER_THREAD):
+                    fc.cache_get(miss_key)
+
+            import threading as _threading
+            half = self.THREADS // 2
+            threads = (
+                [_threading.Thread(target=hit_worker) for _ in range(half)] +
+                [_threading.Thread(target=miss_worker) for _ in range(half)]
+            )
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        total_calls = self.THREADS * self.CALLS_PER_THREAD
+        actual_total = fc._hits + fc._misses
+        assert actual_total == total_calls, (
+            f"hits({fc._hits}) + misses({fc._misses}) = {actual_total}, "
+            f"expected {total_calls} — lost {total_calls - actual_total} increments"
+        )
+
+    def test_clear_cache_resets_counters_atomically(self):
+        """
+        Threads increment counters while another thread calls clear_cache().
+        After everything settles, counters must be >= 0 and internally consistent
+        (never negative, never corrupted to a non-integer).
+        """
+        with mock.patch("app.llm.fetch_cache._get_redis", return_value=None):
+            key = ("k",)
+            fc.cache_set(key, "v")
+
+            import threading as _threading
+
+            def reader():
+                for _ in range(self.CALLS_PER_THREAD):
+                    fc.cache_get(key)
+
+            def clearer():
+                for _ in range(10):
+                    fc.clear_cache()
+                    fc.cache_set(key, "v")  # repopulate so readers keep hitting
+
+            threads = [_threading.Thread(target=reader) for _ in range(self.THREADS)]
+            threads.append(_threading.Thread(target=clearer))
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        # Counters must be valid non-negative integers — no corruption
+        assert isinstance(fc._hits, int) and fc._hits >= 0
+        assert isinstance(fc._misses, int) and fc._misses >= 0
