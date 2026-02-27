@@ -1074,6 +1074,40 @@ search_term_analysis
                     else:
                         logger.warning(f"Clarification value not matched: {selected_value}")
 
+                elif selected_value and clarification_type == "date":
+                    # Re-parse the original query to preserve facility context, then
+                    # override only the date field with the user's explicit selection.
+                    logger.info(f"Clarification resolved: date={selected_value}")
+                    base = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    )
+                    base.date_range = DateRange(type="relative", value=selected_value)
+                    base.confidence = 0.95
+                    base.parse_method = "clarification"
+                    parsed = base
+
+                elif selected_value and clarification_type == "metric":
+                    # Re-parse the original query to preserve facility context, then
+                    # override only the metrics field with the user's explicit selection.
+                    logger.info(f"Clarification resolved: metric={selected_value}")
+                    base = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    )
+                    base.metrics = ["performance"] if selected_value == "all" else [selected_value]
+                    base.confidence = 0.95
+                    base.parse_method = "clarification"
+                    parsed = base
+
+                elif selected_value and clarification_type == "intent":
+                    # For retry/simplify the user wants a fresh parse; for other intent
+                    # values, fall through to the parser which will handle it naturally.
+                    logger.info(f"Clarification resolved: intent={selected_value}")
+                    # parsed stays None → falls through to the normal parser below
+
             # 4. Parse query with Claude-powered smart parser (platform="google")
             # Only parse if we didn't already create ParsedQuery from clarification
             if parsed is None:
