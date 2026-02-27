@@ -9,7 +9,7 @@ from typing import Optional, Dict, Any, List
 import json
 from loguru import logger
 from sqlalchemy.orm import Session
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.llm.prompts import (
     META_ANALYST_SYSTEM_PROMPT,
@@ -29,12 +29,14 @@ def _fetch_recent_anomalies(
     db: Session,
     account_ids: Optional[List[str]] = None,
     days_back: int = 7,
-) -> Optional[Dict[str, Any]]:
+) -> tuple:
     """
     Fetch recent anomaly detection results for Meta Ads accounts.
 
-    Returns a compact summary suitable for injection into Claude's context,
-    or None if anomaly detection is unavailable or finds nothing.
+    Returns:
+        (anomaly_data, model_available) where:
+        - anomaly_data: compact summary dict for Claude context, or None if no anomalies found
+        - model_available: False if the model is not trained/installed, True otherwise
     """
     try:
         from app.ml.meta_anomaly_detection import MetaAnomalyDetector, MetaAnomalyAnalyzer
@@ -43,8 +45,8 @@ def _fetch_recent_anomalies(
         try:
             detector.load()
         except FileNotFoundError:
-            logger.debug("No trained anomaly model found — skipping anomaly check")
-            return None
+            logger.warning("Anomaly detection model not trained — users will not receive anomaly analysis")
+            return None, False
 
         analyzer = MetaAnomalyAnalyzer(db, detector)
 
@@ -83,16 +85,16 @@ def _fetch_recent_anomalies(
                 logger.warning(f"Anomaly check failed for account {account_id}: {e}")
 
         if not all_anomalies:
-            return None
+            return None, True
 
-        return {"anomalies": all_anomalies}
+        return {"anomalies": all_anomalies}, True
 
     except ImportError:
-        logger.debug("Meta anomaly detection not available")
-        return None
+        logger.warning("Meta anomaly detection module not available — users will not receive anomaly analysis")
+        return None, False
     except Exception as e:
         logger.warning(f"Anomaly detection error: {e}")
-        return None
+        return None, True
 
 
 def _format_anomalies_for_prompt(anomaly_data: Dict[str, Any]) -> str:
@@ -135,7 +137,8 @@ class MetaInsightsMixin:
         include_creatives: bool = False,
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta (Facebook/Instagram) Ads data.
@@ -182,7 +185,7 @@ class MetaInsightsMixin:
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
             # 3. Calculate date range
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
@@ -252,11 +255,14 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight",
                 extra_data={"account_ids": account_ids, "days": days}
             )
 
             # 9. Build response summary
+            _meta_campaigns = meta_data.get("campaigns", [])
+            _meta_summary = meta_data.get("summary", {})
             data_summary = {
                 "time_period_days": days,
                 "date_range": {
@@ -264,19 +270,28 @@ class MetaInsightsMixin:
                     "end": end_date.isoformat()
                 },
                 "accounts_analyzed": len(meta_data.get("accounts", [])),
-                "campaigns_analyzed": len(meta_data.get("campaigns", [])),
+                "campaigns_analyzed": len(_meta_campaigns),
                 "ads_analyzed": len(meta_data.get("ads", [])),
                 "demographics_available": len(meta_data.get("demographics", [])) > 0,
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "data_sources": meta_data.get("data_sources", []),
-                "summary_metrics": meta_data.get("summary", {})
+                "summary_metrics": _meta_summary,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(meta_data.get("ads", [])) or len(_meta_campaigns),
+                    campaigns_analyzed=len(_meta_campaigns),
+                    days=days,
+                    has_cost_data=bool(_meta_summary.get("total_spend") or _meta_summary.get("total_cost")),
+                    has_conversion_data=bool(_meta_summary.get("total_leads") or _meta_summary.get("total_conversions")),
+                ),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is only available via the smart insight endpoint.",
             }
 
             return {
                 "response": response,
                 "data_summary": data_summary,
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -300,7 +315,8 @@ class MetaInsightsMixin:
         include_creatives: bool = False,
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ):
         """
         Stream AI insights for Meta (Facebook/Instagram) Ads data.
@@ -339,7 +355,7 @@ class MetaInsightsMixin:
                 logger.info(f"Matched Meta accounts from facilities: {account_ids}")
 
             # 3. Calculate date range
-            end_date = datetime.utcnow()
+            end_date = datetime.now(timezone.utc)
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
@@ -403,7 +419,9 @@ class MetaInsightsMixin:
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "summary_metrics": meta_data.get("summary", {}),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is only available via the smart insight endpoint.",
             }
 
             # Yield data summary as first SSE event
@@ -418,6 +436,7 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights/stream",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight_stream",
                 extra_data={"account_ids": account_ids, "days": days}
             ):
@@ -445,7 +464,8 @@ class MetaInsightsMixin:
         compare_with_google: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta Ads with smart parsing and clarification support.
@@ -492,24 +512,105 @@ class MetaInsightsMixin:
                 logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
 
             # 3. Handle clarification response if provided
+            # When user responds to a clarification, build ParsedQuery directly from their
+            # selection instead of re-parsing the original ambiguous query (which would
+            # just trigger clarification again — the infinite loop bug).
+            parsed = None
             if clarification_response:
                 logger.info(f"Processing clarification response: {clarification_response}")
-                # Merge clarification into the query context
-                # (The frontend would have collected the user's choice)
+                # If the frontend included the original parse_log_id, mark it as corrected
+                prev_parse_log_id = clarification_response.get("parse_log_id")
+                if prev_parse_log_id:
+                    try:
+                        from app.services.parser_accuracy_service import ParserAccuracyService
+                        ParserAccuracyService.mark_correction(prev_parse_log_id)
+                    except Exception as e:
+                        logger.warning(f"Could not mark parser correction: {e}")
+
+                selected_value = clarification_response.get("selected")
+                clarification_type = clarification_response.get("type", "facility")
+
+                if selected_value and clarification_type == "facility":
+                    if selected_value == "all":
+                        logger.info("Clarification resolved: all accounts selected")
+                        parsed = ParsedQuery(
+                            raw_query=user_message,
+                            facilities=[],
+                            account_ids=[],
+                            metrics=[],
+                            date_range=DateRange(type="relative", value="last_30_days"),
+                            intent="performance",
+                            confidence=0.95,
+                            parse_method="clarification",
+                        )
+                    else:
+                        matched_facility = None
+                        matched_account_id = None
+                        for acc in available_accounts:
+                            if (selected_value == acc["account_id"] or
+                                    selected_value.lower() == acc["name"].lower()):
+                                matched_facility = acc["name"]
+                                matched_account_id = acc["account_id"]
+                                break
+
+                        if matched_facility:
+                            logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
+                            parsed = ParsedQuery(
+                                raw_query=user_message,
+                                facilities=[matched_facility],
+                                account_ids=[matched_account_id],
+                                metrics=[],
+                                date_range=DateRange(type="relative", value="last_30_days"),
+                                intent="performance",
+                                confidence=0.95,
+                                parse_method="clarification",
+                            )
+                        else:
+                            logger.warning(f"Clarification facility value not matched: {selected_value}")
+
+                elif selected_value and clarification_type == "date":
+                    logger.info(f"Clarification resolved: date={selected_value}")
+                    parsed = ParsedQuery(
+                        raw_query=user_message,
+                        facilities=[],
+                        account_ids=[],
+                        metrics=[],
+                        date_range=DateRange(type="relative", value=selected_value),
+                        intent="performance",
+                        confidence=0.90,
+                        parse_method="clarification",
+                    )
+
+                elif selected_value and clarification_type == "intent":
+                    logger.info(f"Clarification resolved: intent={selected_value}")
+                    parsed = ParsedQuery(
+                        raw_query=user_message,
+                        facilities=[],
+                        account_ids=[],
+                        metrics=[],
+                        date_range=DateRange(type="relative", value="last_30_days"),
+                        intent=selected_value,
+                        confidence=0.90,
+                        parse_method="clarification",
+                    )
 
             # 4. Parse query with Claude-powered smart parser
-            with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
-                parse_span.set_attribute("llm.platform", "meta")
-                parse_span.set_attribute("llm.query_len", len(user_message))
-                parsed = await self.smart_parser.parse(
-                    query=user_message,
-                    available_accounts=available_accounts,
-                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None
-                )
-                parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
-                parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
-                parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
-                parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
+            # Only runs if clarification didn't already resolve the query
+            if parsed is None:
+                with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                    parse_span.set_attribute("llm.platform", "meta")
+                    parse_span.set_attribute("llm.query_len", len(user_message))
+                    parsed = await self.smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                    )
+                    parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                    parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                    parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                    parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
@@ -554,7 +655,7 @@ class MetaInsightsMixin:
                 start_date = datetime.combine(start_date_dt, datetime.min.time())
                 end_date = datetime.combine(end_date_dt, datetime.max.time())
             else:
-                end_date = datetime.utcnow()
+                end_date = datetime.now(timezone.utc)
                 start_date = end_date - timedelta(days=days)
 
             # 9. Determine what data to include
@@ -620,14 +721,17 @@ class MetaInsightsMixin:
 
             # 10c. Fetch recent anomalies for proactive surfacing
             anomaly_data = None
+            anomaly_model_available = True
             try:
-                anomaly_data = _fetch_recent_anomalies(
+                anomaly_data, anomaly_model_available = _fetch_recent_anomalies(
                     self.db,
                     account_ids=effective_account_ids,
                     days_back=7,
                 )
                 if anomaly_data:
                     logger.info(f"Anomalies detected for {len(anomaly_data['anomalies'])} accounts")
+                elif not anomaly_model_available:
+                    logger.info("Anomaly detection model unavailable — warning will be surfaced to user")
             except Exception as e:
                 logger.warning(f"Anomaly fetch failed (non-blocking): {e}")
 
@@ -693,27 +797,45 @@ class MetaInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/meta-analyst/insights/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="meta_insight_smart",
                 extra_data={"account_ids": effective_account_ids, "days": (end_date - start_date).days}
             )
 
             # 15. Build response with parsed query info for transparency
+            _smart_meta_campaigns = meta_data.get("campaigns", [])
+            _smart_meta_summary = meta_data.get("summary", {})
+            _smart_meta_days = (end_date - start_date).days
+            _smart_warnings = meta_data.get("data_warnings") or []
             data_summary = {
-                "time_period_days": (end_date - start_date).days,
+                "time_period_days": _smart_meta_days,
                 "date_range": {
                     "start": start_date.isoformat(),
                     "end": end_date.isoformat()
                 },
                 "accounts_analyzed": len(meta_data.get("accounts", [])),
-                "campaigns_analyzed": len(meta_data.get("campaigns", [])),
+                "campaigns_analyzed": len(_smart_meta_campaigns),
                 "ads_analyzed": len(meta_data.get("ads", [])),
                 "demographics_available": len(meta_data.get("demographics", [])) > 0,
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "data_sources": meta_data.get("data_sources", []),
-                "summary_metrics": meta_data.get("summary", {}),
+                "summary_metrics": _smart_meta_summary,
                 "data_freshness": meta_data.get("data_freshness"),
-                "data_warnings": meta_data.get("data_warnings")
+                "data_warnings": _smart_warnings,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(meta_data.get("ads", [])) or len(_smart_meta_campaigns),
+                    campaigns_analyzed=len(_smart_meta_campaigns),
+                    days=_smart_meta_days,
+                    has_cost_data=bool(_smart_meta_summary.get("total_spend") or _smart_meta_summary.get("total_cost")),
+                    has_conversion_data=bool(_smart_meta_summary.get("total_leads") or _smart_meta_summary.get("total_conversions")),
+                    data_warnings=_smart_warnings if isinstance(_smart_warnings, list) else None,
+                ),
+                "anomaly_detection_available": anomaly_model_available,
+                "anomaly_detection_warning": (
+                    "Anomaly detection model is not yet trained — unusual metric spikes may not be surfaced automatically."
+                    if not anomaly_model_available else None
+                ),
             }
 
             return {
@@ -722,7 +844,7 @@ class MetaInsightsMixin:
                 "clarification": None,
                 "data_summary": data_summary,
                 "parsed_query": parsed.to_dict(),
-                "timestamp": datetime.utcnow().isoformat()
+                "timestamp": datetime.now(timezone.utc).isoformat()
             }
 
         except Exception as e:
@@ -796,7 +918,7 @@ class MetaInsightsMixin:
             "clarification": clarification,
             "data_summary": None,
             "parsed_query": parsed.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
     def _generate_clarification_question(self, parsed: ParsedQuery) -> str:
@@ -917,5 +1039,5 @@ class MetaInsightsMixin:
             },
             "search_results": results,
             "parsed_query": parsed_query.to_dict(),
-            "timestamp": datetime.utcnow().isoformat()
+            "timestamp": datetime.now(timezone.utc).isoformat()
         }

@@ -23,6 +23,13 @@ export interface InsightRequest {
   include_recommendations?: boolean
 }
 
+export interface ConfidenceScore {
+  score: number          // 0.0–1.0
+  level: 'Low' | 'Medium' | 'High'
+  label: string          // e.g. "High Confidence"
+  factors: string[]      // e.g. ["30-day window", "5 campaigns analyzed"]
+}
+
 export interface InsightResponse {
   response: string
   data_summary: {
@@ -55,6 +62,9 @@ export interface InsightResponse {
       admission_rate?: number
       avg_quality_score?: number
     }
+    confidence_score?: ConfidenceScore
+    anomaly_detection_available?: boolean
+    anomaly_detection_warning?: string | null
   }
   timestamp: string
 }

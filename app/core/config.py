@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     # Fireflies.ai API settings (for Task Management)
     FIREFLIES_API_KEY: Optional[str] = os.getenv("FIREFLIES_API_KEY")
 
+    # ClickUp API settings (for Project Management)
+    CLICKUP_API_TOKEN: Optional[str] = os.getenv("CLICKUP_API_TOKEN")
+
     # Website Builder - External API settings
     GITHUB_TOKEN: Optional[str] = os.getenv("GITHUB_TOKEN")  # GitHub personal access token with 'repo' scope
     GITHUB_ORG: Optional[str] = os.getenv("GITHUB_ORG")  # Optional: GitHub organization for repos
