@@ -39,6 +39,7 @@ interface Message {
   // For clarification UI
   clarificationOptions?: ClarificationOption[]
   clarificationType?: 'facility' | 'date' | 'metric' | 'intent'
+  selectedClarificationValue?: string
   // Attribution disclaimer for cross-platform comparisons
   attributionDisclaimer?: { google: string; meta: string; note: string }
 }
@@ -526,12 +527,16 @@ export const Analyst = () => {
   }
 
   // Handle clarification option selection
-  const handleClarificationSelect = (optionValue: string) => {
-    // Directly call send with the option value
-    handleSend(optionValue)
+  // value is sent to the backend; label is shown in the user message bubble
+  const handleClarificationSelect = (optionValue: string, optionLabel: string, messageId: string) => {
+    handleSend(optionValue, optionLabel, { messageId, selectedValue: optionValue })
   }
 
-  const handleSend = async (directInput?: string) => {
+  const handleSend = async (
+    directInput?: string,
+    displayText?: string,
+    clarificationMark?: { messageId: string; selectedValue: string }
+  ) => {
     const messageText = directInput || input
     if (!messageText.trim() || isTyping) return
 
@@ -549,15 +554,24 @@ export const Analyst = () => {
       }
     }
 
-    // Add user message
+    // Add user message — show human-readable label if from a clarification button click
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: messageText,
+      content: displayText || messageText,
       timestamp: new Date(),
     }
 
-    const updatedMessages = [...messages, userMessage]
+    // Apply the clarification stamp in the same state update as the new user message
+    // so React batching doesn't clobber the selectedClarificationValue
+    const baseMessages = clarificationMark
+      ? messages.map(msg =>
+          msg.id === clarificationMark.messageId
+            ? { ...msg, selectedClarificationValue: clarificationMark.selectedValue }
+            : msg
+        )
+      : messages
+    const updatedMessages = [...baseMessages, userMessage]
     setMessages(updatedMessages)
     setInput('')
     setAttachedFiles([]) // Clear attached files after sending
@@ -834,7 +848,14 @@ export const Analyst = () => {
           error: true,
         }
 
-        const finalMessages = [...updatedMessages, errorMessage]
+        // Revert clarification stamp so buttons re-enable and user can retry
+        const finalMessages = clarificationMark
+          ? [...updatedMessages.map(msg =>
+              msg.id === clarificationMark.messageId
+                ? { ...msg, selectedClarificationValue: undefined }
+                : msg
+            ), errorMessage]
+          : [...updatedMessages, errorMessage]
         setMessages(finalMessages)
         setError(err instanceof Error ? err.message : 'Unknown error')
 
@@ -1162,21 +1183,36 @@ export const Analyst = () => {
                       <div className="mt-4 space-y-2">
                         <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-3">Select an option:</span>
                         <div className="flex flex-wrap gap-2">
-                          {message.clarificationOptions.map((option, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => handleClarificationSelect(option.value)}
-                              disabled={isTyping}
-                              className="px-4 py-2.5 bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 rounded-lg text-sm text-white font-medium transition-all duration-200 hover:shadow-lg hover:shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              <span className="font-semibold">{option.label}</span>
-                              {option.description && (
-                                <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
-                              )}
-                            </button>
-                          ))}
+                          {message.clarificationOptions.map((option, idx) => {
+                            const isSelected = message.selectedClarificationValue === option.value
+                            const isAnswered = !!message.selectedClarificationValue
+                            return (
+                              <button
+                                key={idx}
+                                onClick={() => handleClarificationSelect(option.value, option.label, message.id)}
+                                disabled={isTyping || isAnswered}
+                                className={`px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 active:scale-95 ${
+                                  isSelected
+                                    ? 'bg-gradient-to-r from-cyan-500/60 to-blue-500/60 border-2 border-cyan-400 text-white shadow-lg shadow-cyan-500/30'
+                                    : isAnswered
+                                    ? 'bg-navy-800/40 border border-navy-600/40 text-gray-500 cursor-not-allowed opacity-50'
+                                    : 'bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 text-white hover:shadow-lg hover:shadow-cyan-500/20'
+                                }`}
+                              >
+                                <span className="font-semibold flex items-center gap-1.5">
+                                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-300" />}
+                                  {option.label}
+                                </span>
+                                {option.description && (
+                                  <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
+                                )}
+                              </button>
+                            )
+                          })}
                         </div>
-                        <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        {!message.selectedClarificationValue && (
+                          <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        )}
                       </div>
                     )}
 
