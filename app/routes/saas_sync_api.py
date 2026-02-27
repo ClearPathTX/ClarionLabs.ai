@@ -19,6 +19,7 @@ from sqlalchemy import and_, func, case, extract
 
 from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
+    User,
     OrganizationMember,
     OrganizationMetaAdsAccount,
     OrganizationGoogleAdsAccount,
@@ -27,7 +28,6 @@ from app.models.sqlalchemy_models import (
     DataSyncJob,
 )
 from app.core.saas_security import get_current_saas_user
-from app.models.saas_models import SaaSUser
 
 
 def _get_user_org_id(user_id: int, db: Session) -> str:
@@ -154,7 +154,7 @@ class ConnectionHealthResponse(BaseModel):
 
 @router.get("/status", response_model=SyncStatusResponse)
 async def get_sync_status(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get full sync overview: connected accounts with health + recent jobs."""
@@ -186,7 +186,7 @@ async def list_sync_jobs(
     platform: Optional[str] = None,
     status_filter: Optional[str] = None,
     limit: int = 20,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """List sync jobs with optional platform/status filters."""
@@ -206,7 +206,7 @@ async def list_sync_jobs(
 @router.get("/jobs/{job_id}", response_model=SyncJobSummary)
 async def get_sync_job(
     job_id: str,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get detailed status of a single sync job."""
@@ -226,7 +226,7 @@ async def get_sync_job(
 @router.post("/trigger", response_model=SyncJobSummary, status_code=201)
 async def trigger_sync(
     request: TriggerSyncRequest,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """
@@ -326,7 +326,7 @@ async def trigger_sync(
 
 @router.get("/accounts", response_model=List[ConnectedAccountStatus])
 async def list_connected_accounts(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """List connected ad accounts across all platforms with sync health."""
@@ -336,7 +336,7 @@ async def list_connected_accounts(
 
 @router.get("/metrics", response_model=SyncMetricsResponse)
 async def get_sync_metrics(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get aggregated sync metrics for the organization."""
@@ -346,7 +346,7 @@ async def get_sync_metrics(
 
 @router.get("/health", response_model=ConnectionHealthResponse)
 async def get_connection_health(
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get connection health summary for the tenant's organization."""
@@ -438,7 +438,7 @@ async def get_connection_health(
 async def get_account_sync_history(
     account_id: str,
     limit: int = 20,
-    current_user: SaaSUser = Depends(get_current_saas_user),
+    current_user: User = Depends(get_current_saas_user),
     db: Session = Depends(get_db),
 ):
     """Get sync job history for a specific account."""

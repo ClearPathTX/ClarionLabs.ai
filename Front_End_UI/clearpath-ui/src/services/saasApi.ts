@@ -80,6 +80,7 @@ export interface SaaSRegisterRequest {
 export interface CTMConnectionRequest {
   api_key: string
   api_secret: string
+  account_id?: string
   connection_id?: string
 }
 

@@ -3,7 +3,7 @@ Meta (Facebook/Instagram) Lead Ads API.
 
 Provides endpoints for syncing leads from Meta Lead Ads via polling.
 
-Flow: Celery Beat (every 60s) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
+Flow: Celery Beat (every 3 min) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
 
 Lead delivery is handled entirely by the polling sync task (meta_leads_sync_tasks.py).
 The Meta app webhook was never verified/activated — polling is the sole ingestion path.
@@ -27,6 +27,7 @@ from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaA
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
+from app.services.cache_service import cache_get, cache_set
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -39,6 +40,15 @@ router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+# Redis cache for page/form discovery (avoids re-discovering every sync cycle)
+_CACHE_KEY_PAGES_FORMS = "meta_sync:pages_forms_cache"
+_CACHE_TTL_SECONDS = 1800  # 30 minutes
+
+
+class MetaRateLimitError(Exception):
+    """Raised when Meta Graph API rate limit is hit (error code 4)."""
+    pass
 
 
 # =============================================================================
@@ -429,32 +439,32 @@ async def bulk_sync_all_leads(
     facilities_to_create = set()
 
     try:
-        # Step 1: Get all accessible pages
-        pages = await fetch_accessible_pages()
+        # Step 1+2: Get pages and forms (cached — refreshes every 30 min)
+        try:
+            cached_pages = await get_cached_pages_and_forms()
+        except MetaRateLimitError as e:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Meta API rate limit reached: {e}. Will retry on next cycle."
+            )
 
-        if not pages:
+        if not cached_pages:
             raise HTTPException(status_code=400, detail="No accessible Facebook Pages found. Check your access token permissions.")
 
         # Filter to specific pages if requested
         if request.page_ids:
-            pages = [p for p in pages if p.get("id") in request.page_ids]
-            if not pages:
+            cached_pages = [p for p in cached_pages if p.get("page_id") in request.page_ids]
+            if not cached_pages:
                 raise HTTPException(status_code=400, detail=f"None of the specified page_ids are accessible")
 
-        logger.info(f"Processing {len(pages)} Facebook Pages")
-
-        # Step 2: Get all forms from all pages
+        # Flatten forms from cached pages
         all_forms = []
-        for page in pages:
-            page_id = page.get("id")
-            page_name = page.get("name", f"Page {page_id}")
-            page_token = page.get("access_token")
+        pages = cached_pages
+        for page_data in cached_pages:
+            for form in page_data.get("forms", []):
+                all_forms.append(form)
 
-            forms = await fetch_page_lead_forms(page_id, page_token, page_name)
-            all_forms.extend(forms)
-            logger.info(f"Found {len(forms)} forms for page '{page_name}'")
-
-        logger.info(f"Total forms to process: {len(all_forms)}")
+        logger.info(f"Processing {len(pages)} pages, {len(all_forms)} forms (from cache or fresh discovery)")
 
         # Step 3: Process each form
         for form in all_forms:
@@ -820,12 +830,24 @@ async def fetch_accessible_pages() -> List[Dict[str, Any]]:
                     url = paging.get("next")
                     params = None  # Don't pass params for pagination requests
                 else:
+                    # Detect Meta rate limit (error code 4)
+                    try:
+                        error_data = response.json().get("error", {})
+                        if error_data.get("code") == 4:
+                            logger.warning(f"Meta API rate limit hit while fetching pages: {error_data.get('message')}")
+                            raise MetaRateLimitError(error_data.get("message", "Application request limit reached"))
+                    except MetaRateLimitError:
+                        raise
+                    except Exception:
+                        pass
                     logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
                     break
 
         logger.info(f"Found {len(all_pages)} accessible Facebook Pages")
         return all_pages
 
+    except MetaRateLimitError:
+        raise
     except Exception as e:
         logger.error(f"Error fetching pages: {e}")
         return []
@@ -934,6 +956,54 @@ async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optiona
     except Exception as e:
         logger.error(f"Error fetching leads from form {form_id}: {e}")
         return []
+
+
+async def get_cached_pages_and_forms() -> List[Dict[str, Any]]:
+    """
+    Get pages and their forms, using Redis cache to avoid re-discovering every cycle.
+
+    Returns list of dicts: [{page_id, page_name, page_token, forms: [{id, name, page_id, page_name, page_token}]}]
+
+    Cache is stored for 30 minutes. On cache miss or expiry, calls Meta API to
+    discover pages and forms, then caches the result.
+
+    Raises:
+        MetaRateLimitError: If Meta API rate limit is hit during discovery.
+    """
+    # Try cache first
+    cached = cache_get(_CACHE_KEY_PAGES_FORMS)
+    if cached:
+        total_forms = sum(len(p.get("forms", [])) for p in cached)
+        logger.info(f"Using cached page/form discovery: {len(cached)} pages, {total_forms} forms")
+        return cached
+
+    # Cache miss — fetch from Meta API
+    logger.info("Page/form cache miss — discovering pages and forms from Meta API")
+    pages = await fetch_accessible_pages()  # May raise MetaRateLimitError
+
+    if not pages:
+        return []
+
+    result = []
+    for page in pages:
+        page_id = page.get("id")
+        page_name = page.get("name", f"Page {page_id}")
+        page_token = page.get("access_token")
+
+        forms = await fetch_page_lead_forms(page_id, page_token, page_name)
+
+        result.append({
+            "page_id": page_id,
+            "page_name": page_name,
+            "page_token": page_token,
+            "forms": forms,
+        })
+
+    total_forms = sum(len(p.get("forms", [])) for p in result)
+    logger.info(f"Caching page/form discovery: {len(result)} pages, {total_forms} forms (TTL={_CACHE_TTL_SECONDS}s)")
+    cache_set(_CACHE_KEY_PAGES_FORMS, result, ttl_seconds=_CACHE_TTL_SECONDS)
+
+    return result
 
 
 def parse_lead_fields(field_data: List[Dict[str, str]]) -> Dict[str, str]:
