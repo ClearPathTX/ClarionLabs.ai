@@ -5,7 +5,7 @@ Tracks Anthropic API token usage for cost monitoring and analytics.
 Uses async queue pattern for non-blocking batch insertion.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 from loguru import logger
 
@@ -33,6 +33,7 @@ class TokenUsageTracker:
 
         # Context (optional)
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -86,6 +87,7 @@ class TokenUsageTracker:
             # Build usage record
             usage_data = {
                 "user_id": user_id,
+                "organization_id": organization_id,
                 "conversation_id": conversation_id,
                 "message_id": message_id,
                 "endpoint": endpoint,
@@ -104,7 +106,7 @@ class TokenUsageTracker:
                 "error": error,
                 "error_message": error_message,
                 "extra_data": extra_data,
-                "created_at": datetime.utcnow()
+                "created_at": datetime.now(timezone.utc)
             }
 
             # Import here to avoid circular dependency
@@ -139,6 +141,7 @@ class TokenUsageTracker:
         call_type: str,
         model: str,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -173,6 +176,7 @@ class TokenUsageTracker:
                 endpoint=endpoint,
                 call_type=call_type,
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,

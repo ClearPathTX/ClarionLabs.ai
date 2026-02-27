@@ -184,6 +184,9 @@ class CRMEnhancement(Base):
     ben_prior_auth_required = Column(Boolean)  # Is prior auth required
     ben_last_sync_at = Column(DateTime, default=datetime.now)  # Last B.E.N. sync timestamp
 
+    # Custom fields (org-specific SF fields carried from organization_salesforce_leads)
+    custom_fields = Column(JSONB, default=dict)
+
     # Contact Information (Feature 1.7)
     contact_name = Column(String(255))
     contact_phone = Column(String(50))
@@ -705,6 +708,60 @@ class LLMTokenUsage(Base):
         Index('ix_llm_token_usage_model_created', 'model', 'created_at'),
         Index('ix_llm_token_usage_conversation', 'conversation_id', 'created_at'),
         Index('ix_llm_token_usage_request_type', 'request_type', 'created_at'),
+    )
+
+
+class ParserAccuracyLog(Base):
+    """
+    Tracks SmartQueryParser parse events for accuracy measurement over time.
+
+    Every call to SmartQueryParser.parse() logs a row here. When a user sends
+    a clarification response to a previous ambiguous parse, correction_received
+    is updated to True on the original row, enabling true accuracy calculation.
+
+    Accuracy formula:
+        accurate = parse_method='claude' AND confidence >= 0.75 AND NOT correction_received
+        accuracy_rate = accurate / total (rolling window)
+    """
+    __tablename__ = "parser_accuracy_logs"
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True, index=True)
+
+    # Unique ID returned to the frontend so clarification responses can link back
+    parse_log_id = Column(String(36), nullable=False, unique=True, index=True)
+
+    # Who made the request
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True, index=True)
+    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=True, index=True)
+
+    # What was parsed
+    raw_query = Column(Text, nullable=False)
+    platform = Column(String(20), nullable=False)  # 'meta' or 'google'
+
+    # Parse outcome
+    parse_method = Column(String(20), nullable=False)  # 'claude', 'timeout', 'error', 'parse_error'
+    confidence = Column(Float, nullable=False)
+    ambiguity = Column(String(30), nullable=True)   # 'facility', 'date', 'metric', 'intent', etc.
+    intent = Column(String(30), nullable=True)       # 'performance', 'comparison', etc.
+
+    # Resolution quality
+    facilities_count = Column(Integer, nullable=False, default=0)   # facilities Claude identified
+    accounts_matched = Column(Integer, nullable=False, default=0)   # accounts successfully resolved
+    needs_clarification = Column(Boolean, nullable=False, default=False)
+
+    # Performance
+    response_time_ms = Column(Integer, nullable=True)
+
+    # Correction signal — set True when user sends clarification_response referencing this parse
+    correction_received = Column(Boolean, nullable=False, default=False)
+
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+    __table_args__ = (
+        Index('ix_parser_accuracy_user_created', 'user_id', 'created_at'),
+        Index('ix_parser_accuracy_org_created', 'organization_id', 'created_at'),
+        Index('ix_parser_accuracy_method_created', 'parse_method', 'created_at'),
+        Index('ix_parser_accuracy_platform_created', 'platform', 'created_at'),
     )
 
 
@@ -3749,3 +3806,486 @@ class DataSyncJob(Base):
 
     def __repr__(self):
         return f"<DataSyncJob(id={self.id}, platform={self.platform}, status={self.status})>"
+
+
+# ============================================================================
+# SALESFORCE MULTI-TENANT DATA TABLES
+# ============================================================================
+
+class OrganizationSalesforceLead(Base):
+    """Salesforce Lead records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_leads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Name fields
+    salutation = Column(String(50))
+    first_name = Column(String(100))
+    last_name = Column(String(100))
+    name = Column(String(255))
+    title = Column(String(255))
+
+    # Company info
+    company = Column(String(255))
+    industry = Column(String(255))
+    annual_revenue = Column(Float)
+    number_of_employees = Column(Integer)
+
+    # Contact info
+    email = Column(String(255))
+    phone = Column(String(50))
+    mobile_phone = Column(String(50))
+    fax = Column(String(50))
+    website = Column(String(255))
+
+    # Address
+    street = Column(Text)
+    city = Column(String(100))
+    state = Column(String(100))
+    postal_code = Column(String(50))
+    country = Column(String(100))
+
+    # Lead status and source
+    status = Column(String(100))
+    lead_source = Column(String(255))
+    rating = Column(String(50))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Conversion
+    is_converted = Column(Boolean, default=False)
+    converted_date = Column(DateTime(timezone=True))
+    converted_account_id = Column(String(18))
+    converted_contact_id = Column(String(18))
+    converted_opportunity_id = Column(String(18))
+
+    # Description
+    description = Column(Text)
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+    utm_term = Column(String(255))
+    utm_content = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_lead'),
+        Index('ix_user_sf_leads_user', 'organization_id'),
+        Index('ix_user_sf_leads_email', 'organization_id', 'email'),
+        Index('ix_user_sf_leads_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_leads_fbclid', 'organization_id', 'fbclid'),
+        Index('ix_user_sf_leads_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_leads_status', 'organization_id', 'status'),
+        Index('ix_user_sf_leads_source', 'organization_id', 'lead_source'),
+    )
+
+
+class OrganizationSalesforceContact(Base):
+    """Salesforce Contact records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_contacts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Name fields
+    salutation = Column(String(50))
+    first_name = Column(String(100))
+    last_name = Column(String(100))
+    name = Column(String(255))
+    title = Column(String(255))
+    department = Column(String(255))
+
+    # Account relationship
+    account_id = Column(String(18))
+    account_name = Column(String(255))
+
+    # Contact info
+    email = Column(String(255))
+    phone = Column(String(50))
+    mobile_phone = Column(String(50))
+    home_phone = Column(String(50))
+    other_phone = Column(String(50))
+    fax = Column(String(50))
+    assistant_name = Column(String(100))
+    assistant_phone = Column(String(50))
+
+    # Mailing address
+    mailing_street = Column(Text)
+    mailing_city = Column(String(100))
+    mailing_state = Column(String(100))
+    mailing_postal_code = Column(String(50))
+    mailing_country = Column(String(100))
+
+    # Other address
+    other_street = Column(Text)
+    other_city = Column(String(100))
+    other_state = Column(String(100))
+    other_postal_code = Column(String(50))
+    other_country = Column(String(100))
+
+    # Additional
+    birthdate = Column(DateTime(timezone=True))
+    description = Column(Text)
+    lead_source = Column(String(255))
+    reports_to_id = Column(String(18))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+    utm_term = Column(String(255))
+    utm_content = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_contact'),
+        Index('ix_user_sf_contacts_user', 'organization_id'),
+        Index('ix_user_sf_contacts_email', 'organization_id', 'email'),
+        Index('ix_user_sf_contacts_account', 'organization_id', 'account_id'),
+        Index('ix_user_sf_contacts_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_contacts_fbclid', 'organization_id', 'fbclid'),
+        Index('ix_user_sf_contacts_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_contacts_source', 'organization_id', 'lead_source'),
+    )
+
+
+class OrganizationSalesforceAccount(Base):
+    """Salesforce Account records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_accounts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Account fields
+    name = Column(String(255), nullable=False)
+    account_number = Column(String(50))
+    account_type = Column(String(100))
+    industry = Column(String(255))
+    annual_revenue = Column(Float)
+    number_of_employees = Column(Integer)
+
+    # Contact info
+    phone = Column(String(50))
+    fax = Column(String(50))
+    website = Column(String(255))
+
+    # Billing address
+    billing_street = Column(Text)
+    billing_city = Column(String(100))
+    billing_state = Column(String(100))
+    billing_postal_code = Column(String(50))
+    billing_country = Column(String(100))
+
+    # Shipping address
+    shipping_street = Column(Text)
+    shipping_city = Column(String(100))
+    shipping_state = Column(String(100))
+    shipping_postal_code = Column(String(50))
+    shipping_country = Column(String(100))
+
+    # Hierarchy
+    parent_id = Column(String(18))
+    parent_name = Column(String(255))
+
+    # Additional
+    description = Column(Text)
+    rating = Column(String(50))
+    site = Column(String(100))
+    account_source = Column(String(255))
+    sic_code = Column(String(20))
+    ticker_symbol = Column(String(20))
+    ownership = Column(String(100))
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_account'),
+        Index('ix_user_sf_accounts_user', 'organization_id'),
+        Index('ix_user_sf_accounts_name', 'organization_id', 'name'),
+        Index('ix_user_sf_accounts_type', 'organization_id', 'account_type'),
+        Index('ix_user_sf_accounts_created', 'organization_id', 'created_date'),
+        Index('ix_user_sf_accounts_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_accounts_fbclid', 'organization_id', 'fbclid'),
+    )
+
+
+class OrganizationSalesforceOpportunity(Base):
+    """Salesforce Opportunity records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_opportunities"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Opportunity fields
+    name = Column(String(255), nullable=False)
+
+    # Account relationship
+    account_id = Column(String(18))
+    account_name = Column(String(255))
+
+    # Stage and status
+    stage_name = Column(String(100))
+    probability = Column(Float)
+    forecast_category = Column(String(100))
+    forecast_category_name = Column(String(100))
+    is_closed = Column(Boolean, default=False)
+    is_won = Column(Boolean, default=False)
+
+    # Financials
+    amount = Column(Float)
+    expected_revenue = Column(Float)
+
+    # Dates
+    close_date = Column(DateTime(timezone=True))
+
+    # Type and source
+    opportunity_type = Column(String(100))
+    lead_source = Column(String(255))
+    next_step = Column(String(255))
+
+    # Campaign
+    campaign_id = Column(String(18))
+    campaign_name = Column(String(255))
+
+    # Primary contact
+    primary_contact_id = Column(String(18))
+    primary_contact_name = Column(String(255))
+
+    # Description
+    description = Column(Text)
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+    last_stage_change_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    gclid = Column(String(255))
+    fbclid = Column(String(255))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_opportunity'),
+        Index('ix_user_sf_opps_user', 'organization_id'),
+        Index('ix_user_sf_opps_account', 'organization_id', 'account_id'),
+        Index('ix_user_sf_opps_stage', 'organization_id', 'stage_name'),
+        Index('ix_user_sf_opps_close', 'organization_id', 'close_date'),
+        Index('ix_user_sf_opps_amount', 'organization_id', 'amount'),
+        Index('ix_user_sf_opps_won', 'organization_id', 'is_won'),
+        Index('ix_user_sf_opps_gclid', 'organization_id', 'gclid'),
+        Index('ix_user_sf_opps_fbclid', 'organization_id', 'fbclid'),
+    )
+
+
+class OrganizationSalesforceCampaign(Base):
+    """Salesforce Campaign records for SaaS tenants."""
+    __tablename__ = "organization_salesforce_campaigns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Campaign fields
+    name = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True)
+    campaign_type = Column(String(100))
+    status = Column(String(100))
+
+    # Dates
+    start_date = Column(DateTime(timezone=True))
+    end_date = Column(DateTime(timezone=True))
+
+    # Financials
+    budgeted_cost = Column(Float)
+    actual_cost = Column(Float)
+    expected_revenue = Column(Float)
+
+    # Response metrics
+    expected_response = Column(Float)
+    number_sent = Column(Integer)
+
+    # Hierarchy
+    parent_id = Column(String(18))
+    parent_name = Column(String(255))
+
+    # Description
+    description = Column(Text)
+
+    # Ownership
+    owner_id = Column(String(18))
+    owner_name = Column(String(255))
+
+    # Campaign statistics
+    number_of_leads = Column(Integer)
+    number_of_converted_leads = Column(Integer)
+    number_of_contacts = Column(Integer)
+    number_of_responses = Column(Integer)
+    number_of_opportunities = Column(Integer)
+    number_of_won_opportunities = Column(Integer)
+    amount_all_opportunities = Column(Float)
+    amount_won_opportunities = Column(Float)
+
+    # Salesforce timestamps
+    created_date = Column(DateTime(timezone=True))
+    created_by_id = Column(String(18))
+    last_modified_date = Column(DateTime(timezone=True))
+    last_modified_by_id = Column(String(18))
+    last_activity_date = Column(DateTime(timezone=True))
+    last_viewed_date = Column(DateTime(timezone=True))
+
+    # Marketing attribution
+    google_ads_campaign_id = Column(String(50))
+    utm_source = Column(String(255))
+    utm_medium = Column(String(255))
+    utm_campaign = Column(String(255))
+
+    # Custom fields
+    custom_fields = Column(JSONB, default=dict)
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    sync_hash = Column(String(64))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_campaign'),
+        Index('ix_user_sf_campaigns_user', 'organization_id'),
+        Index('ix_user_sf_campaigns_name', 'organization_id', 'name'),
+        Index('ix_user_sf_campaigns_active', 'organization_id', 'is_active'),
+        Index('ix_user_sf_campaigns_status', 'organization_id', 'status'),
+        Index('ix_user_sf_campaigns_type', 'organization_id', 'campaign_type'),
+        Index('ix_user_sf_campaigns_dates', 'organization_id', 'start_date', 'end_date'),
+    )
+
+
+class OrganizationSalesforceCampaignMember(Base):
+    """Salesforce CampaignMember records — links Leads/Contacts to Campaigns."""
+    __tablename__ = "organization_salesforce_campaign_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    salesforce_id = Column(String(18), nullable=False)
+    is_deleted = Column(Boolean, default=False)
+
+    # Relationships
+    campaign_id = Column(String(18), nullable=False)
+    campaign_name = Column(String(255))
+    lead_id = Column(String(18))
+    contact_id = Column(String(18))
+    lead_or_contact_id = Column(String(18))
+    lead_or_contact_owner_id = Column(String(18))
+
+    # Status
+    status = Column(String(100))
+    has_responded = Column(Boolean, default=False)
+
+    # Dates
+    first_responded_date = Column(DateTime(timezone=True))
+    created_date = Column(DateTime(timezone=True))
+    last_modified_date = Column(DateTime(timezone=True))
+
+    # Sync metadata
+    synced_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    raw_data = Column(JSONB)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'salesforce_id', name='uq_user_sf_campaign_member'),
+        Index('ix_user_sf_cm_campaign', 'organization_id', 'campaign_id'),
+        Index('ix_user_sf_cm_lead', 'organization_id', 'lead_id'),
+        Index('ix_user_sf_cm_contact', 'organization_id', 'contact_id'),
+    )

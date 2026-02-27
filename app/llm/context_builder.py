@@ -21,6 +21,108 @@ from app.models.sqlalchemy_models import (
 class ContextBuilderMixin:
     """Mixin providing context-building helpers for aggregating campaign metrics."""
 
+    def _calculate_confidence_score(
+        self,
+        data_points: int = 0,
+        campaigns_analyzed: int = 0,
+        days: int = 0,
+        has_cost_data: bool = False,
+        has_conversion_data: bool = False,
+        data_warnings: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Calculate a confidence score for an AI insight based on data availability.
+
+        Scoring factors:
+        - Data volume (# of data points)
+        - Campaign breadth (# of campaigns)
+        - Time window (days of data)
+        - Metric completeness (cost, conversion data present)
+        - Data warnings (penalties for known data gaps)
+
+        Returns:
+            Dict with score (0.0–1.0), level (Low/Medium/High), label, and factors list.
+        """
+        score = 0.0
+        factors = []
+
+        # --- Data volume (up to 0.35) ---
+        if data_points >= 500:
+            score += 0.35
+            factors.append(f"{data_points:,} data points")
+        elif data_points >= 100:
+            score += 0.25
+            factors.append(f"{data_points:,} data points")
+        elif data_points >= 20:
+            score += 0.15
+            factors.append(f"{data_points} data points")
+        elif data_points > 0:
+            score += 0.05
+            factors.append(f"{data_points} data points (limited)")
+
+        # --- Campaign breadth (up to 0.25) ---
+        if campaigns_analyzed >= 10:
+            score += 0.25
+            factors.append(f"{campaigns_analyzed} campaigns analyzed")
+        elif campaigns_analyzed >= 3:
+            score += 0.15
+            factors.append(f"{campaigns_analyzed} campaigns analyzed")
+        elif campaigns_analyzed >= 2:
+            score += 0.08
+            factors.append(f"{campaigns_analyzed} campaigns analyzed")
+        elif campaigns_analyzed == 1:
+            score += 0.05
+            factors.append("1 campaign analyzed")
+
+        # --- Time window (up to 0.20) ---
+        if days >= 30:
+            score += 0.20
+            factors.append(f"{days}-day window")
+        elif days >= 14:
+            score += 0.13
+            factors.append(f"{days}-day window")
+        elif days >= 7:
+            score += 0.08
+            factors.append(f"{days}-day window")
+        elif days > 0:
+            score += 0.03
+            factors.append(f"{days}-day window (short)")
+
+        # --- Metric completeness (up to 0.20) ---
+        completeness = 0.0
+        if has_cost_data:
+            completeness += 0.10
+            factors.append("spend data available")
+        if has_conversion_data:
+            completeness += 0.10
+            factors.append("conversion data available")
+        score += completeness
+
+        # --- Penalties for data warnings ---
+        if data_warnings:
+            penalty = min(0.15, len(data_warnings) * 0.05)
+            score = max(0.0, score - penalty)
+            factors.append(f"{len(data_warnings)} data warning(s)")
+
+        score = round(min(score, 1.0), 2)
+
+        if score >= 0.70:
+            level = "High"
+            label = "High Confidence"
+        elif score >= 0.40:
+            level = "Medium"
+            label = "Medium Confidence"
+        else:
+            level = "Low"
+            label = "Low Confidence"
+
+        return {
+            "score": score,
+            "level": level,
+            "label": label,
+            "factors": factors,
+        }
+
     def _calculate_aggregate_metrics(self, campaign_data: List[Dict]) -> Dict[str, Any]:
         """Calculate aggregate metrics from campaign data."""
         if not campaign_data:
