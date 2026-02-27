@@ -3805,3 +3805,109 @@ class TestErrorHandlingInfraGap:
         # Orthogonal vectors (should be 0.0)
         sim = svc._cosine_similarity([1, 0], [0, 1])
         assert abs(sim - 0.0) < 0.001
+
+
+# ============================================================================
+# SECTION 23 — Information Disclosure Fix (CWE-209, Task 86e03kxr4)
+# Verify that raw exception text is never surfaced to API clients.
+# ============================================================================
+class TestInfoDisclosureFix:
+    """
+    Verify that exceptions in LLM endpoints return safe generic messages
+    instead of leaking raw exception text (CWE-209 / information disclosure).
+
+    Covers the three endpoints fixed in task 86e03kxr4:
+      1. POST /llm/insights/smart  — Exception -> 500 with generic detail
+      2. POST /llm/insights/stream — Exception -> streams safe error string
+      3. POST /llm/chat/stream     — Exception -> streams safe error string
+    """
+
+    # Simulate an exception whose text contains sensitive infrastructure detail
+    SENSITIVE_ERROR = "DB connection error: password authentication failed for user 'postgres'"
+
+    # ------------------------------------------------------------------
+    # Fix 1: POST /llm/insights/smart
+    # ------------------------------------------------------------------
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_disclosure_smart_generic_500_message(self, MockGen, admin_client):
+        """Exception in generate_google_insight_smart must NOT surface raw error text."""
+        instance = MockGen.return_value
+        instance.generate_google_insight_smart = AsyncMock(
+            side_effect=Exception(self.SENSITIVE_ERROR)
+        )
+        resp = admin_client.post(
+            "/api/v1/llm/insights/smart",
+            json={"message": "How is Forward Recovery doing?"}
+        )
+        assert resp.status_code == 500
+        detail = resp.json()["detail"]
+        assert detail == "Failed to generate insight. Please try again."
+        assert "password" not in detail
+        assert "postgres" not in detail
+        assert self.SENSITIVE_ERROR not in detail
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_disclosure_smart_http_exception_guard(self, MockGen, admin_client):
+        """HTTPException raised inside handler (e.g. 403) must propagate unchanged."""
+        instance = MockGen.return_value
+        instance.generate_google_insight_smart = AsyncMock(
+            side_effect=HTTPException(status_code=403, detail="Access denied to this resource")
+        )
+        resp = admin_client.post(
+            "/api/v1/llm/insights/smart",
+            json={"message": "Analyze campaigns"}
+        )
+        # Must pass through the 'except HTTPException: raise' guard unchanged
+        assert resp.status_code == 403
+
+    # ------------------------------------------------------------------
+    # Fix 2: POST /llm/insights/stream
+    # ------------------------------------------------------------------
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_disclosure_stream_insight_generic_error_body(self, MockGen, admin_client):
+        """Exception during insight streaming must yield safe string, not raw exception."""
+        instance = MockGen.return_value
+        instance._fetch_campaign_data = AsyncMock(
+            side_effect=Exception(self.SENSITIVE_ERROR)
+        )
+        resp = admin_client.post(
+            "/api/v1/llm/insights/stream",
+            json={"message": "Show campaign performance"}
+        )
+        # StreamingResponse commits 200 before body; status will be 200
+        assert resp.status_code == 200
+        body = resp.text
+        assert "An error occurred. Please try again." in body
+        assert "password" not in body
+        assert "postgres" not in body
+        assert self.SENSITIVE_ERROR not in body
+
+    # ------------------------------------------------------------------
+    # Fix 3: POST /llm/chat/stream
+    # ------------------------------------------------------------------
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_disclosure_chat_stream_generic_error_body(self, MockGen, db, seed):
+        """Exception during chat streaming must yield safe string, not raw exception."""
+        instance = MockGen.return_value
+        instance._fetch_campaign_data = AsyncMock(
+            side_effect=Exception(self.SENSITIVE_ERROR)
+        )
+
+        def _db():
+            yield db
+
+        app = _build_app(seed.admin, ORG_ID, _db)
+        with TestClient(app) as c:
+            resp = c.post(
+                "/api/v1/llm/chat/stream",
+                params={"message": "How are my campaigns doing?"}
+            )
+        assert resp.status_code == 200
+        body = resp.text
+        assert "An error occurred. Please try again." in body
+        assert "password" not in body
+        assert "postgres" not in body
+        assert self.SENSITIVE_ERROR not in body
