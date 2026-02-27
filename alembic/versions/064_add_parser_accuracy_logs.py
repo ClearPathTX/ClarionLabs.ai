@@ -4,16 +4,16 @@ Tracks every SmartQueryParser.parse() call so accuracy can be measured
 over time in production. Enables detection of regressions after code changes
 and surfaces which query types fail most.
 
-Revision ID: 061_add_parser_accuracy_logs
-Revises: 060_drop_legacy_saas_tables
+Revision ID: 064_add_parser_accuracy_logs
+Revises: 063_meta_ads_surrogate_pks
 Create Date: 2026-02-26
 """
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy import inspect
 
-revision = '061_add_parser_accuracy_logs'
-down_revision = '060_drop_legacy_saas_tables'
+revision = '064_add_parser_accuracy_logs'
+down_revision = '063_meta_ads_surrogate_pks'
 branch_labels = None
 depends_on = None
 

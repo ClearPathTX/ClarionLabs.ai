@@ -805,9 +805,9 @@ async def google_ads_callback(
         db.add(ga4_conn)
         db.flush()
 
-    db.commit()
-    connection_id = conn.id
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     ga4_connection_id = ga4_conn.id
+    db.commit()
     logger.info(f"Google Ads+GA4 OAuth connected for org {org_id}, ads={connection_id}, ga4={ga4_connection_id}")
 
     # Run account discovery for both Google Ads and GA4 in background
@@ -985,8 +985,8 @@ async def ga4_callback(
         db.add(conn)
         db.flush()
 
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
     logger.info(f"GA4 OAuth connected for org {org_id}, connection {connection_id}")
 
     # Run property discovery in background
@@ -1809,8 +1809,9 @@ async def connect_meta_with_token(
         conn.set_access_token(request.access_token)
         db.add(conn)
 
+    db.flush()
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
 
     logger.info(f"Meta Ads connected via token for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 
@@ -2052,8 +2053,9 @@ async def meta_ads_callback(
         conn.set_access_token(access_token)
         db.add(conn)
 
+    db.flush()
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
 
     logger.info(f"Meta Ads OAuth connected for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 

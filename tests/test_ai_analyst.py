@@ -49,7 +49,7 @@ from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
     Conversation, Message,
     MetaAdsAccount, MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    OrganizationOAuthConnection,
+    OrganizationOAuthConnection, OrganizationMetaAdsAccount,
 )
 from app.core.security import get_current_user, get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context
@@ -85,6 +85,7 @@ _TEST_TABLES = [
     MetaAdsCreative.__table__,
     MetaAdsInsightsDaily.__table__,
     OrganizationOAuthConnection.__table__,
+    OrganizationMetaAdsAccount.__table__,
 ]
 
 # ---------------------------------------------------------------------------
@@ -280,7 +281,7 @@ class TestAuthAndRoles:
     """TEST 2.3-2.9 — Role-based access control."""
 
     def test_2_3_missing_jwt_rejected(self, db, seed):
-        """TEST 2.3 — Missing JWT is rejected (403 from HTTPBearer)."""
+        """TEST 2.3 — Missing JWT is rejected (401 from HTTPBearer)."""
         app = FastAPI()
         app.include_router(llm_router, prefix="/api/v1")
         # No dependency overrides for auth — default auth will reject
@@ -290,7 +291,7 @@ class TestAuthAndRoles:
         app.dependency_overrides[get_db] = _db
         with TestClient(app) as c:
             resp = c.post("/api/v1/llm/insights", json={"message": "test"})
-            assert resp.status_code == 403  # HTTPBearer returns 403 when no token
+            assert resp.status_code == 401  # HTTPBearer returns 401 when no token
 
     def test_2_4_media_generator_blocked_from_insights(self, media_gen_client):
         """TEST 2.4 — media_generator blocked from /llm/insights.
@@ -389,9 +390,9 @@ class TestCallNotesRouting:
         """TEST 8.16 — 'call notes analysis' routes to call notes."""
         assert _is_call_notes_query("call notes analysis") is True
 
-    def test_8_17_admissions_routes_to_call_notes(self):
-        """TEST 8.17 — 'admissions' routes to call notes."""
-        assert _is_call_notes_query("What's our admission rate?") is True
+    def test_8_17_admissions_alone_routes_to_meta(self):
+        """TEST 8.17 — bare 'admission rate' routes to Meta (admit attribution), not call notes."""
+        assert _is_call_notes_query("What's our admission rate?") is False
 
     def test_8_18_voicemail_routes_to_call_notes(self):
         """TEST 8.18 — 'voicemail' routes to call notes."""
@@ -938,10 +939,10 @@ class TestSaaSDataIsolation:
     def test_22_4_saas_user_requesting_other_account(self, db, seed):
         """TEST 22.4 — SaaS user requesting non-connected account → 403."""
         # Connect one account
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_A,
-            is_connected=True,
+            account_id=META_ACCOUNT_A,
+            is_active=True,
         ))
         db.commit()
         with pytest.raises(HTTPException) as exc:
@@ -951,10 +952,10 @@ class TestSaaSDataIsolation:
 
     def test_22_5_saas_user_insights_filtered(self, db, seed):
         """TEST 22.5 — SaaS user gets only connected accounts."""
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_A,
-            is_connected=True,
+            account_id=META_ACCOUNT_A,
+            is_active=True,
         ))
         db.commit()
         result = validate_saas_data_access(seed.saas_user, db)
@@ -962,10 +963,10 @@ class TestSaaSDataIsolation:
 
     def test_22_9_mixed_accessible_and_inaccessible(self, db, seed):
         """TEST 22.9 — Mixed IDs: only accessible ones returned."""
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_A,
-            is_connected=True,
+            account_id=META_ACCOUNT_A,
+            is_active=True,
         ))
         db.commit()
         result = validate_saas_data_access(
@@ -975,15 +976,15 @@ class TestSaaSDataIsolation:
 
     def test_get_saas_user_meta_accounts_returns_ids(self, db, seed):
         """get_saas_user_meta_accounts returns connected account IDs."""
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_A,
-            is_connected=True,
+            account_id=META_ACCOUNT_A,
+            is_active=True,
         ))
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_B,
-            is_connected=True,
+            account_id=META_ACCOUNT_B,
+            is_active=True,
         ))
         db.commit()
         result = get_saas_user_meta_accounts(db, seed.saas_user.id)
@@ -3091,9 +3092,9 @@ class TestSaaSGap:
 
     def test_22_8_saas_cross_platform_summary_filtered(self, db, seed):
         """TEST 22.8 — SaaS user's cross-platform summary uses only connected accounts."""
-        db.add(OrganizationOAuthConnection(
+        db.add(OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()), organization_id=ORG_ID,
-            service="meta_ads", account_id=META_ACCOUNT_A, is_connected=True,
+            account_id=META_ACCOUNT_A, is_active=True,
         ))
         db.commit()
 
@@ -3676,13 +3677,12 @@ class TestSaaSIsolationGapFinal:
             db.add(mem)
             db.flush()
 
-        # Create an OAuth connection for the org
-        conn = OrganizationOAuthConnection(
+        # Create a Meta Ads account connection for the org
+        conn = OrganizationMetaAdsAccount(
             id=str(uuid.uuid4()),
             organization_id=ORG_ID,
-            service="meta_ads",
             account_id=META_ACCOUNT_A,
-            is_connected=True,
+            is_active=True,
         )
         db.add(conn)
         db.commit()

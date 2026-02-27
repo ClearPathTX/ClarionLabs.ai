@@ -228,12 +228,12 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # META LEAD ADS SYNC (replaces EC2 cron job)
     # =========================================================================
-    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
     'meta-leads-sync': {
         'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
-        'schedule': 60.0,  # Every 1 minute
+        'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
-        'options': {'expires': 50}  # Expire before next run
+        'options': {'expires': 160}  # Expire before next run
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS

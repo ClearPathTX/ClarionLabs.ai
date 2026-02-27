@@ -462,6 +462,10 @@ class MetaInsightsMixin:
                 logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
 
             # 3. Handle clarification response if provided
+            # When user responds to a clarification, build ParsedQuery directly from their
+            # selection instead of re-parsing the original ambiguous query (which would
+            # just trigger clarification again — the infinite loop bug).
+            parsed = None
             if clarification_response:
                 logger.info(f"Processing clarification response: {clarification_response}")
                 # If the frontend included the original parse_log_id, mark it as corrected
@@ -473,14 +477,83 @@ class MetaInsightsMixin:
                     except Exception as e:
                         logger.warning(f"Could not mark parser correction: {e}")
 
+                selected_value = clarification_response.get("selected")
+                clarification_type = clarification_response.get("type", "facility")
+
+                if selected_value and clarification_type == "facility":
+                    if selected_value == "all":
+                        logger.info("Clarification resolved: all accounts selected")
+                        parsed = ParsedQuery(
+                            raw_query=user_message,
+                            facilities=[],
+                            account_ids=[],
+                            metrics=[],
+                            date_range=DateRange(type="relative", value="last_30_days"),
+                            intent="performance",
+                            confidence=0.95,
+                            parse_method="clarification",
+                        )
+                    else:
+                        matched_facility = None
+                        matched_account_id = None
+                        for acc in available_accounts:
+                            if (selected_value == acc["account_id"] or
+                                    selected_value.lower() == acc["name"].lower()):
+                                matched_facility = acc["name"]
+                                matched_account_id = acc["account_id"]
+                                break
+
+                        if matched_facility:
+                            logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
+                            parsed = ParsedQuery(
+                                raw_query=user_message,
+                                facilities=[matched_facility],
+                                account_ids=[matched_account_id],
+                                metrics=[],
+                                date_range=DateRange(type="relative", value="last_30_days"),
+                                intent="performance",
+                                confidence=0.95,
+                                parse_method="clarification",
+                            )
+                        else:
+                            logger.warning(f"Clarification facility value not matched: {selected_value}")
+
+                elif selected_value and clarification_type == "date":
+                    logger.info(f"Clarification resolved: date={selected_value}")
+                    parsed = ParsedQuery(
+                        raw_query=user_message,
+                        facilities=[],
+                        account_ids=[],
+                        metrics=[],
+                        date_range=DateRange(type="relative", value=selected_value),
+                        intent="performance",
+                        confidence=0.90,
+                        parse_method="clarification",
+                    )
+
+                elif selected_value and clarification_type == "intent":
+                    logger.info(f"Clarification resolved: intent={selected_value}")
+                    parsed = ParsedQuery(
+                        raw_query=user_message,
+                        facilities=[],
+                        account_ids=[],
+                        metrics=[],
+                        date_range=DateRange(type="relative", value="last_30_days"),
+                        intent=selected_value,
+                        confidence=0.90,
+                        parse_method="clarification",
+                    )
+
             # 4. Parse query with Claude-powered smart parser
-            parsed = await self.smart_parser.parse(
-                query=user_message,
-                available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
-                user_id=user_id,
-                organization_id=organization_id,
-            )
+            # Only runs if clarification didn't already resolve the query
+            if parsed is None:
+                parsed = await self.smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    user_id=user_id,
+                    organization_id=organization_id,
+                )
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
