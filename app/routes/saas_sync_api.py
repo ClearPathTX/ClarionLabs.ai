@@ -321,6 +321,15 @@ async def trigger_sync(
 
     logger.info(f"Sync job created: {job.id} ({request.platform}/{request.job_type}) for org {org_id}")
 
+    # Clear this process's AI Analyst cache so the next query fetches fresh
+    # data once the sync pipeline completes. The Redis notify_data_written
+    # signal will handle other FastAPI workers when the pipeline finishes.
+    try:
+        from app.llm.fetch_cache import clear_cache
+        clear_cache()
+    except Exception as exc:
+        logger.debug(f"[FetchCache] clear_cache on trigger_sync failed (non-fatal): {exc}")
+
     return SyncJobSummary.model_validate(job)
 
 
