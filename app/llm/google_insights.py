@@ -73,12 +73,25 @@ class GoogleInsightsMixin:
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
+            data_points = len(campaign_data) if campaign_data else 0
+            # Use unique campaign IDs — campaign_data is daily rows, not unique campaigns
+            unique_campaign_count = len(set(
+                c.get("campaign_id") for c in (campaign_data or []) if c.get("campaign_id")
+            ))
+            confidence_score = self._calculate_confidence_score(
+                data_points=data_points,
+                campaigns_analyzed=unique_campaign_count,
+                days=days,
+                has_cost_data=any(c.get("cost") for c in (campaign_data or [])),
+                has_conversion_data=any(c.get("conversions") for c in (campaign_data or [])),
+            )
             return {
                 "response": response,
                 "data_summary": {
-                    "campaigns_analyzed": len(campaign_data) if campaign_data else 0,
+                    "campaigns_analyzed": unique_campaign_count,
                     "time_period_days": days,
-                    "data_points": len(campaign_data) if campaign_data else 0,
+                    "data_points": data_points,
+                    "confidence_score": confidence_score,
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
@@ -142,12 +155,21 @@ class GoogleInsightsMixin:
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
 
+            kw_count = len(keyword_data) if keyword_data else 0
+            confidence_score = self._calculate_confidence_score(
+                data_points=kw_count,
+                campaigns_analyzed=1 if campaign_id else 0,
+                days=days,
+                has_cost_data=any(k.get("cost") for k in (keyword_data or [])),
+                has_conversion_data=any(k.get("conversions") for k in (keyword_data or [])),
+            )
             return {
                 "response": response,
                 "data_summary": {
-                    "keywords_analyzed": len(keyword_data) if keyword_data else 0,
+                    "keywords_analyzed": kw_count,
                     "time_period_days": days,
                     "campaign_id": campaign_id,
+                    "confidence_score": confidence_score,
                     "anomaly_detection_available": False,
                     "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
@@ -706,6 +728,22 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             data_summary['anomaly_detection_available'] = False
             data_summary['anomaly_detection_warning'] = "Anomaly detection is not yet available for Google Ads."
 
+            # 16. Confidence score based on available data
+            _campaign_list = comprehensive_data.get('campaign_performance') or comprehensive_data.get('google_ads_data') or []
+            _metrics = comprehensive_data.get('summary', {})
+            # campaign_performance is daily rows — compute unique campaign count
+            _unique_campaigns = len(set(
+                c.get('campaign_id') for c in _campaign_list if c.get('campaign_id')
+            ))
+            data_summary['campaigns_analyzed'] = _unique_campaigns
+            data_summary['confidence_score'] = self._calculate_confidence_score(
+                data_points=len(_campaign_list),
+                campaigns_analyzed=_unique_campaigns,
+                days=days,
+                has_cost_data=bool(_metrics.get('total_cost') or _metrics.get('total_spend')),
+                has_conversion_data=bool(_metrics.get('total_conversions') or _metrics.get('total_leads')),
+            )
+
             return {
                 "response": response,
                 "data_summary": data_summary,
@@ -1219,18 +1257,32 @@ search_term_analysis
             )
 
             # 14. Build response with parsed query info for transparency
+            _smart_campaigns = comprehensive_data.get("campaign_performance", [])
+            _smart_metrics = comprehensive_data.get("summary", {})
+            _smart_days = (end_date_dt - start_date_dt).days
+            # campaign_performance is daily rows — compute unique campaign count
+            _smart_unique_campaigns = len(set(
+                c.get("campaign_id") for c in _smart_campaigns if c.get("campaign_id")
+            ))
             data_summary = {
-                "time_period_days": (end_date_dt - start_date_dt).days,
+                "time_period_days": _smart_days,
                 "date_range": {
                     "start": str(start_date_dt),
                     "end": str(end_date_dt)
                 },
-                "campaigns_analyzed": len(comprehensive_data.get("campaign_performance", [])),
+                "campaigns_analyzed": _smart_unique_campaigns,
                 "keywords_analyzed": len(comprehensive_data.get("keyword_performance", [])) if should_include_keywords else 0,
                 "search_terms_analyzed": len(comprehensive_data.get("search_term_performance", [])) if should_include_search_terms else 0,
                 "calls_analyzed": len(comprehensive_data.get("call_data", {}).get("calls", [])) if should_include_calls else 0,
                 "data_sources": comprehensive_data.get("data_sources", []),
-                "summary_metrics": comprehensive_data.get("summary", {}),
+                "summary_metrics": _smart_metrics,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(_smart_campaigns),
+                    campaigns_analyzed=_smart_unique_campaigns,
+                    days=_smart_days,
+                    has_cost_data=bool(_smart_metrics.get("total_cost") or _smart_metrics.get("total_spend")),
+                    has_conversion_data=bool(_smart_metrics.get("total_conversions") or _smart_metrics.get("total_leads")),
+                ),
                 "anomaly_detection_available": False,
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
             }

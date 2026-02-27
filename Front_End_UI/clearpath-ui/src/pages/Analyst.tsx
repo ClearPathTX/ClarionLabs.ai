@@ -1197,9 +1197,46 @@ export const Analyst = () => {
 
                     {message.data && !message.error && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
-                        <div className="flex items-center gap-2 mb-4">
-                          <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
-                          <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                        <div className="flex items-center justify-between gap-2 mb-4">
+                          <div className="flex items-center gap-2">
+                            <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                          </div>
+                          {/* Confidence Badge */}
+                          {message.data.confidence_score && (() => {
+                            const cs = message.data.confidence_score!
+                            const colorMap = {
+                              High: 'bg-green-500/20 border-green-500/40 text-green-300',
+                              Medium: 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300',
+                              Low: 'bg-amber-500/20 border-amber-500/40 text-amber-300',
+                            }
+                            const iconMap = {
+                              High: '✓',
+                              Medium: '~',
+                              Low: '⚠',
+                            }
+                            return (
+                              <div className="relative group">
+                                <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${colorMap[cs.level]} cursor-default`}>
+                                  {iconMap[cs.level]} {cs.label}
+                                </span>
+                                {/* Tooltip with factors */}
+                                {cs.factors.length > 0 && (
+                                  <div className="absolute right-0 top-7 z-10 hidden group-hover:block w-52 bg-navy-900 border border-cyan-500/30 rounded-lg p-3 shadow-xl">
+                                    <p className="text-xs font-bold text-cyan-300 mb-2">Based on:</p>
+                                    <ul className="space-y-1">
+                                      {cs.factors.map((f, i) => (
+                                        <li key={i} className="text-xs text-gray-300 flex items-center gap-1.5">
+                                          <span className="w-1 h-1 bg-cyan-400 rounded-full flex-shrink-0"></span>
+                                          {f}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                         <div className="flex flex-wrap gap-2 text-xs">
                           {formatDataSummary(message.data).map((item, idx) => (
