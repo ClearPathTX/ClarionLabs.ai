@@ -5,6 +5,7 @@ Provides cross-platform (Google Ads + Meta Ads) comparison and insight
 generation methods for the InsightsGenerator class.
 """
 
+import asyncio
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 from loguru import logger
@@ -14,10 +15,37 @@ from app.llm.smart_query_parser import ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContext
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.budget_optimizer import CrossPlatformBudgetOptimizer
+from app.db.session import SessionLocal, activate_rls, _current_org_id as _org_id_var
+from app.llm.meta_data_fetcher import MetaDataFetcher
 
 
 class CrossPlatformInsightsMixin:
     """Mixin providing cross-platform insight generation for InsightsGenerator."""
+
+    async def _run_meta_in_thread(self, method_name: str, **kwargs):
+        """
+        Run a synchronous MetaDataFetcher method in a thread pool with a fresh,
+        RLS-activated session.
+
+        Using asyncio.to_thread on self.meta_data_fetcher directly is unsafe because
+        that fetcher shares the request-scoped SQLAlchemy Session with the async
+        Google fetcher — two threads on the same Session is undefined behaviour.
+        This helper gives the thread its own isolated Session, re-activates RLS
+        using the ContextVar that asyncio.to_thread copies automatically.
+        """
+        org_id = _org_id_var.get()
+
+        def _do():
+            db = SessionLocal()
+            try:
+                if org_id:
+                    activate_rls(db, org_id)
+                fetcher = MetaDataFetcher(db)
+                return getattr(fetcher, method_name)(**kwargs)
+            finally:
+                db.close()
+
+        return await asyncio.to_thread(_do)
 
     async def generate_cross_platform_insight(
         self,
@@ -82,31 +110,34 @@ class CrossPlatformInsightsMixin:
             end_date = datetime.utcnow()
             start_date = end_date - timedelta(days=days)
 
-            # 4. Fetch data from both platforms
-            meta_data = None
-            google_data = None
+            # 4. Fetch data from both platforms in parallel
+            fetch_meta = final_meta_ids is not None or not facilities
 
-            # Fetch Meta data (None means fetch all accounts)
-            if final_meta_ids is not None or not facilities:  # Fetch if we have IDs OR if no facilities specified (fetch all)
-                meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+            async def _fetch_meta():
+                if not fetch_meta:
+                    logger.warning("No Meta account IDs available for comparison")
+                    return None
+                result = await self._run_meta_in_thread(
+                    "fetch_comprehensive_data",
                     account_ids=final_meta_ids,
                     start_date=start_date,
                     end_date=end_date,
                     include_demographics=include_demographics,
-                    include_creatives=False
+                    include_creatives=False,
                 )
-                logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns")
-            else:
-                logger.warning("No Meta account IDs available for comparison")
+                logger.info(f"Meta data fetched: {len(result.get('campaigns', []))} campaigns")
+                return result
 
-            # Fetch Google data (None means fetch all campaigns)
-            # Always fetch Google data - either specific campaigns or all campaigns
-            google_data = await self.data_fetcher.fetch_comprehensive_data(
-                campaign_ids=final_google_ids,  # None = fetch all
-                start_date=start_date.date(),
-                end_date=end_date.date()
-            )
-            logger.info(f"Google data fetched: {len(google_data.get('campaign_performance', []))} campaigns")
+            async def _fetch_google():
+                result = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=final_google_ids,
+                    start_date=start_date.date(),
+                    end_date=end_date.date(),
+                )
+                logger.info(f"Google data fetched: {len(result.get('campaign_performance', []))} campaigns")
+                return result
+
+            meta_data, google_data = await asyncio.gather(_fetch_meta(), _fetch_google())
 
             # 4b. Fetch full funnels for both platforms if query mentions funnel terms
             query_lower = user_message.lower()
@@ -115,29 +146,32 @@ class CrossPlatformInsightsMixin:
             funnel_terms = {'funnel', 'pipeline', 'attribution', 'spend to admit',
                             'end to end', 'cost per stage', 'cost per admit', 'stages'}
             if any(term in query_lower for term in funnel_terms):
-                full_funnel = {}
-                try:
-                    google_funnel = await self.data_fetcher.fetch_full_funnel(
+                google_funnel_result, meta_funnel_result = await asyncio.gather(
+                    self.data_fetcher.fetch_full_funnel(
                         campaign_ids=final_google_ids,
                         start_date=start_date.date(),
                         end_date=end_date.date(),
-                    )
-                    if google_funnel:
-                        full_funnel["google"] = google_funnel
-                except Exception as e:
-                    logger.warning(f"Could not fetch Google funnel: {e}")
-
-                try:
-                    meta_funnel = self.meta_data_fetcher.fetch_full_funnel(
+                    ),
+                    self._run_meta_in_thread(
+                        "fetch_full_funnel",
                         account_ids=final_meta_ids,
                         campaign_ids=None,
                         start_date=start_date,
                         end_date=end_date,
-                    )
-                    if meta_funnel:
-                        full_funnel["meta"] = meta_funnel
-                except Exception as e:
-                    logger.warning(f"Could not fetch Meta funnel: {e}")
+                    ),
+                    return_exceptions=True,
+                )
+
+                full_funnel = {}
+                if isinstance(google_funnel_result, Exception):
+                    logger.warning(f"Could not fetch Google funnel: {google_funnel_result}")
+                elif google_funnel_result:
+                    full_funnel["google"] = google_funnel_result
+
+                if isinstance(meta_funnel_result, Exception):
+                    logger.warning(f"Could not fetch Meta funnel: {meta_funnel_result}")
+                elif meta_funnel_result:
+                    full_funnel["meta"] = meta_funnel_result
 
                 if full_funnel:
                     context_full_funnel = full_funnel
@@ -150,19 +184,28 @@ class CrossPlatformInsightsMixin:
                     g_funnel = context_full_funnel.get("google") if context_full_funnel else None
                     m_funnel = context_full_funnel.get("meta") if context_full_funnel else None
 
-                    # If funnels not already fetched, fetch them now
-                    if not g_funnel:
-                        g_funnel = await self.data_fetcher.fetch_full_funnel(
-                            campaign_ids=final_google_ids,
-                            start_date=start_date.date(),
-                            end_date=end_date.date(),
-                        )
-                    if not m_funnel:
-                        m_funnel = self.meta_data_fetcher.fetch_full_funnel(
-                            account_ids=final_meta_ids,
-                            start_date=start_date,
-                            end_date=end_date,
-                        )
+                    # If funnels not already fetched, fetch them in parallel now
+                    if not g_funnel or not m_funnel:
+                        fetch_tasks = [
+                            self.data_fetcher.fetch_full_funnel(
+                                campaign_ids=final_google_ids,
+                                start_date=start_date.date(),
+                                end_date=end_date.date(),
+                            ) if not g_funnel else asyncio.sleep(0, result=g_funnel),
+                            self._run_meta_in_thread(
+                                "fetch_full_funnel",
+                                account_ids=final_meta_ids,
+                                start_date=start_date,
+                                end_date=end_date,
+                            ) if not m_funnel else asyncio.sleep(0, result=m_funnel),
+                        ]
+                        g_funnel, m_funnel = await asyncio.gather(*fetch_tasks, return_exceptions=True)
+                        if isinstance(g_funnel, Exception):
+                            logger.warning(f"Budget opt: could not fetch Google funnel: {g_funnel}")
+                            g_funnel = None
+                        if isinstance(m_funnel, Exception):
+                            logger.warning(f"Budget opt: could not fetch Meta funnel: {m_funnel}")
+                            m_funnel = None
 
                     budget_rec = self.budget_optimizer.recommend_allocation(
                         google_funnel=g_funnel,
