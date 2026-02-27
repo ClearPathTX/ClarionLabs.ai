@@ -78,7 +78,9 @@ class GoogleInsightsMixin:
                 "data_summary": {
                     "campaigns_analyzed": len(campaign_data) if campaign_data else 0,
                     "time_period_days": days,
-                    "data_points": len(campaign_data) if campaign_data else 0
+                    "data_points": len(campaign_data) if campaign_data else 0,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -145,7 +147,9 @@ class GoogleInsightsMixin:
                 "data_summary": {
                     "keywords_analyzed": len(keyword_data) if keyword_data else 0,
                     "time_period_days": days,
-                    "campaign_id": campaign_id
+                    "campaign_id": campaign_id,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -699,6 +703,8 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # 15. Build compact data summary for multi-turn memory (Task 3.3)
             context_memory = ConversationContextExtractor.build_data_summary(comprehensive_data)
             data_summary['context_memory'] = context_memory
+            data_summary['anomaly_detection_available'] = False
+            data_summary['anomaly_detection_warning'] = "Anomaly detection is not yet available for Google Ads."
 
             return {
                 "response": response,
@@ -976,7 +982,9 @@ search_term_analysis
                 "response": response,
                 "data_summary": {
                     "time_period_days": days,
-                    "total_campaigns": len(campaign_data) if campaign_data else 0
+                    "total_campaigns": len(campaign_data) if campaign_data else 0,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -1222,7 +1230,9 @@ search_term_analysis
                 "search_terms_analyzed": len(comprehensive_data.get("search_term_performance", [])) if should_include_search_terms else 0,
                 "calls_analyzed": len(comprehensive_data.get("call_data", {}).get("calls", [])) if should_include_calls else 0,
                 "data_sources": comprehensive_data.get("data_sources", []),
-                "summary_metrics": comprehensive_data.get("summary", {})
+                "summary_metrics": comprehensive_data.get("summary", {}),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
             }
 
             return {

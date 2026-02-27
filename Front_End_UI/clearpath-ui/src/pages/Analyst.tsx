@@ -1210,6 +1210,16 @@ export const Analyst = () => {
                           </div>
                         )}
 
+                        {/* Anomaly Detection Warning */}
+                        {message.data.anomaly_detection_available === false && message.data.anomaly_detection_warning && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <div className="flex items-start gap-2 bg-amber-900/20 border border-amber-500/30 rounded-lg px-3 py-2.5">
+                              <span className="text-amber-400 text-sm mt-0.5">⚠️</span>
+                              <span className="text-xs text-amber-300">{message.data.anomaly_detection_warning}</span>
+                            </div>
+                          </div>
+                        )}
+
                         {/* Metrics */}
                         {message.data.metrics && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20 grid grid-cols-2 gap-3">
