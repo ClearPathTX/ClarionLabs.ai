@@ -1046,33 +1046,49 @@ search_term_analysis
                 clarification_type = clarification_response.get("type", "facility")
 
                 if selected_value and clarification_type == "facility":
-                    # User selected a facility - create ParsedQuery directly
-                    # Find the facility in available accounts
-                    matched_facility = None
-                    matched_account_id = None
+                    # Re-parse the original query to preserve date/intent context, then
+                    # override only the facility field with the user's explicit selection.
+                    # This is consistent with how "date" and "metric" types are handled and
+                    # ensures the original date range (e.g. "last 7 days") is never discarded.
+                    logger.info(f"Clarification resolved: facility selected='{selected_value}'")
+                    base = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    )
 
-                    for acc in available_accounts:
-                        # Match by value (account_id) or label (name)
-                        if selected_value == acc["account_id"] or selected_value.lower() == acc["name"].lower():
-                            matched_facility = acc["name"]
-                            matched_account_id = acc["account_id"]
-                            break
-
-                    if matched_facility:
-                        logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
-                        # Create ParsedQuery from clarification response
-                        parsed = ParsedQuery(
-                            raw_query=user_message,
-                            facilities=[matched_facility],
-                            account_ids=[matched_account_id],
-                            metrics=["performance"],
-                            date_range=DateRange(type="relative", value="last_30_days"),
-                            intent="performance",
-                            confidence=0.95,  # High confidence since user explicitly selected
-                            parse_method="clarification",
-                        )
+                    # Handle "all facilities / all campaigns" selections
+                    all_aliases = {"all", "all facilities", "all campaigns", "all accounts", "every facility"}
+                    if selected_value.lower() in all_aliases:
+                        logger.info("Clarification resolved: all facilities selected")
+                        base.facilities = []
+                        base.account_ids = []
                     else:
-                        logger.warning(f"Clarification value not matched: {selected_value}")
+                        # Try to match specific facility by account_id or name
+                        matched_facility = None
+                        matched_account_id = None
+                        for acc in available_accounts:
+                            if selected_value == acc["account_id"] or selected_value.lower() == acc["name"].lower():
+                                matched_facility = acc["name"]
+                                matched_account_id = acc["account_id"]
+                                break
+
+                        if matched_facility:
+                            logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
+                            base.facilities = [matched_facility]
+                            base.account_ids = [matched_account_id]
+                        else:
+                            # Unknown value — treat as "all facilities" to avoid re-triggering
+                            # the same clarification question (infinite loop prevention).
+                            logger.warning(f"Clarification facility value not matched: '{selected_value}', defaulting to all facilities")
+                            base.facilities = []
+                            base.account_ids = []
+
+                    # Always clear facility ambiguity — the user has explicitly answered
+                    base.ambiguity = None
+                    base.confidence = 0.95
+                    base.parse_method = "clarification"
+                    parsed = base
 
                 elif selected_value and clarification_type == "date":
                     # Re-parse the original query to preserve facility context, then

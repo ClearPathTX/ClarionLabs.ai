@@ -277,9 +277,9 @@ JSON SCHEMA:
    Always use these EXACT values for relative dates:
    - "yesterday", "yday" → value: "yesterday"
    - "today" → value: "today"
-   - "last week", "lst wek", "past week" → value: "last_7_days"
+   - "last week", "lst wek", "past week", "last 7 days", "past 7 days", "last seven days" → value: "last_7_days"
    - "this week" → value: "this_week"
-   - "last 2 weeks", "past 2 weeks", "past 14 days" → value: "last_14_days"
+   - "last 2 weeks", "past 2 weeks", "past 14 days", "last 14 days" → value: "last_14_days"
    - "last month", "past month" → value: "last_month"
    - "this month" → value: "this_month"
    - "last 30 days", "past 30 days", "past month" → value: "last_30_days"

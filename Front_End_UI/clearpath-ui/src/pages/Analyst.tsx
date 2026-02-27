@@ -613,13 +613,16 @@ export const Analyst = () => {
       const platform = detectPlatform(messageText)
 
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
+      // When responding to a clarification, use the original query (pendingQuery) for date
+      // extraction — messageText is the button value (e.g. "all") which contains no date.
+      const dateSourceText = pendingQuery || messageText
       let lookbackDays = 30 // default (changed from 14 to 30 for better data)
-      const daysMatch = messageText.match(/(?:last|past)\s+(\d+)\s+days?/i)
+      const daysMatch = dateSourceText.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
-      } else if (messageText.match(/last\s+week/i)) {
+      } else if (dateSourceText.match(/last\s+week/i)) {
         lookbackDays = 7
-      } else if (messageText.match(/last\s+month/i)) {
+      } else if (dateSourceText.match(/last\s+month/i)) {
         lookbackDays = 30
       }
 
