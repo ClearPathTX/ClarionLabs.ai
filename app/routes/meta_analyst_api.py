@@ -1411,6 +1411,7 @@ class CrossPlatformComparisonResponse(BaseModel):
     """Response model for cross-platform comparison."""
     response: str
     data_summary: Dict[str, Any]
+    attribution_disclaimer: Dict[str, str]
     timestamp: str
 
 
@@ -1486,6 +1487,7 @@ async def compare_platforms(
         return CrossPlatformComparisonResponse(
             response=result["response"],
             data_summary=result["data_summary"],
+            attribution_disclaimer=result["attribution_disclaimer"],
             timestamp=result["timestamp"]
         )
 
