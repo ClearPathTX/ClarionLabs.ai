@@ -32,7 +32,7 @@ from app.models.sqlalchemy_models import (
     OrganizationMetaAdsAccount, DataSyncJob,
 )
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
-from app.models.saas_models import SaaSUser, SaaSRefreshToken
+from app.models.saas_models import SaaSRefreshToken
 from app.core.saas_security import (
     get_password_hash,
     verify_password,
@@ -259,26 +259,6 @@ async def register(
     )
     db.add(member)
 
-    # 4. Create legacy SaaSUser for refresh token FK compatibility
-    legacy_saas_id = str(uuid_mod.uuid4())
-    legacy_saas_user = SaaSUser(
-        id=legacy_saas_id,
-        email=request.email,
-        hashed_password=user.hashed_password,
-        first_name=request.first_name,
-        last_name=request.last_name,
-        company_name=request.company_name,
-        subscription_tier='free',
-        subscription_status='trialing',
-        trial_ends_at=trial_ends_at,
-        is_active=True,
-        is_email_verified=False
-    )
-    db.add(legacy_saas_user)
-
-    # Link unified user to legacy SaaS user
-    user.legacy_saas_user_id = legacy_saas_id
-
     db.commit()
     db.refresh(user)
 
@@ -288,9 +268,6 @@ async def register(
     verification_token = secrets.token_urlsafe(32)
     user.email_verification_token = verification_token
     user.email_verification_token_expires = datetime.utcnow() + timedelta(hours=24)
-    # Also set on legacy user for compatibility
-    legacy_saas_user.email_verification_token = verification_token
-    legacy_saas_user.email_verification_token_expires = user.email_verification_token_expires
     db.commit()
 
     try:
@@ -303,12 +280,11 @@ async def register(
     except Exception as e:
         logger.error(f"Failed to send verification email to {user.email}: {e}")
 
-    # Generate tokens (use unified user.id for access token)
+    # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
-    # Refresh token uses legacy_saas_user_id for FK compatibility
     refresh_token = create_saas_refresh_token(
         db=db,
-        user_id=legacy_saas_id,
+        user_id=user.id,
         user_agent=http_request.headers.get("User-Agent"),
         ip_address=http_request.client.host if http_request.client else None
     )
@@ -341,15 +317,6 @@ async def login(
         User.user_type == 'saas'
     ).first()
 
-    # Fallback to legacy saas_users table
-    if not user:
-        legacy_user = db.query(SaaSUser).filter(SaaSUser.email == request.email).first()
-        if legacy_user:
-            # Find unified user by legacy ID
-            user = db.query(User).filter(
-                User.legacy_saas_user_id == str(legacy_user.id)
-            ).first()
-
     if not user:
         logger.warning(f"SaaS login failed - user not found: {request.email}")
         raise HTTPException(
@@ -378,13 +345,11 @@ async def login(
 
     logger.info(f"SaaS login successful: {user.id} ({user.email})")
 
-    # Generate tokens (access token uses unified user.id)
+    # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
-    # Refresh token uses legacy_saas_user_id for FK compatibility
-    refresh_user_id = user.legacy_saas_user_id or str(user.id)
     refresh_token = create_saas_refresh_token(
         db=db,
-        user_id=refresh_user_id,
+        user_id=user.id,
         user_agent=http_request.headers.get("User-Agent"),
         ip_address=http_request.client.host if http_request.client else None
     )
@@ -579,9 +544,9 @@ async def refresh_token(
             detail="Invalid or expired refresh token"
         )
 
-    # Look up unified user via legacy_saas_user_id (refresh tokens reference saas_users.id)
+    # Look up user via users.id
     user = db.query(User).filter(
-        User.legacy_saas_user_id == token_record.user_id
+        User.id == token_record.user_id
     ).first()
     if not user or not user.is_active:
         logger.warning(f"SaaS token refresh failed - user not found/inactive: {token_record.user_id}")
@@ -593,11 +558,11 @@ async def refresh_token(
     # Revoke old refresh token (token rotation for security)
     revoke_refresh_token(db, request.refresh_token)
 
-    # Generate new tokens (access token uses unified user.id)
+    # Generate new tokens
     access_token = create_saas_access_token(user.id, user.email)
     new_refresh_token = create_saas_refresh_token(
         db=db,
-        user_id=user.legacy_saas_user_id,  # FK compatibility
+        user_id=user.id,
         user_agent=http_request.headers.get("User-Agent"),
         ip_address=http_request.client.host if http_request.client else None
     )
@@ -623,9 +588,7 @@ async def logout(
 
     Client should also clear local storage.
     """
-    # Revoke refresh tokens using legacy_saas_user_id (FK to saas_users)
-    legacy_id = current_user.legacy_saas_user_id or str(current_user.id)
-    revoked_count = revoke_all_user_tokens(db, legacy_id)
+    revoked_count = revoke_all_user_tokens(db, current_user.id)
     logger.info(f"SaaS logout: {current_user.id}, revoked {revoked_count} tokens")
 
     return {"message": "Logged out successfully", "tokens_revoked": revoked_count}
@@ -842,9 +805,9 @@ async def google_ads_callback(
         db.add(ga4_conn)
         db.flush()
 
-    db.commit()
-    connection_id = conn.id
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     ga4_connection_id = ga4_conn.id
+    db.commit()
     logger.info(f"Google Ads+GA4 OAuth connected for org {org_id}, ads={connection_id}, ga4={ga4_connection_id}")
 
     # Run account discovery for both Google Ads and GA4 in background
@@ -1022,8 +985,8 @@ async def ga4_callback(
         db.add(conn)
         db.flush()
 
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
     logger.info(f"GA4 OAuth connected for org {org_id}, connection {connection_id}")
 
     # Run property discovery in background
@@ -1648,6 +1611,21 @@ async def connect_ctm(
             detail="Could not connect to CTM API.",
         )
 
+    # Auto-populate account_id from API response if not explicitly provided.
+    # When no account_id is given we call the agency list endpoint; parse the
+    # first account so that DataSyncJob.account_id is never None.
+    effective_account_id = request.account_id
+    if not effective_account_id:
+        try:
+            data = resp.json()
+            accounts = data.get("accounts", [])
+            if isinstance(accounts, list) and accounts:
+                first_id = accounts[0].get("id")
+                if first_id:
+                    effective_account_id = str(first_id)
+        except Exception:
+            pass  # Non-blocking: leave as None if parse fails
+
     org_id = _get_user_org_id(current_user.id, db)
     now = datetime.utcnow()
 
@@ -1662,7 +1640,7 @@ async def connect_ctm(
     if conn:
         # Reconnect: update existing connection
         conn.set_access_token(auth_token)
-        conn.account_id = request.account_id
+        conn.account_id = effective_account_id
         conn.is_connected = True
         conn.is_healthy = True
         conn.connected_at = now
@@ -1675,7 +1653,7 @@ async def connect_ctm(
             organization_id=org_id,
             connected_by_user_id=current_user.id,
             service="ctm",
-            account_id=request.account_id,
+            account_id=effective_account_id,
             is_connected=True,
             is_healthy=True,
             connected_at=now,
@@ -1694,7 +1672,7 @@ async def connect_ctm(
             organization_id=org_id,
             platform="ctm",
             job_type="historical_backfill",
-            account_id=request.account_id,
+            account_id=effective_account_id,
             status="pending",
             date_start=date.today() - timedelta(days=2 * 365),
             date_end=date.today(),
@@ -1831,8 +1809,9 @@ async def connect_meta_with_token(
         conn.set_access_token(request.access_token)
         db.add(conn)
 
+    db.flush()
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
 
     logger.info(f"Meta Ads connected via token for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 
@@ -2074,8 +2053,9 @@ async def meta_ads_callback(
         conn.set_access_token(access_token)
         db.add(conn)
 
+    db.flush()
+    connection_id = conn.id  # Capture before commit expires the object (RLS hides it on refresh)
     db.commit()
-    connection_id = conn.id
 
     logger.info(f"Meta Ads OAuth connected for org {org_id}, connection {connection_id}, found {len(ad_accounts)} accounts")
 

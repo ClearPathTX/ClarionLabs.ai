@@ -203,7 +203,7 @@ async def get_current_user(
 
     SaaS tokens may have either:
     - Integer sub (new tokens, after auth unification)
-    - UUID sub (legacy tokens, looked up via legacy_saas_user_id)
+    - Integer sub (users.id)
     """
     from loguru import logger
 
@@ -247,16 +247,12 @@ async def get_current_user(
     # Look up user based on token type
     user = None
     if payload.get("type") == "saas_access":
-        # SaaS token — try integer ID first, then legacy UUID lookup
+        # SaaS token — integer sub (users.id)
         try:
             int_id = int(sub)
             user = db.query(User).filter(User.id == int_id).first()
         except (ValueError, TypeError):
             pass
-        if user is None:
-            user = db.query(User).filter(
-                User.legacy_saas_user_id == str(sub)
-            ).first()
     else:
         # Internal token — integer sub
         user = db.query(User).filter(User.id == sub).first()
