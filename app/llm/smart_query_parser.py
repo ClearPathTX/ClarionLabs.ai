@@ -10,10 +10,12 @@ No regex fallback: Returns clarification request on timeout/error instead of gue
 
 import json
 import asyncio
+import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field, asdict
 from enum import Enum
+from uuid import uuid4
 import anthropic
 from loguru import logger
 
@@ -137,7 +139,9 @@ class ParsedQuery:
     ambiguity: Optional[str] = None
     suggested_clarification: Optional[str] = None
     suggested_options: List[str] = field(default_factory=list)
-    parse_method: str = "claude"  # "claude" or "regex"
+    parse_method: str = "claude"  # "claude", "timeout", "error", "parse_error"
+    # Unique ID so callers can link a clarification response back to this parse event
+    parse_log_id: str = field(default_factory=lambda: str(uuid4()))
     # Search query fields
     search_term: Optional[str] = None  # The thing being searched for (e.g., "Image Ad 5")
     search_type: Optional[str] = None  # "creative", "campaign", "ad", "adset"
@@ -158,6 +162,7 @@ class ParsedQuery:
             "suggested_clarification": self.suggested_clarification,
             "suggested_options": self.suggested_options,
             "parse_method": self.parse_method,
+            "parse_log_id": self.parse_log_id,
             "search_term": self.search_term,
             "search_type": self.search_type,
         }
@@ -443,7 +448,9 @@ class SmartQueryParser:
         self,
         query: str,
         available_accounts: List[Dict[str, str]],
-        conversation_context: Optional[Dict] = None
+        conversation_context: Optional[Dict] = None,
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -452,10 +459,14 @@ class SmartQueryParser:
             query: User's natural language query
             available_accounts: List of available Meta accounts [{name, account_id}, ...]
             conversation_context: Optional context from previous messages
+            user_id: User ID for accuracy log attribution
+            organization_id: Organization ID for accuracy log attribution
 
         Returns:
             ParsedQuery with extracted information
         """
+        parse_start = time.time()
+        parsed: Optional[ParsedQuery] = None
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
             sanitized_query = sanitize_user_input(query)
@@ -492,7 +503,6 @@ IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spar
 Parse this query and return ONLY the JSON:"""
 
             # Call Claude with adaptive timeout and track response time
-            import time
             start_time = time.time()
 
             response = await asyncio.wait_for(
@@ -508,17 +518,35 @@ Parse this query and return ONLY the JSON:"""
             parsed_json = self._extract_json(response)
 
             if parsed_json:
-                return self._json_to_parsed_query(query, parsed_json, available_accounts)
+                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts)
             else:
                 logger.warning(f"Failed to parse JSON from Claude response, requesting clarification")
-                return self._build_parse_error_response(query, "Could not understand the response format")
+                parsed = self._build_parse_error_response(query, "Could not understand the response format")
+
+            return parsed
 
         except asyncio.TimeoutError:
             logger.warning(f"Claude parsing timed out after {self.timeout}s, requesting clarification")
-            return self._build_timeout_response(query)
+            parsed = self._build_timeout_response(query)
+            return parsed
         except Exception as e:
             logger.error(f"Error in smart parsing: {e}, requesting clarification")
-            return self._build_error_response(query, str(e))
+            parsed = self._build_error_response(query, str(e))
+            return parsed
+        finally:
+            if parsed is not None:
+                response_time_ms = int((time.time() - parse_start) * 1000)
+                try:
+                    from app.services.parser_accuracy_service import ParserAccuracyService
+                    ParserAccuracyService.log_parse(
+                        parsed=parsed,
+                        response_time_ms=response_time_ms,
+                        platform=self.platform,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                    )
+                except Exception as log_err:
+                    logger.error(f"Parser accuracy logging failed (non-blocking): {log_err}")
 
     async def _call_claude(self, user_message: str) -> str:
         """Call Claude API for parsing."""
