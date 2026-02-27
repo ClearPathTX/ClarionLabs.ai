@@ -28,6 +28,7 @@ celery_app = Celery(
         'app.workers.call_notes_embedding_tasks',
         'app.workers.mac_mini_polling_tasks',
         'app.workers.meta_leads_sync_tasks',
+        'app.workers.google_ads_sync_tasks',
         'app.workers.connection_health_tasks',
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
@@ -234,6 +235,18 @@ celery_app.conf.beat_schedule = {
         'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
         'options': {'expires': 160}  # Expire before next run
+    },
+    # =========================================================================
+    # GOOGLE ADS DATA SYNC (fix for task 86e03jwx5 — stale data)
+    # =========================================================================
+    # Sync campaign + keyword performance for all active Google Ads accounts.
+    # Runs daily at midnight UTC — fetches the last 30 days to catch any gaps.
+    # On first deployment, manually trigger with days_back=90 to backfill.
+    'google-ads-sync-daily': {
+        'task': 'app.workers.google_ads_sync_tasks.sync_google_ads_data',
+        'schedule': crontab(hour=0, minute=30),  # Daily at 00:30 UTC
+        'kwargs': {'days_back': 30},
+        'options': {'expires': 3600}  # 1 hour expiry — skip if previous run still active
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
