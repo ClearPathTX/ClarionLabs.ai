@@ -1319,6 +1319,46 @@ export const Analyst = () => {
                             </div>
                           </div>
                         )}
+
+                        {/* Data Freshness Indicator */}
+                        {message.data.data_freshness && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Freshness:</span>
+                            <div className="flex items-center gap-3 flex-wrap">
+                              {/* Status pill */}
+                              {message.data.data_freshness.freshness_status === 'fresh' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/15 border border-green-500/40 text-green-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]"></span>
+                                  Synced today
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data may be stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'very_stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/15 border border-red-500/40 text-red-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-red-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data is very stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'unknown' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-500/15 border border-gray-500/40 text-gray-400">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                                  Freshness unknown
+                                </span>
+                              )}
+                              {/* Last synced timestamp */}
+                              {message.data.data_freshness.latest_data_date && (
+                                <span className="text-xs text-gray-500">
+                                  Latest data: {message.data.data_freshness.latest_data_date}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
 

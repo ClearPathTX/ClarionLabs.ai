@@ -146,6 +146,11 @@ When `admit_attribution` data is present, this is the most valuable data availab
 - Highlight keywords/search terms that produced admits — these deserve budget increases.
 - Note that attribution requires a GCLID match, so not all leads will have attribution data.
 
+## Data Freshness
+- **Data freshness**: When the data was last synced from Google Ads
+- If `data_freshness.freshness_warning` is present, mention it briefly at the start of your response (e.g., "Note: Data is X days old — recommendations reflect the most recent available data.")
+- Always note the date range being analyzed
+
 ## Context:
 You have access to Google Ads data including:
 - Campaign performance (impressions, clicks, CTR, conversions, cost, ROAS)
