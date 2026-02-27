@@ -58,6 +58,25 @@ const MEDIA_GENERATOR_WELCOME_MESSAGE: Message = {
   timestamp: new Date(),
 }
 
+// Suggested starter queries shown as chips when the conversation is fresh
+export const SUGGESTED_QUERIES = [
+  "How are all facilities doing this month?",
+  "Which keywords are wasting money with no calls?",
+  "Compare Meta vs Google for Forward Recovery",
+  "What's our CPL on Instagram this month?",
+  "What's the admission rate for last month?",
+  "Which campaigns have the worst performance?",
+]
+
+export const MEDIA_GENERATOR_SUGGESTED_QUERIES = [
+  "How are my Facebook ads performing?",
+  "How are my Instagram story ads performing?",
+  "Show me demographic breakdown for Meta ads",
+  "Which Meta campaigns have the best performance?",
+  "What's our cost per lead this week?",
+  "Which Meta creatives are driving the most leads?",
+]
+
 // Parse recommendations from AI response and save them
 const parseAndSaveRecommendations = async (
   responseText: string,
@@ -1348,6 +1367,22 @@ export const Analyst = () => {
                         <X className="w-3.5 h-3.5 text-gray-400 hover:text-red-400" />
                       </button>
                     </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Suggested Query Chips — visible only on a fresh conversation */}
+              {messages.length === 1 && !isTyping && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {(isMediaGenerator ? MEDIA_GENERATOR_SUGGESTED_QUERIES : SUGGESTED_QUERIES).map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      onClick={() => handleSend(suggestion)}
+                      className="px-3 py-1.5 text-xs text-cyan-300 bg-navy-800/60 border border-cyan-500/25 rounded-full hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-200 transition-all duration-200 truncate max-w-[260px]"
+                      title={suggestion}
+                    >
+                      {suggestion}
+                    </button>
                   ))}
                 </div>
               )}
