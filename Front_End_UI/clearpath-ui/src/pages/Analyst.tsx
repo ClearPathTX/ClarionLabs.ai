@@ -660,7 +660,7 @@ export const Analyst = () => {
         assistantMessage = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: response.response,
+          content: response.response ?? '',
           timestamp: new Date(),
           data: response.data_summary as unknown as InsightResponse['data_summary'],
         }
