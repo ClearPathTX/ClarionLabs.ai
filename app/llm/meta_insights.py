@@ -235,6 +235,8 @@ class MetaInsightsMixin:
             )
 
             # 9. Build response summary
+            _meta_campaigns = meta_data.get("campaigns", [])
+            _meta_summary = meta_data.get("summary", {})
             data_summary = {
                 "time_period_days": days,
                 "date_range": {
@@ -242,13 +244,20 @@ class MetaInsightsMixin:
                     "end": end_date.isoformat()
                 },
                 "accounts_analyzed": len(meta_data.get("accounts", [])),
-                "campaigns_analyzed": len(meta_data.get("campaigns", [])),
+                "campaigns_analyzed": len(_meta_campaigns),
                 "ads_analyzed": len(meta_data.get("ads", [])),
                 "demographics_available": len(meta_data.get("demographics", [])) > 0,
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "data_sources": meta_data.get("data_sources", []),
-                "summary_metrics": meta_data.get("summary", {})
+                "summary_metrics": _meta_summary,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(meta_data.get("ads", [])) or len(_meta_campaigns),
+                    campaigns_analyzed=len(_meta_campaigns),
+                    days=days,
+                    has_cost_data=bool(_meta_summary.get("total_spend") or _meta_summary.get("total_cost")),
+                    has_conversion_data=bool(_meta_summary.get("total_leads") or _meta_summary.get("total_conversions")),
+                ),
             }
 
             return {
@@ -642,22 +651,34 @@ class MetaInsightsMixin:
             )
 
             # 15. Build response with parsed query info for transparency
+            _smart_meta_campaigns = meta_data.get("campaigns", [])
+            _smart_meta_summary = meta_data.get("summary", {})
+            _smart_meta_days = (end_date - start_date).days
+            _smart_warnings = meta_data.get("data_warnings") or []
             data_summary = {
-                "time_period_days": (end_date - start_date).days,
+                "time_period_days": _smart_meta_days,
                 "date_range": {
                     "start": start_date.isoformat(),
                     "end": end_date.isoformat()
                 },
                 "accounts_analyzed": len(meta_data.get("accounts", [])),
-                "campaigns_analyzed": len(meta_data.get("campaigns", [])),
+                "campaigns_analyzed": len(_smart_meta_campaigns),
                 "ads_analyzed": len(meta_data.get("ads", [])),
                 "demographics_available": len(meta_data.get("demographics", [])) > 0,
                 "creatives_available": len(meta_data.get("creatives", [])) > 0,
                 "compared_with_google": google_data is not None,
                 "data_sources": meta_data.get("data_sources", []),
-                "summary_metrics": meta_data.get("summary", {}),
+                "summary_metrics": _smart_meta_summary,
                 "data_freshness": meta_data.get("data_freshness"),
-                "data_warnings": meta_data.get("data_warnings")
+                "data_warnings": _smart_warnings,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(meta_data.get("ads", [])) or len(_smart_meta_campaigns),
+                    campaigns_analyzed=len(_smart_meta_campaigns),
+                    days=_smart_meta_days,
+                    has_cost_data=bool(_smart_meta_summary.get("total_spend") or _smart_meta_summary.get("total_cost")),
+                    has_conversion_data=bool(_smart_meta_summary.get("total_leads") or _smart_meta_summary.get("total_conversions")),
+                    data_warnings=_smart_warnings if isinstance(_smart_warnings, list) else None,
+                ),
             }
 
             return {
