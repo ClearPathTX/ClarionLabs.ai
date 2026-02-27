@@ -1546,57 +1546,6 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             "timestamp": datetime.utcnow().isoformat()
         }
 
-    async def _fetch_campaign_data_by_dates(
-        self,
-        campaign_ids: Optional[List[int]] = None,
-        start_date: datetime.date = None,
-        end_date: datetime.date = None
-    ) -> List[Dict[str, Any]]:
-        """
-        Fetch campaign data for specific date range.
-
-        Args:
-            campaign_ids: Optional list of campaign IDs
-            start_date: Start date for data
-            end_date: End date for data
-
-        Returns:
-            List of campaign data dictionaries
-        """
-        from app.models.sqlalchemy_models import CampaignPerformance
-
-        try:
-            query = self.db.query(CampaignPerformance).filter(
-                CampaignPerformance.date >= start_date,
-                CampaignPerformance.date <= end_date
-            )
-
-            if campaign_ids:
-                query = query.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
-
-            campaigns = query.all()
-
-            return [
-                {
-                    "campaign_id": c.campaign_id,
-                    "campaign_name": c.campaign_name,
-                    "date": c.date.isoformat() if c.date else None,
-                    "impressions": c.impressions,
-                    "clicks": c.clicks,
-                    "conversions": c.conversions,
-                    "cost": float(c.cost) if c.cost else 0,
-                    "conversion_value": float(c.conversion_value) if c.conversion_value else 0,
-                    "ctr": float(c.clicks / c.impressions * 100) if c.impressions > 0 else 0,
-                    "cpa": float(c.cost / c.conversions) if c.conversions > 0 else 0,
-                    "roas": float(c.conversion_value / c.cost) if c.cost > 0 else 0
-                }
-                for c in campaigns
-            ]
-
-        except Exception as e:
-            logger.error(f"Error fetching campaign data by dates: {str(e)}")
-            return []
-
     async def _fetch_campaign_data(
         self,
         campaign_ids: Optional[List[int]] = None,
@@ -1636,11 +1585,11 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     "impressions": c.impressions,
                     "clicks": c.clicks,
                     "conversions": c.conversions,
-                    "cost": float(c.cost) if c.cost else 0,
+                    "cost": float(c.cost_micros) / 1_000_000 if c.cost_micros else 0,
                     "conversion_value": float(c.conversion_value) if c.conversion_value else 0,
                     "ctr": float(c.clicks / c.impressions * 100) if c.impressions > 0 else 0,
-                    "cpa": float(c.cost / c.conversions) if c.conversions > 0 else 0,
-                    "roas": float(c.conversion_value / c.cost) if c.cost > 0 else 0
+                    "cpa": float(c.cost_micros) / 1_000_000 / c.conversions if c.cost_micros and c.conversions else 0,
+                    "roas": float(c.conversion_value) / (float(c.cost_micros) / 1_000_000) if c.cost_micros and c.conversion_value else 0
                 }
                 for c in campaigns
             ]
@@ -1696,7 +1645,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     "impressions": k.impressions,
                     "clicks": k.clicks,
                     "conversions": k.conversions,
-                    "cost": float(k.cost) if k.cost else 0,
+                    "cost": float(k.cost_micros) / 1_000_000 if k.cost_micros else 0,
                     "quality_score": k.quality_score,
                     "ctr": float(k.clicks / k.impressions * 100) if k.impressions > 0 else 0,
                     "conversion_rate": float(k.conversions / k.clicks * 100) if k.clicks > 0 else 0
