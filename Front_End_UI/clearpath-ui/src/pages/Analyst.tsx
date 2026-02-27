@@ -681,32 +681,57 @@ export const Analyst = () => {
           attributionDisclaimer: response.attribution_disclaimer,
         }
       } else if (platform === 'meta') {
-        // Meta (Facebook/Instagram) Ads analysis
+        // Meta (Facebook/Instagram) Ads analysis — smart endpoint with clarification support
         console.log('📱 Meta Ads query detected')
-        const response = await metaAnalystApi.generateInsight({
-          message: messageText,
+        const response = await metaAnalystApi.generateSmartInsight({
+          message: pendingQuery || messageText,
           days: lookbackDays,
           conversation_history: conversationHistory,
+          clarification_response: pendingClarification ? {
+            type: pendingClarification.type,
+            selected: messageText
+          } : undefined,
         }, abortController.signal)
 
-        assistantMessage = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: response.response,
-          timestamp: new Date(),
-          data: {
-            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
-            days_analyzed: response.data_summary.time_period_days,
-            campaigns_analyzed: response.data_summary.campaigns_analyzed,
-            total_leads: response.data_summary.total_leads,
-            data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
-            metrics: {
-              total_cost: response.data_summary.total_spend,
-              total_impressions: response.data_summary.total_impressions,
-              total_clicks: response.data_summary.total_clicks,
-              overall_ctr: response.data_summary.overall_ctr,
-            }
-          } as InsightResponse['data_summary'],
+        // Check if clarification is needed
+        if (response.needs_clarification && response.clarification) {
+          console.log('🤔 Meta clarification needed:', response.clarification.question)
+          setPendingClarification(response.clarification)
+          setPendingQuery(messageText)
+
+          assistantMessage = {
+            id: (Date.now() + 1).toString(),
+            role: 'assistant',
+            content: response.clarification.question,
+            timestamp: new Date(),
+            clarificationOptions: response.clarification.options,
+            clarificationType: response.clarification.type,
+          }
+        } else {
+          // Clear any pending clarification
+          setPendingClarification(null)
+          setPendingQuery(null)
+
+          const ds = response.data_summary
+          assistantMessage = {
+            id: (Date.now() + 1).toString(),
+            role: 'assistant',
+            content: response.response || 'No response generated.',
+            timestamp: new Date(),
+            data: ds ? {
+              date_range: `${ds.date_range.start} to ${ds.date_range.end}`,
+              days_analyzed: ds.time_period_days,
+              campaigns_analyzed: ds.campaigns_analyzed,
+              total_leads: ds.total_leads,
+              data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
+              metrics: {
+                total_cost: ds.total_spend,
+                total_impressions: ds.total_impressions,
+                total_clicks: ds.total_clicks,
+                overall_ctr: ds.overall_ctr,
+              }
+            } as InsightResponse['data_summary'] : undefined,
+          }
         }
       } else {
         // Google Ads analysis (default) - using smart endpoint with clarification support
