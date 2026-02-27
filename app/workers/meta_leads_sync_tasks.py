@@ -88,6 +88,15 @@ def sync_meta_leads(self, days_back: int = 3):
                 except Exception:
                     pass
 
+            # Notify AI Analyst cache that new data has landed so FastAPI
+            # workers flush their in-process caches on the next query.
+            if synced > 0:
+                try:
+                    from app.llm.fetch_cache import notify_data_written
+                    notify_data_written()
+                except Exception as exc:
+                    logger.debug(f"[FetchCache] notify_data_written failed (non-fatal): {exc}")
+
             return {
                 "status": "success",
                 "synced": synced,
