@@ -514,6 +514,23 @@ class GoogleInsightsMixin:
             if truncation_warnings:
                 context["data_truncation_notes"] = truncation_warnings
 
+            # 10c. Inject campaign status summary so Claude uses accurate counts
+            campaign_perf = comprehensive_data.get("campaign_performance", [])
+            if campaign_perf:
+                enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
+                paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
+                removed = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") not in ("ENABLED", "PAUSED", None)]
+                context["campaign_status_summary"] = {
+                    "IMPORTANT": "Use these EXACT counts when describing how many campaigns are active/running/paused",
+                    "total_campaigns_with_data": len(campaign_perf),
+                    "enabled_count": len(enabled),
+                    "paused_count": len(paused),
+                    "enabled_campaigns": enabled,
+                    "paused_campaigns": paused,
+                    "removed_campaigns": removed,
+                    "note": f"Only the {len(enabled)} ENABLED campaigns are currently running/serving ads. The {len(paused)} PAUSED campaigns are NOT running."
+                }
+
             # 11. Build data_sources list for the prompt
             data_sources = []
             if 'campaign_performance' in comprehensive_data or 'google_ads_data' in comprehensive_data:
@@ -1163,33 +1180,49 @@ search_term_analysis
                 clarification_type = clarification_response.get("type", "facility")
 
                 if selected_value and clarification_type == "facility":
-                    # User selected a facility - create ParsedQuery directly
-                    # Find the facility in available accounts
-                    matched_facility = None
-                    matched_account_id = None
+                    # Re-parse the original query to preserve date/intent context, then
+                    # override only the facility field with the user's explicit selection.
+                    # This is consistent with how "date" and "metric" types are handled and
+                    # ensures the original date range (e.g. "last 7 days") is never discarded.
+                    logger.info(f"Clarification resolved: facility selected='{selected_value}'")
+                    base = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    )
 
-                    for acc in available_accounts:
-                        # Match by value (account_id) or label (name)
-                        if selected_value == acc["account_id"] or selected_value.lower() == acc["name"].lower():
-                            matched_facility = acc["name"]
-                            matched_account_id = acc["account_id"]
-                            break
-
-                    if matched_facility:
-                        logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
-                        # Create ParsedQuery from clarification response
-                        parsed = ParsedQuery(
-                            raw_query=user_message,
-                            facilities=[matched_facility],
-                            account_ids=[matched_account_id],
-                            metrics=["performance"],
-                            date_range=DateRange(type="relative", value="last_30_days"),
-                            intent="performance",
-                            confidence=0.95,  # High confidence since user explicitly selected
-                            parse_method="clarification",
-                        )
+                    # Handle "all facilities / all campaigns" selections
+                    all_aliases = {"all", "all facilities", "all campaigns", "all accounts", "every facility"}
+                    if selected_value.lower() in all_aliases:
+                        logger.info("Clarification resolved: all facilities selected")
+                        base.facilities = []
+                        base.account_ids = []
                     else:
-                        logger.warning(f"Clarification value not matched: {selected_value}")
+                        # Try to match specific facility by account_id or name
+                        matched_facility = None
+                        matched_account_id = None
+                        for acc in available_accounts:
+                            if selected_value == acc["account_id"] or selected_value.lower() == acc["name"].lower():
+                                matched_facility = acc["name"]
+                                matched_account_id = acc["account_id"]
+                                break
+
+                        if matched_facility:
+                            logger.info(f"Clarification resolved: facility={matched_facility}, account_id={matched_account_id}")
+                            base.facilities = [matched_facility]
+                            base.account_ids = [matched_account_id]
+                        else:
+                            # Unknown value — treat as "all facilities" to avoid re-triggering
+                            # the same clarification question (infinite loop prevention).
+                            logger.warning(f"Clarification facility value not matched: '{selected_value}', defaulting to all facilities")
+                            base.facilities = []
+                            base.account_ids = []
+
+                    # Always clear facility ambiguity — the user has explicitly answered
+                    base.ambiguity = None
+                    base.confidence = 0.95
+                    base.parse_method = "clarification"
+                    parsed = base
 
                 elif selected_value and clarification_type == "date":
                     # Re-parse the original query to preserve facility context, then
@@ -1354,10 +1387,34 @@ search_term_analysis
                 }
             }
 
+            # 12b. Build campaign status note for the system prompt
+            campaign_perf = comprehensive_data.get("campaign_performance", [])
+            smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+            if campaign_perf:
+                enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
+                paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
+                if paused:
+                    enabled_list = "\n".join(f"  - {n}" for n in enabled)
+                    paused_list = "\n".join(f"  - {n}" for n in paused)
+                    smart_system_prompt += f"""
+
+## ⚠️ CAMPAIGN STATUS FOR THIS RESPONSE — MANDATORY:
+The data includes {len(campaign_perf)} campaigns total, but their statuses differ:
+
+ENABLED (actively running — count these as "active" or "running"):
+{enabled_list}
+
+PAUSED (NOT running — do NOT call these active or running):
+{paused_list}
+
+RULE: When asked "what's running" or "what's active", say "{len(enabled)} active campaigns" (ENABLED only).
+Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
+You MAY mention the {len(paused)} paused campaigns separately as context."""
+
             # 13. Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                system_prompt=smart_system_prompt,
                 context_data=context,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/google/smart",

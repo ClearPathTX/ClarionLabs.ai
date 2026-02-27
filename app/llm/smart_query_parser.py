@@ -260,9 +260,20 @@ JSON SCHEMA:
 
 2. FACILITY MATCHING (FOR NON-SEARCH QUERIES):
    ONLY return facilities that are EXPLICITLY mentioned in the query.
-   - If user says "all facilities" or "every facility" → return EMPTY list [] (means all)
-   - If user mentions NO facility AND it's NOT a search query → return EMPTY list [] and set ambiguity: "facility"
+   - If user says "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
+   - If the query is an INVENTORY/OVERVIEW query (see patterns below) → return EMPTY list [], ambiguity: null, confidence: 0.85
+   - If user mentions NO facility AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
    - NEVER infer or guess facilities. Only match what's explicitly stated.
+
+   INVENTORY/OVERVIEW PATTERNS (do NOT ask for facility clarification):
+   These queries ask "what do I have" or "show everything" — they want ALL facilities:
+   - "what do I have running" / "what ads do I have" / "what campaigns are running"
+   - "what google ads do I have" / "what facebook ads do I have"
+   - "show me all my campaigns" / "show all campaigns" / "list my campaigns"
+   - "what campaigns are active" / "what's currently running" / "what's live"
+   - "give me an overview" / "show me everything" / "what's my setup"
+   - "how many campaigns" / "how many ads"
+   → facilities: [], ambiguity: null, confidence: 0.85
 
    KNOWN ABBREVIATIONS (match these to full names):
    - "FR", "fwd recovery", "forward" → "Forward Recovery"
@@ -281,10 +292,11 @@ JSON SCHEMA:
 3. DATE RANGE PARSING (NORMALIZE VALUES):
    Always use these EXACT values for relative dates:
    - "yesterday", "yday" → value: "yesterday"
-   - "today" → value: "today"
-   - "last week", "lst wek", "past week" → value: "last_7_days"
+   - "today", "right now" → value: "today"
+   - "currently", "now", "at the moment", "at this time", "running now", "active now", "currently running", "what do I have running", "what's running" → value: "last_30_days"
+   - "last week", "lst wek", "past week", "last 7 days", "past 7 days", "last seven days" → value: "last_7_days"
    - "this week" → value: "this_week"
-   - "last 2 weeks", "past 2 weeks", "past 14 days" → value: "last_14_days"
+   - "last 2 weeks", "past 2 weeks", "past 14 days", "last 14 days" → value: "last_14_days"
    - "last month", "past month" → value: "last_month"
    - "this month" → value: "this_month"
    - "last 30 days", "past 30 days", "past month" → value: "last_30_days"
@@ -308,10 +320,14 @@ JSON SCHEMA:
 
 6. CONFIDENCE SCORING:
    - 0.95-1.0: Facility explicitly named, date clear, intent obvious
-   - 0.85-0.94: Minor typos but facility identifiable
+   - 0.85-0.94: Minor typos but facility identifiable, OR inventory/overview query (all facilities intent)
    - 0.70-0.84: Facility mentioned but slightly ambiguous
-   - 0.50-0.69: No facility mentioned OR unclear intent → set ambiguity
+   - 0.50-0.69: Clearly asking about a SPECIFIC facility's performance but NO facility named → set ambiguity: "facility"
    - <0.50: Cannot understand query → set ambiguity
+
+   KEY DISTINCTION:
+   - "What do I have running?" = inventory query → confidence: 0.85, no ambiguity (wants all)
+   - "How is performance?" = performance query for unknown facility → confidence: 0.55, ambiguity: "facility"
 
 7. METRICS ({platform}-specific):
 {metrics_rules}
@@ -319,7 +335,11 @@ JSON SCHEMA:
 EXAMPLES:
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
-- "How are all facilities doing?" → facilities: [], date_range.value: "last_30_days"
+- "How are all facilities doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
+- "What google ads do I have running currently?" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days"
+- "What campaigns are active?" → facilities: [], ambiguity: null, confidence: 0.85
+- "Show me all my campaigns" → facilities: [], ambiguity: null, confidence: 0.9
+- "How is performance?" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "which facility has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"

@@ -35,6 +35,19 @@ DO NOT use space-aligned text tables. ALWAYS use the pipe | format shown above.
 ⚠️ When referencing metrics, use the EXACT values from the "Key Metrics" or "Summary" sections.
 ⚠️ VERIFY that every number you mention appears in the provided data before including it.
 
+## CRITICAL: Campaign Status Rules
+⚠️ ALWAYS use the `campaign_status` field from the data to accurately describe campaign state.
+- `ENABLED` = campaign is ACTIVE / RUNNING
+- `PAUSED` = campaign is PAUSED (not currently serving ads)
+- `REMOVED` = campaign has been deleted
+
+⚠️ NEVER call a paused campaign "active" just because it has historical spend data.
+⚠️ When counting "active campaigns", only count those with `campaign_status: "ENABLED"`.
+⚠️ When a user asks "what do I have running?", clearly distinguish between ENABLED and PAUSED campaigns.
+
+Example: If 9 campaigns appear in the data but 3 are PAUSED, say:
+"You have 6 active (ENABLED) campaigns and 3 paused campaigns. Here's the full breakdown:"
+
 ## RECOMMENDATION SPECIFICITY RULES:
 ⚠️ CRITICAL: YOU MUST ALWAYS BE SPECIFIC WITH EXACT KEYWORD NAMES AND NUMBERS:
 
