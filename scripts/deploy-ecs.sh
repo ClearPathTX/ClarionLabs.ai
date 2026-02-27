@@ -93,11 +93,12 @@ fi
 # Register task definitions and deploy (backend + celery only, not frontend)
 BACKEND_TASK_DEF=""
 CELERY_TASK_DEF=""
+CELERY_BEAT_TASK_DEF=""
 
 if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
   echo "--- Registering backend task definition ---"
   BACKEND_TASK_DEF=$(aws ecs register-task-definition \
-    --cli-input-json file://ecs-task-defs/clearpath-backend.json \
+    --cli-input-json file://ecs-task-defs/clearpath-backend${SUFFIX}.json \
     --region $REGION \
     --query 'taskDefinition.taskDefinitionArn' \
     --output text)
@@ -105,13 +106,21 @@ if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
 fi
 
 if [[ "$SERVICE" == "all" || "$SERVICE" == "celery" ]]; then
-  echo "--- Registering celery task definition ---"
+  echo "--- Registering celery worker task definition ---"
   CELERY_TASK_DEF=$(aws ecs register-task-definition \
-    --cli-input-json file://ecs-task-defs/clearpath-celery.json \
+    --cli-input-json file://ecs-task-defs/clearpath-celery${SUFFIX}.json \
     --region $REGION \
     --query 'taskDefinition.taskDefinitionArn' \
     --output text)
   echo "Registered: $CELERY_TASK_DEF"
+
+  echo "--- Registering celery beat task definition ---"
+  CELERY_BEAT_TASK_DEF=$(aws ecs register-task-definition \
+    --cli-input-json file://ecs-task-defs/clearpath-celery-beat${SUFFIX}.json \
+    --region $REGION \
+    --query 'taskDefinition.taskDefinitionArn' \
+    --output text)
+  echo "Registered: $CELERY_BEAT_TASK_DEF"
 fi
 
 SERVICES_TO_UPDATE=()
@@ -128,7 +137,9 @@ if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
     TASK_DEF_ARG=""
     if [[ "$svc" == *"backend"* && -n "$BACKEND_TASK_DEF" ]]; then
       TASK_DEF_ARG="--task-definition $BACKEND_TASK_DEF"
-    elif [[ "$svc" == *"celery"* && -n "$CELERY_TASK_DEF" ]]; then
+    elif [[ "$svc" == "clearpath-celery-beat"* && -n "$CELERY_BEAT_TASK_DEF" ]]; then
+      TASK_DEF_ARG="--task-definition $CELERY_BEAT_TASK_DEF"
+    elif [[ "$svc" == "clearpath-celery"* && -n "$CELERY_TASK_DEF" ]]; then
       TASK_DEF_ARG="--task-definition $CELERY_TASK_DEF"
     fi
     aws ecs update-service --cluster $CLUSTER --service $svc $TASK_DEF_ARG --force-new-deployment --region $REGION --no-cli-pager

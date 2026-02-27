@@ -84,6 +84,7 @@ class ConversationSummary(BaseModel):
     last_message_at: Optional[datetime] = None
     unread_count: int = 0
     total_messages: int = 0
+    conversation_status: str = "new"  # "new" | "replied" | "no_reply"
 
 
 class ConversationListResponse(BaseModel):
