@@ -111,6 +111,7 @@ interface LeadConversation {
   last_message_at: string | null
   unread_count: number
   total_messages: number
+  conversation_status: string  // "new" | "replied" | "no_reply"
 }
 
 interface Message {
@@ -330,24 +331,18 @@ export const SMSInbox = () => {
   }
 
   const getConversationStatus = (conv: LeadConversation): string => {
-    if (!conv.last_message) return 'new'
-    if (conv.last_message.direction === 'inbound') return 'replied'
-    if (conv.unread_count > 0) return 'replied'
-    return 'no_reply'
+    return conv.conversation_status || 'new'
   }
 
   const filteredConversations = conversations.filter(conv => {
-    const matchesSearch = !searchTerm ||
+    if (!searchTerm) return true
+    return (
       conv.lead.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       conv.lead.phone_number.includes(searchTerm) ||
       conv.lead.facility_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       conv.lead.campaign_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       conv.lead.ad_name?.toLowerCase().includes(searchTerm.toLowerCase())
-
-    const status = getConversationStatus(conv)
-    const matchesStatus = statusFilter === 'all' || status === statusFilter
-
-    return matchesSearch && matchesStatus
+    )
   })
 
   const getStatusBadge = (status: string) => {
