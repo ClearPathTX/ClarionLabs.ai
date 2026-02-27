@@ -21,6 +21,8 @@ from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
 from app.llm.conversation_context import ConversationContext
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
+from app.llm.tracer import llm_tracer, StatusCode, Status
+from opentelemetry import context as otel_context, trace as otel_trace
 
 
 def _fetch_recent_anomalies(
@@ -150,7 +152,18 @@ class MetaInsightsMixin:
         Returns:
             Dictionary with insight response and metadata
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "meta",
+                    "llm.request_type": "meta_insight",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Generating Meta insight: accounts={account_ids}, campaigns={campaign_ids}, "
                        f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
 
@@ -173,14 +186,23 @@ class MetaInsightsMixin:
             start_date = end_date - timedelta(days=days)
 
             # 4. Fetch Meta data
-            meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
-                account_ids=account_ids,
-                campaign_ids=campaign_ids,
-                start_date=start_date,
-                end_date=end_date,
-                include_demographics=meta_context.demographic_breakdown_requested,
-                include_creatives=include_creatives or meta_context.creative_analysis_requested
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "meta")
+                fetch_span.set_attribute("llm.date_range_days", days)
+                fetch_span.set_attribute("llm.account_ids_count",
+                                         len(account_ids) if account_ids else 0)
+                meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+                    account_ids=account_ids,
+                    campaign_ids=campaign_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    include_demographics=meta_context.demographic_breakdown_requested,
+                    include_creatives=include_creatives or meta_context.creative_analysis_requested
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(meta_data.get("campaigns", [])))
+                fetch_span.set_attribute("llm.ads_fetched",
+                                         len(meta_data.get("ads", [])))
 
             logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
                        f"{len(meta_data.get('ads', []))} ads, "
@@ -258,8 +280,16 @@ class MetaInsightsMixin:
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating Meta insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     async def stream_meta_insight(
         self,
@@ -438,7 +468,18 @@ class MetaInsightsMixin:
         Returns:
             Dictionary with insight response, clarification request, or error
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "meta",
+                    "llm.request_type": "meta_insight_smart",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart Meta insight: query='{user_message[:50]}...'")
 
             # 1. Get available Meta accounts for parsing context
@@ -457,11 +498,18 @@ class MetaInsightsMixin:
                 # (The frontend would have collected the user's choice)
 
             # 4. Parse query with Claude-powered smart parser
-            parsed = await self.smart_parser.parse(
-                query=user_message,
-                available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None
-            )
+            with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                parse_span.set_attribute("llm.platform", "meta")
+                parse_span.set_attribute("llm.query_len", len(user_message))
+                parsed = await self.smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None
+                )
+                parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
@@ -522,14 +570,22 @@ class MetaInsightsMixin:
             )
 
             # 10. Fetch Meta data
-            meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
-                account_ids=effective_account_ids,
-                campaign_ids=campaign_ids,
-                start_date=start_date,
-                end_date=end_date,
-                include_demographics=should_include_demographics,
-                include_creatives=should_include_creatives
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "meta")
+                fetch_span.set_attribute("llm.account_ids_count",
+                                         len(effective_account_ids) if effective_account_ids else 0)
+                meta_data = self.meta_data_fetcher.fetch_comprehensive_data(
+                    account_ids=effective_account_ids,
+                    campaign_ids=campaign_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    include_demographics=should_include_demographics,
+                    include_creatives=should_include_creatives
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(meta_data.get("campaigns", [])))
+                fetch_span.set_attribute("llm.ads_fetched",
+                                         len(meta_data.get("ads", [])))
 
             logger.info(f"Meta data fetched: {len(meta_data.get('campaigns', []))} campaigns, "
                        f"{len(meta_data.get('ads', []))} ads")
@@ -670,8 +726,16 @@ class MetaInsightsMixin:
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating smart Meta insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     def _build_clarification_response(
         self,
