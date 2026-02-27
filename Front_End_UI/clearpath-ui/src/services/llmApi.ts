@@ -23,6 +23,14 @@ export interface InsightRequest {
   include_recommendations?: boolean
 }
 
+export interface DataFreshness {
+  latest_data_date: string | null
+  last_synced_at: string | null
+  data_age_hours: number | null
+  freshness_status: 'fresh' | 'stale' | 'very_stale' | 'unknown'
+  freshness_warning: string | null
+}
+
 export interface InsightResponse {
   response: string
   data_summary: {
@@ -44,6 +52,7 @@ export interface InsightResponse {
     total_calls?: number
     total_leads?: number
     keywords_analyzed?: number
+    data_freshness?: DataFreshness
     metrics?: {
       total_impressions?: number
       total_clicks?: number

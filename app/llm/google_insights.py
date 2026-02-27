@@ -71,12 +71,15 @@ class GoogleInsightsMixin:
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
+            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids)
+
             return {
                 "response": response,
                 "data_summary": {
                     "campaigns_analyzed": len(campaign_data) if campaign_data else 0,
                     "time_period_days": days,
-                    "data_points": len(campaign_data) if campaign_data else 0
+                    "data_points": len(campaign_data) if campaign_data else 0,
+                    "data_freshness": data_freshness,
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -136,12 +139,16 @@ class GoogleInsightsMixin:
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
 
+            campaign_ids_for_freshness = [campaign_id] if campaign_id else None
+            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids_for_freshness)
+
             return {
                 "response": response,
                 "data_summary": {
                     "keywords_analyzed": len(keyword_data) if keyword_data else 0,
                     "time_period_days": days,
-                    "campaign_id": campaign_id
+                    "campaign_id": campaign_id,
+                    "data_freshness": data_freshness,
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -661,6 +668,10 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             )
 
             # 14. Build comprehensive data summary
+            data_freshness = self._get_google_data_freshness(
+                campaign_ids=campaign_ids,
+                customer_ids=customer_ids,
+            )
             data_summary = {
                 "facilities_requested": parsed.facilities,
                 "matched_campaigns": matched_campaigns,
@@ -670,6 +681,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 "days_analyzed": days,
                 "metrics_included": metrics_focus,
                 "data_sources_used": data_sources,
+                "data_freshness": data_freshness,
             }
 
             # Add summary metrics from comprehensive data
