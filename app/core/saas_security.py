@@ -70,7 +70,7 @@ def create_saas_access_token(
     Create a JWT access token for SaaS user.
     Default expiry: 30 minutes.
 
-    user_id: Integer ID from unified users table (or legacy UUID string during transition).
+    user_id: Integer ID from the unified users table.
     """
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -132,12 +132,13 @@ def hash_refresh_token(token: str) -> str:
 
 def create_saas_refresh_token(
     db: Session,
-    user_id: str,
+    user_id: int,
     user_agent: Optional[str] = None,
     ip_address: Optional[str] = None
 ) -> str:
     """
     Create and store a refresh token for SaaS user.
+    user_id is the Integer PK from the unified users table.
     Returns the raw token (to send to client).
     """
     raw_token = generate_refresh_token()
@@ -190,7 +191,7 @@ def revoke_refresh_token(db: Session, raw_token: str) -> bool:
     return result > 0
 
 
-def revoke_all_user_tokens(db: Session, user_id: str) -> int:
+def revoke_all_user_tokens(db: Session, user_id: int) -> int:
     """Revoke all refresh tokens for a user (logout from all devices)"""
     result = db.query(SaaSRefreshToken).filter(
         SaaSRefreshToken.user_id == user_id,

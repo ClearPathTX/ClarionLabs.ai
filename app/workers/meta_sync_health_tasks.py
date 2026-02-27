@@ -28,8 +28,8 @@ from app.models.sqlalchemy_models import (
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-# Alert if sync hasn't run successfully in this many minutes (should run every 1 min)
-STALE_THRESHOLD_MINUTES = int(os.getenv("META_SYNC_STALE_THRESHOLD_MINUTES", "5"))
+# Alert if sync hasn't run successfully in this many minutes (runs every 3 min)
+STALE_THRESHOLD_MINUTES = int(os.getenv("META_SYNC_STALE_THRESHOLD_MINUTES", "10"))
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 REDIS_KEY_LAST_RUN = "meta_sync:last_run_at"

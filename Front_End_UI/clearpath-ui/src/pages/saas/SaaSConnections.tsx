@@ -124,6 +124,7 @@ export const SaaSConnections = () => {
   const [showCTMModal, setShowCTMModal] = useState(false)
   const [ctmApiKey, setCtmApiKey] = useState('')
   const [ctmApiSecret, setCtmApiSecret] = useState('')
+  const [ctmAccountId, setCtmAccountId] = useState('')
   const [ctmConnecting, setCtmConnecting] = useState(false)
   const [ctmReconnectId, setCtmReconnectId] = useState<string | null>(null)
 
@@ -227,11 +228,13 @@ export const SaaSConnections = () => {
       await saasApi.connectCTM({
         api_key: ctmApiKey,
         api_secret: ctmApiSecret,
+        account_id: ctmAccountId || undefined,
         connection_id: ctmReconnectId || undefined,
       })
       setShowCTMModal(false)
       setCtmApiKey('')
       setCtmApiSecret('')
+      setCtmAccountId('')
       setCtmReconnectId(null)
       await loadStatus()
     } catch (err) {
@@ -548,6 +551,18 @@ export const SaaSConnections = () => {
                   className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1.5">
+                  Account ID <span className="text-gray-600">(optional — auto-detected if blank)</span>
+                </label>
+                <input
+                  type="text"
+                  value={ctmAccountId}
+                  onChange={e => setCtmAccountId(e.target.value)}
+                  placeholder="e.g. 12345"
+                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 transition-colors"
+                />
+              </div>
             </div>
 
             <div className="flex gap-2.5 mt-5">
@@ -557,6 +572,7 @@ export const SaaSConnections = () => {
                   setShowCTMModal(false)
                   setCtmApiKey('')
                   setCtmApiSecret('')
+                  setCtmAccountId('')
                   setCtmReconnectId(null)
                 }}
               >
