@@ -19,6 +19,8 @@ from app.llm.conversation_context import ConversationContextExtractor, Conversat
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.meta_query_parser import Platform
+from app.llm.tracer import llm_tracer, StatusCode, Status
+from opentelemetry import context as otel_context, trace as otel_trace
 
 
 class GoogleInsightsMixin:
@@ -30,7 +32,8 @@ class GoogleInsightsMixin:
         campaign_ids: Optional[List[int]] = None,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about campaign performance.
@@ -67,19 +70,35 @@ class GoogleInsightsMixin:
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/campaign",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="campaign_insight",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
 
             data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids)
 
+            data_points = len(campaign_data) if campaign_data else 0
+            # Use unique campaign IDs — campaign_data is daily rows, not unique campaigns
+            unique_campaign_count = len(set(
+                c.get("campaign_id") for c in (campaign_data or []) if c.get("campaign_id")
+            ))
+            confidence_score = self._calculate_confidence_score(
+                data_points=data_points,
+                campaigns_analyzed=unique_campaign_count,
+                days=days,
+                has_cost_data=any(c.get("cost") for c in (campaign_data or [])),
+                has_conversion_data=any(c.get("conversions") for c in (campaign_data or [])),
+            )
             return {
                 "response": response,
                 "data_summary": {
-                    "campaigns_analyzed": len(campaign_data) if campaign_data else 0,
+                    "campaigns_analyzed": unique_campaign_count,
                     "time_period_days": days,
-                    "data_points": len(campaign_data) if campaign_data else 0,
+                    "data_points": data_points,
                     "data_freshness": data_freshness,
+                    "confidence_score": confidence_score,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -95,7 +114,8 @@ class GoogleInsightsMixin:
         keyword_ids: Optional[List[int]] = None,
         days: int = 30,
         limit: int = 100,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about keyword performance.
@@ -135,6 +155,7 @@ class GoogleInsightsMixin:
                 context_data=context,
                 endpoint="/llm/insights/keywords",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="keyword_insight",
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
@@ -142,13 +163,24 @@ class GoogleInsightsMixin:
             campaign_ids_for_freshness = [campaign_id] if campaign_id else None
             data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids_for_freshness)
 
+            kw_count = len(keyword_data) if keyword_data else 0
+            confidence_score = self._calculate_confidence_score(
+                data_points=kw_count,
+                campaigns_analyzed=1 if campaign_id else 0,
+                days=days,
+                has_cost_data=any(k.get("cost") for k in (keyword_data or [])),
+                has_conversion_data=any(k.get("conversions") for k in (keyword_data or [])),
+            )
             return {
                 "response": response,
                 "data_summary": {
-                    "keywords_analyzed": len(keyword_data) if keyword_data else 0,
+                    "keywords_analyzed": kw_count,
                     "time_period_days": days,
                     "campaign_id": campaign_id,
                     "data_freshness": data_freshness,
+                    "confidence_score": confidence_score,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -162,6 +194,7 @@ class GoogleInsightsMixin:
         user_message: str,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
@@ -186,7 +219,18 @@ class GoogleInsightsMixin:
         Returns:
             Dictionary with insight response and metadata
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "google",
+                    "llm.request_type": "google_insight_smart",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart insight generation for: {user_message}")
 
             # 1. Get available Google accounts for smart parser context
@@ -203,11 +247,20 @@ class GoogleInsightsMixin:
                 logger.info(f"Conversation context: {self.context_extractor.get_context_summary(conv_context)}")
 
             # 3. Parse query with Claude-powered smart parser
-            parsed = await self.google_smart_parser.parse(
-                query=user_message,
-                available_accounts=available_accounts,
-                conversation_context=conv_context.to_dict() if conv_context.has_context() else None
-            )
+            with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                parse_span.set_attribute("llm.platform", "google")
+                parse_span.set_attribute("llm.query_len", len(user_message))
+                parsed = await self.google_smart_parser.parse(
+                    query=user_message,
+                    available_accounts=available_accounts,
+                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                    user_id=user_id,
+                    organization_id=organization_id,
+                )
+                parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
                        f"method={parsed.parse_method}")
@@ -294,13 +347,24 @@ class GoogleInsightsMixin:
             logger.info("=" * 80)
 
             # 8. Fetch comprehensive data
-            comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
-                campaign_ids=campaign_ids,
-                customer_ids=customer_ids,
-                start_date=start_date,
-                end_date=end_date,
-                metrics_focus=metrics_focus
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "google")
+                fetch_span.set_attribute("llm.date_range_days", days)
+                fetch_span.set_attribute("llm.campaign_ids_count",
+                                         len(campaign_ids) if campaign_ids else 0)
+                fetch_span.set_attribute("llm.customer_ids_count",
+                                         len(customer_ids) if customer_ids else 0)
+                comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=campaign_ids,
+                    customer_ids=customer_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    metrics_focus=metrics_focus
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(comprehensive_data.get("campaign_performance", [])))
+                fetch_span.set_attribute("llm.keywords_fetched",
+                                         len(comprehensive_data.get("keyword_performance", [])))
 
             # 9. Fetch GA4 data if the user's query mentions website/GA4-related terms
             ga4_trigger_terms = {'landing page', 'bounce rate', 'website', 'traffic source',
@@ -663,6 +727,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
@@ -703,6 +768,24 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # 15. Build compact data summary for multi-turn memory (Task 3.3)
             context_memory = ConversationContextExtractor.build_data_summary(comprehensive_data)
             data_summary['context_memory'] = context_memory
+            data_summary['anomaly_detection_available'] = False
+            data_summary['anomaly_detection_warning'] = "Anomaly detection is not yet available for Google Ads."
+
+            # 16. Confidence score based on available data
+            _campaign_list = comprehensive_data.get('campaign_performance') or comprehensive_data.get('google_ads_data') or []
+            _metrics = comprehensive_data.get('summary', {})
+            # campaign_performance is daily rows — compute unique campaign count
+            _unique_campaigns = len(set(
+                c.get('campaign_id') for c in _campaign_list if c.get('campaign_id')
+            ))
+            data_summary['campaigns_analyzed'] = _unique_campaigns
+            data_summary['confidence_score'] = self._calculate_confidence_score(
+                data_points=len(_campaign_list),
+                campaigns_analyzed=_unique_campaigns,
+                days=days,
+                has_cost_data=bool(_metrics.get('total_cost') or _metrics.get('total_spend')),
+                has_conversion_data=bool(_metrics.get('total_conversions') or _metrics.get('total_leads')),
+            )
 
             return {
                 "response": response,
@@ -711,15 +794,24 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating smart insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     async def generate_search_term_insight(
         self,
         user_message: str,
         campaign_ids: Optional[List[int]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -887,6 +979,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/search-terms",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="search_term_insight",
                 extra_data={"campaign_ids": campaign_ids}
             )
@@ -935,7 +1028,8 @@ search_term_analysis
         user_message: str,
         days: int = 30,
         conversation_history: Optional[List[Dict[str, str]]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate general insights without specific campaign/keyword filters.
@@ -968,6 +1062,7 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/general",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="general_insight",
                 extra_data={"days": days}
             )
@@ -976,7 +1071,9 @@ search_term_analysis
                 "response": response,
                 "data_summary": {
                     "time_period_days": days,
-                    "total_campaigns": len(campaign_data) if campaign_data else 0
+                    "total_campaigns": len(campaign_data) if campaign_data else 0,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 },
                 "timestamp": datetime.utcnow().isoformat()
             }
@@ -996,7 +1093,8 @@ search_term_analysis
         include_calls: bool = False,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
-        user_id: Optional[int] = None
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Google Ads with smart parsing and clarification support.
@@ -1021,7 +1119,18 @@ search_term_analysis
         Returns:
             Dictionary with insight response, clarification request, or error
         """
+        _req_span = None
+        _req_token = None
         try:
+            _req_span = llm_tracer.start_span(
+                "llm.request",
+                attributes={
+                    "llm.platform": "google",
+                    "llm.request_type": "google_insight_smart",
+                    "llm.user_id": str(user_id) if user_id else "",
+                }
+            )
+            _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart Google insight: query='{user_message[:50]}...'")
 
             # 1. Get available Google accounts/campaigns for parsing context
@@ -1042,6 +1151,14 @@ search_term_analysis
             parsed = None  # Will be set by clarification or parser
             if clarification_response:
                 logger.info(f"Processing clarification response: {clarification_response}")
+                # If the frontend included the original parse_log_id, mark it as corrected
+                prev_parse_log_id = clarification_response.get("parse_log_id")
+                if prev_parse_log_id:
+                    try:
+                        from app.services.parser_accuracy_service import ParserAccuracyService
+                        ParserAccuracyService.mark_correction(prev_parse_log_id)
+                    except Exception as e:
+                        logger.warning(f"Could not mark parser correction: {e}")
                 selected_value = clarification_response.get("selected")
                 clarification_type = clarification_response.get("type", "facility")
 
@@ -1111,12 +1228,21 @@ search_term_analysis
             # 4. Parse query with Claude-powered smart parser (platform="google")
             # Only parse if we didn't already create ParsedQuery from clarification
             if parsed is None:
-                # Use cached parser instance for better performance
-                parsed = await self.google_smart_parser.parse(
-                    query=user_message,
-                    available_accounts=available_accounts,
-                    conversation_context=conv_context.to_dict() if conv_context.has_context() else None
-                )
+                with llm_tracer.start_as_current_span("llm.parse_query") as parse_span:
+                    parse_span.set_attribute("llm.platform", "google")
+                    parse_span.set_attribute("llm.query_len", len(user_message))
+                    # Use cached parser instance for better performance
+                    parsed = await self.google_smart_parser.parse(
+                        query=user_message,
+                        available_accounts=available_accounts,
+                        conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                    )
+                    parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
+                    parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
+                    parse_span.set_attribute("llm.parse_intent", parsed.intent or "")
+                    parse_span.set_attribute("llm.facilities_count", len(parsed.facilities or []))
 
             logger.info(f"Smart parser result: confidence={parsed.confidence}, "
                        f"facilities={parsed.facilities}, intent={parsed.intent}, "
@@ -1192,13 +1318,21 @@ search_term_analysis
                 logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
 
             # 11. Fetch comprehensive Google data
-            comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
-                campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
-                customer_ids=effective_customer_ids if effective_customer_ids else None,
-                start_date=start_date_dt,
-                end_date=end_date_dt,
-                metrics_focus=metrics_focus
-            )
+            with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
+                fetch_span.set_attribute("llm.platform", "google")
+                fetch_span.set_attribute("llm.date_range_days",
+                                         (end_date_dt - start_date_dt).days)
+                fetch_span.set_attribute("llm.campaign_ids_count", len(effective_campaign_ids))
+                fetch_span.set_attribute("llm.customer_ids_count", len(effective_customer_ids))
+                comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
+                    campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+                    customer_ids=effective_customer_ids if effective_customer_ids else None,
+                    start_date=start_date_dt,
+                    end_date=end_date_dt,
+                    metrics_focus=metrics_focus
+                )
+                fetch_span.set_attribute("llm.campaigns_fetched",
+                                         len(comprehensive_data.get("campaign_performance", [])))
 
             logger.info(f"Google data fetched: campaigns={len(comprehensive_data.get('campaign_performance', []))}")
 
@@ -1228,23 +1362,40 @@ search_term_analysis
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/google/smart",
                 user_id=user_id,
+                organization_id=organization_id,
                 request_type="google_insight_smart",
                 extra_data={"campaign_ids": effective_campaign_ids, "days": (end_date_dt - start_date_dt).days}
             )
 
             # 14. Build response with parsed query info for transparency
+            _smart_campaigns = comprehensive_data.get("campaign_performance", [])
+            _smart_metrics = comprehensive_data.get("summary", {})
+            _smart_days = (end_date_dt - start_date_dt).days
+            # campaign_performance is daily rows — compute unique campaign count
+            _smart_unique_campaigns = len(set(
+                c.get("campaign_id") for c in _smart_campaigns if c.get("campaign_id")
+            ))
             data_summary = {
-                "time_period_days": (end_date_dt - start_date_dt).days,
+                "time_period_days": _smart_days,
                 "date_range": {
                     "start": str(start_date_dt),
                     "end": str(end_date_dt)
                 },
-                "campaigns_analyzed": len(comprehensive_data.get("campaign_performance", [])),
+                "campaigns_analyzed": _smart_unique_campaigns,
                 "keywords_analyzed": len(comprehensive_data.get("keyword_performance", [])) if should_include_keywords else 0,
                 "search_terms_analyzed": len(comprehensive_data.get("search_term_performance", [])) if should_include_search_terms else 0,
                 "calls_analyzed": len(comprehensive_data.get("call_data", {}).get("calls", [])) if should_include_calls else 0,
                 "data_sources": comprehensive_data.get("data_sources", []),
-                "summary_metrics": comprehensive_data.get("summary", {})
+                "summary_metrics": _smart_metrics,
+                "confidence_score": self._calculate_confidence_score(
+                    data_points=len(_smart_campaigns),
+                    campaigns_analyzed=_smart_unique_campaigns,
+                    days=_smart_days,
+                    has_cost_data=bool(_smart_metrics.get("total_cost") or _smart_metrics.get("total_spend")),
+                    has_conversion_data=bool(_smart_metrics.get("total_conversions") or _smart_metrics.get("total_leads")),
+                ),
+                "anomaly_detection_available": False,
+                "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
             }
 
             return {
@@ -1257,8 +1408,16 @@ search_term_analysis
             }
 
         except Exception as e:
+            if _req_span:
+                _req_span.record_exception(e)
+                _req_span.set_status(Status(StatusCode.ERROR, str(e)))
             logger.error(f"Error generating smart Google insight: {str(e)}")
             raise
+        finally:
+            if _req_span:
+                if _req_token:
+                    otel_context.detach(_req_token)
+                _req_span.end()
 
     def _build_google_clarification_response(
         self,
