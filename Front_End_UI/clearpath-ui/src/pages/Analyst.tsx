@@ -75,30 +75,20 @@ const parseAndSaveRecommendations = async (
   let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
   let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
 
-  // If no campaign from data, try to extract from text
-  if (!campaignName) {
-    const campaignPatterns = [
-      /ForwardRecovery|Forward Recovery/gi,
-      /WellnessHaven|Wellness Haven/gi,
-      /(?:for|campaign:|analyzing)\s+([A-Z][A-Za-z]+(?:\s+[A-Za-z]+)*)/i
-    ]
-
-    for (const pattern of campaignPatterns) {
-      const match = responseText.match(pattern)
-      if (match) {
-        campaignName = match[1] || match[0]
-        // Map known campaign names to IDs (using actual IDs from database)
-        const knownCampaigns: Record<string, number> = {
-          'ForwardRecovery': 23027192055,
-          'Forward Recovery': 23027192055,
-          'ForwardRecovery|CPTS | Search Campaign': 23027192055,
-          'Golden Road Recovery': 20941867162,
-          'Golden Road Recovery | CPTS': 20941867162,
-        }
-        campaignId = knownCampaigns[campaignName] || campaignId
-        break
-      }
+  // Only extract facility from text if a single specific facility was requested
+  // For multi-facility / all-facility queries, leave campaignName null to avoid
+  // incorrectly stamping the first mentioned facility onto every recommendation
+  const facilitiesRequested = dataSummary?.facilities_requested
+  const isSingleFacilityQuery = facilitiesRequested && facilitiesRequested.length === 1
+  if (!campaignName && isSingleFacilityQuery) {
+    const facilityName = facilitiesRequested[0]
+    const knownCampaigns: Record<string, number> = {
+      'ForwardRecovery': 23027192055,
+      'Forward Recovery': 23027192055,
+      'Golden Road Recovery': 20941867162,
     }
+    campaignName = facilityName
+    campaignId = knownCampaigns[facilityName] || campaignId
   }
 
   // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
@@ -264,8 +254,8 @@ const parseAndSaveRecommendations = async (
         id: savedId,
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
 
@@ -276,8 +266,8 @@ const parseAndSaveRecommendations = async (
       parsedRecommendations.push({
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
     }
@@ -910,7 +900,11 @@ export const Analyst = () => {
     const items: string[] = []
 
     if (data.date_range) {
-      items.push(`📅 ${data.date_range}`)
+      const dr = data.date_range as unknown
+      const dateStr = typeof dr === 'object' && dr !== null && 'start' in dr
+        ? `${(dr as {start: string; end: string}).start} to ${(dr as {start: string; end: string}).end}`
+        : String(dr)
+      items.push(`📅 ${dateStr}`)
     }
 
     if (data.facilities_requested && data.facilities_requested.length > 0) {

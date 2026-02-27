@@ -450,6 +450,23 @@ class GoogleInsightsMixin:
             if truncation_warnings:
                 context["data_truncation_notes"] = truncation_warnings
 
+            # 10c. Inject campaign status summary so Claude uses accurate counts
+            campaign_perf = comprehensive_data.get("campaign_performance", [])
+            if campaign_perf:
+                enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
+                paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
+                removed = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") not in ("ENABLED", "PAUSED", None)]
+                context["campaign_status_summary"] = {
+                    "IMPORTANT": "Use these EXACT counts when describing how many campaigns are active/running/paused",
+                    "total_campaigns_with_data": len(campaign_perf),
+                    "enabled_count": len(enabled),
+                    "paused_count": len(paused),
+                    "enabled_campaigns": enabled,
+                    "paused_campaigns": paused,
+                    "removed_campaigns": removed,
+                    "note": f"Only the {len(enabled)} ENABLED campaigns are currently running/serving ads. The {len(paused)} PAUSED campaigns are NOT running."
+                }
+
             # 11. Build data_sources list for the prompt
             data_sources = []
             if 'campaign_performance' in comprehensive_data or 'google_ads_data' in comprehensive_data:
@@ -1236,10 +1253,34 @@ search_term_analysis
                 }
             }
 
+            # 12b. Build campaign status note for the system prompt
+            campaign_perf = comprehensive_data.get("campaign_performance", [])
+            smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+            if campaign_perf:
+                enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
+                paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
+                if paused:
+                    enabled_list = "\n".join(f"  - {n}" for n in enabled)
+                    paused_list = "\n".join(f"  - {n}" for n in paused)
+                    smart_system_prompt += f"""
+
+## ⚠️ CAMPAIGN STATUS FOR THIS RESPONSE — MANDATORY:
+The data includes {len(campaign_perf)} campaigns total, but their statuses differ:
+
+ENABLED (actively running — count these as "active" or "running"):
+{enabled_list}
+
+PAUSED (NOT running — do NOT call these active or running):
+{paused_list}
+
+RULE: When asked "what's running" or "what's active", say "{len(enabled)} active campaigns" (ENABLED only).
+Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
+You MAY mention the {len(paused)} paused campaigns separately as context."""
+
             # 13. Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                system_prompt=smart_system_prompt,
                 context_data=context,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/google/smart",
