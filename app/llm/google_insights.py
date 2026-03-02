@@ -257,6 +257,77 @@ class GoogleInsightsMixin:
             logger.error(f"Error generating keyword insight: {str(e)}")
             raise
 
+    def _get_org_allowed_customer_ids(self, organization_id: Optional[str]) -> Optional[set]:
+        """
+        Return the set of Google Ads customer_ids (as strings) that the given org
+        is allowed to query, or None if no restriction should be applied.
+
+        Returns None (no restriction) when:
+        - organization_id is not provided
+        - the org has no linked OrganizationGoogleAdsAccount rows
+          (e.g. internal ClarionLabs org — still sees everything)
+
+        Returns a non-empty set when the org has explicit account links,
+        meaning the AI analyst should be scoped to only those accounts.
+        """
+        if not organization_id:
+            return None
+        try:
+            from app.models.sqlalchemy_models import OrganizationGoogleAdsAccount
+            rows = self.db.query(OrganizationGoogleAdsAccount).filter(
+                OrganizationGoogleAdsAccount.organization_id == organization_id,
+                OrganizationGoogleAdsAccount.is_active == True,
+            ).all()
+            if not rows:
+                return None
+            return {str(r.customer_id) for r in rows}
+        except Exception as e:
+            logger.warning(f"[org-scope] Could not load allowed customer_ids for org {organization_id}: {e}")
+            return None
+
+    def _build_campaign_map(self, registry) -> List[Dict[str, str]]:
+        """
+        Build a campaign_name → facility_name mapping list for the smart parser.
+
+        Uses FacilityMatcher's cached campaign list (from GoogleAdsData) and
+        resolves each campaign to a facility via FacilityRegistry lookups.
+        This lets the parser resolve opaque campaign names like "Competitor Campaign"
+        back to the correct facility (e.g. Wellness Haven).
+
+        Returns:
+            List of {"campaign_name": str, "facility_name": str} dicts.
+        """
+        try:
+            all_campaigns = self.facility_matcher._get_all_campaigns()
+            result = []
+            seen = set()
+            for c in all_campaigns:
+                name = c.get("campaign_name")
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+
+                facility = None
+                cid = c.get("campaign_id")
+                customer_id = c.get("customer_id")
+
+                if cid:
+                    facility = registry.get_facility_by_google_campaign_id(int(cid))
+                if not facility and customer_id:
+                    facility = registry.get_facility_by_google_customer_id(str(customer_id))
+
+                if facility:
+                    result.append({
+                        "campaign_name": name,
+                        "facility_name": facility.canonical_name,
+                    })
+
+            logger.debug(f"Built campaign_map with {len(result)} entries")
+            return result
+        except Exception as e:
+            logger.warning(f"Could not build campaign_map (non-blocking): {e}")
+            return []
+
     async def generate_smart_insight(
         self,
         user_message: str,
@@ -304,6 +375,19 @@ class GoogleInsightsMixin:
             # 1. Get available Google accounts for smart parser context
             registry = FacilityRegistry.get_instance(self.db)
             available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
+            campaign_map = self._build_campaign_map(registry)
+
+            # Scope available_accounts to org's linked accounts (multi-tenant isolation).
+            # If the org has linked OrganizationGoogleAdsAccount rows, only show those.
+            # Internal/admin orgs with no linked accounts continue to see all accounts.
+            org_allowed_customer_ids = self._get_org_allowed_customer_ids(organization_id)
+            if org_allowed_customer_ids:
+                available_accounts = [
+                    a for a in available_accounts
+                    if a["account_id"] in org_allowed_customer_ids
+                ]
+                logger.info(f"[org-scope] Org {organization_id} scoped to customer_ids={org_allowed_customer_ids}, "
+                            f"{len(available_accounts)} accounts visible")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -324,6 +408,7 @@ class GoogleInsightsMixin:
                     conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                     user_id=user_id,
                     organization_id=organization_id,
+                    campaign_map=campaign_map,
                 )
                 parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                 parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -852,7 +937,14 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             # Inject freshness into context so Claude has it as structured data
             context["data_freshness"] = data_freshness
 
-            # 13b. Generate insight using Claude
+            # 13b. Always anchor the date range so Claude never hallucinates a wrong year
+            enhanced_prompt += (
+                f"\n\n## REQUESTED DATE RANGE (MANDATORY)\n"
+                f"The user asked about: {start_date} to {end_date} (year {start_date.year}).\n"
+                f"You MUST use this exact date range and year in your response header."
+            )
+
+            # 13c. Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
@@ -1267,7 +1359,21 @@ search_term_analysis
             from app.llm.facility_registry import FacilityRegistry, Platform
             registry = FacilityRegistry.get_instance(self.db)
             available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
-            logger.info(f"Available Google accounts for parsing: {len(available_accounts)}")
+            campaign_map = self._build_campaign_map(registry)
+
+            # Scope available_accounts to org's linked accounts (multi-tenant isolation).
+            # If the org has linked OrganizationGoogleAdsAccount rows, only show those.
+            # Internal/admin orgs with no linked accounts continue to see all accounts.
+            org_allowed_customer_ids = self._get_org_allowed_customer_ids(organization_id)
+            if org_allowed_customer_ids:
+                available_accounts = [
+                    a for a in available_accounts
+                    if a["account_id"] in org_allowed_customer_ids
+                ]
+                logger.info(f"[org-scope] Org {organization_id} scoped to customer_ids={org_allowed_customer_ids}, "
+                            f"{len(available_accounts)} accounts visible")
+            else:
+                logger.info(f"Available Google accounts for parsing: {len(available_accounts)}")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -1301,6 +1407,7 @@ search_term_analysis
                         query=user_message,
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        campaign_map=campaign_map,
                     )
 
                     # Handle "all facilities / all campaigns" selections
@@ -1344,6 +1451,7 @@ search_term_analysis
                         query=user_message,
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        campaign_map=campaign_map,
                     )
                     base.date_range = DateRange(type="relative", value=selected_value)
                     base.confidence = 0.95
@@ -1358,6 +1466,7 @@ search_term_analysis
                         query=user_message,
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
+                        campaign_map=campaign_map,
                     )
                     base.metrics = ["performance"] if selected_value == "all" else [selected_value]
                     base.confidence = 0.95
@@ -1383,6 +1492,7 @@ search_term_analysis
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         user_id=user_id,
                         organization_id=organization_id,
+                        campaign_map=campaign_map,
                     )
                     parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                     parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -1433,7 +1543,7 @@ search_term_analysis
                 include_keywords or
                 getattr(parsed, 'include_keywords', False) or
                 parsed.intent in ["keyword_analysis", "recommendation"] or
-                "keyword" in parsed.metrics
+                any("keyword" in m for m in parsed.metrics)  # handles "keywords" and "keyword"
             )
             should_include_search_terms = (
                 include_search_terms or
@@ -1461,6 +1571,11 @@ search_term_analysis
             ):
                 metrics_focus.append('admits')
                 logger.info(f"  Added 'admits' to metrics_focus (detected in query but not parsed)")
+
+            # Safety net: if query mentions keywords, ensure keyword data is fetched
+            if re.search(r'\bkeywords?\b', user_message.lower()) and 'keywords' not in metrics_focus:
+                metrics_focus.append('keywords')
+                logger.info(f"  Added 'keywords' to metrics_focus (detected in query but not parsed)")
 
             # 11. Fetch comprehensive Google data
             with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
@@ -1524,6 +1639,12 @@ Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
 You MAY mention the {len(paused)} paused campaigns separately as context."""
 
             # 13. Generate insight using Claude
+            # Always anchor the date range so Claude never hallucinates a wrong year
+            smart_system_prompt += (
+                f"\n\n## REQUESTED DATE RANGE (MANDATORY)\n"
+                f"The user asked about: {start_date_dt} to {end_date_dt} (year {start_date_dt.year}).\n"
+                f"You MUST use this exact date range and year in your response header."
+            )
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
                 system_prompt=smart_system_prompt,

@@ -504,7 +504,19 @@ class MetaInsightsMixin:
 
             # 1. Get available Meta accounts for parsing context
             available_accounts = self.facility_matcher.get_all_meta_accounts()
-            logger.info(f"Available accounts for parsing: {len(available_accounts)}")
+
+            # Scope to org's linked accounts (multi-tenant isolation).
+            # Internal/admin orgs with no linked accounts continue to see all.
+            org_allowed_meta_ids = self._get_org_allowed_meta_account_ids(organization_id)
+            if org_allowed_meta_ids:
+                available_accounts = [
+                    a for a in available_accounts
+                    if a["account_id"] in org_allowed_meta_ids
+                ]
+                logger.info(f"[org-scope] Org {organization_id} scoped to Meta account_ids={org_allowed_meta_ids}, "
+                            f"{len(available_accounts)} accounts visible")
+            else:
+                logger.info(f"Available accounts for parsing: {len(available_accounts)}")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -858,6 +870,31 @@ class MetaInsightsMixin:
                 if _req_token:
                     otel_context.detach(_req_token)
                 _req_span.end()
+
+    def _get_org_allowed_meta_account_ids(self, organization_id: Optional[str]) -> Optional[set]:
+        """
+        Return the set of Meta account_ids the given org is allowed to query,
+        or None if no restriction should be applied.
+
+        Returns None (no restriction) when:
+        - organization_id is not provided
+        - the org has no linked OrganizationMetaAdsAccount rows
+          (e.g. internal ClarionLabs org — still sees everything)
+        """
+        if not organization_id:
+            return None
+        try:
+            from app.models.sqlalchemy_models import OrganizationMetaAdsAccount
+            rows = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.organization_id == organization_id,
+                OrganizationMetaAdsAccount.is_active == True,
+            ).all()
+            if not rows:
+                return None
+            return {r.account_id for r in rows}
+        except Exception as e:
+            logger.warning(f"[org-scope] Could not load allowed Meta account_ids for org {organization_id}: {e}")
+            return None
 
     def _build_clarification_response(
         self,

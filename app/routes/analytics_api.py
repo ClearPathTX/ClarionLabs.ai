@@ -298,11 +298,13 @@ async def get_facilities(
     """
     try:
         # Get unique campaign names from google_ads_data
-        facilities = db.query(
-            GoogleAdsData.campaign_name,
-            GoogleAdsData.campaign_id
-        ).filter(
-            GoogleAdsData.organization_id == ctx.org_id
+        facilities = apply_org_filter(
+            db.query(
+                GoogleAdsData.campaign_name,
+                GoogleAdsData.campaign_id
+            ),
+            GoogleAdsData,
+            ctx.org_id,
         ).distinct().all()
 
         # Group by facility name (extract facility from campaign name)

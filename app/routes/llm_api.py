@@ -7,6 +7,7 @@ FastAPI endpoints for AI-powered marketing insights using Claude.
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime, timezone
@@ -31,6 +32,19 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
 router = APIRouter(prefix="/llm", tags=["LLM Insights"])
+
+
+def _bypass_rls_for_internal_user(db: Session, current_user: User):
+    """
+    Bypass RLS for internal/platform users so they can see all Google Ads data
+    across organizations. SaaS users keep RLS active for tenant isolation.
+    """
+    if current_user.user_type == "internal":
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            # SQLite (used in tests) does not support RESET ROLE — silently skip
+            pass
 
 
 @router.get("/health", response_model=HealthCheckResponse)
@@ -96,6 +110,9 @@ async def generate_insight(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account can only access Meta Ads data. Google Ads analysis is not available for your account type."
             )
+
+        # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
+        _bypass_rls_for_internal_user(db, current_user)
 
         # Initialize insights generator
         insights_gen = InsightsGenerator(db)
@@ -177,6 +194,9 @@ async def generate_smart_google_insights(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Your account can only access Meta Ads data. Google Ads analysis is not available for your account type."
             )
+
+        # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
+        _bypass_rls_for_internal_user(db, current_user)
 
         generator = InsightsGenerator(db)
 
@@ -297,6 +317,7 @@ async def analyze_campaign(
     try:
         logger.info(f"Analyzing campaign {request.campaign_id}")
 
+        _bypass_rls_for_internal_user(db, current_user)
         insights_gen = InsightsGenerator(db)
 
         result = await insights_gen.generate_campaign_insight(
@@ -337,6 +358,7 @@ async def analyze_keywords(
     try:
         logger.info("Analyzing keyword performance")
 
+        _bypass_rls_for_internal_user(db, current_user)
         insights_gen = InsightsGenerator(db)
 
         result = await insights_gen.generate_keyword_insight(
