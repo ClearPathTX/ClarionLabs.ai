@@ -52,23 +52,28 @@ async def health_check():
     """
     Check the health status of the LLM service.
 
-    Returns connection status and model information.
+    Returns connection status, model information, and — on failure — a
+    machine-readable error_category so monitoring can distinguish a transient
+    slowdown (timeout/rate_limited → degraded) from a real outage
+    (auth_error/connection_error → unhealthy).
     """
     try:
         claude_service = ClaudeService()
-        is_connected = claude_service.validate_connection()
+        result = await claude_service.validate_connection()
 
         return HealthCheckResponse(
-            status="healthy" if is_connected else "degraded",
-            claude_api_connected=is_connected,
-            model=claude_service.model
+            status=result["status"],
+            claude_api_connected=result["status"] == "healthy",
+            model=claude_service.model,
+            error_category=result["error_category"],
         )
     except Exception as e:
-        logger.error(f"Health check failed: {str(e)}")
+        logger.error(f"Health check failed during service init: {str(e)}")
         return HealthCheckResponse(
             status="unhealthy",
             claude_api_connected=False,
-            model="unknown"
+            model="unknown",
+            error_category="unknown",
         )
 
 
@@ -219,7 +224,7 @@ async def generate_smart_google_insights(
         logger.error(f"Error generating smart Google insight: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error generating insight: {str(e)}"
+            detail="Failed to generate insight. Please try again."
         )
 
 
@@ -283,7 +288,7 @@ async def stream_insight(
 
         except Exception as e:
             logger.error(f"Error streaming insight: {str(e)}")
-            yield f"\n\nError: {str(e)}"
+            yield "\n\nAn error occurred. Please try again."
 
     return StreamingResponse(
         generate_stream(),
@@ -710,7 +715,7 @@ async def stream_chat_with_assistant(
 
         except Exception as e:
             logger.error(f"Error in streaming chat: {str(e)}")
-            yield f"\n\nError: {str(e)}"
+            yield "\n\nAn error occurred. Please try again."
             app_db.rollback()
 
     return StreamingResponse(

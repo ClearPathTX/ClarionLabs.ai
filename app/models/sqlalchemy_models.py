@@ -468,9 +468,6 @@ class CallLevelData(Base):
     landing_page_url = Column(String)
     # DB column is 'searchterm' (no underscore) - map explicitly
     search_term = Column('searchterm', String, index=True)
-    # DB column is 'referrer' - map explicitly to preserve existing attribute name
-    referring_url = Column('referrer', String)
-    recording_url = Column(String)
     ctm_call_id = Column(String, index=True)
     utm_source = Column(String)
     utm_medium = Column(String)

@@ -182,10 +182,14 @@ class ComparisonRequest(BaseModel):
 
 class HealthCheckResponse(BaseModel):
     """Response model for LLM service health check."""
-    status: str = Field(..., description="Service status")
+    status: str = Field(..., description="Service status: healthy | degraded | unhealthy")
     claude_api_connected: bool = Field(..., description="Claude API connection status")
     model: str = Field(..., description="Claude model being used")
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+    error_category: Optional[str] = Field(
+        default=None,
+        description="Failure category when not healthy: timeout | rate_limited | auth_error | connection_error | unknown"
+    )
 
 
 # =============================================================================
