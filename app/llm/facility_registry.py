@@ -656,25 +656,41 @@ class FacilityRegistry:
         Returns:
             List of {"name": "...", "account_id": "..."} for the specified platform
         """
+        # Build hardcoded ID → canonical_name maps so user-facing names always win
+        # over internal DB facility names (e.g. "Wellness Haven" over "Quadrant - Seaside Wellness")
+        src = self._registry_data_override or FACILITY_REGISTRY_DATA
+        hardcoded_google_names: Dict[str, str] = {}  # customer_id → canonical_name
+        hardcoded_meta_names: Dict[str, str] = {}    # account_id  → canonical_name
+        for hc in src:
+            for cid in hc.google_customer_ids:
+                hardcoded_google_names[cid] = hc.canonical_name
+            for mid in hc.meta_account_ids:
+                hardcoded_meta_names[mid] = hc.canonical_name
+
         accounts = []
         seen_ids: Set[str] = set()
 
+        # Compare by value so callers using either Platform enum class work correctly
+        platform_val = platform.value if hasattr(platform, "value") else str(platform)
+
         for facility in self._facilities.values():
-            if platform == Platform.META:
+            if platform_val == Platform.META.value:
                 for account_id in facility.meta_account_ids:
                     if account_id not in seen_ids:
                         seen_ids.add(account_id)
+                        display_name = hardcoded_meta_names.get(account_id, facility.canonical_name)
                         accounts.append({
-                            "name": facility.canonical_name,
+                            "name": display_name,
                             "account_id": account_id
                         })
-            elif platform == Platform.GOOGLE:
+            elif platform_val == Platform.GOOGLE.value:
                 # For Google, use customer IDs as account IDs
                 for customer_id in facility.google_customer_ids:
                     if customer_id not in seen_ids:
                         seen_ids.add(customer_id)
+                        display_name = hardcoded_google_names.get(customer_id, facility.canonical_name)
                         accounts.append({
-                            "name": facility.canonical_name,
+                            "name": display_name,
                             "account_id": customer_id
                         })
                 # Also include campaign IDs as a separate entry if no customer ID

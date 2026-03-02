@@ -67,10 +67,34 @@ class DateRange:
         today = datetime.now().date()
 
         if self.start_date and self.end_date:
-            return (
-                datetime.strptime(self.start_date, "%Y-%m-%d").date(),
-                datetime.strptime(self.end_date, "%Y-%m-%d").date()
-            )
+            start = datetime.strptime(self.start_date, "%Y-%m-%d").date()
+            end = datetime.strptime(self.end_date, "%Y-%m-%d").date()
+
+            # Year correction: Claude occasionally returns the previous year for
+            # partial date expressions like "Feb 23 - March 2" even when
+            # TODAY'S DATE is injected.  If both dates are in a prior year and
+            # the same month/day combination in the current year would NOT be in
+            # the future, bump both dates to the current year.
+            if start.year < today.year:
+                try:
+                    corrected_start = start.replace(year=today.year)
+                    # end may span the year boundary (e.g. Dec 28 → Jan 5); only
+                    # correct end if it is also in a prior year.
+                    if end.year < today.year:
+                        corrected_end = end.replace(year=today.year)
+                    else:
+                        corrected_end = end
+                    # Only apply if the corrected window doesn't extend into the future
+                    if corrected_end <= today:
+                        logger.debug(
+                            f"DateRange year correction: {start}→{corrected_start}, "
+                            f"{end}→{corrected_end} (today={today})"
+                        )
+                        return (corrected_start, corrected_end)
+                except ValueError:
+                    pass  # e.g. Feb 29 in a non-leap year – fall through
+
+            return (start, end)
 
         # Handle relative dates
         relative_mappings = {
@@ -400,9 +424,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 5.0
-    _timeout_min: float = 3.0
-    _timeout_max: float = 10.0
+    _timeout_base: float = 12.0
+    _timeout_min: float = 8.0
+    _timeout_max: float = 20.0
 
     def __init__(self, platform: str = "meta"):
         """
@@ -471,6 +495,7 @@ class SmartQueryParser:
         conversation_context: Optional[Dict] = None,
         user_id: Optional[int] = None,
         organization_id: Optional[str] = None,
+        campaign_map: Optional[List[Dict[str, str]]] = None,
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -509,6 +534,22 @@ PREVIOUS CONTEXT:
 - Last intent: {conversation_context.get('last_intent', 'None')}
 """
 
+            # Build optional campaign→facility mapping block
+            campaign_map_text = ""
+            if campaign_map:
+                lines = [
+                    f'- "{m["campaign_name"]}" → {m["facility_name"]}'
+                    for m in campaign_map
+                    if m.get("campaign_name") and m.get("facility_name")
+                ]
+                if lines:
+                    campaign_map_text = (
+                        "\nCAMPAIGN TO FACILITY MAPPING "
+                        "(use this to resolve campaign names back to a facility when the user mentions a campaign by name):\n"
+                        + "\n".join(lines)
+                        + "\n"
+                    )
+
             # SECURITY: Use sanitized query to prevent prompt injection
             today_str = datetime.now().strftime("%Y-%m-%d")
             user_message = f"""TODAY'S DATE: {today_str} (use this year when inferring years for partial dates like "Feb 23 - March 2")
@@ -518,7 +559,7 @@ AVAILABLE ACCOUNTS:
 
 FACILITY ALIASES (use these to match abbreviations/typos to proper names):
 {facility_aliases}
-{context_summary}
+{campaign_map_text}{context_summary}
 USER QUERY: "{sanitized_query}"
 
 IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.

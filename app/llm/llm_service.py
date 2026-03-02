@@ -873,23 +873,46 @@ class ClaudeService:
         if "keyword_performance" in context_data:
             keywords = context_data["keyword_performance"]
             if keywords:
-                context_parts.append("**KEYWORD PERFORMANCE:**\n")
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("⚠️ KEYWORD PERFORMANCE DATA — USE THESE EXACT SPEND VALUES (authoritative, overrides any prior values)\n")
+                context_parts.append("=" * 80 + "\n")
                 context_parts.append(f"- Total Keywords Analyzed: {len(keywords)}\n\n")
 
-                # Show top 10 keywords by clicks
-                top_keywords_clicks = sorted(keywords, key=lambda k: k.get('clicks', 0), reverse=True)[:10]
-                if top_keywords_clicks:
-                    context_parts.append("**Top 10 Keywords by Clicks:**\n")
-                    for kw in top_keywords_clicks:
-                        # Get CPA from database field, or calculate if needed
+                # Show top 50 keywords by SPEND (includes all fields Claude needs for cost analysis)
+                top_keywords_spend = sorted(keywords, key=lambda k: k.get('cost', 0), reverse=True)[:50]
+                if top_keywords_spend:
+                    context_parts.append("**Top 50 Keywords by Spend:**\n")
+                    for kw in top_keywords_spend:
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
+                            f"clicks={kw.get('clicks', 0)}, "
+                            f"conversions={kw.get('conversions', 0):.1f}, "
+                            f"CPA={cpa_str}, "
+                            f"QS={kw.get('quality_score', 'N/A')}\n"
+                        )
+                    context_parts.append("\n")
+
+                # Show top 15 keywords by clicks (with spend included)
+                top_keywords_clicks = sorted(keywords, key=lambda k: k.get('clicks', 0), reverse=True)[:10]
+                if top_keywords_clicks:
+                    context_parts.append("**Top 10 Keywords by Clicks:**\n")
+                    for kw in top_keywords_clicks:
+                        cpa = kw.get('cost_per_conversion')
+                        if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
+                            cpa = kw.get('cost') / kw.get('conversions')
+                        cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        context_parts.append(
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
@@ -903,10 +926,11 @@ class ClaudeService:
                     top_keywords_cpa = sorted(keywords_with_cpa, key=lambda k: k.get('cost_per_conversion', float('inf')))[:10]
                     context_parts.append("**Top 10 Keywords by BEST Cost Per Conversion (Lowest CPA):**\n")
                     for kw in top_keywords_cpa:
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"CPA: ${kw.get('cost_per_conversion', 0):.2f}, "
                             f"{kw.get('conversions', 0)} conversions, "
                             f"{kw.get('clicks', 0)} clicks, "
@@ -914,26 +938,45 @@ class ClaudeService:
                         )
                     context_parts.append("\n")
 
-                # Show top 10 keywords by conversions
+                # Show top 10 keywords by conversions (with spend)
                 keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
                 if keywords_with_conv:
                     top_keywords_conv = sorted(keywords_with_conv, key=lambda k: k.get('conversions', 0), reverse=True)[:10]
                     context_parts.append("**Top 10 Keywords by Conversions:**\n")
                     for kw in top_keywords_conv:
-                        # Get CPA from database field, or calculate if needed
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
                             f"{kw.get('clicks', 0)} clicks\n"
                         )
                 context_parts.append("\n")
+
+                # Show zero-conversion keywords with significant spend (waste analysis)
+                wasteful_keywords = [
+                    k for k in keywords
+                    if k.get('conversions', 0) == 0 and k.get('cost', 0) > 50
+                ]
+                if wasteful_keywords:
+                    wasteful_keywords.sort(key=lambda k: k.get('cost', 0), reverse=True)
+                    context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend (potential waste):**\n")
+                    for kw in wasteful_keywords[:20]:
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        context_parts.append(
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
+                            f"{kw.get('clicks', 0)} clicks, "
+                            f"0 conversions\n"
+                        )
+                    context_parts.append("\n")
 
         # Add campaign/ad group details if present
         # IMPORTANT: Prioritize google_ads_data if it contains ad group data (has ad_group_id)
