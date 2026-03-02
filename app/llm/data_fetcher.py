@@ -317,28 +317,37 @@ class EnhancedDataFetcher(
         Returns list of table names to query.
         """
         if not metrics_focus:
-            # Default: query all active tables
-            return ['campaign_performance', 'google_ads_data', 'keyword_performance', 'call_data', 'crm_data']
+            # Default: query all active tables.
+            # google_ads_data intentionally excluded — campaign_performance is the
+            # authoritative source for spend/performance metrics (uses cost_micros,
+            # not the approximate avg_cpc × clicks from google_ads_data).
+            return ['campaign_performance', 'keyword_performance', 'call_data', 'crm_data']
 
         tables = set()
 
-        # Map metrics to tables
+        # Map metrics to tables.
+        # google_ads_data is ONLY included for 'ad_groups' (ad-group drill-down).
+        # For all spend/performance metrics, campaign_performance is authoritative:
+        #   - Uses cost_micros (exact) vs google_ads_data avg_cpc×clicks (approximate)
+        #   - Has campaign_status, budget_amount, bid_strategy_type, impression_share
+        # The fallback in fetch_comprehensive_data handles the rare case where
+        # campaign_performance returns empty for a specific campaign_id filter.
         metric_table_map = {
-            'performance': ['campaign_performance', 'google_ads_data', 'call_data', 'crm_data'],
+            'performance': ['campaign_performance', 'call_data', 'crm_data'],
             'conversions': ['campaign_performance', 'conversion_actions', 'crm_data'],
-            'cost': ['campaign_performance', 'google_ads_data'],
+            'cost': ['campaign_performance'],
             'budget': ['campaign_performance'],
-            'roas': ['campaign_performance', 'google_ads_data'],
-            'clicks': ['campaign_performance', 'google_ads_data', 'keyword_performance'],
-            'impressions': ['campaign_performance', 'google_ads_data'],
+            'roas': ['campaign_performance'],
+            'clicks': ['campaign_performance', 'keyword_performance'],
+            'impressions': ['campaign_performance'],
             'impression_share': ['campaign_performance'],
-            'ctr': ['campaign_performance', 'google_ads_data'],
+            'ctr': ['campaign_performance'],
             'quality': ['keyword_performance'],
             'keywords': ['keyword_performance'],
             'search_terms': ['search_term_performance'],
             'negative_keywords': ['search_term_performance'],  # Negative keyword analysis needs search terms
             'keyword_recommendations': ['search_term_performance'],  # Finding new keywords from search terms
-            'ad_groups': ['ad_group_performance', 'google_ads_data'],
+            'ad_groups': ['ad_group_performance', 'google_ads_data'],  # Only use here — ad-group drill-down
             'ad_copy': ['ads_performance'],
             'ads': ['ads_performance'],
             'calls': ['call_data'],
