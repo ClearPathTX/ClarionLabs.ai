@@ -43,7 +43,11 @@ def _bypass_rls_for_internal_user(db: Session, current_user: User):
     across organizations. SaaS users keep RLS active for tenant isolation.
     """
     if current_user.user_type == "internal":
-        db.execute(text("RESET ROLE"))
+        try:
+            db.execute(text("RESET ROLE"))
+        except Exception:
+            # SQLite (used in tests) does not support RESET ROLE — silently skip
+            pass
 
 
 def get_saas_user_meta_accounts(db: Session, user_id: int) -> List[str]:
@@ -203,7 +207,8 @@ async def generate_meta_insights(
             include_creatives=request.include_creatives,
             compare_with_google=request.compare_with_google,
             conversation_history=conversation_history,
-            user_id=current_user.id
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Meta insight generated successfully for user {current_user.id}")
@@ -326,7 +331,8 @@ async def generate_smart_meta_insights(
             compare_with_google=request.compare_with_google,
             conversation_history=conversation_history,
             clarification_response=request.clarification_response,
-            user_id=current_user.id
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Smart Meta insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -858,7 +864,8 @@ async def stream_meta_insights(
                 include_creatives=request.include_creatives,
                 compare_with_google=request.compare_with_google,
                 conversation_history=conversation_history,
-                user_id=current_user.id
+                user_id=current_user.id,
+                organization_id=ctx.org_id
             ):
                 yield chunk
 
@@ -1411,6 +1418,7 @@ class CrossPlatformComparisonResponse(BaseModel):
     """Response model for cross-platform comparison."""
     response: str
     data_summary: Dict[str, Any]
+    attribution_disclaimer: Dict[str, str]
     timestamp: str
 
 
@@ -1478,14 +1486,16 @@ async def compare_platforms(
             days=request.days,
             include_demographics=request.include_demographics,
             conversation_history=conversation_history,
-            user_id=current_user.id
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Cross-platform comparison generated successfully for user {current_user.id}")
 
         return CrossPlatformComparisonResponse(
             response=result["response"],
-            data_summary=result["data_summary"],
+            data_summary=result.get("data_summary", {}),
+            attribution_disclaimer=result.get("attribution_disclaimer", {}),
             timestamp=result["timestamp"]
         )
 

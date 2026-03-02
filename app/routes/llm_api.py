@@ -109,6 +109,7 @@ async def generate_insight(
             user_message=request.message,
             conversation_history=conversation_history,
             user_id=current_user.id,
+            organization_id=ctx.org_id,
             last_data_summary=getattr(request, 'last_data_summary', None),
         )
 
@@ -184,7 +185,8 @@ async def generate_smart_google_insights(
             include_calls=request.include_calls,
             conversation_history=request.conversation_history,
             clarification_response=request.clarification_response,
-            user_id=current_user.id
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         logger.info(f"Smart Google insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
