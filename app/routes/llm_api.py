@@ -204,7 +204,7 @@ async def generate_smart_google_insights(
         logger.error(f"Error generating smart Google insight: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error generating insight: {str(e)}"
+            detail="Failed to generate insight. Please try again."
         )
 
 
@@ -268,7 +268,7 @@ async def stream_insight(
 
         except Exception as e:
             logger.error(f"Error streaming insight: {str(e)}")
-            yield f"\n\nError: {str(e)}"
+            yield "\n\nAn error occurred. Please try again."
 
     return StreamingResponse(
         generate_stream(),
@@ -693,7 +693,7 @@ async def stream_chat_with_assistant(
 
         except Exception as e:
             logger.error(f"Error in streaming chat: {str(e)}")
-            yield f"\n\nError: {str(e)}"
+            yield "\n\nAn error occurred. Please try again."
             app_db.rollback()
 
     return StreamingResponse(
