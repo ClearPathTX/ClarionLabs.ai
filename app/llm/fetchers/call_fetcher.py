@@ -343,7 +343,7 @@ class CallFetcherMixin:
             rows = self.db.execute(sa_text("""
                 SELECT
                     cld.keyword,
-                    cld.search_term,
+                    cld.searchterm,
                     cld.landing_page_url,
                     cld.campaign_id,
                     COUNT(DISTINCT cld.call_id) AS total_calls,
@@ -357,7 +357,7 @@ class CallFetcherMixin:
                   AND cld.call_datetime <= :end_date
                   AND cld.gclid IS NOT NULL
                   {campaign_filter}
-                GROUP BY cld.keyword, cld.search_term, cld.landing_page_url, cld.campaign_id
+                GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id
                 ORDER BY admitted DESC, leads_from_calls DESC, total_calls DESC
                 LIMIT 50
             """.format(
