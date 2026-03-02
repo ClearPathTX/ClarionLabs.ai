@@ -244,7 +244,9 @@ class TestServiceHealth:
     def test_1_1_healthy_status(self, MockClaude, admin_client):
         """TEST 1.1 — Health check returns healthy when connected."""
         instance = MockClaude.return_value
-        instance.validate_connection.return_value = True
+        instance.validate_connection = AsyncMock(
+            return_value={"status": "healthy", "error_category": None}
+        )
         instance.model = "claude-sonnet-4-5-20250929"
         resp = admin_client.get("/api/v1/llm/health")
         assert resp.status_code == 200
@@ -256,7 +258,9 @@ class TestServiceHealth:
     def test_1_2_model_name_returned(self, MockClaude, admin_client):
         """TEST 1.2 — Health check shows model name."""
         instance = MockClaude.return_value
-        instance.validate_connection.return_value = True
+        instance.validate_connection = AsyncMock(
+            return_value={"status": "healthy", "error_category": None}
+        )
         instance.model = "claude-sonnet-4-5-20250929"
         resp = admin_client.get("/api/v1/llm/health")
         data = resp.json()
@@ -266,7 +270,9 @@ class TestServiceHealth:
     def test_1_3_unhealthy_on_bad_connection(self, MockClaude, admin_client):
         """TEST 1.3 — Health check returns degraded/unhealthy when disconnected."""
         instance = MockClaude.return_value
-        instance.validate_connection.return_value = False
+        instance.validate_connection = AsyncMock(
+            return_value={"status": "unhealthy", "error_category": "connection_error"}
+        )
         instance.model = "unknown"
         resp = admin_client.get("/api/v1/llm/health")
         data = resp.json()

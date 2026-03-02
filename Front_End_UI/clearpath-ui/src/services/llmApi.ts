@@ -79,10 +79,11 @@ export interface InsightResponse {
 }
 
 export interface HealthCheckResponse {
-  status: string
+  status: 'healthy' | 'degraded' | 'unhealthy'
   claude_api_connected: boolean
   model: string
   timestamp: string
+  error_category?: 'timeout' | 'rate_limited' | 'auth_error' | 'connection_error' | 'unknown' | null
 }
 
 // =============================================================================
