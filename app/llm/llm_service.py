@@ -6,6 +6,7 @@ marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
 import time
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 import anthropic
 from loguru import logger
@@ -138,8 +139,10 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # Prepend current date so Claude always knows what "today" is
+            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
             # SECURITY: Add defense-in-depth prompt injection protection
-            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+            enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
             logger.info(f"Sending request to Claude API with {len(messages)} messages")
 
@@ -280,8 +283,10 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # Prepend current date so Claude always knows what "today" is
+            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
             # SECURITY: Add defense-in-depth prompt injection protection
-            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+            enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
             logger.info("Starting streaming request to Claude API")
 

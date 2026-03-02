@@ -510,7 +510,10 @@ PREVIOUS CONTEXT:
 """
 
             # SECURITY: Use sanitized query to prevent prompt injection
-            user_message = f"""AVAILABLE ACCOUNTS:
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            user_message = f"""TODAY'S DATE: {today_str} (use this year when inferring years for partial dates like "Feb 23 - March 2")
+
+AVAILABLE ACCOUNTS:
 {account_list}
 
 FACILITY ALIASES (use these to match abbreviations/typos to proper names):
