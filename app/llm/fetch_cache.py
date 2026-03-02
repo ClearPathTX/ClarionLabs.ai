@@ -24,6 +24,7 @@ Usage:
 """
 
 import os
+import threading
 import time
 from cachetools import TTLCache
 from loguru import logger
@@ -37,6 +38,7 @@ cached_fetch: TTLCache = TTLCache(maxsize=_CACHE_MAXSIZE, ttl=_CACHE_TTL)
 # Simple hit/miss counters for observability
 _hits = 0
 _misses = 0
+_counter_lock = threading.Lock()
 
 # ---------------------------------------------------------------------------
 # Smart invalidation via Redis
@@ -178,13 +180,14 @@ def cache_get(key: tuple):
     global _hits, _misses
     _check_redis_invalidation()
     val = cached_fetch.get(key)
-    if val is not None:
-        _hits += 1
-        if _hits % 10 == 0:
-            logger.debug(f"[FetchCache] hits={_hits} misses={_misses} size={len(cached_fetch)}")
-        return val
-    _misses += 1
-    return None
+    with _counter_lock:
+        if val is not None:
+            _hits += 1
+            if _hits % 10 == 0:
+                logger.debug(f"[FetchCache] hits={_hits} misses={_misses} size={len(cached_fetch)}")
+        else:
+            _misses += 1
+    return val
 
 
 def cache_set(key: tuple, value):
@@ -198,9 +201,10 @@ def clear_cache():
     size = len(cached_fetch)
     cached_fetch.clear()
     _process_cache_epoch = time.time()
-    logger.info(f"[FetchCache] cleared {size} entries (lifetime hits={_hits} misses={_misses})")
-    _hits = 0
-    _misses = 0
+    with _counter_lock:
+        logger.info(f"[FetchCache] cleared {size} entries (lifetime hits={_hits} misses={_misses})")
+        _hits = 0
+        _misses = 0
 
 
 def cache_stats() -> dict:

@@ -1180,25 +1180,49 @@ class ClaudeService:
 
         return "".join(context_parts)
 
-    def validate_connection(self) -> bool:
+    async def validate_connection(self) -> dict:
         """
         Validate that the Claude API connection is working.
 
         Returns:
-            True if connection successful, False otherwise
+            dict with keys:
+              - status: "healthy" | "degraded" | "unhealthy"
+              - error_category: None | "timeout" | "rate_limited" | "auth_error"
+                                | "connection_error" | "unknown"
         """
+        import httpx
+        import asyncio
+
         try:
-            # Simple test message
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=50,
-                messages=[{
-                    "role": "user",
-                    "content": "Hello"
-                }]
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(
+                None,
+                lambda: self.client.messages.create(
+                    model=self.model,
+                    max_tokens=10,
+                    messages=[{"role": "user", "content": "Hi"}],
+                    timeout=httpx.Timeout(5.0),
+                )
             )
             logger.info("Claude API connection validated successfully")
-            return True
+            return {"status": "healthy", "error_category": None}
+
+        except anthropic.APITimeoutError as e:
+            logger.warning(f"Claude API health check timed out: {e}")
+            return {"status": "degraded", "error_category": "timeout"}
+
+        except anthropic.RateLimitError as e:
+            logger.warning(f"Claude API rate limited during health check: {e}")
+            return {"status": "degraded", "error_category": "rate_limited"}
+
+        except anthropic.AuthenticationError as e:
+            logger.error(f"Claude API authentication failed during health check: {e}")
+            return {"status": "unhealthy", "error_category": "auth_error"}
+
+        except anthropic.APIConnectionError as e:
+            logger.error(f"Claude API connection error during health check: {e}")
+            return {"status": "unhealthy", "error_category": "connection_error"}
+
         except Exception as e:
-            logger.error(f"Claude API connection validation failed: {str(e)}")
-            return False
+            logger.error(f"Claude API health check failed with unexpected error: {e}")
+            return {"status": "unhealthy", "error_category": "unknown"}
