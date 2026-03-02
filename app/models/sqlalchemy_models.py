@@ -438,6 +438,7 @@ class GoogleAdsData(Base):
     top_impression_percentage = Column(Double)
     absolute_top_impression_percentage = Column(Double)
     date = Column(DateTime)
+    customer_id = Column(BigInteger, nullable=True, index=True)
 
     __table_args__ = (
         Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
