@@ -56,16 +56,52 @@ class GoogleInsightsMixin:
                 days=days
             )
 
-            # Build context for Claude
+            # Check data freshness before calling Claude
+            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids)
+            data_age_hours = data_freshness.get("data_age_hours") or 0
+
+            # Build context for Claude — include freshness so it's visible in context_data
             context = {
                 "campaigns": campaign_data,
-                "metrics": self._calculate_aggregate_metrics(campaign_data)
+                "metrics": self._calculate_aggregate_metrics(campaign_data),
+                "data_freshness": data_freshness,
             }
+
+            # Hard block for >30 days stale
+            if data_age_hours >= 720:
+                days_old = round(data_age_hours / 24)
+                return {
+                    "response": (
+                        f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                        f"The Google Ads data is **{days_old} days old** "
+                        f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}). "
+                        f"Please contact support to trigger a data sync."
+                    ),
+                    "data_summary": {
+                        "campaigns_analyzed": 0,
+                        "time_period_days": days,
+                        "data_freshness": data_freshness,
+                        "data_blocked": True,
+                    },
+                    "timestamp": datetime.utcnow().isoformat(),
+                }
+
+            # Build system prompt — append freshness warning for 7–30 day stale data
+            system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+            freshness_warning = data_freshness.get("freshness_warning")
+            if freshness_warning:
+                days_old = round(data_age_hours / 24)
+                system_prompt += (
+                    f"\n\n## ⚠️ DATA FRESHNESS WARNING\n"
+                    f"IMPORTANT: Start your response with: \"⚠️ Note: This data is {days_old} days old "
+                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}). "
+                    f"Recommendations reflect the most recent available data.\"\n"
+                )
 
             # Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                system_prompt=system_prompt,
                 context_data=context,
                 conversation_history=conversation_history,
                 endpoint="/llm/insights/campaign",
@@ -74,8 +110,6 @@ class GoogleInsightsMixin:
                 request_type="campaign_insight",
                 extra_data={"campaign_ids": campaign_ids, "days": days}
             )
-
-            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids)
 
             data_points = len(campaign_data) if campaign_data else 0
             # Use unique campaign IDs — campaign_data is daily rows, not unique campaigns
@@ -142,16 +176,53 @@ class GoogleInsightsMixin:
                 limit=limit
             )
 
-            # Build context for Claude
+            # Check data freshness before calling Claude
+            campaign_ids_for_freshness = [campaign_id] if campaign_id else None
+            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids_for_freshness)
+            data_age_hours = data_freshness.get("data_age_hours") or 0
+
+            # Build context for Claude — include freshness so it's visible in context_data
             context = {
                 "keywords": keyword_data,
-                "summary": self._summarize_keyword_performance(keyword_data)
+                "summary": self._summarize_keyword_performance(keyword_data),
+                "data_freshness": data_freshness,
             }
+
+            # Hard block for >30 days stale
+            if data_age_hours >= 720:
+                days_old = round(data_age_hours / 24)
+                return {
+                    "response": (
+                        f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                        f"The Google Ads data is **{days_old} days old** "
+                        f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}). "
+                        f"Please contact support to trigger a data sync."
+                    ),
+                    "data_summary": {
+                        "keywords_analyzed": 0,
+                        "time_period_days": days,
+                        "data_freshness": data_freshness,
+                        "data_blocked": True,
+                    },
+                    "timestamp": datetime.utcnow().isoformat(),
+                }
+
+            # Build system prompt — append freshness warning for 7–30 day stale data
+            system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+            freshness_warning = data_freshness.get("freshness_warning")
+            if freshness_warning:
+                days_old = round(data_age_hours / 24)
+                system_prompt += (
+                    f"\n\n## ⚠️ DATA FRESHNESS WARNING\n"
+                    f"IMPORTANT: Start your response with: \"⚠️ Note: This data is {days_old} days old "
+                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}). "
+                    f"Recommendations reflect the most recent available data.\"\n"
+                )
 
             # Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                system_prompt=system_prompt,
                 context_data=context,
                 endpoint="/llm/insights/keywords",
                 user_id=user_id,
@@ -159,9 +230,6 @@ class GoogleInsightsMixin:
                 request_type="keyword_insight",
                 extra_data={"campaign_id": campaign_id, "days": days}
             )
-
-            campaign_ids_for_freshness = [campaign_id] if campaign_id else None
-            data_freshness = self._get_google_data_freshness(campaign_ids=campaign_ids_for_freshness)
 
             kw_count = len(keyword_data) if keyword_data else 0
             confidence_score = self._calculate_confidence_score(
@@ -736,7 +804,55 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             except Exception as e:
                 logger.warning(f"Could not inject proven patterns: {e}")
 
-            # 13. Generate insight using Claude
+            # 13. Check data freshness BEFORE calling Claude so the warning can be injected
+            data_freshness = self._get_google_data_freshness(
+                campaign_ids=campaign_ids,
+                customer_ids=customer_ids,
+            )
+            freshness_warning = data_freshness.get("freshness_warning")
+            data_age_hours = data_freshness.get("data_age_hours") or 0
+
+            # Hard block: data older than 30 days — return without calling Claude
+            if data_age_hours >= 720:
+                days_old = round(data_age_hours / 24)
+                stale_response = (
+                    f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                    f"The Google Ads data for the requested account(s) is **{days_old} days old** "
+                    f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}).\n\n"
+                    f"Answering this question with {days_old}-day-old data would likely produce "
+                    f"misleading recommendations. Please contact support to trigger a data sync "
+                    f"before using the AI Analyst for this account."
+                )
+                return {
+                    "response": stale_response,
+                    "data_summary": {
+                        "facilities_requested": parsed.facilities,
+                        "matched_campaigns": matched_campaigns,
+                        "date_range": date_description,
+                        "data_freshness": data_freshness,
+                        "data_blocked": True,
+                        "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
+                    },
+                    "timestamp": datetime.utcnow().isoformat(),
+                }
+
+            # Soft warning: data 7–30 days old — inject into prompt so Claude leads with it
+            if freshness_warning:
+                days_old = round(data_age_hours / 24)
+                enhanced_prompt += (
+                    f"\n\n## ⚠️ DATA FRESHNESS WARNING\n"
+                    f"IMPORTANT: You MUST start your response with this exact notice:\n"
+                    f"\"⚠️ Note: This data is {days_old} days old (last synced: "
+                    f"{data_freshness.get('latest_data_date', 'unknown')}). "
+                    f"Recommendations reflect the most recent available data but may not "
+                    f"represent current performance.\"\n"
+                    f"Do not skip or paraphrase this warning.\n"
+                )
+
+            # Inject freshness into context so Claude has it as structured data
+            context["data_freshness"] = data_freshness
+
+            # 13b. Generate insight using Claude
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
                 system_prompt=enhanced_prompt,
@@ -750,10 +866,6 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
             )
 
             # 14. Build comprehensive data summary
-            data_freshness = self._get_google_data_freshness(
-                campaign_ids=campaign_ids,
-                customer_ids=customer_ids,
-            )
             data_summary = {
                 "facilities_requested": parsed.facilities,
                 "matched_campaigns": matched_campaigns,
