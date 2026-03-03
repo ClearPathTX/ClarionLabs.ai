@@ -1,0 +1,56 @@
+version: '3.8'
+
+# Prometheus + Grafana monitoring stack for load testing.
+# Usage:
+#   docker-compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
+#
+# Grafana:    http://localhost:3001  (admin / clarion-loadtest)
+# Prometheus: http://localhost:9090
+
+services:
+  # Enable the /metrics endpoint on the backend
+  backend:
+    environment:
+      - ENABLE_INTERNAL_METRICS=true
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: clarion-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: clarion-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=clarion-loadtest
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/load-test-overview.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./monitoring/grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - clearpath-network
+
+networks:
+  clearpath-network:
+    external: true
+    name: clarionlabsai_clearpath-network

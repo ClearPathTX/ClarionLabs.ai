@@ -75,6 +75,10 @@
         {
           "name": "TWILIO_WEBHOOK_BASE_URL",
           "value": "https://staging.clarionlabs.ai/api/v1/outbound-calling"
+        },
+        {
+          "name": "ENABLE_INTERNAL_METRICS",
+          "value": "true"
         }
       ],
       "secrets": [

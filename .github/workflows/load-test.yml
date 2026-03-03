@@ -1,0 +1,134 @@
+name: Weekly Load Tests
+
+on:
+  schedule:
+    # Run every Monday at 6 AM UTC (1 AM EST)
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: 'Target environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - local
+      duration:
+        description: 'Test duration (e.g., 5m, 10m, 30m)'
+        required: false
+        default: '10m'
+      users:
+        description: 'Number of concurrent users'
+        required: false
+        default: '100'
+
+jobs:
+  load-test:
+    name: Performance Load Test (${{ inputs.target_env || 'staging' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python 3.11
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Install dependencies
+      run: |
+        pip install --upgrade pip
+        pip install "locust>=2.29.0" python-dotenv
+
+    - name: Create reports directory
+      run: mkdir -p tests/load/reports
+
+    - name: Run load tests (headless)
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+        LOAD_TEST_ENV: ${{ inputs.target_env || 'staging' }}
+        LOAD_TEST_STAGING_URL: https://api-staging.clarionlabs.ai
+        LOAD_TEST_USER_EMAIL: ${{ secrets.LOAD_TEST_USER_EMAIL }}
+        LOAD_TEST_USER_PASSWORD: ${{ secrets.LOAD_TEST_USER_PASSWORD }}
+        LOAD_TEST_API_KEY: ${{ secrets.LOAD_TEST_API_KEY }}
+        ENABLE_INTERNAL_METRICS: "true"
+      run: |
+        locust \
+          -f tests/load/scenarios/full_suite.py \
+          --headless \
+          --host https://api-staging.clarionlabs.ai \
+          --users ${{ inputs.users || '100' }} \
+          --spawn-rate 10 \
+          --run-time ${{ inputs.duration || '10m' }} \
+          --html tests/load/reports/report.html \
+          --csv tests/load/reports/stats \
+          --exit-code-on-error 1 \
+          --only-summary
+
+    - name: Generate infrastructure metrics report
+      if: always()
+      env:
+        PYTHONPATH: ${{ github.workspace }}
+      run: |
+        if [ -f tests/load/reports/infra_metrics.json ]; then
+          python -m tests.load.reports.generate_infra_report
+        else
+          echo "No infra_metrics.json found — skipping report generation"
+        fi
+
+    - name: Upload load test report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: load-test-report-${{ github.run_id }}
+        path: |
+          tests/load/reports/report.html
+          tests/load/reports/stats_*.csv
+          tests/load/reports/infra_metrics.json
+          tests/load/reports/infra_metrics_report.md
+        retention-days: 90
+
+    - name: Check performance thresholds
+      if: always()
+      run: |
+        python -c "
+        import csv
+        import sys
+
+        failures = []
+        try:
+            with open('tests/load/reports/stats_stats.csv', 'r') as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    name = row.get('Name', '')
+                    if name == 'Aggregated':
+                        p95 = float(row.get('95%', 0))
+                        request_count = float(row.get('Request Count', 1))
+                        fail_count = float(row.get('Failure Count', 0))
+                        fail_ratio = fail_count / max(request_count, 1)
+                        if p95 > 500:
+                            failures.append(f'P95 latency {p95}ms exceeds 500ms threshold')
+                        if fail_ratio > 0.01:
+                            failures.append(f'Failure rate {fail_ratio:.2%} exceeds 1% threshold')
+        except FileNotFoundError:
+            failures.append('Stats CSV not found - load test may have failed to start')
+
+        if failures:
+            for f in failures:
+                print(f'THRESHOLD VIOLATION: {f}')
+            sys.exit(1)
+        else:
+            print('All performance thresholds passed')
+        "
+
+    - name: Post results summary
+      if: always()
+      run: |
+        echo "## Load Test Results" >> $GITHUB_STEP_SUMMARY
+        echo "- **Environment:** ${{ inputs.target_env || 'staging' }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Users:** ${{ inputs.users || '100' }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Duration:** ${{ inputs.duration || '10m' }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Report:** See artifacts for HTML report" >> $GITHUB_STEP_SUMMARY

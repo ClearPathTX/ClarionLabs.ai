@@ -57,6 +57,8 @@ reportlab = ">=4.0.0"
 a2wsgi = ">=1.0.0"
 stripe = ">=7.0.0"
 paramiko = ">=3.0.0"
+locust = "^2.43.3"
+prometheus-client = ">=0.21.0,<1.0.0"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]
@@ -76,6 +78,7 @@ pytest-cov = "^6.1.1"
 pytest-mock = "^3.14.1"
 httpx = "^0.28.1"
 pytest-asyncio = "^0.26.0"
+locust = "^2.29"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
