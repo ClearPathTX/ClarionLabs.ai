@@ -84,6 +84,14 @@ FACILITY_NAME_NORMALIZATION = {
     "quest2": "Quest 2 Recovery",
     "q2r": "Quest 2 Recovery",
 
+    # Quadrant-branded facilities
+    "fort worth wellness": "Quadrant - Fort Worth Wellness",
+    "forth worth wellness": "Quadrant - Fort Worth Wellness",  # common typo in form names
+    "fort worth": "Quadrant - Fort Worth Wellness",
+    "seaside wellness": "Quadrant - Seaside Wellness",
+    "laguna view": "Quadrant - Laguna View",
+    "wellness recovery": "Quadrant - Wellness Recovery Center",
+
     # Others (single canonical name)
     "bright mission": "Bright Mission",
     "cliffside": "Cliffside",
@@ -95,8 +103,6 @@ FACILITY_NAME_NORMALIZATION = {
     "peak of possibility": "Peak Path Health",
     "stone river": "Stone River",
     "willow ridge": "Willow Ridge Recovery",
-    "seaside wellness": "Seaside Wellness",
-    "laguna view": "Laguna View",
 }
 
 # Page ID to canonical facility mapping
@@ -117,7 +123,7 @@ PAGE_FACILITY_MAP = {
     "110072224455805": "Spark To Recovery",
     "304108763852140": "Golden Road Recovery",
     "1714446985239159": "Quest 2 Recovery",
-    "847177095137081": "Seaside Wellness",
+    "847177095137081": "Quadrant - Seaside Wellness",
 }
 
 
@@ -286,6 +292,10 @@ async def sync_leads_from_form(
     if not request.form_id:
         raise HTTPException(status_code=400, detail="form_id is required for manual sync")
 
+    # Platform admins have ctx.org_id=None — use internal org for lead sync
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+
     try:
         synced = 0
         duplicates = 0
@@ -302,7 +312,7 @@ async def sync_leads_from_form(
             # Check for duplicate (scoped to org)
             existing = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
+                PowerDialerLead.organization_id == sync_org_id
             ).first()
 
             if existing:
@@ -334,7 +344,7 @@ async def sync_leads_from_form(
 
                 # Create lead
                 new_lead = PowerDialerLead(
-                    organization_id=ctx.org_id,
+                    organization_id=sync_org_id,
                     meta_lead_id=lead_id,
                     form_id=request.form_id,
                     ad_id=lead_data.get("ad_id"),
@@ -365,7 +375,7 @@ async def sync_leads_from_form(
                 logger.error(f"Error creating lead {lead_id}: {e}")
                 errors += 1
 
-        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
+        log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
                   resource_id=request.form_id, ip_address=get_client_ip(http_request),
                   changes={"synced": synced, "duplicates_skipped": duplicates, "errors": errors})
         db.commit()
@@ -375,7 +385,7 @@ async def sync_leads_from_form(
             lead_id = lead_data.get("id")
             existing = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
+                PowerDialerLead.organization_id == sync_org_id
             ).first()
 
             if existing and not existing.welcome_message_sent_at:
@@ -386,11 +396,11 @@ async def sync_leads_from_form(
                     phone_number=existing.phone_number,
                     full_name=existing.full_name,
                     facility_name=existing.facility_name,
-                    organization_id=ctx.org_id,
+                    organization_id=sync_org_id,
                 )
 
         # Ensure facility exists
-        background_tasks.add_task(ensure_facility_exists, request.facility_name, ctx.org_id)
+        background_tasks.add_task(ensure_facility_exists, request.facility_name, sync_org_id)
 
         return SyncLeadsResponse(
             synced=synced,
@@ -428,7 +438,12 @@ async def bulk_sync_all_leads(
     if not META_ACCESS_TOKEN:
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
-    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}")
+    # Platform admins have ctx.org_id=None (cross-tenant access). For lead sync,
+    # always use the internal ClearPath org since the dialer is internal-only.
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+
+    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}, org={sync_org_id}")
 
     # Track results
     form_results: List[FormSyncResult] = []
@@ -498,7 +513,7 @@ async def bulk_sync_all_leads(
                 # Check for duplicate (scoped to org)
                 existing = db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == lead_id,
-                    PowerDialerLead.organization_id == ctx.org_id
+                    PowerDialerLead.organization_id == sync_org_id
                 ).first()
 
                 if existing:
@@ -544,7 +559,7 @@ async def bulk_sync_all_leads(
 
                     # Create lead
                     new_lead = PowerDialerLead(
-                        organization_id=ctx.org_id,
+                        organization_id=sync_org_id,
                         meta_lead_id=lead_id,
                         form_id=form_id,
                         ad_id=lead_data.get("ad_id"),
@@ -581,7 +596,21 @@ async def bulk_sync_all_leads(
 
             # Commit after each form to avoid huge transactions
             if not request.dry_run and form_synced > 0:
-                db.commit()
+                try:
+                    db.commit()
+                except Exception as commit_err:
+                    db.rollback()
+                    err_str = str(commit_err)
+                    if "UniqueViolation" in err_str or "duplicate key" in err_str:
+                        logger.warning(f"Duplicate key on commit for form '{form_name}' — already synced, skipping")
+                        form_duplicates += form_synced
+                        form_synced = 0
+                        newly_created_lead_ids = []
+                    else:
+                        logger.error(f"Commit failed for form '{form_name}': {commit_err}")
+                        form_errors += form_synced
+                        form_synced = 0
+                        newly_created_lead_ids = []
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
@@ -598,7 +627,7 @@ async def bulk_sync_all_leads(
                             phone_number=new_lead.phone_number,
                             full_name=new_lead.full_name,
                             facility_name=new_lead.facility_name,
-                            organization_id=ctx.org_id,
+                            organization_id=sync_org_id,
                         )
                     except Exception as e:
                         logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
@@ -623,7 +652,7 @@ async def bulk_sync_all_leads(
         # Ensure facilities exist (background task)
         if not request.dry_run:
             for facility_name in facilities_to_create:
-                background_tasks.add_task(ensure_facility_exists, facility_name, ctx.org_id)
+                background_tasks.add_task(ensure_facility_exists, facility_name, sync_org_id)
 
         # Retry SF sync for leads that weren't found on previous attempts (within 24h window)
         # This handles the race condition where we receive a lead before SF has processed it
@@ -639,7 +668,7 @@ async def bulk_sync_all_leads(
                 # - salesforce_sync_attempted_at is within last 24 hours (still in retry window)
                 # - Are not duplicates
                 unmatched_leads = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.organization_id == ctx.org_id,
+                    PowerDialerLead.organization_id == sync_org_id,
                     PowerDialerLead.meta_lead_id.isnot(None),
                     PowerDialerLead.salesforce_lead_id.is_(None),
                     PowerDialerLead.salesforce_sync_attempted_at.isnot(None),
@@ -660,7 +689,7 @@ async def bulk_sync_all_leads(
         logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
 
         if not request.dry_run and total_synced > 0:
-            log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
+            log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
                       ip_address=get_client_ip(http_request),
                       changes={"total_synced": total_synced, "total_duplicates": total_duplicates,
                                "total_errors": total_errors, "forms_processed": len(form_results)})
