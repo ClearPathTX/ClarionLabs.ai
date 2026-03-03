@@ -243,14 +243,19 @@ async def get_available_accounts(
 
 @router.get("/kpis", response_model=SaaSMetaKPIs)
 async def get_kpis(
-    days: int = Query(30, ge=1, le=90),
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
+    end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
 ):
     """Get KPI metrics for the selected Meta ad account"""
     connection = meta_conn.connection
     try:
-        end_date = datetime.now().strftime("%Y-%m-%d")
-        start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        if start_date and end_date:
+            pass  # Use provided dates as-is
+        else:
+            end_date = datetime.now().strftime("%Y-%m-%d")
+            start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
         # Fetch account insights from Meta API
         async with httpx.AsyncClient(timeout=30.0) as client:
@@ -315,15 +320,20 @@ async def get_kpis(
 
 @router.get("/campaigns", response_model=List[SaaSMetaCampaign])
 async def get_campaigns(
-    days: int = Query(30, ge=1, le=90),
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
+    end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
     status_filter: Optional[str] = Query(None, description="Filter by status: ACTIVE, PAUSED, etc."),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
 ):
     """Get campaign performance data for the selected Meta ad account"""
     connection = meta_conn.connection
     try:
-        end_date = datetime.now().strftime("%Y-%m-%d")
-        start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        if start_date and end_date:
+            pass  # Use provided dates as-is
+        else:
+            end_date = datetime.now().strftime("%Y-%m-%d")
+            start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             # First, get campaigns
@@ -450,16 +460,21 @@ async def get_campaigns(
 
 @router.get("/daily-breakdown")
 async def get_daily_breakdown(
-    days: int = Query(30, ge=1, le=90),
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None, description="Start date YYYY-MM-DD (overrides days)"),
+    end_date: Optional[str] = Query(None, description="End date YYYY-MM-DD (overrides days)"),
     meta_conn: MetaConnectionWithToken = Depends(require_meta_connection),
 ):
     """Get daily performance breakdown for the selected Meta ad account"""
     connection = meta_conn.connection
     try:
-        end_date = datetime.now().strftime("%Y-%m-%d")
-        start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+        if start_date and end_date:
+            pass  # Use provided dates as-is
+        else:
+            end_date = datetime.now().strftime("%Y-%m-%d")
+            start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.get(
                 f"{META_GRAPH_API_BASE}/{connection.account_id}/insights",
                 params={
@@ -468,7 +483,7 @@ async def get_daily_breakdown(
                     "fields": "spend,impressions,clicks,reach,actions",
                     "level": "account",
                     "time_increment": 1,  # Daily breakdown
-                    "limit": 100
+                    "limit": 400
                 }
             )
 
