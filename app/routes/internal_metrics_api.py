@@ -4,13 +4,19 @@ Internal infrastructure metrics endpoint for load testing observability.
 Exposes DB pool, Redis, and Celery worker stats at GET /internal/metrics.
 Gated behind ENABLE_INTERNAL_METRICS=true env var — router is only
 registered in app/main.py when that flag is set.
+
+Requires a valid API key (same as system-to-system auth) to prevent
+unauthenticated access when the flag is enabled on staging/production.
 """
 import asyncio
+import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from loguru import logger
+
+from app.core.security import get_api_key
 
 router = APIRouter(prefix="/internal", tags=["internal"])
 
@@ -18,6 +24,7 @@ router = APIRouter(prefix="/internal", tags=["internal"])
 # Celery inspect cache (avoid slow RPC on every poll)
 # ---------------------------------------------------------------------------
 _celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
+_celery_lock = threading.Lock()
 _CELERY_CACHE_TTL = 10.0  # seconds
 
 
@@ -27,8 +34,9 @@ def _fetch_celery_stats() -> dict[str, Any]:
         from app.workers.celery_app import celery_app
 
         now = time.monotonic()
-        if _celery_cache["data"] is not None and (now - _celery_cache["ts"]) < _CELERY_CACHE_TTL:
-            return _celery_cache["data"]
+        with _celery_lock:
+            if _celery_cache["data"] is not None and (now - _celery_cache["ts"]) < _CELERY_CACHE_TTL:
+                return _celery_cache["data"]
 
         inspector = celery_app.control.inspect(timeout=3)
         active = inspector.active() or {}
@@ -48,8 +56,9 @@ def _fetch_celery_stats() -> dict[str, Any]:
             "workers": workers,
         }
 
-        _celery_cache["data"] = result
-        _celery_cache["ts"] = now
+        with _celery_lock:
+            _celery_cache["data"] = result
+            _celery_cache["ts"] = now
         return result
     except Exception as e:
         logger.debug(f"Celery inspect failed: {e}")
@@ -66,7 +75,7 @@ def _fetch_celery_stats() -> dict[str, Any]:
 # Metrics endpoint
 # ---------------------------------------------------------------------------
 @router.get("/metrics")
-async def get_metrics() -> dict[str, Any]:
+async def get_metrics(api_key: str = Depends(get_api_key)) -> dict[str, Any]:
     """Return infrastructure metrics for load testing observability."""
 
     # --- DB Pool (in-memory counters, zero I/O) ---

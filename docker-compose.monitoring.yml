@@ -4,7 +4,8 @@ version: '3.8'
 # Usage:
 #   docker-compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d prometheus grafana
 #
-# Grafana:    http://localhost:3001  (admin / clarion-loadtest)
+# Requires: API_KEY env var (or .env file) — used by Prometheus to authenticate against /metrics.
+# Grafana:    http://localhost:3001  (admin / ${GRAFANA_ADMIN_PASSWORD:-clarion-loadtest})
 # Prometheus: http://localhost:9090
 
 services:
@@ -16,15 +17,22 @@ services:
   prometheus:
     image: prom/prometheus:v2.51.0
     container_name: clarion-prometheus
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        echo "$${METRICS_API_KEY}" > /etc/prometheus/api_key.txt
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.retention.time=7d \
+          --web.enable-lifecycle
     ports:
       - "9090:9090"
+    environment:
+      - METRICS_API_KEY=${API_KEY}
     volumes:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/prometheus_data:/prometheus
-    command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
-      - "--storage.tsdb.retention.time=7d"
-      - "--web.enable-lifecycle"
     restart: unless-stopped
     networks:
       - clearpath-network
@@ -36,7 +44,7 @@ services:
       - "3001:3000"
     environment:
       - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=clarion-loadtest
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-clarion-loadtest}
       - GF_AUTH_ANONYMOUS_ENABLED=true
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
       - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/load-test-overview.json

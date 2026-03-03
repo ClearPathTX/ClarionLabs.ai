@@ -5,6 +5,9 @@ global:
 scrape_configs:
   - job_name: "clearpath-backend"
     metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/api_key.txt
     static_configs:
       - targets: ["backend:8000"]
         labels:

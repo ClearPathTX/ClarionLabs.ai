@@ -2,12 +2,13 @@
 Seed database with test data for local load testing.
 
 Usage:
-    python -m tests.load.seed_data
+    LOAD_TEST_USER_PASSWORD=<password> python -m tests.load.seed_data
 
 Creates:
     - A dedicated load test user (loadtest@clarionlabs.ai)
     - Sample CRM leads for list/detail operations
 """
+import os
 import sys
 
 from dotenv import load_dotenv
@@ -19,12 +20,17 @@ from app.db.session import SessionLocal
 from app.models.sqlalchemy_models import User, Organization, OrganizationMember
 from app.core.security import get_password_hash
 
-LOAD_TEST_EMAIL = "loadtest@clarionlabs.ai"
-LOAD_TEST_PASSWORD = "LoadTest2024!secure"
+LOAD_TEST_EMAIL = os.getenv("LOAD_TEST_USER_EMAIL", "loadtest@clarionlabs.ai")
+LOAD_TEST_PASSWORD = os.getenv("LOAD_TEST_USER_PASSWORD", "")
 LOAD_TEST_ORG_SLUG = "loadtest-org"
 
 
 def seed():
+    if not LOAD_TEST_PASSWORD:
+        print("Error: LOAD_TEST_USER_PASSWORD env var is required.")
+        print("Set it in your .env file or pass it directly:")
+        print("  LOAD_TEST_USER_PASSWORD=<password> python -m tests.load.seed_data")
+        sys.exit(1)
     db = SessionLocal()
     try:
         # 1. Create or find load test user

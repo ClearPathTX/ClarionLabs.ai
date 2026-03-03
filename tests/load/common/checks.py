@@ -14,7 +14,7 @@ def check_no_5xx(response):
 
 
 def check_response(user, response):
-    """Handle 401 with token refresh and flag 5xx errors.
+    """Handle 401 with token refresh and flag all 4xx/5xx errors.
 
     Use inside a ``catch_response=True`` block on an AuthMixin-based user.
     On 401 the shared token is refreshed so the *next* request succeeds;
@@ -24,7 +24,10 @@ def check_response(user, response):
         user._refresh_token()
         response.failure("401 Unauthorized (token refreshed)")
         return False
-    return check_no_5xx(response)
+    if response.status_code >= 400:
+        response.failure(f"HTTP {response.status_code}")
+        return False
+    return True
 
 
 def validate_response(response, expected_status=200, required_fields=None):

@@ -37,6 +37,7 @@ class MetaWebhookUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/meta-leads/sync [webhook]",
+            timeout=5,
         ) as response:
             check_response(self, response)
             # Track processing time against 1-second threshold

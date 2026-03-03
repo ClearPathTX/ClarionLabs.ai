@@ -7,13 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       target_env:
-        description: 'Target environment'
+        description: 'Target environment (staging only — local is not reachable from CI runners)'
         required: true
         default: 'staging'
         type: choice
         options:
           - staging
-          - local
       duration:
         description: 'Test duration (e.g., 5m, 10m, 30m)'
         required: false

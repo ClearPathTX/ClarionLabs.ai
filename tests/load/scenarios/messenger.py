@@ -13,6 +13,7 @@ Endpoints tested:
 import random
 
 from locust import HttpUser, task, between, tag
+from loguru import logger
 
 from tests.load.common.auth import AuthMixin
 from tests.load.common.checks import check_response
@@ -29,10 +30,10 @@ class MessengerUser(AuthMixin, HttpUser):
         self._lead_ids = []
         try:
             self._fetch_conversation_leads()
-        except Exception:
+        except Exception as e:
             # Setup failure must not prevent tasks from running.
             # list_conversations and list_fb_conversations work without lead IDs.
-            pass
+            logger.warning(f"Messenger setup failed (non-fatal): {e}")
 
     def _fetch_conversation_leads(self):
         """Pre-fetch lead IDs from existing conversations."""
@@ -51,8 +52,8 @@ class MessengerUser(AuthMixin, HttpUser):
                     lead_id = lead.get("id") or lead.get("lead_id")
                     if lead_id:
                         self._lead_ids.append(lead_id)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(f"Failed to parse messenger conversations: {e}")
 
     @tag("messenger", "list")
     @task(4)
@@ -62,6 +63,7 @@ class MessengerUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/messenger/conversations",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -76,6 +78,7 @@ class MessengerUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/messenger/conversations/{id}/messages",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -91,6 +94,7 @@ class MessengerUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/messenger/conversations/{id}/send",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -102,6 +106,7 @@ class MessengerUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/fb-messenger/conversations",
+            timeout=10,
         ) as response:
             if response.status_code == 404:
                 response.success()  # endpoint not deployed yet

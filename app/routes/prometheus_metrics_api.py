@@ -7,16 +7,23 @@ that they reflect the current state, not stale values.
 
 Gated behind ``ENABLE_INTERNAL_METRICS=true`` — the router is only
 registered in ``app/main.py`` when that flag is set.
+
+Requires a valid API key to prevent unauthenticated access.  Configure
+the Prometheus scrape job with ``authorization.credentials`` set to the
+same API key used for system-to-system auth.
 """
 
 import asyncio
+import threading
 import time
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from loguru import logger
 from prometheus_client import Gauge, generate_latest, CONTENT_TYPE_LATEST
+
+from app.core.security import get_api_key
 
 router = APIRouter(tags=["metrics"])
 
@@ -45,6 +52,7 @@ CELERY_RESERVED = Gauge("celery_reserved_tasks", "Celery tasks reserved (prefetc
 # Celery inspect cache (same pattern as internal_metrics_api.py)
 # ---------------------------------------------------------------------------
 _celery_cache: dict[str, Any] = {"data": None, "ts": 0.0}
+_celery_lock = threading.Lock()
 _CELERY_CACHE_TTL = 10.0
 
 
@@ -54,8 +62,9 @@ def _fetch_celery_stats() -> dict[str, Any]:
         from app.workers.celery_app import celery_app
 
         now = time.monotonic()
-        if _celery_cache["data"] is not None and (now - _celery_cache["ts"]) < _CELERY_CACHE_TTL:
-            return _celery_cache["data"]
+        with _celery_lock:
+            if _celery_cache["data"] is not None and (now - _celery_cache["ts"]) < _CELERY_CACHE_TTL:
+                return _celery_cache["data"]
 
         inspector = celery_app.control.inspect(timeout=3)
         active = inspector.active() or {}
@@ -71,12 +80,21 @@ def _fetch_celery_stats() -> dict[str, Any]:
             "total_reserved": total_reserved,
         }
 
-        _celery_cache["data"] = result
-        _celery_cache["ts"] = now
+        with _celery_lock:
+            _celery_cache["data"] = result
+            _celery_cache["ts"] = now
         return result
     except Exception as e:
         logger.debug(f"Celery inspect failed (prometheus): {e}")
         return {"worker_count": 0, "total_active": 0, "total_reserved": 0}
+
+
+# ---------------------------------------------------------------------------
+# Redis INFO cache (avoid 3x INFO calls on every scrape)
+# ---------------------------------------------------------------------------
+_redis_cache: dict[str, Any] = {"data": None, "ts": 0.0}
+_redis_lock = threading.Lock()
+_REDIS_CACHE_TTL = 10.0
 
 
 # ---------------------------------------------------------------------------
@@ -103,17 +121,44 @@ def _refresh_db_gauges() -> None:
         logger.debug(f"DB pool gauge refresh failed: {e}")
 
 
-def _refresh_redis_gauges() -> None:
+def _fetch_redis_info() -> dict[str, Any] | None:
+    """Fetch Redis INFO with TTL cache to avoid redundant calls."""
+    now = time.monotonic()
+    with _redis_lock:
+        if _redis_cache["data"] is not None and (now - _redis_cache["ts"]) < _REDIS_CACHE_TTL:
+            return _redis_cache["data"]
+
     try:
         from app.services.cache_service import get_redis_client
 
         client = get_redis_client()
         if client is None:
-            return
+            return None
 
-        stats_info = client.info(section="stats")
-        memory_info = client.info(section="memory")
-        clients_info = client.info(section="clients")
+        data = {
+            "stats": client.info(section="stats"),
+            "memory": client.info(section="memory"),
+            "clients": client.info(section="clients"),
+        }
+
+        with _redis_lock:
+            _redis_cache["data"] = data
+            _redis_cache["ts"] = time.monotonic()
+        return data
+    except Exception as e:
+        logger.debug(f"Redis INFO fetch failed: {e}")
+        return None
+
+
+def _refresh_redis_gauges() -> None:
+    data = _fetch_redis_info()
+    if data is None:
+        return
+
+    try:
+        stats_info = data["stats"]
+        memory_info = data["memory"]
+        clients_info = data["clients"]
 
         hits = stats_info.get("keyspace_hits", 0)
         misses = stats_info.get("keyspace_misses", 0)
@@ -137,7 +182,7 @@ def _refresh_celery_gauges(stats: dict[str, Any]) -> None:
 # Endpoint
 # ---------------------------------------------------------------------------
 @router.get("/metrics", include_in_schema=False)
-async def prometheus_metrics() -> Response:
+async def prometheus_metrics(api_key: str = Depends(get_api_key)) -> Response:
     """Expose all Prometheus metrics in text exposition format."""
     _refresh_db_gauges()
     _refresh_redis_gauges()

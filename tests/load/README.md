@@ -45,10 +45,10 @@ monitoring/                         # Prometheus & Grafana configs (project root
 ### 1. Seed Test Data
 
 ```bash
-python -m tests.load.seed_data
+LOAD_TEST_USER_PASSWORD=<your-password> python -m tests.load.seed_data
 ```
 
-Creates a `loadtest@clarionlabs.ai` user and org in the database.
+Creates a `loadtest@clarionlabs.ai` user and org in the database. The password is read from the `LOAD_TEST_USER_PASSWORD` env var (or `.env` file) — it is not hardcoded.
 
 ### 2. Start the Backend with Metrics Enabled
 
@@ -56,7 +56,7 @@ Creates a `loadtest@clarionlabs.ai` user and org in the database.
 ENABLE_INTERNAL_METRICS=true uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-This exposes two metrics endpoints:
+This exposes two metrics endpoints (both require API key auth via `Authorization: Bearer <API_KEY>`):
 - `GET /internal/metrics` — JSON format (polled by the Locust infra collector)
 - `GET /metrics` — Prometheus text format (scraped by Prometheus)
 
@@ -102,6 +102,32 @@ Outputs `tests/load/reports/infra_metrics_report.md` with DB pool, Redis, and Ce
 | Meta Webhooks | `webhooks.py` | 500 events/min | Processing < 1s |
 | Messenger | `messenger.py` | 200 concurrent users | p95 < 500ms |
 | Infra Metrics | `infra_metrics.py` | 1 instance (background) | Polls every 15s |
+
+### Running Individual Ticket Targets
+
+The full suite uses weighted distribution for mixed-traffic testing. To reproduce the exact concurrency targets from the ticket, run each scenario individually:
+
+```bash
+# 100 concurrent dashboard users (p95 < 500ms)
+PYTHONPATH=. locust -f tests/load/scenarios/dashboard.py --headless --host http://localhost:8000 \
+  --users 100 --spawn-rate 10 --run-time 5m
+
+# 50 concurrent AI analyst queries (p95 < 10s)
+PYTHONPATH=. locust -f tests/load/scenarios/ai_analyst.py --headless --host http://localhost:8000 \
+  --users 50 --spawn-rate 5 --run-time 5m
+
+# 500 webhook events/min (~9 users x 1 req/sec)
+PYTHONPATH=. locust -f tests/load/scenarios/webhooks.py --headless --host http://localhost:8000 \
+  --users 9 --spawn-rate 3 --run-time 5m
+
+# 200 concurrent messenger users
+PYTHONPATH=. locust -f tests/load/scenarios/messenger.py --headless --host http://localhost:8000 \
+  --users 200 --spawn-rate 20 --run-time 5m
+
+# CRM: 1000 queries (run with moderate users, accumulates over time)
+PYTHONPATH=. locust -f tests/load/scenarios/crm_leads.py --headless --host http://localhost:8000 \
+  --users 50 --spawn-rate 10 --run-time 5m
+```
 
 ### Full Suite Weights
 

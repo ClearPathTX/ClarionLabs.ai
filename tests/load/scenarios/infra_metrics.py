@@ -13,6 +13,9 @@ import time
 from pathlib import Path
 
 from locust import HttpUser, constant_pacing, events, task
+from loguru import logger
+
+from tests.load.common.config import LoadTestConfig
 
 # Module-level snapshot storage — survives class reloading and is
 # accessible from both the Locust task and the shutdown listeners.
@@ -59,10 +62,17 @@ class InfraMetricsCollector(HttpUser):
     # Excluded from weight-based user distribution
     weight = 0
 
+    def _auth_headers(self) -> dict:
+        api_key = LoadTestConfig.API_KEY
+        if api_key:
+            return {"Authorization": f"Bearer {api_key}"}
+        return {}
+
     @task
     def collect_metrics(self):
         with self.client.get(
             "/internal/metrics",
+            headers=self._auth_headers(),
             name="[infra] GET /internal/metrics",
             catch_response=True,
         ) as response:
@@ -76,8 +86,9 @@ class InfraMetricsCollector(HttpUser):
                     data["collected_at"] = time.time()
                     _snapshots.append(data)
                     response.success()
-                except Exception:
-                    response.failure("Failed to parse metrics JSON")
+                except Exception as e:
+                    logger.warning(f"Failed to parse metrics JSON: {e}")
+                    response.failure(f"Failed to parse metrics JSON: {e}")
             else:
                 response.failure(f"Unexpected status {response.status_code}")
 

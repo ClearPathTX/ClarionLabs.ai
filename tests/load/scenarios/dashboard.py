@@ -33,6 +33,7 @@ class DashboardUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/analytics/kpis",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -44,6 +45,7 @@ class DashboardUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/analytics/campaigns",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -55,6 +57,7 @@ class DashboardUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/analytics/timeseries",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -66,6 +69,7 @@ class DashboardUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/analytics/facilities",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -77,5 +81,6 @@ class DashboardUser(AuthMixin, HttpUser):
             "/health",
             catch_response=True,
             name="/health",
+            timeout=10,
         ) as response:
             check_response(self, response)

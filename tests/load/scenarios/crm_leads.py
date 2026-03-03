@@ -13,6 +13,7 @@ Endpoints tested:
 import random
 
 from locust import HttpUser, task, between, tag
+from loguru import logger
 
 from tests.load.common.auth import AuthMixin
 from tests.load.common.checks import check_response
@@ -37,6 +38,7 @@ class CRMLeadUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/crm/leads [list]",
+            timeout=10,
         ) as response:
             check_response(self, response)
             # Capture lead IDs for detail lookups
@@ -48,8 +50,8 @@ class CRMLeadUser(AuthMixin, HttpUser):
                         lead_id = lead.get("id") or lead.get("lead_id")
                         if lead_id and lead_id not in self._lead_ids:
                             self._lead_ids.append(lead_id)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(f"Failed to parse CRM leads response: {e}")
 
     @tag("crm", "detail")
     @task(3)
@@ -62,6 +64,7 @@ class CRMLeadUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/crm/leads/{id} [detail]",
+            timeout=10,
         ) as response:
             check_response(self, response)
 
@@ -74,5 +77,6 @@ class CRMLeadUser(AuthMixin, HttpUser):
             headers=self.auth_headers,
             catch_response=True,
             name="/crm/leads [create]",
+            timeout=10,
         ) as response:
             check_response(self, response)
