@@ -140,6 +140,9 @@ class CRMEnhancement(Base):
     Links to calls via GCLID for attribution tracking.
     """
     __tablename__ = "crm_enhancement"
+    __table_args__ = (
+        UniqueConstraint('lead_id', 'organization_id', name='uq_crm_enhancement_lead_org'),
+    )
 
     # Primary identification
     id = Column(Integer, primary_key=True, index=True)
