@@ -32,6 +32,7 @@ celery_app = Celery(
         'app.workers.meta_sync_health_tasks',
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
+        'app.workers.queue_depth_tasks',
     ]
 )
 
@@ -228,12 +229,12 @@ celery_app.conf.beat_schedule = {
     # =========================================================================
     # META LEAD ADS SYNC (replaces EC2 cron job)
     # =========================================================================
-    # Sync leads from Meta Lead Ads every 15 minutes (last 3 days window)
+    # Sync leads from Meta Lead Ads every 3 minutes (page/form discovery cached 30 min)
     'meta-leads-sync': {
         'task': 'app.workers.meta_leads_sync_tasks.sync_meta_leads',
-        'schedule': 60.0,  # Every 1 minute
+        'schedule': 180.0,  # Every 3 minutes
         'kwargs': {'days_back': 3},
-        'options': {'expires': 50}  # Expire before next run
+        'options': {'expires': 160}  # Expire before next run
     },
     # =========================================================================
     # AI ANALYST INSIGHT DIGESTS
@@ -277,5 +278,13 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.meta_sync_health_tasks.check_meta_sync_health',
         'schedule': crontab(minute='*/15'),
         'options': {'expires': 600}
+    },
+    # =========================================================================
+    # QUEUE DEPTH MONITORING (CloudWatch custom metric for auto-scaling)
+    # =========================================================================
+    'publish-queue-depth': {
+        'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
+        'schedule': 60.0,  # Every 60 seconds
+        'options': {'expires': 55}
     },
 }

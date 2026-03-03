@@ -432,36 +432,35 @@ async def list_leads_for_messaging(
     lead_ids_to_exclude = None
 
     if filter_type in ("replied", "no_reply", "new"):
-        # Get all message stats
-        all_msg_stats = (
-            db.query(
-                LeadMessage.lead_id,
-                func.count(LeadMessage.id).label('total'),
-                func.sum(cast(LeadMessage.direction == 'inbound', Integer)).label('inbound_count'),
-            )
-            .filter(LeadMessage.organization_id == org_id)
-            .group_by(LeadMessage.lead_id)
-            .all()
-        )
+        # Get last message direction per lead (single source of truth for status)
+        last_msg_stats = db.execute(text("""
+            SELECT lm.lead_id, lm.direction AS last_direction
+            FROM lead_messages lm
+            INNER JOIN (
+                SELECT lead_id, MAX(id) AS max_id
+                FROM lead_messages
+                WHERE organization_id = :filter_org_id
+                GROUP BY lead_id
+            ) latest ON lm.id = latest.max_id
+        """), {"filter_org_id": org_id}).fetchall()
 
-        # Build sets based on filter type
         leads_with_messages = set()
-        leads_with_replies = set()
-        leads_with_no_reply = set()
+        leads_last_inbound = set()   # last msg is inbound = "replied"
+        leads_last_outbound = set()  # last msg is outbound = "no_reply"
 
-        for stat in all_msg_stats:
-            leads_with_messages.add(stat.lead_id)
-            if stat.inbound_count and stat.inbound_count > 0:
-                leads_with_replies.add(stat.lead_id)
+        for row in last_msg_stats:
+            leads_with_messages.add(row.lead_id)
+            if row.last_direction == "inbound":
+                leads_last_inbound.add(row.lead_id)
             else:
-                leads_with_no_reply.add(stat.lead_id)
+                leads_last_outbound.add(row.lead_id)
 
         if filter_type == "new":
             lead_ids_to_exclude = leads_with_messages
         elif filter_type == "replied":
-            lead_ids_to_include = leads_with_replies
+            lead_ids_to_include = leads_last_inbound
         elif filter_type == "no_reply":
-            lead_ids_to_include = leads_with_no_reply
+            lead_ids_to_include = leads_last_outbound
 
     # Build the final query with ID filtering
     if lead_ids_to_include is not None:
@@ -488,12 +487,17 @@ async def list_leads_for_messaging(
     params["limit"] = limit
     # Sort contextually based on active filter
     if filter_type == "replied":
+        # Most recent inbound reply on top, always
         order_sql = "ORDER BY COALESCE(m.last_inbound_at, m.last_msg_at) DESC"
     elif filter_type == "no_reply":
+        # Leads we're waiting on: most recently messaged first
         order_sql = "ORDER BY COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
+    elif filter_type == "new":
+        # Uncontacted leads: newest first
+        order_sql = "ORDER BY COALESCE(p.created_time, p.created_at) DESC"
     else:
-        # "all" and "new": unread replies first, then newest leads
-        order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(p.created_time, p.created_at) DESC"
+        # "all": unread replies first, then most recent activity
+        order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
 
     leads_sql = f"""
         SELECT p.id, p.full_name, p.phone_number, p.facility_name, p.dialer_status, p.created_at,
@@ -507,6 +511,7 @@ async def list_leads_for_messaging(
                    MAX(CASE WHEN direction = 'inbound' THEN created_at END) AS last_inbound_at,
                    SUM(CASE WHEN direction = 'inbound' AND is_read = false THEN 1 ELSE 0 END) AS unread
             FROM lead_messages
+            WHERE organization_id = :org_id
             GROUP BY lead_id
         ) m ON m.lead_id = p.id
         WHERE {where_sql_p}
@@ -572,6 +577,14 @@ async def list_leads_for_messaging(
         stats = msg_stats_map.get(lead_id, {'total': 0, 'unread': 0, 'inbound_count': 0, 'last_msg_at': None})
         last_msg = last_messages_map.get(lead_id)
 
+        # Compute conversation status (single source of truth)
+        if stats['total'] == 0:
+            conv_status = "new"
+        elif last_msg and last_msg.direction == "inbound":
+            conv_status = "replied"
+        else:
+            conv_status = "no_reply"
+
         conv = ConversationSummary(
             lead=ConversationLead(
                 id=row[0],
@@ -598,6 +611,7 @@ async def list_leads_for_messaging(
             last_message_at=stats['last_msg_at'],
             unread_count=stats['unread'],
             total_messages=stats['total'],
+            conversation_status=conv_status,
         )
         conversations.append(conv)
 

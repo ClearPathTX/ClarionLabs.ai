@@ -10,10 +10,12 @@ No regex fallback: Returns clarification request on timeout/error instead of gue
 
 import json
 import asyncio
+import time
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field, asdict
 from enum import Enum
+from uuid import uuid4
 import anthropic
 from loguru import logger
 
@@ -65,10 +67,34 @@ class DateRange:
         today = datetime.now().date()
 
         if self.start_date and self.end_date:
-            return (
-                datetime.strptime(self.start_date, "%Y-%m-%d").date(),
-                datetime.strptime(self.end_date, "%Y-%m-%d").date()
-            )
+            start = datetime.strptime(self.start_date, "%Y-%m-%d").date()
+            end = datetime.strptime(self.end_date, "%Y-%m-%d").date()
+
+            # Year correction: Claude occasionally returns the previous year for
+            # partial date expressions like "Feb 23 - March 2" even when
+            # TODAY'S DATE is injected.  If both dates are in a prior year and
+            # the same month/day combination in the current year would NOT be in
+            # the future, bump both dates to the current year.
+            if start.year < today.year:
+                try:
+                    corrected_start = start.replace(year=today.year)
+                    # end may span the year boundary (e.g. Dec 28 → Jan 5); only
+                    # correct end if it is also in a prior year.
+                    if end.year < today.year:
+                        corrected_end = end.replace(year=today.year)
+                    else:
+                        corrected_end = end
+                    # Only apply if the corrected window doesn't extend into the future
+                    if corrected_end <= today:
+                        logger.debug(
+                            f"DateRange year correction: {start}→{corrected_start}, "
+                            f"{end}→{corrected_end} (today={today})"
+                        )
+                        return (corrected_start, corrected_end)
+                except ValueError:
+                    pass  # e.g. Feb 29 in a non-leap year – fall through
+
+            return (start, end)
 
         # Handle relative dates
         relative_mappings = {
@@ -137,7 +163,9 @@ class ParsedQuery:
     ambiguity: Optional[str] = None
     suggested_clarification: Optional[str] = None
     suggested_options: List[str] = field(default_factory=list)
-    parse_method: str = "claude"  # "claude" or "regex"
+    parse_method: str = "claude"  # "claude", "timeout", "error", "parse_error"
+    # Unique ID so callers can link a clarification response back to this parse event
+    parse_log_id: str = field(default_factory=lambda: str(uuid4()))
     # Search query fields
     search_term: Optional[str] = None  # The thing being searched for (e.g., "Image Ad 5")
     search_type: Optional[str] = None  # "creative", "campaign", "ad", "adset"
@@ -158,6 +186,7 @@ class ParsedQuery:
             "suggested_clarification": self.suggested_clarification,
             "suggested_options": self.suggested_options,
             "parse_method": self.parse_method,
+            "parse_log_id": self.parse_log_id,
             "search_term": self.search_term,
             "search_type": self.search_type,
         }
@@ -255,9 +284,20 @@ JSON SCHEMA:
 
 2. FACILITY MATCHING (FOR NON-SEARCH QUERIES):
    ONLY return facilities that are EXPLICITLY mentioned in the query.
-   - If user says "all facilities" or "every facility" → return EMPTY list [] (means all)
-   - If user mentions NO facility AND it's NOT a search query → return EMPTY list [] and set ambiguity: "facility"
+   - If user says "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
+   - If the query is an INVENTORY/OVERVIEW query (see patterns below) → return EMPTY list [], ambiguity: null, confidence: 0.85
+   - If user mentions NO facility AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
    - NEVER infer or guess facilities. Only match what's explicitly stated.
+
+   INVENTORY/OVERVIEW PATTERNS (do NOT ask for facility clarification):
+   These queries ask "what do I have" or "show everything" — they want ALL facilities:
+   - "what do I have running" / "what ads do I have" / "what campaigns are running"
+   - "what google ads do I have" / "what facebook ads do I have"
+   - "show me all my campaigns" / "show all campaigns" / "list my campaigns"
+   - "what campaigns are active" / "what's currently running" / "what's live"
+   - "give me an overview" / "show me everything" / "what's my setup"
+   - "how many campaigns" / "how many ads"
+   → facilities: [], ambiguity: null, confidence: 0.85
 
    KNOWN ABBREVIATIONS (match these to full names):
    - "FR", "fwd recovery", "forward" → "Forward Recovery"
@@ -276,10 +316,11 @@ JSON SCHEMA:
 3. DATE RANGE PARSING (NORMALIZE VALUES):
    Always use these EXACT values for relative dates:
    - "yesterday", "yday" → value: "yesterday"
-   - "today" → value: "today"
-   - "last week", "lst wek", "past week" → value: "last_7_days"
+   - "today", "right now" → value: "today"
+   - "currently", "now", "at the moment", "at this time", "running now", "active now", "currently running", "what do I have running", "what's running" → value: "last_30_days"
+   - "last week", "lst wek", "past week", "last 7 days", "past 7 days", "last seven days" → value: "last_7_days"
    - "this week" → value: "this_week"
-   - "last 2 weeks", "past 2 weeks", "past 14 days" → value: "last_14_days"
+   - "last 2 weeks", "past 2 weeks", "past 14 days", "last 14 days" → value: "last_14_days"
    - "last month", "past month" → value: "last_month"
    - "this month" → value: "this_month"
    - "last 30 days", "past 30 days", "past month" → value: "last_30_days"
@@ -303,10 +344,14 @@ JSON SCHEMA:
 
 6. CONFIDENCE SCORING:
    - 0.95-1.0: Facility explicitly named, date clear, intent obvious
-   - 0.85-0.94: Minor typos but facility identifiable
+   - 0.85-0.94: Minor typos but facility identifiable, OR inventory/overview query (all facilities intent)
    - 0.70-0.84: Facility mentioned but slightly ambiguous
-   - 0.50-0.69: No facility mentioned OR unclear intent → set ambiguity
+   - 0.50-0.69: Clearly asking about a SPECIFIC facility's performance but NO facility named → set ambiguity: "facility"
    - <0.50: Cannot understand query → set ambiguity
+
+   KEY DISTINCTION:
+   - "What do I have running?" = inventory query → confidence: 0.85, no ambiguity (wants all)
+   - "How is performance?" = performance query for unknown facility → confidence: 0.55, ambiguity: "facility"
 
 7. METRICS ({platform}-specific):
 {metrics_rules}
@@ -314,7 +359,11 @@ JSON SCHEMA:
 EXAMPLES:
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
-- "How are all facilities doing?" → facilities: [], date_range.value: "last_30_days"
+- "How are all facilities doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
+- "What google ads do I have running currently?" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days"
+- "What campaigns are active?" → facilities: [], ambiguity: null, confidence: 0.85
+- "Show me all my campaigns" → facilities: [], ambiguity: null, confidence: 0.9
+- "How is performance?" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "which facility has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"
@@ -375,9 +424,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 5.0
-    _timeout_min: float = 3.0
-    _timeout_max: float = 10.0
+    _timeout_base: float = 12.0
+    _timeout_min: float = 8.0
+    _timeout_max: float = 20.0
 
     def __init__(self, platform: str = "meta"):
         """
@@ -443,7 +492,10 @@ class SmartQueryParser:
         self,
         query: str,
         available_accounts: List[Dict[str, str]],
-        conversation_context: Optional[Dict] = None
+        conversation_context: Optional[Dict] = None,
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
+        campaign_map: Optional[List[Dict[str, str]]] = None,
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -452,10 +504,14 @@ class SmartQueryParser:
             query: User's natural language query
             available_accounts: List of available Meta accounts [{name, account_id}, ...]
             conversation_context: Optional context from previous messages
+            user_id: User ID for accuracy log attribution
+            organization_id: Organization ID for accuracy log attribution
 
         Returns:
             ParsedQuery with extracted information
         """
+        parse_start = time.time()
+        parsed: Optional[ParsedQuery] = None
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
             sanitized_query = sanitize_user_input(query)
@@ -478,13 +534,32 @@ PREVIOUS CONTEXT:
 - Last intent: {conversation_context.get('last_intent', 'None')}
 """
 
+            # Build optional campaign→facility mapping block
+            campaign_map_text = ""
+            if campaign_map:
+                lines = [
+                    f'- "{m["campaign_name"]}" → {m["facility_name"]}'
+                    for m in campaign_map
+                    if m.get("campaign_name") and m.get("facility_name")
+                ]
+                if lines:
+                    campaign_map_text = (
+                        "\nCAMPAIGN TO FACILITY MAPPING "
+                        "(use this to resolve campaign names back to a facility when the user mentions a campaign by name):\n"
+                        + "\n".join(lines)
+                        + "\n"
+                    )
+
             # SECURITY: Use sanitized query to prevent prompt injection
-            user_message = f"""AVAILABLE ACCOUNTS:
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            user_message = f"""TODAY'S DATE: {today_str} (use this year when inferring years for partial dates like "Feb 23 - March 2")
+
+AVAILABLE ACCOUNTS:
 {account_list}
 
 FACILITY ALIASES (use these to match abbreviations/typos to proper names):
 {facility_aliases}
-{context_summary}
+{campaign_map_text}{context_summary}
 USER QUERY: "{sanitized_query}"
 
 IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
@@ -492,7 +567,6 @@ IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spar
 Parse this query and return ONLY the JSON:"""
 
             # Call Claude with adaptive timeout and track response time
-            import time
             start_time = time.time()
 
             response = await asyncio.wait_for(
@@ -508,17 +582,35 @@ Parse this query and return ONLY the JSON:"""
             parsed_json = self._extract_json(response)
 
             if parsed_json:
-                return self._json_to_parsed_query(query, parsed_json, available_accounts)
+                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts)
             else:
                 logger.warning(f"Failed to parse JSON from Claude response, requesting clarification")
-                return self._build_parse_error_response(query, "Could not understand the response format")
+                parsed = self._build_parse_error_response(query, "Could not understand the response format")
+
+            return parsed
 
         except asyncio.TimeoutError:
             logger.warning(f"Claude parsing timed out after {self.timeout}s, requesting clarification")
-            return self._build_timeout_response(query)
+            parsed = self._build_timeout_response(query)
+            return parsed
         except Exception as e:
             logger.error(f"Error in smart parsing: {e}, requesting clarification")
-            return self._build_error_response(query, str(e))
+            parsed = self._build_error_response(query, str(e))
+            return parsed
+        finally:
+            if parsed is not None:
+                response_time_ms = int((time.time() - parse_start) * 1000)
+                try:
+                    from app.services.parser_accuracy_service import ParserAccuracyService
+                    ParserAccuracyService.log_parse(
+                        parsed=parsed,
+                        response_time_ms=response_time_ms,
+                        platform=self.platform,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                    )
+                except Exception as log_err:
+                    logger.error(f"Parser accuracy logging failed (non-blocking): {log_err}")
 
     async def _call_claude(self, user_message: str) -> str:
         """Call Claude API for parsing."""

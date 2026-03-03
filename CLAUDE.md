@@ -1,0 +1,210 @@
+# ClarionLabs.ai — CLAUDE.md
+
+## Project Overview
+Enterprise marketing analytics platform for **behavioral health facilities**. Combines AI (Claude), ML (XGBoost/LightGBM), and real-time analytics to optimize Google Ads and Meta Ads campaigns while managing leads through a full CRM + auto-dialer system.
+
+**Multi-tenant SaaS** — Organizations are the top-level tenant. PostgreSQL Row-Level Security (RLS) enforces data isolation at the DB layer.
+
+---
+
+## Architecture: Three Codebases, One Database
+
+ClarionLabs.ai is ONE of THREE codebases that share the same Postgres database (`clarion_postgres`) and same Redis instance (`clearpath-redis`).
+
+| Codebase | Owns | Celery Workers |
+|---|---|---|
+| **ClarionLabs.ai** (this repo) | API, frontend, AI Analyst, CRM, Auto Dialer, SMS, LLM | Health checks, queue depth, insight digests, learning quality, call embeddings, Mac Mini polling |
+| **CPTS Backend** | Google Ads sync, GA4 sync, Salesforce sync, CTM sync, OAuth for those 4 services | All data sync workers for Google Ads, GA4, Salesforce, CTM |
+| **Meta Ads Pipeline** | Meta Ads sync (campaigns, ad sets, ads, creatives, insights) | All Meta Ads sync workers |
+
+### CRITICAL: Do NOT Create Data Sync Workers Here
+
+**NEVER create Celery workers in this repo that sync data from Google Ads, GA4, Salesforce, CTM, or Meta Ads.** Those belong in CPTS Backend or Meta Ads Pipeline. If data appears stale, the fix is in those codebases, not here.
+
+This repo's Celery workers handle: connection health checks, queue depth CloudWatch metrics, insight digest generation, learning quality tasks, call notes embedding, Mac Mini polling, meta leads lightweight sync, and meta sync health monitoring.
+
+See `docs/EXTERNAL_WORKERS.md` for detailed summaries of what external workers do (tables, schedules, queries, credentials).
+
+### Auth Architecture
+- ClarionLabs.ai issues JWTs; CPTS validates them with shared `SAAS_JWT_SECRET`
+- CPTS owns OAuth for Google Ads, GA4, Salesforce, CTM
+- ClarionLabs.ai owns OAuth for Meta Ads
+
+---
+
+## Tech Stack
+
+| Layer | Technology |
+|---|---|
+| Backend | FastAPI 0.115, SQLAlchemy 2.0, Pydantic 2, Alembic |
+| Frontend | React 19 + TypeScript, Vite, Tailwind CSS + DaisyUI, Recharts |
+| Database | PostgreSQL 14+ (AWS RDS), pgvector for embeddings |
+| Queue | Celery 5.3 + Redis (broker + result backend) |
+| AI | Anthropic Claude (`claude-sonnet-4-5-20250929` default) |
+| ML | XGBoost, LightGBM, scikit-learn |
+| Infra | Docker, AWS ECS Fargate, Redis, S3, SES, CloudWatch |
+
+---
+
+## Database & Migrations
+
+- **Single database**: `clarion_postgres` — shared by all three codebases
+- **Staging database**: `clarion_postgres_staging` on same RDS instance
+- **CPTS alembic conflict**: CPTS shares the DB and can overwrite `alembic_version` with its own revision. Fix via ECS task: `UPDATE alembic_version SET version_num = '<our_revision>'`, then `alembic upgrade head`.
+- **Always check existing migrations** before creating new ones: `ls alembic/versions/`
+- **Always make migrations idempotent**: Use `if table_name not in existing_tables` checks
+- **Connection pool**: pool_size=5, max_overflow=10, pool_pre_ping=True
+- **ORM**: SQLAlchemy 2.0, ALL models in `app/models/sqlalchemy_models.py` — never create new model files
+- **Multi-tenancy**: PostgreSQL RLS via `app_user` role. Use `get_db()` dependency — it handles RLS activation.
+
+### Running Migrations
+
+**Do NOT run migrations locally** — local Python 3.9 can't import the codebase and `.env` password has special chars that break the URI.
+
+```bash
+# Production — via ECS one-off task (must override both containers)
+AWS_PROFILE=AdministratorAccess-101248947959 aws ecs run-task \
+  --cluster clearpath-prod --task-definition clearpath-backend \
+  --launch-type FARGATE \
+  --network-configuration 'awsvpcConfiguration={subnets=[subnet-089b98fccbc590247,subnet-08d4c54a342129324],securityGroups=[sg-093af133e442f1a78],assignPublicIp=DISABLED}' \
+  --overrides '{"containerOverrides":[{"name":"backend","command":["python","-m","alembic","upgrade","head"]},{"name":"nginx","command":["nginx","-g","daemon off;"]}]}' \
+  --region us-east-2
+
+# Local — via Docker
+docker exec clearpath-backend python -m alembic upgrade head
+```
+
+---
+
+## Deployment
+
+### AWS SSO Authentication
+
+Authenticate before any AWS operations:
+```bash
+aws sso login --profile AdministratorAccess-101248947959
+```
+All AWS CLI commands need `AWS_PROFILE=AdministratorAccess-101248947959`.
+
+### Deploy Script
+
+Use `scripts/deploy-ecs.sh` for ALL deployments:
+```bash
+# Deploy everything to production
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production
+
+# Deploy everything to staging
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env staging
+
+# Deploy only backend
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --service backend
+
+# Deploy only celery
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --service celery
+
+# Skip build, just force new ECS deployment
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --skip-build
+
+# Wait for services to stabilize after deploy
+AWS_PROFILE=AdministratorAccess-101248947959 ./scripts/deploy-ecs.sh --env production --wait
+```
+
+### Infrastructure Details
+
+- **ECS Fargate** on `clearpath-prod` cluster — NOT EC2
+- **Non-root containers** — cannot `apt-get install` in running containers
+- **nginx sidecar**: `nginx/nginx-ecs.conf` for ECS (API-only, backend at 127.0.0.1:8000). `nginx/nginx.conf` for local docker-compose (has frontend upstream). Do NOT confuse them.
+- **5 task definitions** share the same Secrets Manager secret (`clearpath/prod/env`): ClarionLabs backend, celery worker, celery beat + Meta Pipeline worker, beat. When adding env vars, update ALL FIVE + Secrets Manager.
+- **Frontend**: React SPA deployed to S3 + CloudFront (NOT ECS). Prod: `clearpath-frontend-prod` → CloudFront `E1LWSDOK3PHD72`. Staging: `clarionlabs-frontend-staging` → CloudFront `E2UMW7QS1UDH23`.
+- **Redis isolation**: ClarionLabs prod=DB 0, staging=DB 1, Meta Pipeline=DB 2
+- **One-off ECS tasks**: Subnets `subnet-089b98fccbc590247`, `subnet-08d4c54a342129324`. SG `sg-093af133e442f1a78`.
+
+---
+
+## Code Conventions
+
+### Route Structure
+- **Flat route files**: `app/routes/some_api.py` — imported in `main.py`
+- **Modular route packages**: `app/routes/auto_dialer/`, `app/routes/crm/` — export routers via `__init__.py`, imported separately in `main.py`
+
+### Standards
+- **Logging**: Always `from loguru import logger` — never `print()`
+- **Async**: Route handlers are `async def`. Services may be sync or async.
+- **Services**: Business logic in `app/services/` — keep routes thin
+- **LLM calls**: Use patterns in `app/llm/` — don't make raw Anthropic calls in routes
+- **Error handling**: Raise `HTTPException` with appropriate status codes in routes
+- **Env vars**: All config from `app/core/config.py` Settings class — never hardcode
+
+### Common Gotchas
+- **FastAPI empty path bug**: `@router.post("")` causes `FastAPIError`. Always use `@router.post("/")`.
+- **IAM task role for S3**: `s3_meta_media.py` uses default credential chain (IAM task role in ECS, env vars locally). Do NOT add explicit AWS keys.
+- **Docker needs `area_code_to_state_mapping.py` in root**: Copied from `scripts/` for the Docker build.
+- **Linter may revert changes**: The project has a formatter that can revert edits. Always verify after rebuild.
+- **RLS must be activated** before querying org-scoped tables — `get_db()` handles this automatically. Don't bypass it.
+- **Celery and FastAPI share models** — use separate sessions in Celery tasks, not the request-scoped one.
+
+---
+
+## Removed Code — Do NOT Restore
+
+These were intentionally deleted:
+- `025_add_organization_model` migration (multi-tenancy attempt)
+- `SaaSOrganization`, `SaaSOrganizationMember`, `OrganizationRole` from `saas_models.py`
+- `saas_organization_api` from `main.py`
+- Flat route files renamed to `.old`: `crm_api`, `prospector_api`, `website_builder_api`, `ben_api`, `auto_dialer_api`
+
+---
+
+## Testing
+
+- Tests in `tests/` at project root, named `test_<feature>.py`
+- **SQLite in-memory** for tests — not Postgres. Type wrappers handle incompatibilities.
+- Test fixtures (users, orgs, tokens) in `tests/conftest.py`
+- Two organizations with separate admin users created per test session for tenant isolation
+- Use `pytest` with `unittest.mock.patch` and `MagicMock` for mocking
+- Mock external services (Claude API, DB sessions, Redis) — never call real APIs in tests
+- For Celery tasks: mock `SessionLocal`, internal helpers, and external clients
+- For LLM/insight tests: mock `claude_service.generate_insight()` and data fetcher methods
+- For FastAPI routes: use `TestClient` from `starlette.testclient`
+- Don't import `app.core.config` settings that require real env vars without mocking
+
+```bash
+pytest tests/                          # All tests
+pytest tests/test_auto_dialer.py       # Single file
+pytest tests/ --cov=app                # With coverage
+```
+
+---
+
+## Key Files
+
+| File | Why It Matters |
+|---|---|
+| `app/main.py` | All route registration, startup hooks |
+| `app/models/sqlalchemy_models.py` | Every DB table — read before any DB work |
+| `app/db/session.py` | `get_db()` dependency, RLS activation, pool config |
+| `app/core/config.py` | All env vars and settings |
+| `app/core/security.py` | Auth dependencies — import from here |
+| `app/workers/celery_app.py` | Celery config, beat schedule, task discovery |
+| `tests/conftest.py` | All shared test fixtures |
+| `scripts/deploy-ecs.sh` | Deploy to ECS — always use this |
+
+---
+
+## Dev Commands
+
+```bash
+# Backend
+uvicorn app.main:app --reload                  # Dev server (port 8000)
+
+# Frontend
+cd Front_End_UI/clearpath-ui && npm run dev    # Dev server (port 5173)
+
+# Docker (local dev)
+docker-compose up -d
+docker-compose down
+
+# Celery Workers
+celery -A app.workers.celery_app worker --loglevel=info
+celery -A app.workers.celery_app beat --loglevel=info
+```

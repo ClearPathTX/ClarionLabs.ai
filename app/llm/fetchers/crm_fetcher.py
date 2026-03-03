@@ -6,7 +6,7 @@ insurance-by-campaign breakdowns, and campaign grouping helpers.
 """
 
 from typing import Dict, List, Optional
-from datetime import date as date_type
+from datetime import date as date_type, timedelta
 from sqlalchemy import func, and_, Integer
 from loguru import logger
 
@@ -26,7 +26,7 @@ class CrmFetcherMixin:
         try:
             query = self.db.query(CRMEnhancement).filter(
                 CRMEnhancement.lead_created_at >= start_date,
-                CRMEnhancement.lead_created_at <= end_date
+                CRMEnhancement.lead_created_at < end_date + timedelta(days=1)
             )
 
             if campaign_ids:
@@ -187,7 +187,7 @@ class CrmFetcherMixin:
                 ).label("vob_count"),
             ).filter(
                 CRMEnhancement.lead_created_at >= start_date,
-                CRMEnhancement.lead_created_at <= end_date,
+                CRMEnhancement.lead_created_at < end_date + timedelta(days=1),
                 CRMEnhancement.campaign_id.isnot(None),
             )
 

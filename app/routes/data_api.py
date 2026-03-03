@@ -47,17 +47,21 @@ async def get_campaigns(
         start_date = end_date - timedelta(days=days)
 
         # Query campaign performance from GoogleAdsData
-        campaigns = db.query(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name,
-            func.sum(GoogleAdsData.clicks).label('total_clicks'),
-            func.sum(GoogleAdsData.impressions).label('total_impressions'),
-            func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-            func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-            func.sum(GoogleAdsData.conversions).label('conversions'),
-            func.avg(GoogleAdsData.conversion_value).label('avg_conversion_value')
-        ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
+        base_q = apply_org_filter(
+            db.query(
+                GoogleAdsData.campaign_id,
+                GoogleAdsData.campaign_name,
+                func.sum(GoogleAdsData.clicks).label('total_clicks'),
+                func.sum(GoogleAdsData.impressions).label('total_impressions'),
+                func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
+                func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
+                func.sum(GoogleAdsData.conversions).label('conversions'),
+                func.avg(GoogleAdsData.conversion_value).label('avg_conversion_value')
+            ),
+            GoogleAdsData,
+            ctx.org_id,
+        )
+        campaigns = base_q.filter(
             GoogleAdsData.date >= start_date,
             GoogleAdsData.date <= end_date
         ).group_by(
@@ -111,8 +115,11 @@ async def get_keywords(
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days)
 
-        query = db.query(KeywordPerformance).filter(
-            KeywordPerformance.organization_id == ctx.org_id,
+        query = apply_org_filter(
+            db.query(KeywordPerformance),
+            KeywordPerformance,
+            ctx.org_id,
+        ).filter(
             KeywordPerformance.date >= start_date,
             KeywordPerformance.date <= end_date
         )

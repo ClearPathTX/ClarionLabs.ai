@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount
+from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount, OrganizationGoogleAdsAccount
 
 
 def _get_legacy_meta_mappings() -> Dict:
@@ -160,7 +160,10 @@ class FacilityMatcher:
         Match facility names to campaign IDs and names.
 
         Returns ALL matching campaigns above the confidence threshold,
-        not just the best match.
+        not just the best match.  Also expands results to include every
+        campaign that shares the same Google Ads customer_id as a matched
+        campaign, so generically-named campaigns like "Competitor Campaign"
+        are correctly attributed to the right facility.
 
         Args:
             facility_names: List of facility names from query
@@ -174,18 +177,62 @@ class FacilityMatcher:
         # Get all unique campaigns from database
         campaigns = self._get_all_campaigns()
 
+        # Build customer_id → [all campaigns] index for fast expansion
+        customer_campaigns: Dict[int, List[Dict]] = {}
+        for c in campaigns:
+            cid = c.get('customer_id')
+            if cid:
+                customer_campaigns.setdefault(cid, []).append(c)
+
+        # Also check OrganizationGoogleAdsAccount so facility names that
+        # don't appear in any campaign name can still be resolved via
+        # the account's customer_name field.
+        try:
+            gads_accounts = self.db.query(
+                OrganizationGoogleAdsAccount.customer_id,
+                OrganizationGoogleAdsAccount.customer_name,
+            ).filter(OrganizationGoogleAdsAccount.is_active == True).all()
+            account_name_to_customer: Dict[str, int] = {
+                a.customer_name.lower(): a.customer_id
+                for a in gads_accounts if a.customer_name
+            }
+        except Exception:
+            account_name_to_customer = {}
+
         matched_campaigns = []
         seen_campaign_ids = set()
 
         for facility_name in facility_names:
-            # Find ALL matches, not just the best one
+            # 1. Name-based fuzzy match against campaign names
             all_matches = self._find_all_matches(facility_name, campaigns)
 
+            # 2. If no name match, try matching against Google Ads account names
+            if not all_matches:
+                fname_lower = facility_name.lower()
+                for acct_name, cust_id in account_name_to_customer.items():
+                    if fname_lower in acct_name or acct_name in fname_lower:
+                        for c in customer_campaigns.get(cust_id, []):
+                            all_matches.append({**c, 'confidence': 0.85, 'match_type': 'customer_name'})
+                        break
+
             for match in all_matches:
-                # Avoid duplicate campaign IDs
                 if match['campaign_id'] not in seen_campaign_ids:
                     matched_campaigns.append(match)
                     seen_campaign_ids.add(match['campaign_id'])
+
+            # 3. Expand: add all other campaigns sharing the same customer_id
+            matched_customer_ids = {
+                m.get('customer_id') for m in all_matches if m.get('customer_id')
+            }
+            for cust_id in matched_customer_ids:
+                for sibling in customer_campaigns.get(cust_id, []):
+                    if sibling['campaign_id'] not in seen_campaign_ids:
+                        matched_campaigns.append({
+                            **sibling,
+                            'confidence': 0.85,
+                            'match_type': 'same_account',
+                        })
+                        seen_campaign_ids.add(sibling['campaign_id'])
 
         return matched_campaigns
 
@@ -215,23 +262,30 @@ class FacilityMatcher:
         ]
 
         try:
-            # Try campaign_performance first (has more data), fallback to google_ads_data
+            # Always fetch from google_ads_data to capture customer_id per campaign
+            campaigns = self.db.query(
+                GoogleAdsData.campaign_id,
+                GoogleAdsData.campaign_name,
+                GoogleAdsData.customer_id,
+            ).distinct().all()
+
+            # Also try campaign_performance for any campaigns not in google_ads_data
             try:
-                campaigns = self.db.query(
+                cp_campaigns = self.db.query(
                     CampaignPerformance.campaign_id,
-                    CampaignPerformance.campaign_name
+                    CampaignPerformance.campaign_name,
                 ).distinct().all()
-            except:
-                # Fallback to google_ads_data if campaign_performance doesn't exist
-                campaigns = self.db.query(
-                    GoogleAdsData.campaign_id,
-                    GoogleAdsData.campaign_name
-                ).distinct().all()
+                cp_ids = {c.campaign_id for c in campaigns}
+                extra = [c for c in cp_campaigns if c.campaign_id not in cp_ids]
+                campaigns = list(campaigns) + extra
+            except Exception:
+                pass
 
             db_campaigns = [
                 {
                     'campaign_id': c.campaign_id,
-                    'campaign_name': c.campaign_name
+                    'campaign_name': c.campaign_name,
+                    'customer_id': getattr(c, 'customer_id', None),
                 }
                 for c in campaigns if c.campaign_name
             ]
