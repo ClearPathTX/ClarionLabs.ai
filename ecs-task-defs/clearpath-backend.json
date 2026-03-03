@@ -17,8 +17,8 @@
       "mountPoints": [{"sourceVolume": "models", "containerPath": "/app/models"}],
       "environment": [
         {"name": "ENVIRONMENT", "value": "production"},
-        {"name": "DB_POOL_SIZE", "value": "7"},
-        {"name": "DB_MAX_OVERFLOW", "value": "13"},
+        {"name": "DB_POOL_SIZE", "value": "10"},
+        {"name": "DB_MAX_OVERFLOW", "value": "20"},
         {"name": "REDIS_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
         {"name": "CELERY_BROKER_URL", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
         {"name": "CELERY_RESULT_BACKEND", "value": "rediss://master.clearpath-redis.iauagg.use2.cache.amazonaws.com:6379/0"},
