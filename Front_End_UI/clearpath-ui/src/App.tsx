@@ -158,6 +158,7 @@ function App() {
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
 

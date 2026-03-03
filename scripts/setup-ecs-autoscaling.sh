@@ -148,6 +148,38 @@ echo "  CPU scaling policy created."
 
 echo ""
 
+# ─── Step 4: Celery Queue-Depth Scaling ──────────────────────────────────────
+echo "=== Step 4: Celery Queue-Depth Scaling (CloudWatch custom metric) ==="
+echo "  Adding queue-depth target tracking policy..."
+echo "  Target: 10 pending tasks per instance"
+
+# Uses custom CloudWatch metric published by queue_depth_tasks.py (every 60s)
+# Metric: ClarionLabs/Celery → QueueDepth (Cluster=clearpath-prod, Queue=celery)
+aws application-autoscaling put-scaling-policy \
+  --service-namespace ecs \
+  --resource-id "${CELERY_RESOURCE}" \
+  --scalable-dimension ecs:service:DesiredCount \
+  --policy-name "clearpath-celery-queue-depth-scaling" \
+  --policy-type TargetTrackingScaling \
+  --target-tracking-scaling-policy-configuration '{
+    "TargetValue": 10.0,
+    "CustomizedMetricSpecification": {
+      "MetricName": "QueueDepth",
+      "Namespace": "ClarionLabs/Celery",
+      "Dimensions": [
+        {"Name": "Cluster", "Value": "clearpath-prod"},
+        {"Name": "Queue", "Value": "celery"}
+      ],
+      "Statistic": "Average"
+    },
+    "ScaleOutCooldown": 120,
+    "ScaleInCooldown": 300
+  }' \
+  --region "${REGION}" > /dev/null
+echo "  Queue-depth scaling policy created."
+
+echo ""
+
 # ─── Summary ──────────────────────────────────────────────────────────────────
 echo "============================================"
 echo "  Auto Scaling Setup Complete"
@@ -159,9 +191,10 @@ echo "    Scale in:  avg CPU < ${TARGET_CPU}% (cooldown 300s)"
 echo "    Range: ${BACKEND_MIN}-${BACKEND_MAX} instances"
 echo ""
 echo "  Celery (${CELERY_SERVICE}):"
-echo "    Scale out: avg CPU > ${TARGET_CPU}% (cooldown 120s)"
-echo "    Scale in:  avg CPU < ${TARGET_CPU}% (cooldown 300s)"
+echo "    Policy 1 — CPU: avg CPU > ${TARGET_CPU}% (cooldown 120s/300s)"
+echo "    Policy 2 — Queue: > 10 pending tasks/instance (cooldown 120s/300s)"
 echo "    Range: ${CELERY_MIN}-${CELERY_MAX} instances"
+echo "    (AWS scales to whichever policy demands more instances)"
 echo ""
 echo "  NOTE: clearpath-celery-beat is NOT scaled (single instance required)"
 echo ""

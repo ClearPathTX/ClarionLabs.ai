@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Backend API target for dev proxy (avoids CORS issues with AWS backend)
-const API_TARGET = 'https://api.clarionlabs.ai'
+const API_TARGET = 'http://localhost:8000'
 
 const proxyConfig = {
   target: API_TARGET,

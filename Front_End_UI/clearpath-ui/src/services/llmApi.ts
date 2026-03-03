@@ -23,6 +23,21 @@ export interface InsightRequest {
   include_recommendations?: boolean
 }
 
+export interface DataFreshness {
+  latest_data_date: string | null
+  last_synced_at: string | null
+  data_age_hours: number | null
+  freshness_status: 'fresh' | 'stale' | 'very_stale' | 'unknown'
+  freshness_warning: string | null
+}
+
+export interface ConfidenceScore {
+  score: number          // 0.0–1.0
+  level: 'Low' | 'Medium' | 'High'
+  label: string          // e.g. "High Confidence"
+  factors: string[]      // e.g. ["30-day window", "5 campaigns analyzed"]
+}
+
 export interface InsightResponse {
   response: string
   data_summary: {
@@ -44,6 +59,7 @@ export interface InsightResponse {
     total_calls?: number
     total_leads?: number
     keywords_analyzed?: number
+    data_freshness?: DataFreshness
     metrics?: {
       total_impressions?: number
       total_clicks?: number
@@ -55,15 +71,19 @@ export interface InsightResponse {
       admission_rate?: number
       avg_quality_score?: number
     }
+    confidence_score?: ConfidenceScore
+    anomaly_detection_available?: boolean
+    anomaly_detection_warning?: string | null
   }
   timestamp: string
 }
 
 export interface HealthCheckResponse {
-  status: string
+  status: 'healthy' | 'degraded' | 'unhealthy'
   claude_api_connected: boolean
   model: string
   timestamp: string
+  error_category?: 'timeout' | 'rate_limited' | 'auth_error' | 'connection_error' | 'unknown' | null
 }
 
 // =============================================================================

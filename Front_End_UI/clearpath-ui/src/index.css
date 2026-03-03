@@ -6,6 +6,81 @@
           business, night, coffee, winter, nord, sunset;
 }
 
+@theme {
+  /* Primary colors */
+  --color-primary-50: #e6f0ff;
+  --color-primary-100: #b3d9ff;
+  --color-primary-200: #80c2ff;
+  --color-primary-300: #4dabff;
+  --color-primary-400: #1a94ff;
+  --color-primary-500: #0080ff;
+  --color-primary-600: #0066cc;
+  --color-primary-700: #004d99;
+  --color-primary-800: #003366;
+  --color-primary-900: #001a33;
+
+  /* Navy colors */
+  --color-navy-50: #e8edf3;
+  --color-navy-100: #d1dbe7;
+  --color-navy-200: #a3b7cf;
+  --color-navy-300: #7593b7;
+  --color-navy-400: #476f9f;
+  --color-navy-500: #1e3a5f;
+  --color-navy-600: #182e4c;
+  --color-navy-700: #122339;
+  --color-navy-800: #0c1726;
+  --color-navy-900: #060c13;
+
+  /* Cyan accent colors */
+  --color-cyan-50: #e6ffff;
+  --color-cyan-100: #b3ffff;
+  --color-cyan-200: #80ffff;
+  --color-cyan-300: #4dffff;
+  --color-cyan-400: #1affff;
+  --color-cyan-500: #00e6e6;
+  --color-cyan-600: #00b8b8;
+  --color-cyan-700: #008a8a;
+  --color-cyan-800: #005c5c;
+  --color-cyan-900: #002e2e;
+
+  /* Green colors */
+  --color-green-50: #f0f7ed;
+  --color-green-100: #d9ead0;
+  --color-green-200: #b3d5a1;
+  --color-green-300: #8dc072;
+  --color-green-400: #79b356;
+  --color-green-500: #6B9D3E;
+  --color-green-600: #567e32;
+  --color-green-700: #415e26;
+  --color-green-800: #2c3f19;
+  --color-green-900: #161f0d;
+
+  /* Surface / background colors */
+  --color-background: #0a0e14;
+  --color-surface: #151b23;
+  --color-surface-light: #1e2631;
+  --color-gray-ink: #0f1419;
+
+  /* Border radius */
+  --radius-brand: 12px;
+  --radius-brand-lg: 20px;
+
+  /* Font families */
+  --font-family-sans: Inter, system-ui, sans-serif;
+  --font-family-mono: 'JetBrains Mono', 'Fira Code', monospace;
+
+  /* Box shadows */
+  --shadow-glow-sm: 0 0 10px rgba(0, 128, 255, 0.3);
+  --shadow-glow: 0 0 20px rgba(0, 128, 255, 0.4);
+  --shadow-glow-lg: 0 0 30px rgba(0, 128, 255, 0.5);
+  --shadow-glow-cyan: 0 0 20px rgba(0, 230, 230, 0.4);
+  --shadow-inner-glow: inset 0 0 20px rgba(0, 128, 255, 0.2);
+
+  /* Animations */
+  --animate-pulse-glow: pulse-glow 2s ease-in-out infinite;
+  --animate-float: float 3s ease-in-out infinite;
+}
+
 * {
   box-sizing: border-box;
 }

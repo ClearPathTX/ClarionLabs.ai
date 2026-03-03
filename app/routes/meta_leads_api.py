@@ -3,7 +3,7 @@ Meta (Facebook/Instagram) Lead Ads API.
 
 Provides endpoints for syncing leads from Meta Lead Ads via polling.
 
-Flow: Celery Beat (every 60s) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
+Flow: Celery Beat (every 3 min) → POST /sync-all → Meta Graph API → power_dialer_leads → Auto-Dialer
 
 Lead delivery is handled entirely by the polling sync task (meta_leads_sync_tasks.py).
 The Meta app webhook was never verified/activated — polling is the sole ingestion path.
@@ -27,6 +27,7 @@ from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaA
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE
+from app.services.cache_service import cache_get, cache_set
 
 
 router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
@@ -39,6 +40,15 @@ router = APIRouter(prefix="/meta-leads", tags=["Meta Lead Ads Webhook"])
 META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
 META_GRAPH_API_VERSION = "v21.0"
 META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+# Redis cache for page/form discovery (avoids re-discovering every sync cycle)
+_CACHE_KEY_PAGES_FORMS = "meta_sync:pages_forms_cache"
+_CACHE_TTL_SECONDS = 1800  # 30 minutes
+
+
+class MetaRateLimitError(Exception):
+    """Raised when Meta Graph API rate limit is hit (error code 4)."""
+    pass
 
 
 # =============================================================================
@@ -74,6 +84,14 @@ FACILITY_NAME_NORMALIZATION = {
     "quest2": "Quest 2 Recovery",
     "q2r": "Quest 2 Recovery",
 
+    # Quadrant-branded facilities
+    "fort worth wellness": "Quadrant - Fort Worth Wellness",
+    "forth worth wellness": "Quadrant - Fort Worth Wellness",  # common typo in form names
+    "fort worth": "Quadrant - Fort Worth Wellness",
+    "seaside wellness": "Quadrant - Seaside Wellness",
+    "laguna view": "Quadrant - Laguna View",
+    "wellness recovery": "Quadrant - Wellness Recovery Center",
+
     # Others (single canonical name)
     "bright mission": "Bright Mission",
     "cliffside": "Cliffside",
@@ -85,8 +103,6 @@ FACILITY_NAME_NORMALIZATION = {
     "peak of possibility": "Peak Path Health",
     "stone river": "Stone River",
     "willow ridge": "Willow Ridge Recovery",
-    "seaside wellness": "Seaside Wellness",
-    "laguna view": "Laguna View",
 }
 
 # Page ID to canonical facility mapping
@@ -107,7 +123,7 @@ PAGE_FACILITY_MAP = {
     "110072224455805": "Spark To Recovery",
     "304108763852140": "Golden Road Recovery",
     "1714446985239159": "Quest 2 Recovery",
-    "847177095137081": "Seaside Wellness",
+    "847177095137081": "Quadrant - Seaside Wellness",
 }
 
 
@@ -276,6 +292,10 @@ async def sync_leads_from_form(
     if not request.form_id:
         raise HTTPException(status_code=400, detail="form_id is required for manual sync")
 
+    # Platform admins have ctx.org_id=None — use internal org for lead sync
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+
     try:
         synced = 0
         duplicates = 0
@@ -292,7 +312,7 @@ async def sync_leads_from_form(
             # Check for duplicate (scoped to org)
             existing = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
+                PowerDialerLead.organization_id == sync_org_id
             ).first()
 
             if existing:
@@ -324,7 +344,7 @@ async def sync_leads_from_form(
 
                 # Create lead
                 new_lead = PowerDialerLead(
-                    organization_id=ctx.org_id,
+                    organization_id=sync_org_id,
                     meta_lead_id=lead_id,
                     form_id=request.form_id,
                     ad_id=lead_data.get("ad_id"),
@@ -355,7 +375,7 @@ async def sync_leads_from_form(
                 logger.error(f"Error creating lead {lead_id}: {e}")
                 errors += 1
 
-        log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
+        log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
                   resource_id=request.form_id, ip_address=get_client_ip(http_request),
                   changes={"synced": synced, "duplicates_skipped": duplicates, "errors": errors})
         db.commit()
@@ -365,7 +385,7 @@ async def sync_leads_from_form(
             lead_id = lead_data.get("id")
             existing = db.query(PowerDialerLead).filter(
                 PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == ctx.org_id
+                PowerDialerLead.organization_id == sync_org_id
             ).first()
 
             if existing and not existing.welcome_message_sent_at:
@@ -376,11 +396,11 @@ async def sync_leads_from_form(
                     phone_number=existing.phone_number,
                     full_name=existing.full_name,
                     facility_name=existing.facility_name,
-                    organization_id=ctx.org_id,
+                    organization_id=sync_org_id,
                 )
 
         # Ensure facility exists
-        background_tasks.add_task(ensure_facility_exists, request.facility_name, ctx.org_id)
+        background_tasks.add_task(ensure_facility_exists, request.facility_name, sync_org_id)
 
         return SyncLeadsResponse(
             synced=synced,
@@ -418,7 +438,12 @@ async def bulk_sync_all_leads(
     if not META_ACCESS_TOKEN:
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
-    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}")
+    # Platform admins have ctx.org_id=None (cross-tenant access). For lead sync,
+    # always use the internal ClearPath org since the dialer is internal-only.
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+
+    logger.info(f"Starting bulk sync: days_back={request.days_back}, dry_run={request.dry_run}, org={sync_org_id}")
 
     # Track results
     form_results: List[FormSyncResult] = []
@@ -429,32 +454,32 @@ async def bulk_sync_all_leads(
     facilities_to_create = set()
 
     try:
-        # Step 1: Get all accessible pages
-        pages = await fetch_accessible_pages()
+        # Step 1+2: Get pages and forms (cached — refreshes every 30 min)
+        try:
+            cached_pages = await get_cached_pages_and_forms()
+        except MetaRateLimitError as e:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Meta API rate limit reached: {e}. Will retry on next cycle."
+            )
 
-        if not pages:
+        if not cached_pages:
             raise HTTPException(status_code=400, detail="No accessible Facebook Pages found. Check your access token permissions.")
 
         # Filter to specific pages if requested
         if request.page_ids:
-            pages = [p for p in pages if p.get("id") in request.page_ids]
-            if not pages:
+            cached_pages = [p for p in cached_pages if p.get("page_id") in request.page_ids]
+            if not cached_pages:
                 raise HTTPException(status_code=400, detail=f"None of the specified page_ids are accessible")
 
-        logger.info(f"Processing {len(pages)} Facebook Pages")
-
-        # Step 2: Get all forms from all pages
+        # Flatten forms from cached pages
         all_forms = []
-        for page in pages:
-            page_id = page.get("id")
-            page_name = page.get("name", f"Page {page_id}")
-            page_token = page.get("access_token")
+        pages = cached_pages
+        for page_data in cached_pages:
+            for form in page_data.get("forms", []):
+                all_forms.append(form)
 
-            forms = await fetch_page_lead_forms(page_id, page_token, page_name)
-            all_forms.extend(forms)
-            logger.info(f"Found {len(forms)} forms for page '{page_name}'")
-
-        logger.info(f"Total forms to process: {len(all_forms)}")
+        logger.info(f"Processing {len(pages)} pages, {len(all_forms)} forms (from cache or fresh discovery)")
 
         # Step 3: Process each form
         for form in all_forms:
@@ -488,7 +513,7 @@ async def bulk_sync_all_leads(
                 # Check for duplicate (scoped to org)
                 existing = db.query(PowerDialerLead).filter(
                     PowerDialerLead.meta_lead_id == lead_id,
-                    PowerDialerLead.organization_id == ctx.org_id
+                    PowerDialerLead.organization_id == sync_org_id
                 ).first()
 
                 if existing:
@@ -534,7 +559,7 @@ async def bulk_sync_all_leads(
 
                     # Create lead
                     new_lead = PowerDialerLead(
-                        organization_id=ctx.org_id,
+                        organization_id=sync_org_id,
                         meta_lead_id=lead_id,
                         form_id=form_id,
                         ad_id=lead_data.get("ad_id"),
@@ -571,7 +596,21 @@ async def bulk_sync_all_leads(
 
             # Commit after each form to avoid huge transactions
             if not request.dry_run and form_synced > 0:
-                db.commit()
+                try:
+                    db.commit()
+                except Exception as commit_err:
+                    db.rollback()
+                    err_str = str(commit_err)
+                    if "UniqueViolation" in err_str or "duplicate key" in err_str:
+                        logger.warning(f"Duplicate key on commit for form '{form_name}' — already synced, skipping")
+                        form_duplicates += form_synced
+                        form_synced = 0
+                        newly_created_lead_ids = []
+                    else:
+                        logger.error(f"Commit failed for form '{form_name}': {commit_err}")
+                        form_errors += form_synced
+                        form_synced = 0
+                        newly_created_lead_ids = []
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
@@ -588,7 +627,7 @@ async def bulk_sync_all_leads(
                             phone_number=new_lead.phone_number,
                             full_name=new_lead.full_name,
                             facility_name=new_lead.facility_name,
-                            organization_id=ctx.org_id,
+                            organization_id=sync_org_id,
                         )
                     except Exception as e:
                         logger.warning(f"Failed to queue welcome message for lead {new_lead.id}: {e}")
@@ -613,7 +652,7 @@ async def bulk_sync_all_leads(
         # Ensure facilities exist (background task)
         if not request.dry_run:
             for facility_name in facilities_to_create:
-                background_tasks.add_task(ensure_facility_exists, facility_name, ctx.org_id)
+                background_tasks.add_task(ensure_facility_exists, facility_name, sync_org_id)
 
         # Retry SF sync for leads that weren't found on previous attempts (within 24h window)
         # This handles the race condition where we receive a lead before SF has processed it
@@ -629,7 +668,7 @@ async def bulk_sync_all_leads(
                 # - salesforce_sync_attempted_at is within last 24 hours (still in retry window)
                 # - Are not duplicates
                 unmatched_leads = db.query(PowerDialerLead).filter(
-                    PowerDialerLead.organization_id == ctx.org_id,
+                    PowerDialerLead.organization_id == sync_org_id,
                     PowerDialerLead.meta_lead_id.isnot(None),
                     PowerDialerLead.salesforce_lead_id.is_(None),
                     PowerDialerLead.salesforce_sync_attempted_at.isnot(None),
@@ -650,7 +689,7 @@ async def bulk_sync_all_leads(
         logger.info(f"Bulk sync complete: synced={total_synced}, duplicates={total_duplicates}, errors={total_errors}")
 
         if not request.dry_run and total_synced > 0:
-            log_audit(db, ctx.org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
+            log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_bulk_sync",
                       ip_address=get_client_ip(http_request),
                       changes={"total_synced": total_synced, "total_duplicates": total_duplicates,
                                "total_errors": total_errors, "forms_processed": len(form_results)})
@@ -820,12 +859,24 @@ async def fetch_accessible_pages() -> List[Dict[str, Any]]:
                     url = paging.get("next")
                     params = None  # Don't pass params for pagination requests
                 else:
+                    # Detect Meta rate limit (error code 4)
+                    try:
+                        error_data = response.json().get("error", {})
+                        if error_data.get("code") == 4:
+                            logger.warning(f"Meta API rate limit hit while fetching pages: {error_data.get('message')}")
+                            raise MetaRateLimitError(error_data.get("message", "Application request limit reached"))
+                    except MetaRateLimitError:
+                        raise
+                    except Exception:
+                        pass
                     logger.error(f"Failed to fetch pages: {response.status_code} - {response.text}")
                     break
 
         logger.info(f"Found {len(all_pages)} accessible Facebook Pages")
         return all_pages
 
+    except MetaRateLimitError:
+        raise
     except Exception as e:
         logger.error(f"Error fetching pages: {e}")
         return []
@@ -934,6 +985,54 @@ async def fetch_form_leads(form_id: str, days_back: int = 7, page_token: Optiona
     except Exception as e:
         logger.error(f"Error fetching leads from form {form_id}: {e}")
         return []
+
+
+async def get_cached_pages_and_forms() -> List[Dict[str, Any]]:
+    """
+    Get pages and their forms, using Redis cache to avoid re-discovering every cycle.
+
+    Returns list of dicts: [{page_id, page_name, page_token, forms: [{id, name, page_id, page_name, page_token}]}]
+
+    Cache is stored for 30 minutes. On cache miss or expiry, calls Meta API to
+    discover pages and forms, then caches the result.
+
+    Raises:
+        MetaRateLimitError: If Meta API rate limit is hit during discovery.
+    """
+    # Try cache first
+    cached = cache_get(_CACHE_KEY_PAGES_FORMS)
+    if cached:
+        total_forms = sum(len(p.get("forms", [])) for p in cached)
+        logger.info(f"Using cached page/form discovery: {len(cached)} pages, {total_forms} forms")
+        return cached
+
+    # Cache miss — fetch from Meta API
+    logger.info("Page/form cache miss — discovering pages and forms from Meta API")
+    pages = await fetch_accessible_pages()  # May raise MetaRateLimitError
+
+    if not pages:
+        return []
+
+    result = []
+    for page in pages:
+        page_id = page.get("id")
+        page_name = page.get("name", f"Page {page_id}")
+        page_token = page.get("access_token")
+
+        forms = await fetch_page_lead_forms(page_id, page_token, page_name)
+
+        result.append({
+            "page_id": page_id,
+            "page_name": page_name,
+            "page_token": page_token,
+            "forms": forms,
+        })
+
+    total_forms = sum(len(p.get("forms", [])) for p in result)
+    logger.info(f"Caching page/form discovery: {len(result)} pages, {total_forms} forms (TTL={_CACHE_TTL_SECONDS}s)")
+    cache_set(_CACHE_KEY_PAGES_FORMS, result, ttl_seconds=_CACHE_TTL_SECONDS)
+
+    return result
 
 
 def parse_lead_fields(field_data: List[Dict[str, str]]) -> Dict[str, str]:

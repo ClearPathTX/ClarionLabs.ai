@@ -2163,9 +2163,17 @@ async def get_s3_status():
 @router.get("/media/list/{account_id}")
 async def list_account_media(
     account_id: str,
-    media_type: str = Query("images", regex="^(images|videos|thumbnails)$")
+    media_type: str = Query("images", regex="^(images|videos|thumbnails)$"),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all media files for an account"""
+    account = db.query(MetaAdsAccount).filter(
+        MetaAdsAccount.account_id == account_id,
+        MetaAdsAccount.organization_id == ctx.org_id,
+    ).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media as list_media
     return list_media(account_id, media_type)
 
@@ -2214,9 +2222,17 @@ async def get_ad_media(
 @router.get("/media/gallery/{account_id}")
 async def get_media_gallery(
     account_id: str,
-    limit: int = Query(50, ge=1, le=200)
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get presigned URLs for all images in an account's S3 folder"""
+    account = db.query(MetaAdsAccount).filter(
+        MetaAdsAccount.account_id == account_id,
+        MetaAdsAccount.organization_id == ctx.org_id,
+    ).first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Account not found")
     from app.services.s3_meta_media import list_account_media, get_image_url
 
     # List all images

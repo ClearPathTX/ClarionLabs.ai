@@ -39,6 +39,9 @@ interface Message {
   // For clarification UI
   clarificationOptions?: ClarificationOption[]
   clarificationType?: 'facility' | 'date' | 'metric' | 'intent'
+  selectedClarificationValue?: string
+  // Attribution disclaimer for cross-platform comparisons
+  attributionDisclaimer?: { google: string; meta: string; note: string }
 }
 
 const WELCOME_MESSAGE: Message = {
@@ -55,6 +58,25 @@ const MEDIA_GENERATOR_WELCOME_MESSAGE: Message = {
   content: 'Hello! I\'m your AI Marketing Analyst powered by Claude. I can analyze your **Meta (Facebook/Instagram) Ads** data.\n\n**Meta Ads Analysis** 📱\nI can analyze your Facebook and Instagram ad performance including:\n• Cost per Lead (CPL)\n• Demographics breakdown\n• Creative effectiveness\n• Campaign performance trends\n\n**Tip:** Mention the campaign or facility name in your query for more specific insights.\n\nTry asking:\n• "How are my Facebook ads performing?"\n• "What\'s our CPL on Instagram this month?"\n• "Show me demographic breakdown for Meta ads"\n• "Which Meta campaigns have the best performance?"',
   timestamp: new Date(),
 }
+
+// Suggested starter queries shown as chips when the conversation is fresh
+export const SUGGESTED_QUERIES = [
+  "How are all facilities doing this month?",
+  "Which keywords are wasting money with no calls?",
+  "Compare Meta vs Google for Forward Recovery",
+  "What's our CPL on Instagram this month?",
+  "What's the admission rate for last month?",
+  "Which campaigns have the worst performance?",
+]
+
+export const MEDIA_GENERATOR_SUGGESTED_QUERIES = [
+  "How are my Facebook ads performing?",
+  "How are my Instagram story ads performing?",
+  "Show me demographic breakdown for Meta ads",
+  "Which Meta campaigns have the best performance?",
+  "What's our cost per lead this week?",
+  "Which Meta creatives are driving the most leads?",
+]
 
 // Parse recommendations from AI response and save them
 const parseAndSaveRecommendations = async (
@@ -74,30 +96,20 @@ const parseAndSaveRecommendations = async (
   let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
   let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
 
-  // If no campaign from data, try to extract from text
-  if (!campaignName) {
-    const campaignPatterns = [
-      /ForwardRecovery|Forward Recovery/gi,
-      /WellnessHaven|Wellness Haven/gi,
-      /(?:for|campaign:|analyzing)\s+([A-Z][A-Za-z]+(?:\s+[A-Za-z]+)*)/i
-    ]
-
-    for (const pattern of campaignPatterns) {
-      const match = responseText.match(pattern)
-      if (match) {
-        campaignName = match[1] || match[0]
-        // Map known campaign names to IDs (using actual IDs from database)
-        const knownCampaigns: Record<string, number> = {
-          'ForwardRecovery': 23027192055,
-          'Forward Recovery': 23027192055,
-          'ForwardRecovery|CPTS | Search Campaign': 23027192055,
-          'Golden Road Recovery': 20941867162,
-          'Golden Road Recovery | CPTS': 20941867162,
-        }
-        campaignId = knownCampaigns[campaignName] || campaignId
-        break
-      }
+  // Only extract facility from text if a single specific facility was requested
+  // For multi-facility / all-facility queries, leave campaignName null to avoid
+  // incorrectly stamping the first mentioned facility onto every recommendation
+  const facilitiesRequested = dataSummary?.facilities_requested
+  const isSingleFacilityQuery = facilitiesRequested && facilitiesRequested.length === 1
+  if (!campaignName && isSingleFacilityQuery) {
+    const facilityName = facilitiesRequested[0]
+    const knownCampaigns: Record<string, number> = {
+      'ForwardRecovery': 23027192055,
+      'Forward Recovery': 23027192055,
+      'Golden Road Recovery': 20941867162,
     }
+    campaignName = facilityName
+    campaignId = knownCampaigns[facilityName] || campaignId
   }
 
   // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
@@ -263,8 +275,8 @@ const parseAndSaveRecommendations = async (
         id: savedId,
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
 
@@ -275,8 +287,8 @@ const parseAndSaveRecommendations = async (
       parsedRecommendations.push({
         text: rec.text,
         type: rec.type,
-        campaignId: campaignId || 23027192055,
-        campaignName: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaignId: campaignId || undefined,
+        campaignName: campaignName || undefined,
         status: 'pending'
       })
     }
@@ -505,12 +517,16 @@ export const Analyst = () => {
   }
 
   // Handle clarification option selection
-  const handleClarificationSelect = (optionValue: string) => {
-    // Directly call send with the option value
-    handleSend(optionValue)
+  // value is sent to the backend; label is shown in the user message bubble
+  const handleClarificationSelect = (optionValue: string, optionLabel: string, messageId: string) => {
+    handleSend(optionValue, optionLabel, { messageId, selectedValue: optionValue })
   }
 
-  const handleSend = async (directInput?: string) => {
+  const handleSend = async (
+    directInput?: string,
+    displayText?: string,
+    clarificationMark?: { messageId: string; selectedValue: string }
+  ) => {
     const messageText = directInput || input
     if (!messageText.trim() || isTyping) return
 
@@ -528,15 +544,24 @@ export const Analyst = () => {
       }
     }
 
-    // Add user message
+    // Add user message — show human-readable label if from a clarification button click
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: messageText,
+      content: displayText || messageText,
       timestamp: new Date(),
     }
 
-    const updatedMessages = [...messages, userMessage]
+    // Apply the clarification stamp in the same state update as the new user message
+    // so React batching doesn't clobber the selectedClarificationValue
+    const baseMessages = clarificationMark
+      ? messages.map(msg =>
+          msg.id === clarificationMark.messageId
+            ? { ...msg, selectedClarificationValue: clarificationMark.selectedValue }
+            : msg
+        )
+      : messages
+    const updatedMessages = [...baseMessages, userMessage]
     setMessages(updatedMessages)
     setInput('')
     setAttachedFiles([]) // Clear attached files after sending
@@ -599,13 +624,16 @@ export const Analyst = () => {
       const platform = detectPlatform(messageText)
 
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
+      // When responding to a clarification, use the original query (pendingQuery) for date
+      // extraction — messageText is the button value (e.g. "all") which contains no date.
+      const dateSourceText = pendingQuery || messageText
       let lookbackDays = 30 // default (changed from 14 to 30 for better data)
-      const daysMatch = messageText.match(/(?:last|past)\s+(\d+)\s+days?/i)
+      const daysMatch = dateSourceText.match(/(?:last|past)\s+(\d+)\s+days?/i)
       if (daysMatch) {
         lookbackDays = parseInt(daysMatch[1])
-      } else if (messageText.match(/last\s+week/i)) {
+      } else if (dateSourceText.match(/last\s+week/i)) {
         lookbackDays = 7
-      } else if (messageText.match(/last\s+month/i)) {
+      } else if (dateSourceText.match(/last\s+month/i)) {
         lookbackDays = 30
       }
 
@@ -632,7 +660,7 @@ export const Analyst = () => {
         assistantMessage = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: response.response,
+          content: response.response ?? '',
           timestamp: new Date(),
           data: response.data_summary as unknown as InsightResponse['data_summary'],
         }
@@ -676,34 +704,60 @@ export const Analyst = () => {
                          (response.data_summary.platforms_compared.google?.total_spend || 0),
             }
           } as InsightResponse['data_summary'],
+          attributionDisclaimer: response.attribution_disclaimer,
         }
       } else if (platform === 'meta') {
-        // Meta (Facebook/Instagram) Ads analysis
+        // Meta (Facebook/Instagram) Ads analysis — smart endpoint with clarification support
         console.log('📱 Meta Ads query detected')
-        const response = await metaAnalystApi.generateInsight({
-          message: messageText,
+        const response = await metaAnalystApi.generateSmartInsight({
+          message: pendingQuery || messageText,
           days: lookbackDays,
           conversation_history: conversationHistory,
+          clarification_response: pendingClarification ? {
+            type: pendingClarification.type,
+            selected: messageText
+          } : undefined,
         }, abortController.signal)
 
-        assistantMessage = {
-          id: (Date.now() + 1).toString(),
-          role: 'assistant',
-          content: response.response,
-          timestamp: new Date(),
-          data: {
-            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
-            days_analyzed: response.data_summary.time_period_days,
-            campaigns_analyzed: response.data_summary.campaigns_analyzed,
-            total_leads: response.data_summary.total_leads,
-            data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
-            metrics: {
-              total_cost: response.data_summary.total_spend,
-              total_impressions: response.data_summary.total_impressions,
-              total_clicks: response.data_summary.total_clicks,
-              overall_ctr: response.data_summary.overall_ctr,
-            }
-          } as InsightResponse['data_summary'],
+        // Check if clarification is needed
+        if (response.needs_clarification && response.clarification) {
+          console.log('🤔 Meta clarification needed:', response.clarification.question)
+          setPendingClarification(response.clarification)
+          setPendingQuery(messageText)
+
+          assistantMessage = {
+            id: (Date.now() + 1).toString(),
+            role: 'assistant',
+            content: response.clarification.question,
+            timestamp: new Date(),
+            clarificationOptions: response.clarification.options,
+            clarificationType: response.clarification.type,
+          }
+        } else {
+          // Clear any pending clarification
+          setPendingClarification(null)
+          setPendingQuery(null)
+
+          const ds = response.data_summary
+          assistantMessage = {
+            id: (Date.now() + 1).toString(),
+            role: 'assistant',
+            content: response.response || 'No response generated.',
+            timestamp: new Date(),
+            data: ds ? {
+              date_range: `${ds.date_range.start} to ${ds.date_range.end}`,
+              days_analyzed: ds.time_period_days,
+              campaigns_analyzed: ds.campaigns_analyzed,
+              total_leads: ds.total_leads,
+              data_sources_used: ['Meta Ads Campaigns', 'Meta Ads Insights', 'Meta Ads Demographics'],
+              metrics: {
+                total_cost: ds.total_spend,
+                total_impressions: ds.total_impressions,
+                total_clicks: ds.total_clicks,
+                overall_ctr: ds.overall_ctr,
+              }
+            } as InsightResponse['data_summary'] : undefined,
+          }
         }
       } else {
         // Google Ads analysis (default) - using smart endpoint with clarification support
@@ -787,7 +841,14 @@ export const Analyst = () => {
           error: true,
         }
 
-        const finalMessages = [...updatedMessages, errorMessage]
+        // Revert clarification stamp so buttons re-enable and user can retry
+        const finalMessages = clarificationMark
+          ? [...updatedMessages.map(msg =>
+              msg.id === clarificationMark.messageId
+                ? { ...msg, selectedClarificationValue: undefined }
+                : msg
+            ), errorMessage]
+          : [...updatedMessages, errorMessage]
         setMessages(finalMessages)
         setError(err instanceof Error ? err.message : 'Unknown error')
 
@@ -886,7 +947,11 @@ export const Analyst = () => {
     const items: string[] = []
 
     if (data.date_range) {
-      items.push(`📅 ${data.date_range}`)
+      const dr = data.date_range as unknown
+      const dateStr = typeof dr === 'object' && dr !== null && 'start' in dr
+        ? `${(dr as {start: string; end: string}).start} to ${(dr as {start: string; end: string}).end}`
+        : String(dr)
+      items.push(`📅 ${dateStr}`)
     }
 
     if (data.facilities_requested && data.facilities_requested.length > 0) {
@@ -1115,30 +1180,96 @@ export const Analyst = () => {
                       <div className="mt-4 space-y-2">
                         <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-3">Select an option:</span>
                         <div className="flex flex-wrap gap-2">
-                          {message.clarificationOptions.map((option, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => handleClarificationSelect(option.value)}
-                              disabled={isTyping}
-                              className="px-4 py-2.5 bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 rounded-lg text-sm text-white font-medium transition-all duration-200 hover:shadow-lg hover:shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              <span className="font-semibold">{option.label}</span>
-                              {option.description && (
-                                <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
-                              )}
-                            </button>
-                          ))}
+                          {message.clarificationOptions.map((option, idx) => {
+                            const isSelected = message.selectedClarificationValue === option.value
+                            const isAnswered = !!message.selectedClarificationValue
+                            return (
+                              <button
+                                key={idx}
+                                onClick={() => handleClarificationSelect(option.value, option.label, message.id)}
+                                disabled={isTyping || isAnswered}
+                                className={`px-4 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 active:scale-95 ${
+                                  isSelected
+                                    ? 'bg-gradient-to-r from-cyan-500/60 to-blue-500/60 border-2 border-cyan-400 text-white shadow-lg shadow-cyan-500/30'
+                                    : isAnswered
+                                    ? 'bg-navy-800/40 border border-navy-600/40 text-gray-500 cursor-not-allowed opacity-50'
+                                    : 'bg-gradient-to-r from-cyan-600/30 to-blue-600/30 hover:from-cyan-500/50 hover:to-blue-500/50 border border-cyan-500/40 hover:border-cyan-400/60 text-white hover:shadow-lg hover:shadow-cyan-500/20'
+                                }`}
+                              >
+                                <span className="font-semibold flex items-center gap-1.5">
+                                  {isSelected && <Check className="w-3.5 h-3.5 text-cyan-300" />}
+                                  {option.label}
+                                </span>
+                                {option.description && (
+                                  <span className="text-cyan-300/70 text-xs block mt-0.5">{option.description}</span>
+                                )}
+                              </button>
+                            )
+                          })}
                         </div>
-                        <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        {!message.selectedClarificationValue && (
+                          <p className="text-xs text-gray-500 mt-2 italic">Or type your own answer below</p>
+                        )}
                       </div>
                     )}
 
                     {/* Data Summary */}
+                    {message.attributionDisclaimer && !message.error && (
+                      <div className="mt-4 bg-amber-950/40 border border-amber-500/40 rounded-xl p-4 flex gap-3">
+                        <span className="text-amber-400 text-base mt-0.5 shrink-0">⚠️</span>
+                        <div>
+                          <p className="text-xs font-bold text-amber-300 uppercase tracking-wider mb-1">Attribution Window Difference</p>
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-amber-200/80 mb-1.5">
+                            <span><span className="font-semibold text-amber-300">Google:</span> {message.attributionDisclaimer.google}</span>
+                            <span><span className="font-semibold text-amber-300">Meta:</span> {message.attributionDisclaimer.meta}</span>
+                          </div>
+                          <p className="text-xs text-amber-200/60">{message.attributionDisclaimer.note}</p>
+                        </div>
+                      </div>
+                    )}
+
                     {message.data && !message.error && (
                       <div className="mt-5 bg-gradient-to-br from-cyan-900/30 to-navy-900/40 rounded-xl p-5 border border-cyan-500/40 backdrop-blur-sm shadow-lg">
-                        <div className="flex items-center gap-2 mb-4">
-                          <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
-                          <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                        <div className="flex items-center justify-between gap-2 mb-4">
+                          <div className="flex items-center gap-2">
+                            <div className="w-1 h-4 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Data Summary</span>
+                          </div>
+                          {/* Confidence Badge */}
+                          {message.data.confidence_score && (() => {
+                            const cs = message.data.confidence_score!
+                            const colorMap = {
+                              High: 'bg-green-500/20 border-green-500/40 text-green-300',
+                              Medium: 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300',
+                              Low: 'bg-amber-500/20 border-amber-500/40 text-amber-300',
+                            }
+                            const iconMap = {
+                              High: '✓',
+                              Medium: '~',
+                              Low: '⚠',
+                            }
+                            return (
+                              <div className="relative group">
+                                <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${colorMap[cs.level]} cursor-default`}>
+                                  {iconMap[cs.level]} {cs.label}
+                                </span>
+                                {/* Tooltip with factors */}
+                                {cs.factors.length > 0 && (
+                                  <div className="absolute right-0 top-7 z-10 hidden group-hover:block w-52 bg-navy-900 border border-cyan-500/30 rounded-lg p-3 shadow-xl">
+                                    <p className="text-xs font-bold text-cyan-300 mb-2">Based on:</p>
+                                    <ul className="space-y-1">
+                                      {cs.factors.map((f, i) => (
+                                        <li key={i} className="text-xs text-gray-300 flex items-center gap-1.5">
+                                          <span className="w-1 h-1 bg-cyan-400 rounded-full flex-shrink-0"></span>
+                                          {f}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                         <div className="flex flex-wrap gap-2 text-xs">
                           {formatDataSummary(message.data).map((item, idx) => (
@@ -1164,6 +1295,16 @@ export const Analyst = () => {
                                   </Badge>
                                 </div>
                               ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Anomaly Detection Warning */}
+                        {message.data.anomaly_detection_available === false && message.data.anomaly_detection_warning && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <div className="flex items-start gap-2 bg-amber-900/20 border border-amber-500/30 rounded-lg px-3 py-2.5">
+                              <span className="text-amber-400 text-sm mt-0.5">⚠️</span>
+                              <span className="text-xs text-amber-300">{message.data.anomaly_detection_warning}</span>
                             </div>
                           </div>
                         )}
@@ -1208,6 +1349,46 @@ export const Analyst = () => {
                                   {source.split('(')[0].trim()}
                                 </Badge>
                               ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Data Freshness Indicator */}
+                        {message.data.data_freshness && (
+                          <div className="mt-4 pt-4 border-t border-cyan-500/20">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Freshness:</span>
+                            <div className="flex items-center gap-3 flex-wrap">
+                              {/* Status pill */}
+                              {message.data.data_freshness.freshness_status === 'fresh' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-500/15 border border-green-500/40 text-green-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-green-400 shadow-[0_0_6px_rgba(74,222,128,0.8)]"></span>
+                                  Synced today
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-500/15 border border-amber-500/40 text-amber-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data may be stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'very_stale' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-red-500/15 border border-red-500/40 text-red-300">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-red-400"></span>
+                                  {message.data.data_freshness.freshness_warning ?? 'Data is very stale'}
+                                </span>
+                              )}
+                              {message.data.data_freshness.freshness_status === 'unknown' && (
+                                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-gray-500/15 border border-gray-500/40 text-gray-400">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+                                  Freshness unknown
+                                </span>
+                              )}
+                              {/* Last synced timestamp */}
+                              {message.data.data_freshness.latest_data_date && (
+                                <span className="text-xs text-gray-500">
+                                  Latest data: {message.data.data_freshness.latest_data_date}
+                                </span>
+                              )}
                             </div>
                           </div>
                         )}
@@ -1296,6 +1477,22 @@ export const Analyst = () => {
                         <X className="w-3.5 h-3.5 text-gray-400 hover:text-red-400" />
                       </button>
                     </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Suggested Query Chips — visible only on a fresh conversation */}
+              {messages.length === 1 && !isTyping && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  {(isMediaGenerator ? MEDIA_GENERATOR_SUGGESTED_QUERIES : SUGGESTED_QUERIES).map((suggestion) => (
+                    <button
+                      key={suggestion}
+                      onClick={() => handleSend(suggestion)}
+                      className="px-3 py-1.5 text-xs text-cyan-300 bg-navy-800/60 border border-cyan-500/25 rounded-full hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-200 transition-all duration-200 truncate max-w-[260px]"
+                      title={suggestion}
+                    >
+                      {suggestion}
+                    </button>
                   ))}
                 </div>
               )}

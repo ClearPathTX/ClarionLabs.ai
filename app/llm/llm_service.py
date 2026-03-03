@@ -6,6 +6,7 @@ marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
 import time
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 import anthropic
 from loguru import logger
@@ -19,6 +20,7 @@ from app.llm.prompt_security import (
     get_injection_defense_prompt
 )
 from app.llm.cost_monitoring import track_usage
+from app.llm.tracer import llm_tracer, StatusCode, Status
 
 
 class ClaudeService:
@@ -87,6 +89,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -136,27 +139,38 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # Prepend current date so Claude always knows what "today" is
+            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
             # SECURITY: Add defense-in-depth prompt injection protection
-            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+            enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
             logger.info(f"Sending request to Claude API with {len(messages)} messages")
 
-            # Call Claude API
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=enhanced_system_prompt,
-                messages=messages
-            )
+            # Call Claude API — instrumented with an OTel span
+            with llm_tracer.start_as_current_span("llm.claude_api") as api_span:
+                api_span.set_attribute("llm.model", self.model)
+                api_span.set_attribute("llm.call_type", "non_streaming")
+                api_span.set_attribute("llm.endpoint", endpoint or "/llm/unknown")
+                api_span.set_attribute("llm.request_type", request_type or "unknown")
+                api_span.set_attribute("llm.message_count", len(messages))
+                if user_id:
+                    api_span.set_attribute("llm.user_id", str(user_id))
 
-            # COST MONITORING: Track token usage and estimated cost
-            if hasattr(response, 'usage'):
-                track_usage(
+                response = self.client.messages.create(
                     model=self.model,
-                    input_tokens=response.usage.input_tokens,
-                    output_tokens=response.usage.output_tokens,
-                    request_type="insight"
+                    max_tokens=self.max_tokens,
+                    system=enhanced_system_prompt,
+                    messages=messages
                 )
+
+                if hasattr(response, 'usage'):
+                    api_span.set_attribute("llm.input_tokens", response.usage.input_tokens)
+                    api_span.set_attribute("llm.output_tokens", response.usage.output_tokens)
+                    api_span.set_attribute("llm.total_tokens",
+                                           response.usage.input_tokens + response.usage.output_tokens)
+                    api_span.set_attribute("llm.response_ms",
+                                           int((time.time() - start_time) * 1000))
+                api_span.set_status(Status(StatusCode.OK))
 
             # Extract text from response
             response_text = response.content[0].text
@@ -172,6 +186,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="non_streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,
@@ -197,6 +212,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="non_streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,
@@ -220,6 +236,7 @@ class ClaudeService:
         # Token tracking parameters
         endpoint: Optional[str] = None,
         user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
         conversation_id: Optional[int] = None,
         message_id: Optional[int] = None,
         request_type: Optional[str] = None,
@@ -266,47 +283,67 @@ class ClaudeService:
                 "content": full_user_message
             })
 
+            # Prepend current date so Claude always knows what "today" is
+            today_header = f"TODAY'S DATE: {datetime.now().strftime('%Y-%m-%d (%A)')}\n\n"
             # SECURITY: Add defense-in-depth prompt injection protection
-            enhanced_system_prompt = system_prompt + get_injection_defense_prompt()
+            enhanced_system_prompt = today_header + system_prompt + get_injection_defense_prompt()
 
             logger.info("Starting streaming request to Claude API")
 
-            # Stream response
+            # Stream response — instrumented with an OTel span
             # Note: For streaming, we can't easily filter output post-hoc,
             # but the input sanitization and defense prompt provide protection
-            with self.client.messages.stream(
-                model=self.model,
-                max_tokens=self.max_tokens,
-                system=enhanced_system_prompt,
-                messages=messages
-            ) as stream:
-                # Yield text chunks as they arrive
-                for text in stream.text_stream:
-                    yield text
-
-                # After streaming completes, get final message for token counts
-                final_message = stream.get_final_message()
-
-                # Track token usage
-                TokenUsageTracker.track_usage(
-                    input_tokens=final_message.usage.input_tokens,
-                    output_tokens=final_message.usage.output_tokens,
-                    model=self.model,
-                    endpoint=endpoint or "/llm/unknown",
-                    call_type="streaming",
-                    user_id=user_id,
-                    conversation_id=conversation_id,
-                    message_id=message_id,
-                    request_type=request_type,
-                    response_time_ms=int((time.time() - start_time) * 1000),
-                    extra_data=extra_data
-                )
-
-                # Quota counters — increment after confirmed successful stream
+            with llm_tracer.start_as_current_span("llm.claude_api") as api_span:
+                api_span.set_attribute("llm.model", self.model)
+                api_span.set_attribute("llm.call_type", "streaming")
+                api_span.set_attribute("llm.endpoint", endpoint or "/llm/unknown")
+                api_span.set_attribute("llm.request_type", request_type or "unknown")
+                api_span.set_attribute("llm.message_count", len(messages))
                 if user_id:
-                    total_tokens = final_message.usage.input_tokens + final_message.usage.output_tokens
-                    LLMQuotaService.increment_query(user_id)
-                    LLMQuotaService.increment_tokens(user_id, total_tokens)
+                    api_span.set_attribute("llm.user_id", str(user_id))
+
+                with self.client.messages.stream(
+                    model=self.model,
+                    max_tokens=self.max_tokens,
+                    system=enhanced_system_prompt,
+                    messages=messages
+                ) as stream:
+                    # Yield text chunks as they arrive
+                    for text in stream.text_stream:
+                        yield text
+
+                    # After streaming completes, get final message for token counts
+                    final_message = stream.get_final_message()
+
+                    api_span.set_attribute("llm.input_tokens", final_message.usage.input_tokens)
+                    api_span.set_attribute("llm.output_tokens", final_message.usage.output_tokens)
+                    api_span.set_attribute("llm.total_tokens",
+                                           final_message.usage.input_tokens + final_message.usage.output_tokens)
+                    api_span.set_attribute("llm.response_ms",
+                                           int((time.time() - start_time) * 1000))
+                    api_span.set_status(Status(StatusCode.OK))
+
+                    # Track token usage
+                    TokenUsageTracker.track_usage(
+                        input_tokens=final_message.usage.input_tokens,
+                        output_tokens=final_message.usage.output_tokens,
+                        model=self.model,
+                        endpoint=endpoint or "/llm/unknown",
+                        call_type="streaming",
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        conversation_id=conversation_id,
+                        message_id=message_id,
+                        request_type=request_type,
+                        response_time_ms=int((time.time() - start_time) * 1000),
+                        extra_data=extra_data
+                    )
+
+                    # Quota counters — increment after confirmed successful stream
+                    if user_id:
+                        total_tokens = final_message.usage.input_tokens + final_message.usage.output_tokens
+                        LLMQuotaService.increment_query(user_id)
+                        LLMQuotaService.increment_tokens(user_id, total_tokens)
 
             logger.info("Streaming response completed")
 
@@ -319,6 +356,7 @@ class ClaudeService:
                 endpoint=endpoint or "/llm/unknown",
                 call_type="streaming",
                 user_id=user_id,
+                organization_id=organization_id,
                 conversation_id=conversation_id,
                 message_id=message_id,
                 request_type=request_type,
@@ -508,7 +546,7 @@ class ClaudeService:
             context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
             context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
             context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Cost per Conversion: ${summary.get('cost_per_conversion', 0):,.2f}\n")
+            context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
             context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n\n")
 
             context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
@@ -730,7 +768,7 @@ class ClaudeService:
             calls = context_data["call_data"]
             context_parts.append("**CALL TRACKING DATA:**\n")
             context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
-            context_parts.append(f"- Average Call Duration: {calls.get('avg_duration_seconds', 0):.1f} seconds\n")
+            context_parts.append(f"- Average Call Duration: {calls.get('average_duration_seconds', calls.get('avg_duration_seconds', 0)):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
             if "state_metrics" in calls and calls["state_metrics"]:
@@ -835,23 +873,46 @@ class ClaudeService:
         if "keyword_performance" in context_data:
             keywords = context_data["keyword_performance"]
             if keywords:
-                context_parts.append("**KEYWORD PERFORMANCE:**\n")
+                context_parts.append("=" * 80 + "\n")
+                context_parts.append("⚠️ KEYWORD PERFORMANCE DATA — USE THESE EXACT SPEND VALUES (authoritative, overrides any prior values)\n")
+                context_parts.append("=" * 80 + "\n")
                 context_parts.append(f"- Total Keywords Analyzed: {len(keywords)}\n\n")
 
-                # Show top 10 keywords by clicks
-                top_keywords_clicks = sorted(keywords, key=lambda k: k.get('clicks', 0), reverse=True)[:10]
-                if top_keywords_clicks:
-                    context_parts.append("**Top 10 Keywords by Clicks:**\n")
-                    for kw in top_keywords_clicks:
-                        # Get CPA from database field, or calculate if needed
+                # Show top 50 keywords by SPEND (includes all fields Claude needs for cost analysis)
+                top_keywords_spend = sorted(keywords, key=lambda k: k.get('cost', 0), reverse=True)[:50]
+                if top_keywords_spend:
+                    context_parts.append("**Top 50 Keywords by Spend:**\n")
+                    for kw in top_keywords_spend:
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
+                            f"clicks={kw.get('clicks', 0)}, "
+                            f"conversions={kw.get('conversions', 0):.1f}, "
+                            f"CPA={cpa_str}, "
+                            f"QS={kw.get('quality_score', 'N/A')}\n"
+                        )
+                    context_parts.append("\n")
+
+                # Show top 15 keywords by clicks (with spend included)
+                top_keywords_clicks = sorted(keywords, key=lambda k: k.get('clicks', 0), reverse=True)[:10]
+                if top_keywords_clicks:
+                    context_parts.append("**Top 10 Keywords by Clicks:**\n")
+                    for kw in top_keywords_clicks:
+                        cpa = kw.get('cost_per_conversion')
+                        if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
+                            cpa = kw.get('cost') / kw.get('conversions')
+                        cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        context_parts.append(
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
@@ -865,10 +926,11 @@ class ClaudeService:
                     top_keywords_cpa = sorted(keywords_with_cpa, key=lambda k: k.get('cost_per_conversion', float('inf')))[:10]
                     context_parts.append("**Top 10 Keywords by BEST Cost Per Conversion (Lowest CPA):**\n")
                     for kw in top_keywords_cpa:
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"CPA: ${kw.get('cost_per_conversion', 0):.2f}, "
                             f"{kw.get('conversions', 0)} conversions, "
                             f"{kw.get('clicks', 0)} clicks, "
@@ -876,26 +938,45 @@ class ClaudeService:
                         )
                     context_parts.append("\n")
 
-                # Show top 10 keywords by conversions
+                # Show top 10 keywords by conversions (with spend)
                 keywords_with_conv = [k for k in keywords if k.get('conversions', 0) > 0]
                 if keywords_with_conv:
                     top_keywords_conv = sorted(keywords_with_conv, key=lambda k: k.get('conversions', 0), reverse=True)[:10]
                     context_parts.append("**Top 10 Keywords by Conversions:**\n")
                     for kw in top_keywords_conv:
-                        # Get CPA from database field, or calculate if needed
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
-                        # SECURITY: Sanitize keyword text
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword}: "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
                             f"{kw.get('clicks', 0)} clicks\n"
                         )
                 context_parts.append("\n")
+
+                # Show zero-conversion keywords with significant spend (waste analysis)
+                wasteful_keywords = [
+                    k for k in keywords
+                    if k.get('conversions', 0) == 0 and k.get('cost', 0) > 50
+                ]
+                if wasteful_keywords:
+                    wasteful_keywords.sort(key=lambda k: k.get('cost', 0), reverse=True)
+                    context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend (potential waste):**\n")
+                    for kw in wasteful_keywords[:20]:
+                        safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        context_parts.append(
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"spend=${kw.get('cost', 0):.2f}, "
+                            f"{kw.get('clicks', 0)} clicks, "
+                            f"0 conversions\n"
+                        )
+                    context_parts.append("\n")
 
         # Add campaign/ad group details if present
         # IMPORTANT: Prioritize google_ads_data if it contains ad group data (has ad_group_id)
@@ -1147,25 +1228,49 @@ class ClaudeService:
 
         return "".join(context_parts)
 
-    def validate_connection(self) -> bool:
+    async def validate_connection(self) -> dict:
         """
         Validate that the Claude API connection is working.
 
         Returns:
-            True if connection successful, False otherwise
+            dict with keys:
+              - status: "healthy" | "degraded" | "unhealthy"
+              - error_category: None | "timeout" | "rate_limited" | "auth_error"
+                                | "connection_error" | "unknown"
         """
+        import httpx
+        import asyncio
+
         try:
-            # Simple test message
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=50,
-                messages=[{
-                    "role": "user",
-                    "content": "Hello"
-                }]
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(
+                None,
+                lambda: self.client.messages.create(
+                    model=self.model,
+                    max_tokens=10,
+                    messages=[{"role": "user", "content": "Hi"}],
+                    timeout=httpx.Timeout(5.0),
+                )
             )
             logger.info("Claude API connection validated successfully")
-            return True
+            return {"status": "healthy", "error_category": None}
+
+        except anthropic.APITimeoutError as e:
+            logger.warning(f"Claude API health check timed out: {e}")
+            return {"status": "degraded", "error_category": "timeout"}
+
+        except anthropic.RateLimitError as e:
+            logger.warning(f"Claude API rate limited during health check: {e}")
+            return {"status": "degraded", "error_category": "rate_limited"}
+
+        except anthropic.AuthenticationError as e:
+            logger.error(f"Claude API authentication failed during health check: {e}")
+            return {"status": "unhealthy", "error_category": "auth_error"}
+
+        except anthropic.APIConnectionError as e:
+            logger.error(f"Claude API connection error during health check: {e}")
+            return {"status": "unhealthy", "error_category": "connection_error"}
+
         except Exception as e:
-            logger.error(f"Claude API connection validation failed: {str(e)}")
-            return False
+            logger.error(f"Claude API health check failed with unexpected error: {e}")
+            return {"status": "unhealthy", "error_category": "unknown"}

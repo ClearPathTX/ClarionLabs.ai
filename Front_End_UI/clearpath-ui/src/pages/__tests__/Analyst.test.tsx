@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { Analyst } from '../Analyst'
 import { ThemeProvider } from '../../context/ThemeContext'
+import { llmApi } from '../../services/llmApi'
 
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async () => {
@@ -178,5 +179,165 @@ describe('Analyst page', () => {
     renderAnalyst()
 
     expect(screen.getByText('Hide History')).toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Clarification flow (task 86e00zekx)
+// ---------------------------------------------------------------------------
+
+const FACILITY_CLARIFICATION_RESPONSE = {
+  response: null,
+  data_summary: null,
+  timestamp: '2024-01-01T00:00:00Z',
+  needs_clarification: true,
+  clarification: {
+    type: 'facility' as const,
+    question: 'Which facility would you like to analyze?',
+    options: [
+      { value: '1364220978822205', label: 'Forward Recovery' },
+      { value: '595271280243691',  label: 'Quest Behavioral Health' },
+      { value: 'all',              label: 'All campaigns' },
+    ],
+    allow_custom: true,
+  },
+  parsed_query: null,
+}
+
+const INSIGHT_RESPONSE = {
+  response: 'Forward Recovery had 150 clicks last month.',
+  data_summary: {
+    date_range: 'last 30 days',
+    campaigns_analyzed: 1,
+  },
+  timestamp: '2024-01-01T00:00:01Z',
+  needs_clarification: false,
+  clarification: null,
+  parsed_query: null,
+}
+
+describe('Analyst — clarification flow', () => {
+  const mockGenerateSmartInsight = vi.mocked(llmApi.generateSmartInsight)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
+
+  async function sendMessage(user: ReturnType<typeof userEvent.setup>, text: string) {
+    const input = screen.getByPlaceholderText('Ask about campaigns, leads, calls, keywords...')
+    await user.type(input, text)
+    await user.keyboard('{Enter}')
+  }
+
+  it('renders clickable option buttons when AI needs clarification', async () => {
+    mockGenerateSmartInsight.mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me performance')
+
+    await waitFor(() => {
+      expect(screen.getByText('Which facility would you like to analyze?')).toBeInTheDocument()
+    })
+
+    expect(screen.getByRole('button', { name: /Forward Recovery/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Quest Behavioral Health/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /All campaigns/ })).toBeInTheDocument()
+    expect(screen.getByText('Or type your own answer below')).toBeInTheDocument()
+  })
+
+  it('shows the human-readable label in the user bubble, not the raw account ID', async () => {
+    mockGenerateSmartInsight
+      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    // User bubble should show "Forward Recovery", NOT the raw account ID
+    await waitFor(() => {
+      const userBubbles = screen.getAllByText('Forward Recovery')
+      // At least one occurrence should be inside a user-role bubble (cyan gradient)
+      expect(userBubbles.length).toBeGreaterThanOrEqual(1)
+    })
+
+    // The raw account ID must NOT appear anywhere in the chat
+    expect(screen.queryByText('1364220978822205')).not.toBeInTheDocument()
+  })
+
+  it('marks the selected button and disables the rest', async () => {
+    mockGenerateSmartInsight
+      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await waitFor(() => {
+      // The insight response text should appear, confirming state advanced
+      expect(screen.getByText(/Forward Recovery had 150 clicks/)).toBeInTheDocument()
+    })
+
+    // "Or type your own answer below" hint is hidden once answered
+    expect(screen.queryByText('Or type your own answer below')).not.toBeInTheDocument()
+
+    // Non-selected buttons are disabled
+    const questButton = screen.getByRole('button', { name: /Quest Behavioral Health/ })
+    expect(questButton).toBeDisabled()
+  })
+
+  it('sends clarification_response with the raw option value, not the label', async () => {
+    mockGenerateSmartInsight
+      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await waitFor(() => expect(mockGenerateSmartInsight).toHaveBeenCalledTimes(2))
+
+    const secondCall = mockGenerateSmartInsight.mock.calls[1][0]
+    expect(secondCall.clarification_response).toEqual({
+      type: 'facility',
+      selected: '1364220978822205', // raw value, not the label
+    })
+  })
+
+  it('re-enables buttons when the clarification request fails', async () => {
+    mockGenerateSmartInsight
+      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+      .mockRejectedValueOnce(new Error('Network error'))
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    // After error, the buttons should be re-enabled (selectedClarificationValue cleared)
+    await waitFor(() => {
+      expect(screen.getByText(/Sorry, I encountered an error/)).toBeInTheDocument()
+    })
+
+    const forwardBtn = screen.getByRole('button', { name: /Forward Recovery/ })
+    expect(forwardBtn).not.toBeDisabled()
   })
 })

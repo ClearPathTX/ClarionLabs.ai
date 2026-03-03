@@ -20,11 +20,15 @@ from app.models.sqlalchemy_models import User, Organization, OrganizationMember
 class TenantContext:
     """
     Resolved tenant context for the current request.
+
+    org_id is None for platform admins — they have cross-tenant access and
+    should not be filtered to a single organization's data.
+    SaaS client orgs always have a non-null org_id.
     """
     organization: Organization
     membership: OrganizationMember
     user: User
-    org_id: str
+    org_id: Optional[str]   # None = platform admin (no org filter applied)
     is_platform_admin: bool
 
 
@@ -85,16 +89,20 @@ async def get_tenant_context(
         and membership.role in ('admin', 'owner')
     )
 
+    # Platform admins get None org_id — they see all tenants' data.
+    # SaaS clients get their own org_id — queries are scoped to their data only.
+    effective_org_id = None if is_platform_admin else org.id
+
     # Activate RLS on the request's db session (SET ROLE app_user + org_id)
     # Also set context var for Celery workers using get_org_scoped_session()
-    _current_org_id.set(org.id)
-    activate_rls(db, org.id)
+    _current_org_id.set(effective_org_id or org.id)
+    activate_rls(db, effective_org_id or org.id)
 
     return TenantContext(
         organization=org,
         membership=membership,
         user=current_user,
-        org_id=org.id,
+        org_id=effective_org_id,
         is_platform_admin=is_platform_admin,
     )
 
@@ -106,22 +114,32 @@ async def get_org_id(
     return ctx.org_id
 
 
-def apply_org_filter(query: Query, model, org_id: str) -> Query:
+def apply_org_filter(query: Query, model, org_id: Optional[str]) -> Query:
     """
     Apply organization filter to an existing SQLAlchemy query.
+
+    When org_id is None (platform admin), the query is returned unfiltered
+    so the caller sees data across all tenants.
 
     Usage:
         query = db.query(Lead).filter(Lead.status == 'new')
         query = apply_org_filter(query, Lead, ctx.org_id)
     """
+    if org_id is None:
+        return query  # Platform admin — no filter
     return query.filter(model.organization_id == org_id)
 
 
-def org_query(db: Session, model, org_id: str) -> Query:
+def org_query(db: Session, model, org_id: Optional[str]) -> Query:
     """
     Create a new query pre-filtered by organization_id.
+
+    When org_id is None (platform admin), returns an unfiltered query
+    so the caller sees data across all tenants.
 
     Usage:
         leads = org_query(db, Lead, ctx.org_id).filter(Lead.status == 'new').all()
     """
+    if org_id is None:
+        return db.query(model)  # Platform admin — no filter
     return db.query(model).filter(model.organization_id == org_id)
