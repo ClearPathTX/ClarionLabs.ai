@@ -124,6 +124,15 @@ app.include_router(salesforce_webhook_api.router)  # Salesforce DNC Webhook - Bl
 app.include_router(legal_api.router)  # Legal Documents - Terms of Service, Privacy Policy
 app.include_router(call_notes_analytics.router)  # Call Notes Analytics - Barriers and patterns from Salesforce data
 
+# Internal metrics — disabled by default, enable for load testing
+if os.getenv("ENABLE_INTERNAL_METRICS", "false").lower() in ("true", "1"):
+    from app.routes import internal_metrics_api
+    app.include_router(internal_metrics_api.router)
+    from app.routes import prometheus_metrics_api
+    from app.middleware.prometheus_metrics import PrometheusMiddleware
+    app.include_router(prometheus_metrics_api.router)
+    app.add_middleware(PrometheusMiddleware)
+
 
 @app.on_event("startup")
 async def startup_dialer_recovery():
