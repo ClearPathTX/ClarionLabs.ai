@@ -111,12 +111,14 @@ export const CampaignDetail = () => {
     )
   }
 
+  const dashboardPath = localStorage.getItem('is_saas_user') === 'true' ? '/saas/analytics' : '/dashboard'
+
   if (error || !data) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-navy-900 via-navy-800 to-navy-900">
         <div className="max-w-app mx-auto px-6 py-6">
           <button
-            onClick={() => navigate('/dashboard')}
+            onClick={() => navigate(dashboardPath)}
             className="px-4 py-2 text-sm font-medium text-cyan-100 bg-navy-800/50 hover:bg-navy-700/50 border border-cyan-500/20 hover:border-cyan-500/40 rounded-xl transition-all duration-300 hover:shadow-lg hover:shadow-cyan-400/20 flex items-center gap-2"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -131,7 +133,7 @@ export const CampaignDetail = () => {
                 <p className="text-red-400 font-semibold text-lg">Error Loading Campaign</p>
                 <p className="text-red-300/80 text-sm mt-1">{error || 'Campaign not found'}</p>
                 <button
-                  onClick={() => navigate('/dashboard')}
+                  onClick={() => navigate(dashboardPath)}
                   className="mt-4 px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 text-sm font-medium rounded-xl border border-red-500/30 hover:border-red-500/50 transition-all"
                 >
                   Return to Dashboard
@@ -165,7 +167,7 @@ export const CampaignDetail = () => {
             <Button
               variant="tertiary"
               size="sm"
-              onClick={() => navigate('/dashboard')}
+              onClick={() => navigate(dashboardPath)}
               className="hover:bg-cyan-500/10 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-300"
             >
               <ArrowLeft className="w-4 h-4 mr-2" />

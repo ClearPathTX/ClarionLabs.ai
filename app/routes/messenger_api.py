@@ -487,8 +487,8 @@ async def list_leads_for_messaging(
     params["limit"] = limit
     # Sort contextually based on active filter
     if filter_type == "replied":
-        # Leads needing our response: unread first, then most recent inbound
-        order_sql = "ORDER BY COALESCE(m.unread, 0) DESC, COALESCE(m.last_inbound_at, m.last_msg_at) DESC"
+        # Most recent inbound reply on top, always
+        order_sql = "ORDER BY COALESCE(m.last_inbound_at, m.last_msg_at) DESC"
     elif filter_type == "no_reply":
         # Leads we're waiting on: most recently messaged first
         order_sql = "ORDER BY COALESCE(m.last_msg_at, p.created_time, p.created_at) DESC"
