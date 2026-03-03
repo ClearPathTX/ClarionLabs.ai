@@ -21,14 +21,13 @@ class TenantContext:
     """
     Resolved tenant context for the current request.
 
-    org_id is None for platform admins — they have cross-tenant access and
-    should not be filtered to a single organization's data.
-    SaaS client orgs always have a non-null org_id.
+    org_id is always the user's organization ID. Use is_platform_admin
+    to check if the user has cross-tenant privileges.
     """
     organization: Organization
     membership: OrganizationMember
     user: User
-    org_id: Optional[str]   # None = platform admin (no org filter applied)
+    org_id: str
     is_platform_admin: bool
 
 
@@ -89,14 +88,14 @@ async def get_tenant_context(
         and membership.role in ('admin', 'owner')
     )
 
-    # Platform admins get None org_id — they see all tenants' data.
-    # SaaS clients get their own org_id — queries are scoped to their data only.
-    effective_org_id = None if is_platform_admin else org.id
+    # Always use the real org_id for query filtering.
+    # is_platform_admin flag is available for routes that need cross-tenant access.
+    effective_org_id = org.id
 
     # Activate RLS on the request's db session (SET ROLE app_user + org_id)
     # Also set context var for Celery workers using get_org_scoped_session()
-    _current_org_id.set(effective_org_id or org.id)
-    activate_rls(db, effective_org_id or org.id)
+    _current_org_id.set(effective_org_id)
+    activate_rls(db, effective_org_id)
 
     return TenantContext(
         organization=org,
