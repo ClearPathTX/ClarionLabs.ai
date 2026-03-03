@@ -546,7 +546,7 @@ class ClaudeService:
             context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
             context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
             context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Cost per Conversion: ${summary.get('cost_per_conversion', 0):,.2f}\n")
+            context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
             context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n\n")
 
             context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
@@ -768,7 +768,7 @@ class ClaudeService:
             calls = context_data["call_data"]
             context_parts.append("**CALL TRACKING DATA:**\n")
             context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
-            context_parts.append(f"- Average Call Duration: {calls.get('avg_duration_seconds', 0):.1f} seconds\n")
+            context_parts.append(f"- Average Call Duration: {calls.get('average_duration_seconds', calls.get('avg_duration_seconds', 0)):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
             if "state_metrics" in calls and calls["state_metrics"]:

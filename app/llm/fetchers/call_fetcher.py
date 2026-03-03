@@ -6,7 +6,7 @@ and full attribution chains (keyword -> click -> call -> lead -> admit).
 """
 
 from typing import Dict, List, Optional
-from datetime import date as date_type
+from datetime import date as date_type, timedelta
 
 from sqlalchemy import func
 from loguru import logger
@@ -34,7 +34,7 @@ class CallFetcherMixin:
         try:
             query = self.db.query(CallLevelData).filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
             )
             if campaign_ids:
                 query = query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -78,7 +78,7 @@ class CallFetcherMixin:
                 func.avg(CallLevelData.call_duration_seconds).label('avg_duration')
             ).filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
             )
             if campaign_ids:
                 total_calls_query = total_calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -111,7 +111,7 @@ class CallFetcherMixin:
                 func.count(CallLevelData.call_id).label('count')
             ).filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
             )
             if campaign_ids:
                 outcome_query = outcome_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
@@ -145,7 +145,7 @@ class CallFetcherMixin:
                 func.sum(CallLevelData.call_duration_seconds).label('total_duration_seconds')
             ).filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date,
+                CallLevelData.call_datetime < end_date + timedelta(days=1),
                 CallLevelData.state.isnot(None)
             )
             if campaign_ids:
@@ -169,7 +169,7 @@ class CallFetcherMixin:
                 func.avg(CallLevelData.call_duration_seconds).label('avg_duration_seconds')
             ).filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date,
+                CallLevelData.call_datetime < end_date + timedelta(days=1),
                 CallLevelData.city.isnot(None),
                 CallLevelData.state.isnot(None)
             )
@@ -295,7 +295,7 @@ class CallFetcherMixin:
         else:
             agg_query = agg_query.filter(
                 CallLevelData.call_datetime >= start_date,
-                CallLevelData.call_datetime <= end_date
+                CallLevelData.call_datetime < end_date + timedelta(days=1)
             )
 
         agg_query = agg_query.group_by(*group_columns)
@@ -354,7 +354,7 @@ class CallFetcherMixin:
                 FROM call_level_data cld
                 LEFT JOIN crm_enhancement crm ON cld.gclid = crm.gclid AND crm.gclid IS NOT NULL
                 WHERE cld.call_datetime >= :start_date
-                  AND cld.call_datetime <= :end_date
+                  AND cld.call_datetime < :end_date_exclusive
                   AND cld.gclid IS NOT NULL
                   {campaign_filter}
                 GROUP BY cld.keyword, cld.searchterm, cld.landing_page_url, cld.campaign_id
@@ -364,7 +364,7 @@ class CallFetcherMixin:
                 campaign_filter="AND cld.campaign_id = ANY(:campaign_ids)" if campaign_ids else ""
             )), {
                 "start_date": start_date,
-                "end_date": end_date,
+                "end_date_exclusive": end_date + timedelta(days=1),
                 **({"campaign_ids": campaign_ids} if campaign_ids else {}),
             }).fetchall()
 
