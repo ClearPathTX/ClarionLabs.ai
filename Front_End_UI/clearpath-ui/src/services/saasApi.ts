@@ -285,6 +285,33 @@ export interface TenantConnectionHealthResponse {
   accounts: AccountHealthSummary[]
 }
 
+export interface OnboardingChecklistItem {
+  id: string
+  title: string
+  description: string
+  completed: boolean
+  completed_at: string | null
+  action_url: string | null
+  action_label: string | null
+}
+
+export interface IntegrationHealthSummary {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+}
+
+export interface OnboardingDashboardStatus {
+  checklist: OnboardingChecklistItem[]
+  progress_percent: number
+  all_complete: boolean
+  integration_health: IntegrationHealthSummary
+  show_onboarding: boolean
+  dismissed: boolean
+}
+
 // =============================================================================
 // SaaS API Service
 // =============================================================================
@@ -417,6 +444,7 @@ class SaaSApiService {
     localStorage.removeItem('auth_token')
     localStorage.removeItem('auth_user')
     localStorage.removeItem('is_saas_user')
+    localStorage.removeItem('is_demo_user')
   }
 
   // ===========================================================================
@@ -1010,6 +1038,119 @@ class SaaSApiService {
       method: 'POST'
     })
     if (!response.ok) throw new Error('Failed to dismiss onboarding')
+    return response.json()
+  }
+
+  async getOnboardingDashboardStatus(): Promise<OnboardingDashboardStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dashboard-status`)
+    if (!response.ok) throw new Error('Failed to fetch onboarding dashboard status')
+    return response.json()
+  }
+
+  async dismissOnboardingDashboard(): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dismiss-dashboard`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to dismiss onboarding dashboard')
+  }
+
+  // ===========================================================================
+  // Product Tour
+  // ===========================================================================
+
+  async markTourCompleted(tourId: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-completed`, {
+      method: 'POST',
+      body: JSON.stringify({ tour_id: tourId })
+    })
+    if (!response.ok) throw new Error('Failed to mark tour completed')
+  }
+
+  async getTourStatus(): Promise<{ tours_completed: Record<string, string> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-status`)
+    if (!response.ok) throw new Error('Failed to fetch tour status')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Demo / Sandbox Mode
+  // ===========================================================================
+
+  /**
+   * Instant demo login — no credentials required.
+   * Returns a read-only JWT scoped to the demo organization.
+   */
+  async demoLogin(): Promise<SaaSTokenResponse & { is_demo: boolean }> {
+    const response = await fetch(`${SAAS_BASE_URL}/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Demo login failed' }))
+      throw new Error(error.detail || 'Demo environment unavailable')
+    }
+
+    const result = await response.json()
+    this.setToken(result.access_token)
+    localStorage.setItem('is_demo_user', 'true')
+    return result
+  }
+
+  /**
+   * Reset demo data to baseline.
+   */
+  async resetDemoData(): Promise<{ message: string; status: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/demo-reset`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      throw new Error('Failed to reset demo data')
+    }
+    return response.json()
+  }
+
+  /**
+   * Check if the current session is a demo session.
+   */
+  isDemoUser(): boolean {
+    return localStorage.getItem('is_demo_user') === 'true'
+  }
+
+  // ===========================================================================
+  // Support & Help
+  // ===========================================================================
+
+  async submitContactForm(data: {
+    subject: string
+    category: string
+    description: string
+    screenshot_url?: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/contact`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit support request')
+    }
+    return response.json()
+  }
+
+  async submitFeatureRequest(data: {
+    title: string
+    description: string
+    impact: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/feature-request`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit feature request')
+    }
     return response.json()
   }
 

@@ -1087,7 +1087,7 @@ export const Analyst = () => {
         />
 
         {/* Chat Area */}
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex-1 flex flex-col overflow-hidden" data-tour="analyst-chat-area">
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-6 py-6">
             <div className="max-w-4xl mx-auto space-y-6">
@@ -1485,7 +1485,7 @@ export const Analyst = () => {
 
               {/* Suggested Query Chips — visible only on a fresh conversation */}
               {messages.length === 1 && !isTyping && (
-                <div className="mb-3 flex flex-wrap gap-2">
+                <div className="mb-3 flex flex-wrap gap-2" data-tour="analyst-suggestions">
                   {(isMediaGenerator ? MEDIA_GENERATOR_SUGGESTED_QUERIES : SUGGESTED_QUERIES).map((suggestion) => (
                     <button
                       key={suggestion}
@@ -1500,7 +1500,7 @@ export const Analyst = () => {
               )}
 
               {/* Input Pill */}
-              <div className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
+              <div data-tour="analyst-input" className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
                 {/* Hidden file input */}
                 <input
                   ref={fileInputRef}
