@@ -171,7 +171,9 @@ class MetaInsightsMixin:
                        f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
 
             # 1. Parse the query to extract context
-            facility_names = self._registry.find_facilities_in_text(user_message)
+            # Use org-scoped registry to avoid exposing other orgs' facility names
+            _org_registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
+            facility_names = _org_registry.find_facilities_in_text(user_message)
             meta_context = self.meta_query_parser.extract_meta_context(user_message)
 
             logger.info(f"Query parsed: platform={meta_context.platform}, "
@@ -344,8 +346,9 @@ class MetaInsightsMixin:
             logger.info(f"Streaming Meta insight: accounts={account_ids}, campaigns={campaign_ids}, "
                        f"days={days}, include_creatives={include_creatives}, compare_google={compare_with_google}")
 
-            # 1. Extract facility names from query text using registry
-            facility_names = self._registry.find_facilities_in_text(user_message)
+            # 1. Extract facility names using org-scoped registry
+            _org_registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
+            facility_names = _org_registry.find_facilities_in_text(user_message)
             meta_context = self.meta_query_parser.extract_meta_context(user_message)
 
             # 2. If no account IDs provided, try to match from facilities in query
@@ -502,21 +505,12 @@ class MetaInsightsMixin:
             _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart Meta insight: query='{user_message[:50]}...'")
 
-            # 1. Get available Meta accounts for parsing context
-            available_accounts = self.facility_matcher.get_all_meta_accounts()
-
-            # Scope to org's linked accounts (multi-tenant isolation).
-            # Internal/admin orgs with no linked accounts continue to see all.
-            org_allowed_meta_ids = self._get_org_allowed_meta_account_ids(organization_id)
-            if org_allowed_meta_ids:
-                available_accounts = [
-                    a for a in available_accounts
-                    if a["account_id"] in org_allowed_meta_ids
-                ]
-                logger.info(f"[org-scope] Org {organization_id} scoped to Meta account_ids={org_allowed_meta_ids}, "
-                            f"{len(available_accounts)} accounts visible")
-            else:
-                logger.info(f"Available accounts for parsing: {len(available_accounts)}")
+            # 1. Get available Meta accounts for parsing context.
+            # Per-org registry returns only this org's linked accounts — no cross-tenant leakage.
+            from app.llm.facility_registry import Platform as RegistryPlatform
+            _org_registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
+            available_accounts = _org_registry.get_available_accounts_for_parser(RegistryPlatform.META)
+            logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Meta accounts visible")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -618,6 +612,7 @@ class MetaInsightsMixin:
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         user_id=user_id,
                         organization_id=organization_id,
+                        db=self.db,
                     )
                     parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                     parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -640,8 +635,14 @@ class MetaInsightsMixin:
 
             # 6. Check if clarification is needed
             if parsed.needs_clarification():
-                logger.info(f"Query needs clarification: {parsed.ambiguity}")
-                return self._build_clarification_response(parsed, available_accounts)
+                # Auto-resolve facility ambiguity when org has exactly one account
+                if parsed.ambiguity == "facility" and len(available_accounts) == 1:
+                    parsed.ambiguity = None
+                    parsed.facilities = [available_accounts[0]["name"]]
+                    logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                else:
+                    logger.info(f"Query needs clarification: {parsed.ambiguity}")
+                    return self._build_clarification_response(parsed, available_accounts)
 
             # 6.5 Handle SEARCH intent - search across all accounts without asking for facility
             if parsed.intent == "search" and parsed.search_term:
@@ -786,7 +787,7 @@ class MetaInsightsMixin:
 
             # Inject proven patterns from ML feedback loop
             try:
-                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns = fetch_proven_patterns(self.db, organization_id=organization_id, limit=10)
                 patterns_section = format_patterns_for_prompt(patterns)
                 if patterns_section:
                     system_prompt += patterns_section
