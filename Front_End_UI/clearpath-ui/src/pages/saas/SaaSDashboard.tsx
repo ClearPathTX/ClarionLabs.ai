@@ -1,15 +1,20 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock } from 'lucide-react'
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video } from 'lucide-react' // Shield + Video used by LockedNavCard
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
+import { TrialBanner } from '../../components/saas/TrialBanner'
+import { LockedNavCard } from '../../components/saas/FeatureGate'
+import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
 
 export const SaaSDashboard = () => {
   const navigate = useNavigate()
   const [currentTime, setCurrentTime] = useState(new Date())
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const [showOnboarding, setShowOnboarding] = useState(false)
+  const [features, setFeatures] = useState<string[]>([])
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -26,12 +31,33 @@ export const SaaSDashboard = () => {
     try {
       const profileData = await saasApi.getProfile()
       setUser(profileData)
+
+      // Check onboarding status
+      try {
+        const onboarding = await saasApi.getOnboardingStatus()
+        if (!onboarding.wizard_dismissed && onboarding.percent_complete < 100) {
+          setShowOnboarding(true)
+        }
+      } catch {
+        // Onboarding endpoint may not exist yet
+      }
+
+      // Load features
+      try {
+        const featureData = await saasApi.getFeatures()
+        setFeatures(featureData.features || [])
+      } catch {
+        // Features endpoint may not exist yet
+      }
     } catch (error) {
       console.error('Failed to load dashboard data:', error)
     } finally {
       setLoading(false)
     }
   }
+
+  const hasBen = features.includes('ben') || features.includes('all')
+  const hasMediaGen = features.includes('media_generator') || features.includes('all')
 
   // SaaS modules - limited to Analyst, Dashboard, Meta Dashboard
   const modules = [
@@ -209,6 +235,19 @@ export const SaaSDashboard = () => {
 
   return (
     <div className="min-h-screen hexagon-bg relative overflow-hidden">
+      {/* Onboarding Wizard Modal */}
+      {showOnboarding && (
+        <OnboardingWizard onDismiss={() => setShowOnboarding(false)} />
+      )}
+
+      {/* Trial Banner */}
+      {user && (
+        <TrialBanner
+          daysRemaining={user.trial_days_remaining ?? null}
+          isExpired={user.is_trial_expired ?? false}
+        />
+      )}
+
       {/* Static background elements */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 -left-20 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
@@ -310,6 +349,37 @@ export const SaaSDashboard = () => {
             ))}
           </div>
         </div>
+
+        {/* Add-on Modules (visible but locked) */}
+        {!hasBen || !hasMediaGen ? (
+          <div className="relative mt-12">
+            <div className="flex items-center justify-center gap-4 mb-6">
+              <div className="h-px flex-1 max-w-[100px] bg-gradient-to-r from-transparent to-navy-600" />
+              <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                Add-On Modules
+              </h3>
+              <div className="h-px flex-1 max-w-[100px] bg-gradient-to-l from-transparent to-navy-600" />
+            </div>
+            <div className="flex flex-wrap justify-center gap-4 md:gap-2">
+              {!hasBen && (
+                <LockedNavCard
+                  title="B.E.N."
+                  description="Benefits Eligibility Navigator"
+                  icon={Shield}
+                  gradient="from-emerald-500 to-green-600"
+                />
+              )}
+              {!hasMediaGen && (
+                <LockedNavCard
+                  title="Media Generator"
+                  description="AI-powered ad creative"
+                  icon={Video}
+                  gradient="from-rose-500 to-pink-600"
+                />
+              )}
+            </div>
+          </div>
+        ) : null}
 
         {/* Bottom decoration */}
         <div className="mt-16 flex items-center justify-center gap-3 opacity-40">

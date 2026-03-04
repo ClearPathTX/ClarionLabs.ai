@@ -18,9 +18,12 @@ export interface SaaSUser {
   company_name: string
   first_name?: string
   last_name?: string
-  subscription_tier: 'free' | 'basic' | 'pro' | 'enterprise'
-  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due'
+  full_name?: string
+  subscription_tier: 'free' | 'standard' | 'internal'
+  subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
+  trial_days_remaining?: number | null
+  is_trial_expired?: boolean
   created_at: string
 }
 
@@ -790,6 +793,223 @@ class SaaSApiService {
     if (!response.ok) {
       throw new Error('Failed to fetch connection health')
     }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Team / Invitations
+  // ===========================================================================
+
+  async getMembers(): Promise<any[]> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members`)
+    if (!response.ok) throw new Error('Failed to fetch members')
+    return response.json()
+  }
+
+  async getInvitations(statusFilter?: string): Promise<any[]> {
+    const params = statusFilter ? `?status_filter=${statusFilter}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations${params}`)
+    if (!response.ok) throw new Error('Failed to fetch invitations')
+    return response.json()
+  }
+
+  async createInvitation(email: string, role: string = 'member'): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations`, {
+      method: 'POST',
+      body: JSON.stringify({ email, role })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to send invitation' }))
+      throw new Error(error.detail || 'Failed to send invitation')
+    }
+    return response.json()
+  }
+
+  async revokeInvitation(invitationId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations/${invitationId}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to revoke invitation')
+    return response.json()
+  }
+
+  async acceptInvitation(token: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/invitations/accept`, {
+      method: 'POST',
+      body: JSON.stringify({ token })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to accept invitation' }))
+      throw new Error(error.detail || 'Failed to accept invitation')
+    }
+    return response.json()
+  }
+
+  async updateMemberRole(memberId: string, role: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}/role`, {
+      method: 'PUT',
+      body: JSON.stringify({ role })
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to update role' }))
+      throw new Error(error.detail || 'Failed to update role')
+    }
+    return response.json()
+  }
+
+  async removeMember(memberId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/members/${memberId}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to remove member' }))
+      throw new Error(error.detail || 'Failed to remove member')
+    }
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Usage Metering
+  // ===========================================================================
+
+  async getUsage(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/usage/`)
+    if (!response.ok) throw new Error('Failed to fetch usage')
+    return response.json()
+  }
+
+  async getUsageHistory(metricType: string = 'ai_queries', period: string = 'daily', days: number = 30): Promise<any[]> {
+    const response = await this.authenticatedFetch(
+      `${SAAS_BASE_URL}/usage/history?metric_type=${metricType}&period=${period}&days=${days}`
+    )
+    if (!response.ok) throw new Error('Failed to fetch usage history')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Admin Console
+  // ===========================================================================
+
+  async getAdminOverview(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/overview`)
+    if (!response.ok) throw new Error('Failed to fetch admin overview')
+    return response.json()
+  }
+
+  async getFacilities(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities`)
+    if (!response.ok) throw new Error('Failed to fetch facilities')
+    return response.json()
+  }
+
+  async addFacility(facility: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities`, {
+      method: 'POST',
+      body: JSON.stringify(facility)
+    })
+    if (!response.ok) throw new Error('Failed to add facility')
+    return response.json()
+  }
+
+  async updateFacility(index: number, facility: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities/${index}`, {
+      method: 'PUT',
+      body: JSON.stringify(facility)
+    })
+    if (!response.ok) throw new Error('Failed to update facility')
+    return response.json()
+  }
+
+  async removeFacility(index: number): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/admin/facilities/${index}`, {
+      method: 'DELETE'
+    })
+    if (!response.ok) throw new Error('Failed to remove facility')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Settings & BAA
+  // ===========================================================================
+
+  async getOrgSettings(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/settings`)
+    if (!response.ok) throw new Error('Failed to fetch settings')
+    return response.json()
+  }
+
+  async updateOrgSettings(settings: any): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/settings`, {
+      method: 'PUT',
+      body: JSON.stringify(settings)
+    })
+    if (!response.ok) throw new Error('Failed to update settings')
+    return response.json()
+  }
+
+  async getBAAStatus(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/status`)
+    if (!response.ok) throw new Error('Failed to fetch BAA status')
+    return response.json()
+  }
+
+  async acceptBAA(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/baa/accept`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to accept BAA')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Features
+  // ===========================================================================
+
+  async getFeatures(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/features`)
+    if (!response.ok) throw new Error('Failed to fetch features')
+    return response.json()
+  }
+
+  async getPlans(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/plans`)
+    if (!response.ok) throw new Error('Failed to fetch plans')
+    return response.json()
+  }
+
+  // ===========================================================================
+  // Onboarding
+  // ===========================================================================
+
+  async getOnboardingStatus(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/status`)
+    if (!response.ok) throw new Error('Failed to fetch onboarding status')
+    return response.json()
+  }
+
+  async completeOnboardingStep(stepId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/complete-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step_id: stepId })
+    })
+    if (!response.ok) throw new Error('Failed to complete step')
+    return response.json()
+  }
+
+  async skipOnboardingStep(stepId: string): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/skip-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step_id: stepId })
+    })
+    if (!response.ok) throw new Error('Failed to skip step')
+    return response.json()
+  }
+
+  async dismissOnboarding(): Promise<any> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dismiss`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to dismiss onboarding')
     return response.json()
   }
 
