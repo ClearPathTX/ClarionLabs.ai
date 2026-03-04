@@ -285,6 +285,33 @@ export interface TenantConnectionHealthResponse {
   accounts: AccountHealthSummary[]
 }
 
+export interface OnboardingChecklistItem {
+  id: string
+  title: string
+  description: string
+  completed: boolean
+  completed_at: string | null
+  action_url: string | null
+  action_label: string | null
+}
+
+export interface IntegrationHealthSummary {
+  total_accounts: number
+  healthy: number
+  warning: number
+  stale: number
+  failing: number
+}
+
+export interface OnboardingDashboardStatus {
+  checklist: OnboardingChecklistItem[]
+  progress_percent: number
+  all_complete: boolean
+  integration_health: IntegrationHealthSummary
+  show_onboarding: boolean
+  dismissed: boolean
+}
+
 // =============================================================================
 // SaaS API Service
 // =============================================================================
@@ -1011,6 +1038,19 @@ class SaaSApiService {
     })
     if (!response.ok) throw new Error('Failed to dismiss onboarding')
     return response.json()
+  }
+
+  async getOnboardingDashboardStatus(): Promise<OnboardingDashboardStatus> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dashboard-status`)
+    if (!response.ok) throw new Error('Failed to fetch onboarding dashboard status')
+    return response.json()
+  }
+
+  async dismissOnboardingDashboard(): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/dismiss-dashboard`, {
+      method: 'POST'
+    })
+    if (!response.ok) throw new Error('Failed to dismiss onboarding dashboard')
   }
 
   // ===========================================================================

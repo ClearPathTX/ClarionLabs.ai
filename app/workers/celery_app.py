@@ -34,6 +34,7 @@ celery_app = Celery(
         'app.workers.insight_digest_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.trial_tasks',
+        'app.workers.onboarding_email_tasks',
     ]
 )
 
@@ -301,6 +302,15 @@ celery_app.conf.beat_schedule = {
     'send-trial-reminders': {
         'task': 'send_trial_reminders',
         'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ONBOARDING EMAIL DRIP SEQUENCE
+    # =========================================================================
+    # Daily onboarding emails for new orgs (Days 1, 3, 5, 7, 10)
+    'process-onboarding-drip-emails': {
+        'task': 'process_onboarding_drip_emails',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
         'options': {'expires': 3600}
     },
 }

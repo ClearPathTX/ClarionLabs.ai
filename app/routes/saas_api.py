@@ -298,6 +298,26 @@ async def register(
     except Exception as e:
         logger.error(f"Failed to send verification email to {user.email}: {e}")
 
+    # Send Day 0 welcome email
+    try:
+        email_service.send_welcome_email(
+            to_email=user.email,
+            user_name=request.first_name,
+            org_name=request.company_name,
+        )
+        # Mark Day 0 as sent in org settings
+        org_settings = org.settings or {}
+        onboarding = org_settings.get("onboarding", {})
+        emails_sent = onboarding.get("emails_sent", {})
+        emails_sent["day_0"] = datetime.utcnow().isoformat()
+        onboarding["emails_sent"] = emails_sent
+        org_settings["onboarding"] = onboarding
+        org.settings = org_settings
+        db.commit()
+        logger.info(f"Welcome email sent to: {user.email}")
+    except Exception as e:
+        logger.error(f"Failed to send welcome email to {user.email}: {e}")
+
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
     refresh_token = create_saas_refresh_token(
@@ -2976,3 +2996,294 @@ async def dismiss_onboarding(
     db.commit()
 
     return {"status": "ok"}
+
+
+# =============================================================================
+# Onboarding Dashboard Status (Data-Driven)
+# =============================================================================
+
+
+class OnboardingChecklistItem(BaseModel):
+    """A single onboarding checklist item with real completion status."""
+    id: str
+    title: str
+    description: str
+    completed: bool
+    completed_at: Optional[datetime] = None
+    action_url: Optional[str] = None
+    action_label: Optional[str] = None
+
+
+class IntegrationHealthSummary(BaseModel):
+    """Lightweight integration health counts."""
+    total_accounts: int = 0
+    healthy: int = 0
+    warning: int = 0
+    stale: int = 0
+    failing: int = 0
+
+
+class OnboardingDashboardResponse(BaseModel):
+    """Comprehensive onboarding dashboard status."""
+    checklist: List[OnboardingChecklistItem]
+    progress_percent: int
+    all_complete: bool
+    integration_health: IntegrationHealthSummary
+    show_onboarding: bool
+    dismissed: bool
+
+
+@router.get("/onboarding/dashboard-status")
+async def get_onboarding_dashboard_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """
+    Aggregated onboarding dashboard status with real completion data.
+
+    Unlike /onboarding/status (which tracks manual wizard steps),
+    this endpoint checks actual database state to determine completion.
+    """
+    org = ctx.organization
+    org_id = ctx.org_id
+    ensure_default_settings(org)
+    db.commit()
+
+    checklist = []
+
+    # 1. Account created (always true)
+    checklist.append(OnboardingChecklistItem(
+        id="account_created",
+        title="Create your account",
+        description="Sign up for ClarionLabs.AI",
+        completed=True,
+        completed_at=org.created_at,
+    ))
+
+    # 2. BAA accepted
+    baa_version = getattr(settings, "BAA_CURRENT_VERSION", "1.0")
+    baa = db.query(BAAAcceptance).filter(
+        BAAAcceptance.organization_id == org_id,
+        BAAAcceptance.baa_version == baa_version,
+    ).first()
+    checklist.append(OnboardingChecklistItem(
+        id="baa_accepted",
+        title="Accept Business Associate Agreement",
+        description="Required for HIPAA compliance",
+        completed=baa is not None,
+        completed_at=baa.accepted_at if baa else None,
+        action_url="/saas/admin?tab=settings",
+        action_label="Review BAA",
+    ))
+
+    # 3. At least one platform connected
+    connected_count = db.query(sa_func.count(OrganizationOAuthConnection.id)).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.is_connected.is_(True),
+    ).scalar()
+    first_connection = db.query(OrganizationOAuthConnection.connected_at).filter(
+        OrganizationOAuthConnection.organization_id == org_id,
+        OrganizationOAuthConnection.is_connected.is_(True),
+    ).order_by(OrganizationOAuthConnection.connected_at.asc()).first()
+    platform_desc = (
+        f"{connected_count} platform{'s' if connected_count != 1 else ''} connected"
+        if connected_count > 0
+        else "Link Google Ads, Meta Ads, or Salesforce"
+    )
+    checklist.append(OnboardingChecklistItem(
+        id="platform_connected",
+        title="Connect a data platform",
+        description=platform_desc,
+        completed=connected_count > 0,
+        completed_at=first_connection[0] if first_connection else None,
+        action_url="/saas/admin?tab=connections",
+        action_label="Connect platforms",
+    ))
+
+    # 4. Team members invited (count > 1 active members)
+    member_count = db.query(sa_func.count(OrganizationMember.id)).filter(
+        OrganizationMember.organization_id == org_id,
+        OrganizationMember.status == "active",
+    ).scalar()
+    team_desc = (
+        f"{member_count - 1} team member{'s' if member_count - 1 != 1 else ''} added"
+        if member_count > 1
+        else "Add team members to collaborate"
+    )
+    checklist.append(OnboardingChecklistItem(
+        id="team_invited",
+        title="Invite your team",
+        description=team_desc,
+        completed=member_count > 1,
+        action_url="/saas/admin?tab=team",
+        action_label="Invite members",
+    ))
+
+    # 5. First data sync completed
+    first_sync = db.query(DataSyncJob.completed_at).filter(
+        DataSyncJob.organization_id == org_id,
+        DataSyncJob.status == "completed",
+    ).order_by(DataSyncJob.completed_at.asc()).first()
+    checklist.append(OnboardingChecklistItem(
+        id="first_sync_completed",
+        title="Complete first data sync",
+        description="Data synced successfully" if first_sync else "Happens automatically after connecting a platform",
+        completed=first_sync is not None,
+        completed_at=first_sync[0] if first_sync else None,
+        action_url="/saas/sync",
+        action_label="View sync status",
+    ))
+
+    # 6. Subscription active
+    sub_active = org.subscription_status == "active" and org.subscription_tier not in ("free",)
+    checklist.append(OnboardingChecklistItem(
+        id="subscription_active",
+        title="Activate your subscription",
+        description="Active subscription" if sub_active else "Upgrade from free trial",
+        completed=sub_active,
+        action_url="/saas/admin?tab=billing",
+        action_label="View plans",
+    ))
+
+    # Calculate progress
+    completed_count = sum(1 for item in checklist if item.completed)
+    total = len(checklist)
+    progress_percent = int((completed_count / total) * 100) if total > 0 else 0
+
+    # Integration health summary
+    health = IntegrationHealthSummary()
+    now = datetime.utcnow()
+    stale_cutoff = now - timedelta(hours=48)
+
+    for model_cls in [OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount, OrganizationGA4Account]:
+        accounts = db.query(model_cls).filter(
+            model_cls.organization_id == org_id,
+        ).all()
+        for acct in accounts:
+            is_active = getattr(acct, "is_active", True)
+            if not is_active:
+                continue
+            health.total_accounts += 1
+            failures = getattr(acct, "consecutive_failures", 0) or 0
+            last_sync = getattr(acct, "last_sync_at", None)
+
+            if failures >= 3:
+                health.failing += 1
+            elif last_sync and last_sync < stale_cutoff:
+                health.stale += 1
+            elif failures > 0:
+                health.warning += 1
+            else:
+                health.healthy += 1
+
+    # Determine visibility
+    onboarding_settings = org.settings.get("onboarding", {})
+    dashboard_dismissed = onboarding_settings.get("dashboard_dismissed", False)
+    show_onboarding = not dashboard_dismissed and progress_percent < 100
+
+    return OnboardingDashboardResponse(
+        checklist=checklist,
+        progress_percent=progress_percent,
+        all_complete=progress_percent >= 100,
+        integration_health=health,
+        show_onboarding=show_onboarding,
+        dismissed=dashboard_dismissed,
+    )
+
+
+@router.post("/onboarding/dismiss-dashboard")
+async def dismiss_onboarding_dashboard(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Dismiss the onboarding dashboard checklist (separate from wizard modal)."""
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    settings_dict = dict(org.settings)
+    onboarding = dict(settings_dict.get("onboarding", {}))
+    onboarding["dashboard_dismissed"] = True
+    settings_dict["onboarding"] = onboarding
+    org.settings = settings_dict
+    db.commit()
+
+    return {"status": "ok"}
+
+
+# =============================================================================
+# Demo / Sandbox Mode
+# =============================================================================
+
+DEMO_TOKEN_EXPIRE_HOURS = 4
+
+
+class DemoLoginResponse(BaseModel):
+    """Demo login response — same shape as SaaSTokenResponse with demo flag."""
+    access_token: str
+    token_type: str = "bearer"
+    user_id: str
+    expires_in: int = DEMO_TOKEN_EXPIRE_HOURS * 3600
+    refresh_token: Optional[str] = None
+    is_demo: bool = True
+
+
+@router.post("/demo-login", response_model=DemoLoginResponse)
+async def demo_login(db: Session = Depends(get_db)):
+    """
+    Instant demo login — no credentials required.
+
+    Returns a read-only JWT scoped to the demo organization.
+    The token includes an ``is_demo`` claim that triggers read-only
+    enforcement in the tenant context layer.
+    """
+    from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL
+
+    user = db.query(User).filter(
+        User.email == DEMO_USER_EMAIL,
+        User.user_type == "saas",
+    ).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo environment not configured. Please contact support.",
+        )
+
+    access_token = create_saas_access_token(
+        user_id=user.id,
+        email=user.email,
+        expires_delta=timedelta(hours=DEMO_TOKEN_EXPIRE_HOURS),
+        extra_claims={"is_demo": True, "demo_org_id": DEMO_ORG_ID},
+    )
+
+    logger.info(f"Demo login issued for user {user.id}")
+
+    return DemoLoginResponse(
+        access_token=access_token,
+        user_id=str(user.id),
+    )
+
+
+@router.post("/demo-reset")
+async def demo_reset(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Reset demo data to baseline. Only available for demo org members.
+
+    Deletes all demo data and re-seeds fresh sample data.
+    """
+    from app.services.demo_service import DEMO_ORG_ID, is_demo_org, reset_demo_data
+
+    org_id = _get_user_org_id(current_user.id, db)
+    if not is_demo_org(org_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reset is only available for demo accounts.",
+        )
+
+    reset_demo_data(db)
+    logger.info(f"Demo data reset by user {current_user.id}")
+
+    return {"message": "Demo data has been reset to baseline.", "status": "success"}

@@ -634,6 +634,204 @@ You can now log in with your new password.
         from app.core.config import settings
         return settings.FRONTEND_URL
 
+    def _onboarding_email_wrapper(self, title: str, body_content: str) -> str:
+        """Wrap onboarding email body content in the standard template."""
+        return f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                        padding: 30px; border-radius: 8px 8px 0 0; text-align: center;">
+                <h1 style="margin: 0; font-size: 22px;">{title}</h1>
+            </div>
+            <div style="background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px;">
+                {body_content}
+                <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;
+                            font-size: 12px; color: #9ca3af; text-align: center;">
+                    <p>ClarionLabs.AI — AI-Powered Marketing Analytics</p>
+                    <p>Questions? Reply to this email or reach us at support@clarionlabs.ai</p>
+                </div>
+            </div>
+        </div>
+        """
+
+    def _onboarding_cta_button(self, label: str, url: str) -> str:
+        """Generate a styled CTA button for onboarding emails."""
+        return f"""
+        <div style="text-align: center; margin: 30px 0;">
+            <a href="{url}"
+               style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                      padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                      font-weight: bold; display: inline-block;">
+                {label}
+            </a>
+        </div>
+        """
+
+    def send_welcome_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 0: Welcome email sent immediately after registration."""
+        subject = "Welcome to ClarionLabs.AI \u2014 Let's Get Started"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>Welcome to ClarionLabs.AI! Your organization <strong>{org_name}</strong> is set up
+            and ready to go.</p>
+            <p>Here's what to do next:</p>
+            <ol style="color: #374151; line-height: 2;">
+                <li><strong>Connect a platform</strong> \u2014 Link Google Ads, Meta Ads, or GA4</li>
+                <li><strong>Invite your team</strong> \u2014 Add colleagues to collaborate</li>
+                <li><strong>Explore AI insights</strong> \u2014 Ask questions about your data</li>
+            </ol>
+            {self._onboarding_cta_button("Go to Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
+            <p style="color: #6b7280; font-size: 14px;">
+                Your 14-day free trial is now active. You have full access to all features.
+            </p>
+            <p>We're excited to have you on board!</p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs.AI", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_connect_platforms_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 1: Nudge to connect their first ad platform."""
+        subject = "Connect Your First Platform in 2 Minutes"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>The fastest way to unlock ClarionLabs.AI is to connect your first advertising platform.
+            It takes about 2 minutes.</p>
+            <p>We support:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li><strong>Google Ads</strong> \u2014 Campaign performance, search terms, conversions</li>
+                <li><strong>Meta Ads</strong> \u2014 Facebook & Instagram campaigns, creatives, audiences</li>
+                <li><strong>Google Analytics 4</strong> \u2014 Website traffic and conversion data</li>
+            </ul>
+            <p>Once connected, your data starts syncing automatically \u2014 no manual uploads needed.</p>
+            {self._onboarding_cta_button("Connect a Platform", f"{self._frontend_url}/saas/connections")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Connect Your Data", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_invite_team_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 3: Encourage inviting team members."""
+        subject = "Your Team is Missing Out"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>ClarionLabs.AI works best as a team tool. Invite your colleagues to
+            <strong>{org_name}</strong> so everyone can access the same insights.</p>
+            <p>Team members can:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>Ask the AI Analyst questions about your campaigns</li>
+                <li>View real-time performance dashboards</li>
+                <li>Receive automated alerts and weekly digests</li>
+            </ul>
+            {self._onboarding_cta_button("Invite Team Members", f"{self._frontend_url}/saas/admin?tab=team")}
+            <p style="color: #6b7280; font-size: 14px;">
+                You can add up to 10 team members on your current plan.
+            </p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Collaborate With Your Team", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_first_insights_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 5: Notify that first insights are ready (only sent if sync completed)."""
+        subject = "Your First Insights Are Ready"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>Great news \u2014 your data has synced and your AI-powered insights are ready!</p>
+            <p>Try asking the AI Analyst things like:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>"Which campaigns had the best ROAS this week?"</li>
+                <li>"Show me my top converting search terms"</li>
+                <li>"How is my spend trending month over month?"</li>
+            </ul>
+            <p>The more data that flows in, the smarter the insights get.</p>
+            {self._onboarding_cta_button("Ask the AI Analyst", f"{self._frontend_url}/saas/analyst")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Your Insights Are Ready", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_power_features_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 7: Highlight lesser-known features."""
+        subject = "5 Things Most Users Miss"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>You've been using ClarionLabs.AI for a week \u2014 here are some features
+            you might not have tried yet:</p>
+            <ol style="color: #374151; line-height: 2.2;">
+                <li><strong>Weekly Digests</strong> \u2014 Automated performance summaries delivered
+                    to your inbox every Monday</li>
+                <li><strong>Campaign Alerts</strong> \u2014 Get notified when spend or conversions
+                    cross your thresholds</li>
+                <li><strong>Cross-Platform Analysis</strong> \u2014 Compare Google Ads vs Meta Ads
+                    performance side by side</li>
+                <li><strong>Natural Language Queries</strong> \u2014 Ask complex questions in plain
+                    English and get instant answers</li>
+                <li><strong>BAA Compliance</strong> \u2014 HIPAA-compliant data handling with
+                    signed Business Associate Agreements</li>
+            </ol>
+            {self._onboarding_cta_button("Explore Features", f"{self._frontend_url}/saas/dashboard")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Get More From ClarionLabs.AI", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_checkin_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 10: Personal check-in email."""
+        subject = "How's It Going? We're Here to Help"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>You've had <strong>{org_name}</strong> on ClarionLabs.AI for 10 days now.
+            How's everything going?</p>
+            <p>If you have any questions about setup, features, or best practices \u2014 we're
+            here to help. Just reply to this email and a real person will get back to you.</p>
+            <p>A few things to check on:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>Are all your ad accounts connected and syncing?</li>
+                <li>Have you tried the AI Analyst yet?</li>
+                <li>Is your team set up with the right access levels?</li>
+            </ul>
+            {self._onboarding_cta_button("View Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
+            <p style="color: #6b7280; font-size: 14px;">
+                Your free trial has a few days left. Upgrade anytime to keep your data flowing.
+            </p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Quick Check-In", body)
+        return self.send_email(to_email, subject, body_html)
+
 
 # Singleton instance
 email_service = EmailService()
