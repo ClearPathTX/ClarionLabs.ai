@@ -3211,6 +3211,52 @@ async def dismiss_onboarding_dashboard(
 
 
 # =============================================================================
+# Product Tour Tracking
+# =============================================================================
+
+
+@router.post("/onboarding/tour-completed")
+async def mark_tour_completed(
+    body: dict,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+):
+    """Record that a user completed a specific product tour."""
+    tour_id = body.get("tour_id")
+    if not tour_id or not isinstance(tour_id, str):
+        raise HTTPException(status_code=400, detail="tour_id is required")
+
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    settings_dict = dict(org.settings)
+    onboarding = dict(settings_dict.get("onboarding", {}))
+    tours_completed = dict(onboarding.get("tours_completed", {}))
+    tours_completed[tour_id] = datetime.utcnow().isoformat()
+    onboarding["tours_completed"] = tours_completed
+    settings_dict["onboarding"] = onboarding
+    org.settings = settings_dict
+
+    from sqlalchemy.orm.attributes import flag_modified
+    flag_modified(org, "settings")
+    db.commit()
+
+    return {"status": "ok", "tour_id": tour_id}
+
+
+@router.get("/onboarding/tour-status")
+async def get_tour_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """Return which product tours have been completed."""
+    org = ctx.organization
+    onboarding = (org.settings or {}).get("onboarding", {})
+    tours_completed = onboarding.get("tours_completed", {})
+
+    return {"tours_completed": tours_completed}
+
+
+# =============================================================================
 # Demo / Sandbox Mode
 # =============================================================================
 

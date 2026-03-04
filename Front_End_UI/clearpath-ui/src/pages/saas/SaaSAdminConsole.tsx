@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, LayoutDashboard, Users, Link2, CreditCard, Settings,
@@ -8,6 +8,7 @@ import {
 import { saasApi } from '../../services/saasApi'
 import type { BillingEvent } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
+import { ProductTour, getAdminTourSteps } from '../../components/saas/ProductTour'
 import { TeamPanel } from './SaaSTeamManagement'
 import { ConnectionsPanel } from './SaaSConnections'
 
@@ -76,6 +77,11 @@ export const SaaSAdminConsole = () => {
   const [overview, setOverview] = useState<AdminOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [showTour, setShowTour] = useState(false)
+
+  const handleTourCompleted = useCallback((tourId: string) => {
+    saasApi.markTourCompleted(tourId).catch(() => {})
+  }, [])
 
   // Billing state
   const [billingHistory, setBillingHistory] = useState<BillingEvent[]>([])
@@ -227,9 +233,20 @@ export const SaaSAdminConsole = () => {
               <p className="text-sm text-gray-400">{overview?.organization.name}</p>
             </div>
           </div>
-          <SaaSProfileButton />
+          <SaaSProfileButton onStartTour={() => setShowTour(true)} />
         </div>
       </header>
+
+      {/* Product Tour */}
+      {showTour && (
+        <ProductTour
+          steps={getAdminTourSteps()}
+          tourId="admin"
+          onComplete={() => setShowTour(false)}
+          onDismiss={() => setShowTour(false)}
+          onTourCompleted={handleTourCompleted}
+        />
+      )}
 
       <div className="max-w-6xl mx-auto px-6 py-6">
         {error && (
@@ -242,6 +259,7 @@ export const SaaSAdminConsole = () => {
             <button
               key={key}
               onClick={() => setActiveTab(key)}
+              data-tour={`admin-tab-${key}`}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap ${
                 activeTab === key
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
@@ -258,7 +276,7 @@ export const SaaSAdminConsole = () => {
         {/* Overview Tab                                                     */}
         {/* ================================================================ */}
         {activeTab === 'overview' && overview && (
-          <div className="space-y-6">
+          <div className="space-y-6" data-tour="admin-overview">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Subscription Card */}
               <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-5">

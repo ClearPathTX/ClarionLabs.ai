@@ -3,12 +3,14 @@ import { useNavigate } from 'react-router-dom'
 import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
+import { useCallback } from 'react'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { TrialBanner } from '../../components/saas/TrialBanner'
 import { LockedNavCard } from '../../components/saas/FeatureGate'
 import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
 import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
-import { ProductTour, getDashboardTourSteps, isTourCompleted } from '../../components/saas/ProductTour'
+import { ProductTour, getDashboardTourSteps, isTourCompleted, syncTourStatus } from '../../components/saas/ProductTour'
+import { ContextualTooltip } from '../../components/saas/ContextualTooltip'
 
 export const SaaSDashboard = () => {
   const navigate = useNavigate()
@@ -31,10 +33,21 @@ export const SaaSDashboard = () => {
     loadData()
   }, [])
 
+  const handleTourCompleted = useCallback((tourId: string) => {
+    saasApi.markTourCompleted(tourId).catch(() => {})
+  }, [])
+
   const loadData = async () => {
     try {
       const profileData = await saasApi.getProfile()
       setUser(profileData)
+
+      // Sync tour status from backend → localStorage
+      const toursCompleted = await syncTourStatus(() => saasApi.getTourStatus())
+      // Auto-trigger dashboard tour for first-time users
+      if (!toursCompleted.dashboard && !isTourCompleted('dashboard')) {
+        setTimeout(() => setShowTour(true), 1500)
+      }
 
       // Check onboarding dashboard status (data-driven checklist)
       try {
@@ -273,8 +286,10 @@ export const SaaSDashboard = () => {
       {showTour && (
         <ProductTour
           steps={getDashboardTourSteps(navigate)}
+          tourId="dashboard"
           onComplete={() => setShowTour(false)}
           onDismiss={() => setShowTour(false)}
+          onTourCompleted={handleTourCompleted}
         />
       )}
 
@@ -315,7 +330,7 @@ export const SaaSDashboard = () => {
             </div>
           </div>
 
-          <SaaSProfileButton />
+          <SaaSProfileButton onStartTour={() => setShowTour(true)} />
         </div>
 
         <div className="absolute bottom-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-cyan-500/20 to-transparent" />
@@ -344,7 +359,7 @@ export const SaaSDashboard = () => {
           )}
 
           {/* Take a Tour button */}
-          {!isTourCompleted() && !showTour && (
+          {!isTourCompleted('dashboard') && !showTour && (
             <button
               onClick={() => setShowTour(true)}
               className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-sm font-medium rounded-full border border-cyan-500/25 hover:border-cyan-500/40 transition-all duration-200"
@@ -378,8 +393,9 @@ export const SaaSDashboard = () => {
         <div className="relative" data-tour="analytics-modules">
           <div className="flex items-center justify-center gap-4 mb-6">
             <div className="h-px flex-1 max-w-[100px] bg-gradient-to-r from-transparent to-navy-600" />
-            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
               Analytics & Data
+              <ContextualTooltip text="Real-time dashboards for Google Ads, Meta Ads, and data sync status. Click any module to dive into detailed analytics." />
             </h3>
             <div className="h-px flex-1 max-w-[100px] bg-gradient-to-l from-transparent to-navy-600" />
           </div>

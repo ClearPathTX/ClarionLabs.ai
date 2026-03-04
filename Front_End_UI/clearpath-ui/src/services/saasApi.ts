@@ -1055,6 +1055,24 @@ class SaaSApiService {
   }
 
   // ===========================================================================
+  // Product Tour
+  // ===========================================================================
+
+  async markTourCompleted(tourId: string): Promise<void> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-completed`, {
+      method: 'POST',
+      body: JSON.stringify({ tour_id: tourId })
+    })
+    if (!response.ok) throw new Error('Failed to mark tour completed')
+  }
+
+  async getTourStatus(): Promise<{ tours_completed: Record<string, string> }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/onboarding/tour-status`)
+    if (!response.ok) throw new Error('Failed to fetch tour status')
+    return response.json()
+  }
+
+  // ===========================================================================
   // Demo / Sandbox Mode
   // ===========================================================================
 
@@ -1097,6 +1115,43 @@ class SaaSApiService {
    */
   isDemoUser(): boolean {
     return localStorage.getItem('is_demo_user') === 'true'
+  }
+
+  // ===========================================================================
+  // Support & Help
+  // ===========================================================================
+
+  async submitContactForm(data: {
+    subject: string
+    category: string
+    description: string
+    screenshot_url?: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/contact`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit support request')
+    }
+    return response.json()
+  }
+
+  async submitFeatureRequest(data: {
+    title: string
+    description: string
+    impact: string
+  }): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/support/feature-request`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to submit' }))
+      throw new Error(error.detail || 'Failed to submit feature request')
+    }
+    return response.json()
   }
 
   // ===========================================================================

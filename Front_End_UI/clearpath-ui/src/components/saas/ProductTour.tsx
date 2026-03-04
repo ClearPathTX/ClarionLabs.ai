@@ -22,8 +22,11 @@ export interface TourStep {
 
 interface ProductTourProps {
   steps: TourStep[]
+  tourId?: string
   onComplete: () => void
   onDismiss: () => void
+  /** Optional backend sync callback — called with tourId on completion */
+  onTourCompleted?: (tourId: string) => void
 }
 
 // =============================================================================
@@ -32,29 +35,44 @@ interface ProductTourProps {
 
 const SPOTLIGHT_PADDING = 12
 const TOOLTIP_GAP = 16
-const TOUR_STORAGE_KEY = 'clarion_product_tour_completed'
+const TOUR_STORAGE_PREFIX = 'clarion_tour_'
 
 // =============================================================================
-// Helpers
+// Helpers — per-tour localStorage + backend sync
 // =============================================================================
 
-export const isTourCompleted = (): boolean => {
-  return localStorage.getItem(TOUR_STORAGE_KEY) === 'true'
+export const isTourCompleted = (tourId: string = 'dashboard'): boolean => {
+  return localStorage.getItem(`${TOUR_STORAGE_PREFIX}${tourId}`) === 'true'
 }
 
-export const markTourCompleted = (): void => {
-  localStorage.setItem(TOUR_STORAGE_KEY, 'true')
+export const markTourCompleted = (tourId: string = 'dashboard'): void => {
+  localStorage.setItem(`${TOUR_STORAGE_PREFIX}${tourId}`, 'true')
 }
 
-export const resetTour = (): void => {
-  localStorage.removeItem(TOUR_STORAGE_KEY)
+export const resetTour = (tourId: string = 'dashboard'): void => {
+  localStorage.removeItem(`${TOUR_STORAGE_PREFIX}${tourId}`)
+}
+
+/** Sync all completed tours from backend into localStorage (call once on mount) */
+export const syncTourStatus = async (
+  getTourStatus: () => Promise<{ tours_completed: Record<string, string> }>
+): Promise<Record<string, string>> => {
+  try {
+    const { tours_completed } = await getTourStatus()
+    for (const tourId of Object.keys(tours_completed)) {
+      localStorage.setItem(`${TOUR_STORAGE_PREFIX}${tourId}`, 'true')
+    }
+    return tours_completed
+  } catch {
+    return {}
+  }
 }
 
 // =============================================================================
 // Component
 // =============================================================================
 
-export const ProductTour = ({ steps, onComplete, onDismiss }: ProductTourProps) => {
+export const ProductTour = ({ steps, tourId = 'dashboard', onComplete, onDismiss, onTourCompleted }: ProductTourProps) => {
   const [currentStep, setCurrentStep] = useState(0)
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null)
   const [tooltipStyle, setTooltipStyle] = useState<React.CSSProperties>({})
@@ -241,12 +259,14 @@ export const ProductTour = ({ steps, onComplete, onDismiss }: ProductTourProps) 
   }
 
   const handleComplete = () => {
-    markTourCompleted()
+    markTourCompleted(tourId)
+    onTourCompleted?.(tourId)
     onComplete()
   }
 
   const handleDismiss = () => {
-    markTourCompleted()
+    markTourCompleted(tourId)
+    onTourCompleted?.(tourId)
     onDismiss()
   }
 
@@ -457,3 +477,98 @@ export const getDashboardTourSteps = (navigate: (path: string) => void): TourSte
     onAction: () => navigate('/saas/admin'),
   },
 ]
+
+// =============================================================================
+// AI Analyst Tour Steps
+// =============================================================================
+
+export const getAnalystTourSteps = (): TourStep[] => [
+  {
+    target: 'analyst-chat-area',
+    title: 'Conversational Analytics',
+    content: 'Ask questions about your marketing data in plain English. Claude analyzes Google Ads, Meta Ads, and CRM data to give you actionable insights instantly.',
+    placement: 'bottom',
+  },
+  {
+    target: 'analyst-suggestions',
+    title: 'Suggested Queries',
+    content: 'Not sure where to start? Click any suggested query to jump right in. These are tailored to common questions about your connected platforms.',
+    placement: 'top',
+  },
+  {
+    target: 'analyst-input',
+    title: 'Ask Anything',
+    content: 'Type your question here — campaign performance, keyword analysis, lead metrics, cross-platform comparisons. You can also attach files for deeper analysis.',
+    placement: 'top',
+  },
+]
+
+// =============================================================================
+// Admin Console Tour Steps
+// =============================================================================
+
+export const getAdminTourSteps = (): TourStep[] => [
+  {
+    target: 'admin-overview',
+    title: 'Admin Overview',
+    content: 'See your subscription plan, team member count, usage stats, and add-on modules at a glance. This is your organization\'s control panel.',
+    placement: 'bottom',
+  },
+  {
+    target: 'admin-tab-team',
+    title: 'Team Management',
+    content: 'Invite team members by email, assign roles (Admin, Analyst, Viewer), and manage pending invitations. Each member gets their own login.',
+    placement: 'bottom',
+  },
+  {
+    target: 'admin-tab-connections',
+    title: 'Data Connections',
+    content: 'Connect your Google Ads, Meta Ads, Salesforce, and other platforms. Once connected, data syncs automatically for real-time analytics.',
+    placement: 'bottom',
+  },
+  {
+    target: 'admin-tab-settings',
+    title: 'Workspace Settings',
+    content: 'Configure your timezone, notification preferences, and email digest settings. Changes apply to your entire organization.',
+    placement: 'bottom',
+  },
+]
+
+// =============================================================================
+// Connections Tour Steps
+// =============================================================================
+
+export const getConnectionsTourSteps = (): TourStep[] => [
+  {
+    target: 'connections-services',
+    title: 'Your Data Sources',
+    content: 'Connect your marketing platforms here. Each service card shows its connection status — green means active and syncing, gray means not yet connected.',
+    placement: 'bottom',
+  },
+  {
+    target: 'connections-connect-btn',
+    title: 'Connect a Platform',
+    content: 'Click "Connect" to start the OAuth flow for Google Ads, GA4, or Salesforce. For Meta Ads and CTM, you\'ll enter API credentials directly.',
+    placement: 'left',
+  },
+  {
+    target: 'connections-health',
+    title: 'Connection Health',
+    content: 'Once connected, monitor each account\'s health status. Green = healthy, yellow = needs attention, red = connection lost. You can reconnect or disconnect at any time.',
+    placement: 'bottom',
+  },
+]
+
+// =============================================================================
+// Tour Configuration Map
+// =============================================================================
+
+export const TOUR_CONFIGS: Record<string, {
+  label: string
+  getSteps: (navigate?: (path: string) => void) => TourStep[]
+}> = {
+  dashboard: { label: 'Dashboard Tour', getSteps: (nav) => getDashboardTourSteps(nav!) },
+  analyst: { label: 'AI Analyst Tour', getSteps: () => getAnalystTourSteps() },
+  admin: { label: 'Admin Console Tour', getSteps: () => getAdminTourSteps() },
+  connections: { label: 'Connections Tour', getSteps: () => getConnectionsTourSteps() },
+}

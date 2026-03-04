@@ -25,6 +25,7 @@ TRIAL_EXEMPT_PREFIXES = (
     "/saas/billing", "/saas/profile", "/saas/settings",
     "/saas/baa", "/saas/logout", "/saas/refresh",
     "/saas/features", "/saas/onboarding",
+    "/saas/support",
     "/legal", "/health",
 )
 
