@@ -164,6 +164,7 @@ export const SaaSProfileButton = () => {
       <button
         ref={buttonRef}
         onClick={() => setIsOpen(!isOpen)}
+        data-tour="profile-button"
         className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-navy-800/50 hover:bg-navy-800 border border-navy-600/50 hover:border-navy-500 transition-all duration-200 group"
       >
         <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary-500 to-cyan-500 flex items-center justify-center ring-2 ring-primary-500/20 group-hover:ring-primary-500/40 transition-all">

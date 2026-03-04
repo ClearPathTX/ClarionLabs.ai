@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video } from 'lucide-react' // Shield + Video used by LockedNavCard
+import { MessageSquare, BarChart3, Facebook, RefreshCw, Zap, Calendar, Clock, Shield, Video, Compass } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { TrialBanner } from '../../components/saas/TrialBanner'
 import { LockedNavCard } from '../../components/saas/FeatureGate'
 import { OnboardingWizard } from '../../components/saas/OnboardingWizard'
+import { OnboardingChecklist } from '../../components/saas/OnboardingChecklist'
+import { ProductTour, getDashboardTourSteps, isTourCompleted } from '../../components/saas/ProductTour'
 
 export const SaaSDashboard = () => {
   const navigate = useNavigate()
@@ -14,7 +16,9 @@ export const SaaSDashboard = () => {
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [loading, setLoading] = useState(true)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [showChecklist, setShowChecklist] = useState(false)
   const [features, setFeatures] = useState<string[]>([])
+  const [showTour, setShowTour] = useState(false)
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -32,7 +36,17 @@ export const SaaSDashboard = () => {
       const profileData = await saasApi.getProfile()
       setUser(profileData)
 
-      // Check onboarding status
+      // Check onboarding dashboard status (data-driven checklist)
+      try {
+        const dashboardStatus = await saasApi.getOnboardingDashboardStatus()
+        if (dashboardStatus.show_onboarding) {
+          setShowChecklist(true)
+        }
+      } catch {
+        // Endpoint may not exist yet
+      }
+
+      // Check onboarding wizard status (first-time modal)
       try {
         const onboarding = await saasApi.getOnboardingStatus()
         if (!onboarding.wizard_dismissed && onboarding.percent_complete < 100) {
@@ -248,6 +262,22 @@ export const SaaSDashboard = () => {
         />
       )}
 
+      {/* Onboarding Dashboard Checklist (persistent, not modal) */}
+      {showChecklist && !showOnboarding && (
+        <div className="max-w-7xl mx-auto px-6 pt-4 relative z-10">
+          <OnboardingChecklist onDismiss={() => setShowChecklist(false)} onStartTour={() => setShowTour(true)} />
+        </div>
+      )}
+
+      {/* Product Tour */}
+      {showTour && (
+        <ProductTour
+          steps={getDashboardTourSteps(navigate)}
+          onComplete={() => setShowTour(false)}
+          onDismiss={() => setShowTour(false)}
+        />
+      )}
+
       {/* Static background elements */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-20 -left-20 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl" />
@@ -294,7 +324,7 @@ export const SaaSDashboard = () => {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-6 py-8 relative">
         {/* Welcome Section */}
-        <div className="mb-8 text-center">
+        <div className="mb-8 text-center" data-tour="command-center">
           <div className="flex items-center justify-center gap-4 mb-6">
             <div className="h-px w-16 bg-gradient-to-r from-transparent via-cyan-500/60 to-cyan-500" />
             <Zap className="w-8 h-8 text-cyan-400" />
@@ -313,6 +343,17 @@ export const SaaSDashboard = () => {
             </div>
           )}
 
+          {/* Take a Tour button */}
+          {!isTourCompleted() && !showTour && (
+            <button
+              onClick={() => setShowTour(true)}
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-sm font-medium rounded-full border border-cyan-500/25 hover:border-cyan-500/40 transition-all duration-200"
+            >
+              <Compass className="w-4 h-4" />
+              Take a Tour
+            </button>
+          )}
+
           {/* Mobile Date/Time */}
           <div className="flex md:hidden items-center justify-center gap-4 mt-4 text-sm text-gray-400">
             <div className="flex items-center gap-2">
@@ -328,13 +369,13 @@ export const SaaSDashboard = () => {
 
         {/* Hero AI Analyst Card */}
         {heroModule && (
-          <div className="mb-12">
+          <div className="mb-12" data-tour="ai-analyst">
             <HeroHexCard module={heroModule} />
           </div>
         )}
 
         {/* Other modules */}
-        <div className="relative">
+        <div className="relative" data-tour="analytics-modules">
           <div className="flex items-center justify-center gap-4 mb-6">
             <div className="h-px flex-1 max-w-[100px] bg-gradient-to-r from-transparent to-navy-600" />
             <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
