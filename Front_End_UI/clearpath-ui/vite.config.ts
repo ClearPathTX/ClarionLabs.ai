@@ -42,7 +42,6 @@ export default defineConfig({
       '/power-dialer-leads': proxyConfig,
       '/media': proxyConfig,
       '/health': proxyConfig,
-      '/saas': proxyConfig,
       '/legal': proxyConfig,
       '/message-templates': proxyConfig,
       '/fb-messenger': proxyConfig,
@@ -64,6 +63,7 @@ export default defineConfig({
       '/auto-dialer': spaProxyConfig,
       '/crm': spaProxyConfig,
       '/meta': spaProxyConfig,
+      '/saas': spaProxyConfig,
     },
   },
   build: {

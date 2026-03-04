@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { User, LogOut, Settings, ChevronDown, Link2 } from 'lucide-react'
+import { User, LogOut, Settings, ChevronDown, Link2, Users, Shield } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 
@@ -98,6 +98,34 @@ export const SaaSProfileButton = () => {
             <Link2 className="w-4 h-4 text-gray-400 group-hover:text-cyan-400 transition-colors" />
           </div>
           <span className="font-medium">Connect Data</span>
+        </button>
+
+        {/* Team */}
+        <button
+          onClick={() => {
+            setIsOpen(false)
+            navigate('/saas/team')
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
+        >
+          <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-blue-500/20 transition-colors">
+            <Users className="w-4 h-4 text-gray-400 group-hover:text-blue-400 transition-colors" />
+          </div>
+          <span className="font-medium">Team</span>
+        </button>
+
+        {/* Admin Console */}
+        <button
+          onClick={() => {
+            setIsOpen(false)
+            navigate('/saas/admin')
+          }}
+          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
+        >
+          <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-amber-500/20 transition-colors">
+            <Shield className="w-4 h-4 text-gray-400 group-hover:text-amber-400 transition-colors" />
+          </div>
+          <span className="font-medium">Admin Console</span>
         </button>
 
         {/* Settings */}
