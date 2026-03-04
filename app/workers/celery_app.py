@@ -33,6 +33,7 @@ celery_app = Celery(
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
         'app.workers.queue_depth_tasks',
+        'app.workers.trial_tasks',
     ]
 )
 
@@ -286,5 +287,20 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
         'schedule': 60.0,  # Every 60 seconds
         'options': {'expires': 55}
+    },
+    # =========================================================================
+    # TRIAL ENFORCEMENT
+    # =========================================================================
+    # Daily check for expired trials — marks them as trial_expired and sends email
+    'check-trial-expirations': {
+        'task': 'check_trial_expirations',
+        'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Daily trial reminder emails (3 days left, 1 day left)
+    'send-trial-reminders': {
+        'task': 'send_trial_reminders',
+        'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
     },
 }

@@ -31,6 +31,7 @@ from app.services.stripe_service import (
     handle_invoice_paid,
     handle_invoice_payment_failed
 )
+from app.core.config import settings
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/saas/billing", tags=["SaaS Billing"])
@@ -46,6 +47,7 @@ class CheckoutSessionRequest(BaseModel):
     """Request to create a checkout session"""
     success_url: Optional[str] = None
     cancel_url: Optional[str] = None
+    add_on: Optional[str] = None  # "ben" or "media_generator" for add-on checkout
 
 
 class CheckoutSessionResponse(BaseModel):
@@ -175,7 +177,8 @@ async def create_checkout_session(
             user=current_user,
             org=org,
             success_url=request.success_url,
-            cancel_url=request.cancel_url
+            cancel_url=request.cancel_url,
+            add_on=request.add_on,
         )
 
         return CheckoutSessionResponse(
@@ -339,3 +342,41 @@ async def get_billing_history(
         )
         for event in events
     ]
+
+
+@router.get("/plans")
+async def get_billing_plans(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Return subscription plan info and available add-on modules.
+
+    Used by the frontend billing page and upgrade prompts.
+    """
+    org = _get_user_org(current_user.id, db)
+    org_add_ons = org.add_ons or {}
+
+    add_ons = []
+    for key, module in settings.ADD_ON_MODULES.items():
+        add_ons.append({
+            "key": key,
+            "display_name": module["display_name"],
+            "feature": module["feature"],
+            "active": org_add_ons.get(key, False),
+        })
+
+    return {
+        "current_tier": org.subscription_tier,
+        "current_status": org.subscription_status,
+        "plan": {
+            "name": "Standard",
+            "price_monthly_cents": 50000,
+            "features": settings.SUBSCRIPTION_TIERS["standard"]["features"],
+        },
+        "trial": {
+            "duration_days": 14,
+            "ends_at": org.trial_ends_at.isoformat() if org.trial_ends_at else None,
+        },
+        "add_ons": add_ons,
+    }

@@ -10,6 +10,7 @@ import {
   Loader2,
   CheckCircle2,
   Zap,
+  ExternalLink,
 } from 'lucide-react'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 
@@ -26,6 +27,8 @@ export const SaaSProfile = () => {
   const navigate = useNavigate()
   const [user, setUser] = useState<SaaSUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const [checkoutLoading, setCheckoutLoading] = useState(false)
+  const [portalLoading, setPortalLoading] = useState(false)
 
   useEffect(() => {
     loadProfile()
@@ -159,6 +162,58 @@ export const SaaSProfile = () => {
                   {feature}
                 </div>
               ))}
+            </div>
+
+            {/* Upgrade / Manage buttons */}
+            <div className="pt-4 border-t border-navy-700/30 mt-4">
+              {(user?.subscription_tier === 'free' || user?.subscription_status === 'trialing') ? (
+                <button
+                  onClick={async () => {
+                    setCheckoutLoading(true)
+                    try {
+                      const { checkout_url } = await saasApi.createCheckoutSession(
+                        `${window.location.origin}/saas/profile`,
+                        `${window.location.origin}/saas/profile`,
+                      )
+                      window.location.href = checkout_url
+                    } catch {
+                      setCheckoutLoading(false)
+                    }
+                  }}
+                  disabled={checkoutLoading}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-sm font-semibold rounded-lg transition-all disabled:opacity-50"
+                >
+                  {checkoutLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Zap className="w-4 h-4" />
+                  )}
+                  {checkoutLoading ? 'Redirecting...' : 'Upgrade to Standard — $500/mo'}
+                </button>
+              ) : user?.subscription_status === 'active' ? (
+                <button
+                  onClick={async () => {
+                    setPortalLoading(true)
+                    try {
+                      const { portal_url } = await saasApi.createPortalSession(
+                        `${window.location.origin}/saas/profile`
+                      )
+                      window.location.href = portal_url
+                    } catch {
+                      setPortalLoading(false)
+                    }
+                  }}
+                  disabled={portalLoading}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-navy-700/50 hover:bg-navy-700/70 text-white text-sm font-medium rounded-lg border border-navy-600/50 transition-colors disabled:opacity-50"
+                >
+                  {portalLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="w-4 h-4" />
+                  )}
+                  {portalLoading ? 'Opening portal...' : 'Manage Subscription'}
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
