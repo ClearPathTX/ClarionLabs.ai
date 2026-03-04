@@ -618,7 +618,9 @@ export const Analyst = () => {
 
       // Detect if this is a call-related question (ML call prediction)
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
-      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion
+      // Keyword analysis queries must go to Google Ads endpoint even if they contain "waste" etc.
+      const hasKeywordIntent = /\bkeywords?\b/i.test(messageText)
+      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent
 
       // Detect platform (google, meta, or both for cross-platform comparison)
       const platform = detectPlatform(messageText)

@@ -31,7 +31,7 @@ saas_security_optional = HTTPBearer(auto_error=False)
 # JWT Configuration (SaaS-specific)
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30  # 30 minutes per spec
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days (refresh token handles rotation)
 REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 
 

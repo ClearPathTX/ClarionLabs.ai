@@ -372,22 +372,12 @@ class GoogleInsightsMixin:
             _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart insight generation for: {user_message}")
 
-            # 1. Get available Google accounts for smart parser context
-            registry = FacilityRegistry.get_instance(self.db)
+            # 1. Get available Google accounts for smart parser context.
+            # Per-org registry returns only this org's linked accounts — no cross-tenant leakage.
+            registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
             available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
             campaign_map = self._build_campaign_map(registry)
-
-            # Scope available_accounts to org's linked accounts (multi-tenant isolation).
-            # If the org has linked OrganizationGoogleAdsAccount rows, only show those.
-            # Internal/admin orgs with no linked accounts continue to see all accounts.
-            org_allowed_customer_ids = self._get_org_allowed_customer_ids(organization_id)
-            if org_allowed_customer_ids:
-                available_accounts = [
-                    a for a in available_accounts
-                    if a["account_id"] in org_allowed_customer_ids
-                ]
-                logger.info(f"[org-scope] Org {organization_id} scoped to customer_ids={org_allowed_customer_ids}, "
-                            f"{len(available_accounts)} accounts visible")
+            logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Google accounts visible")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -409,6 +399,7 @@ class GoogleInsightsMixin:
                     user_id=user_id,
                     organization_id=organization_id,
                     campaign_map=campaign_map,
+                    db=self.db,
                 )
                 parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                 parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -881,7 +872,7 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
 
             # 12. Inject proven patterns from ML feedback loop
             try:
-                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns = fetch_proven_patterns(self.db, organization_id=organization_id, limit=10)
                 patterns_section = format_patterns_for_prompt(patterns)
                 if patterns_section:
                     enhanced_prompt += patterns_section
@@ -1105,8 +1096,18 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                 from app.ml.search_term_optimizer import SearchTermKeywordOptimizer
 
                 if search_term_perf:
+                    # Resolve industry for tiered learning (account 50% / industry 30% / global 20%)
+                    _industry = None
+                    if organization_id and extracted_campaign_ids:
+                        from sqlalchemy import text as _text
+                        _row = self.db.execute(_text(
+                            "SELECT industry FROM organizations WHERE id = :oid LIMIT 1"
+                        ), {"oid": str(organization_id)}).fetchone()
+                        _industry = _row[0] if _row else None
                     optimizer = SearchTermKeywordOptimizer(
-                        self.db, lookback_days=30
+                        self.db, lookback_days=30,
+                        organization_id=str(organization_id) if organization_id else None,
+                        industry=_industry,
                     )
                     st_df = pd.DataFrame(search_term_perf)
 
@@ -1185,7 +1186,7 @@ search_term_analysis
 
             # Inject proven patterns
             try:
-                patterns = fetch_proven_patterns(self.db, limit=10)
+                patterns = fetch_proven_patterns(self.db, organization_id=organization_id, limit=10)
                 patterns_section = format_patterns_for_prompt(patterns)
                 if patterns_section:
                     enhanced_prompt += patterns_section
@@ -1354,26 +1355,13 @@ search_term_analysis
             _req_token = otel_context.attach(otel_trace.set_span_in_context(_req_span))
             logger.info(f"Smart Google insight: query='{user_message[:50]}...'")
 
-            # 1. Get available Google accounts/campaigns for parsing context
-            # Use FacilityRegistry for this
+            # 1. Get available Google accounts/campaigns for parsing context.
+            # Per-org registry returns only this org's linked accounts — no cross-tenant leakage.
             from app.llm.facility_registry import FacilityRegistry, Platform
-            registry = FacilityRegistry.get_instance(self.db)
+            registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
             available_accounts = registry.get_available_accounts_for_parser(Platform.GOOGLE)
             campaign_map = self._build_campaign_map(registry)
-
-            # Scope available_accounts to org's linked accounts (multi-tenant isolation).
-            # If the org has linked OrganizationGoogleAdsAccount rows, only show those.
-            # Internal/admin orgs with no linked accounts continue to see all accounts.
-            org_allowed_customer_ids = self._get_org_allowed_customer_ids(organization_id)
-            if org_allowed_customer_ids:
-                available_accounts = [
-                    a for a in available_accounts
-                    if a["account_id"] in org_allowed_customer_ids
-                ]
-                logger.info(f"[org-scope] Org {organization_id} scoped to customer_ids={org_allowed_customer_ids}, "
-                            f"{len(available_accounts)} accounts visible")
-            else:
-                logger.info(f"Available Google accounts for parsing: {len(available_accounts)}")
+            logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Google accounts visible")
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -1408,6 +1396,7 @@ search_term_analysis
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
+                        db=self.db,
                     )
 
                     # Handle "all facilities / all campaigns" selections
@@ -1452,6 +1441,7 @@ search_term_analysis
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
+                        db=self.db,
                     )
                     base.date_range = DateRange(type="relative", value=selected_value)
                     base.confidence = 0.95
@@ -1467,6 +1457,7 @@ search_term_analysis
                         available_accounts=available_accounts,
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
+                        db=self.db,
                     )
                     base.metrics = ["performance"] if selected_value == "all" else [selected_value]
                     base.confidence = 0.95
@@ -1493,6 +1484,7 @@ search_term_analysis
                         user_id=user_id,
                         organization_id=organization_id,
                         campaign_map=campaign_map,
+                        db=self.db,
                     )
                     parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                     parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -1515,8 +1507,14 @@ search_term_analysis
 
             # 6. Check if clarification is needed (includes timeout/error cases)
             if parsed.needs_clarification():
-                logger.info(f"Query needs clarification: {parsed.ambiguity}")
-                return self._build_google_clarification_response(parsed, available_accounts)
+                # Auto-resolve facility ambiguity when org has exactly one account
+                if parsed.ambiguity == "facility" and len(available_accounts) == 1:
+                    parsed.ambiguity = None
+                    parsed.facilities = [available_accounts[0]["name"]]
+                    logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                else:
+                    logger.info(f"Query needs clarification: {parsed.ambiguity}")
+                    return self._build_google_clarification_response(parsed, available_accounts)
 
             # 7. Map parsed facilities to campaign IDs
             effective_campaign_ids = list(campaign_ids) if campaign_ids else []

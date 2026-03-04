@@ -34,6 +34,7 @@ celery_app = Celery(
         'app.workers.insight_digest_tasks',
         'app.workers.queue_depth_tasks',
         'app.workers.trial_tasks',
+        'app.workers.org_data_backfill_tasks',
         'app.workers.onboarding_email_tasks',
     ]
 )

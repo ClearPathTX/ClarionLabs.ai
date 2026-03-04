@@ -101,6 +101,8 @@ export interface MetaDashboardProps {
   homeUrl?: string
   /** Optional element to render in the header's right side (replaces ProfileButton) */
   headerRight?: React.ReactNode
+  /** Sections to hide (no data available). Values: 'interest' | 'location' | 'cta' | 'quality' */
+  hiddenSections?: string[]
 }
 
 const COLORS = ['#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981']
@@ -111,7 +113,8 @@ export const MetaDashboard = ({
   subtitle = 'Facebook & Instagram Performance',
   showHomeNav = true,
   homeUrl = '/home',
-  headerRight
+  headerRight,
+  hiddenSections = []
 }: MetaDashboardProps) => {
   const navigate = useNavigate()
 
@@ -197,6 +200,10 @@ export const MetaDashboard = ({
     try {
       const accountsData = await api.getAccounts()
       setAccounts(accountsData)
+      // Auto-select when the org has exactly one linked account
+      if (accountsData.length === 1 && !selectedAccountId) {
+        setSelectedAccountId(accountsData[0].account_id)
+      }
     } catch (err) {
       console.error('Error loading accounts:', err)
     }
@@ -622,6 +629,7 @@ export const MetaDashboard = ({
                 dmaPerformance={dmaPerformance}
                 selectedState={selectedState}
                 onStateClick={setSelectedState}
+                hiddenSections={hiddenSections}
               />
             )}
 
@@ -632,6 +640,7 @@ export const MetaDashboard = ({
                 selectedAccountId={selectedAccountId}
                 accounts={accounts}
                 apiService={api}
+                hiddenSections={hiddenSections}
               />
             )}
           </>
@@ -1053,6 +1062,7 @@ interface AudienceTabProps {
   dmaPerformance: DMAPerformance[]
   selectedState: string | null
   onStateClick: (stateCode: string | null) => void
+  hiddenSections?: string[]
 }
 
 // State code → name reverse mapping
@@ -1069,7 +1079,8 @@ const STATE_NAMES: Record<string, string> = {
   VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
 }
 
-const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance, radiusBandPerformance, dmaPerformance, selectedState, onStateClick }: AudienceTabProps) => {
+const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance, radiusBandPerformance, dmaPerformance, selectedState, onStateClick, hiddenSections = [] }: AudienceTabProps) => {
+  const hide = (section: string) => hiddenSections.includes(section)
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1237,7 +1248,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By Interest */}
-        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-violet-500/30 shadow-lg shadow-violet-500/5">
+        {!hide('interest') && <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-violet-500/30 shadow-lg shadow-violet-500/5">
           <div className="px-6 py-4 border-b border-violet-500/20 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/20 to-purple-500/20 flex items-center justify-center border border-violet-500/30">
               <Target className="w-5 h-5 text-violet-400" />
@@ -1271,10 +1282,10 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
               <div className="text-center text-gray-500 py-8">No interest targeting data</div>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* By Location - US Map or Country Summary */}
-        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-emerald-500/30 shadow-lg shadow-emerald-500/5">
+        {!hide('location') && <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-emerald-500/30 shadow-lg shadow-emerald-500/5">
           <div className="px-6 py-4 border-b border-emerald-500/20 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-green-500/20 flex items-center justify-center border border-emerald-500/30">
               <Target className="w-5 h-5 text-emerald-400" />
@@ -1311,7 +1322,7 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
               </div>
             )}
           </div>
-        </div>
+        </div>}
       </div>
 
       {/* Top States Table */}
@@ -1523,6 +1534,7 @@ interface CreativeTabProps {
   selectedAccountId: string | null
   accounts: MetaAccount[]
   apiService: MetaAdsApiService
+  hiddenSections?: string[]
 }
 
 // Extended type to track which account each image belongs to
@@ -1530,7 +1542,8 @@ interface GalleryImage extends MediaGalleryImage {
   account_id: string
 }
 
-const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts, apiService }: CreativeTabProps) => {
+const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accounts, apiService, hiddenSections = [] }: CreativeTabProps) => {
+  const hide = (section: string) => hiddenSections.includes(section)
   const [gallery, setGallery] = useState<GalleryImage[]>([])
   const [galleryLoading, setGalleryLoading] = useState(false)
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null)
@@ -1804,7 +1817,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By CTA Type */}
-        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-amber-500/30 shadow-lg shadow-amber-500/5">
+        {!hide('cta') && <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-amber-500/30 shadow-lg shadow-amber-500/5">
           <div className="px-6 py-4 border-b border-amber-500/20 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500/20 to-yellow-500/20 flex items-center justify-center border border-amber-500/30">
               <MousePointerClick className="w-5 h-5 text-amber-400" />
@@ -1843,10 +1856,10 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* Quality Ranking Distribution */}
-        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-indigo-500/30 shadow-lg shadow-indigo-500/5">
+        {!hide('quality') && <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-indigo-500/30 shadow-lg shadow-indigo-500/5">
           <div className="px-6 py-4 border-b border-indigo-500/20 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-purple-500/20 flex items-center justify-center border border-indigo-500/30">
               <BarChart3 className="w-5 h-5 text-indigo-400" />
@@ -1899,7 +1912,7 @@ const CreativeTab = ({ ctaPerformance, qualityRankings, selectedAccountId, accou
               </div>
             )}
           </div>
-        </div>
+        </div>}
       </div>
 
     </div>

@@ -547,7 +547,13 @@ class ClaudeService:
             context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
             context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
             context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
-            context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n\n")
+            context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n")
+
+            if summary.get('total_calls') is not None:
+                context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
+                context_parts.append(f"- Total Calls: {summary.get('total_calls', 0)}\n")
+                context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
+            context_parts.append("\n")
 
             context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
             context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
@@ -876,12 +882,75 @@ class ClaudeService:
                 context_parts.append("=" * 80 + "\n")
                 context_parts.append("⚠️ KEYWORD PERFORMANCE DATA — USE THESE EXACT SPEND VALUES (authoritative, overrides any prior values)\n")
                 context_parts.append("=" * 80 + "\n")
-                context_parts.append(f"- Total Keywords Analyzed: {len(keywords)}\n\n")
+                # Pre-compute all per-campaign aggregates including zero-impression counts
+                from collections import Counter
+                campaign_kw_counts = Counter(kw.get('campaign_name', 'Unknown') for kw in keywords)
+                campaign_kw_spend = {}
+                campaign_kw_zero_imp = {}
+                for kw in keywords:
+                    cn = kw.get('campaign_name', 'Unknown')
+                    campaign_kw_spend[cn] = campaign_kw_spend.get(cn, 0) + kw.get('cost', 0)
+                    if kw.get('impressions', 0) == 0:
+                        campaign_kw_zero_imp[cn] = campaign_kw_zero_imp.get(cn, 0) + 1
+                total_zero_imp = sum(campaign_kw_zero_imp.values())
+                total_kws = len(keywords)
+
+                # Lead with account-level totals so Claude anchors on the full picture
+                context_parts.append(f"- Total Keywords in Account: {total_kws}\n")
+                if total_zero_imp > 0:
+                    context_parts.append(
+                        f"- Keywords with Zero Impressions (ACCOUNT TOTAL, ALL campaigns): {total_zero_imp}\n"
+                    )
+                context_parts.append("- Per-campaign breakdown:\n")
+                for cn, cnt in campaign_kw_counts.most_common():
+                    safe_cn = sanitize_context_data(cn, 'campaign_name')
+                    zero_imp_cnt = campaign_kw_zero_imp.get(cn, 0)
+                    context_parts.append(
+                        f"  • {safe_cn}: {cnt} keywords, ${campaign_kw_spend.get(cn, 0):.2f} spend, "
+                        f"{zero_imp_cnt} with zero impressions\n"
+                    )
+                context_parts.append("\n")
+
+                # Pre-compute QS-bucketed totals — prevents Claude arithmetic errors on QS filtering
+                qs_buckets: dict = {}
+                for kw in keywords:
+                    qs = kw.get('quality_score')
+                    if qs is not None:
+                        bucket = int(round(float(qs)))
+                        if bucket not in qs_buckets:
+                            qs_buckets[bucket] = {'count': 0, 'spend': 0.0, 'conv': 0.0, 'clicks': 0}
+                        qs_buckets[bucket]['count'] += 1
+                        qs_buckets[bucket]['spend'] += kw.get('cost', 0)
+                        qs_buckets[bucket]['conv'] += kw.get('conversions', 0)
+                        qs_buckets[bucket]['clicks'] += kw.get('clicks', 0)
+                if qs_buckets:
+                    total_kw_count = len(keywords)
+                    context_parts.append(
+                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — computed from ALL {total_kw_count} keywords.\n"
+                        f"⚠️ USE THESE EXACT NUMBERS. Do NOT re-count or re-sum from the sample tables below.\n"
+                        f"⚠️ The keyword tables below are TOP-N SAMPLES only and do NOT represent the full set.\n"
+                    )
+                    for qs_val in sorted(qs_buckets.keys()):
+                        b = qs_buckets[qs_val]
+                        context_parts.append(
+                            f"  QS {qs_val}: {b['count']} keywords, ${b['spend']:.2f} spend, "
+                            f"{b['conv']:.1f} conv, {b['clicks']} clicks\n"
+                        )
+                    context_parts.append("\n")
+
+                # Zero-impression block already computed above (campaign_kw_zero_imp / total_zero_imp)
+                # Re-emit a bolded standalone reminder so Claude sees the total twice
+                if total_zero_imp > 0:
+                    context_parts.append(
+                        f"⚠️ REMINDER — ACCOUNT-WIDE ZERO-IMPRESSION TOTAL: {total_zero_imp} keywords "
+                        f"across ALL campaigns have zero impressions in this period. "
+                        f"When asked 'how many keywords have zero impressions', the answer is {total_zero_imp}.\n\n"
+                    )
 
                 # Show top 50 keywords by SPEND (includes all fields Claude needs for cost analysis)
                 top_keywords_spend = sorted(keywords, key=lambda k: k.get('cost', 0), reverse=True)[:50]
                 if top_keywords_spend:
-                    context_parts.append("**Top 50 Keywords by Spend:**\n")
+                    context_parts.append(f"**Top {len(top_keywords_spend)} Keywords by Spend (SAMPLE — use pre-computed totals above for aggregate statistics):**\n")
                     for kw in top_keywords_spend:
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
@@ -966,8 +1035,23 @@ class ClaudeService:
                 ]
                 if wasteful_keywords:
                     wasteful_keywords.sort(key=lambda k: k.get('cost', 0), reverse=True)
+                    shown = wasteful_keywords[:20]
+                    # Pre-compute all totals in Python — never let Claude sum these
+                    total_waste = sum(kw.get('cost', 0) for kw in shown)
+                    top10_waste = sum(kw.get('cost', 0) for kw in shown[:10])
+                    secondary_waste = sum(kw.get('cost', 0) for kw in shown[10:])
                     context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend (potential waste):**\n")
-                    for kw in wasteful_keywords[:20]:
+                    context_parts.append(f"  PRE-COMPUTED TOTALS — use these exact figures, do NOT recalculate:\n")
+                    context_parts.append(f"    • Top-10 subtotal:  ${top10_waste:.2f}\n")
+                    if len(shown) > 10:
+                        context_parts.append(f"    • Keywords 11–{len(shown)} subtotal: ${secondary_waste:.2f}\n")
+                    context_parts.append(f"    • TOTAL WASTE ({len(shown)} keywords shown): ${total_waste:.2f}\n")
+                    context_parts.append(
+                        f"  ⚠️ ARITHMETIC RULE: Do NOT compute a new subtotal for any subset of the keywords below.\n"
+                        f"  When recommending keywords to pause, state individual spend amounts only.\n"
+                        f"  If you must cite a total savings figure, use ONLY the pre-computed values above.\n\n"
+                    )
+                    for kw in shown:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(

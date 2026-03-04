@@ -194,7 +194,6 @@ class SaaSMetaAdsApiService {
   // ============================================================================
 
   async getKPIs(options: MetaApiOptions = {}): Promise<MetaKPIResponse> {
-    // The SaaS backend returns a simpler format, transform it
     const data = await this.fetch<{
       spend: number
       impressions: number
@@ -204,24 +203,34 @@ class SaaSMetaAdsApiService {
       ctr: number
       reach: number
       frequency: number
+      prev_spend: number
+      prev_impressions: number
+      prev_clicks: number
+      prev_leads: number
+      prev_cpl: number
+      prev_ctr: number
     }>('/kpis', options)
 
-    // Transform to MetaKPIResponse format with delta and trend
-    const makeKPIData = (value: number): MetaKPIData => ({
+    const calcDelta = (curr: number, prev: number): number => {
+      if (!prev) return 0
+      return (curr - prev) / prev
+    }
+
+    const makeKPIData = (value: number, prev: number): MetaKPIData => ({
       value,
-      delta: 0,  // No historical comparison yet
+      delta: calcDelta(value, prev),
       trend: []
     })
 
     return {
-      spend: makeKPIData(data.spend),
-      leads: makeKPIData(data.leads),
-      cpl: makeKPIData(data.cpl),
-      impressions: makeKPIData(data.impressions),
-      clicks: makeKPIData(data.clicks),
-      ctr: makeKPIData(data.ctr),
-      reach: makeKPIData(data.reach),
-      frequency: makeKPIData(data.frequency)
+      spend: makeKPIData(data.spend, data.prev_spend),
+      leads: makeKPIData(data.leads, data.prev_leads),
+      cpl: makeKPIData(data.cpl, data.prev_cpl),
+      impressions: makeKPIData(data.impressions, data.prev_impressions),
+      clicks: makeKPIData(data.clicks, data.prev_clicks),
+      ctr: makeKPIData(data.ctr, data.prev_ctr),
+      reach: makeKPIData(data.reach, 0),
+      frequency: makeKPIData(data.frequency, 0),
     }
   }
 
@@ -299,14 +308,50 @@ class SaaSMetaAdsApiService {
     }))
   }
 
-  async getTopAdsByLeads(_options: MetaApiOptions = {}, _limit: number = 10): Promise<MetaAd[]> {
-    // Not yet implemented for SaaS - needs ad-level data from Meta API
-    return []
+  async getTopAdsByLeads(options: MetaApiOptions = {}, _limit: number = 10): Promise<MetaAd[]> {
+    const data = await this.fetch<Array<{
+      ad_id: string
+      ad_name: string
+      campaign_name?: string
+      spend: number
+      leads: number
+      cpl: number
+      impressions: number
+      clicks: number
+      ctr: number
+    }>>('/ads/top-by-leads', options)
+    return data.map(d => ({
+      ad_id: d.ad_id,
+      ad_name: d.ad_name,
+      campaign_name: d.campaign_name ?? '',
+      spend: d.spend,
+      leads: d.leads,
+      cpl: d.cpl,
+      ctr: d.ctr,
+    }))
   }
 
-  async getTopAdsByEfficiency(_options: MetaApiOptions = {}, _limit: number = 10): Promise<MetaAd[]> {
-    // Not yet implemented for SaaS
-    return []
+  async getTopAdsByEfficiency(options: MetaApiOptions = {}, _limit: number = 10): Promise<MetaAd[]> {
+    const data = await this.fetch<Array<{
+      ad_id: string
+      ad_name: string
+      campaign_name?: string
+      spend: number
+      leads: number
+      cpl: number
+      impressions: number
+      clicks: number
+      ctr: number
+    }>>('/ads/top-by-efficiency', options)
+    return data.map(d => ({
+      ad_id: d.ad_id,
+      ad_name: d.ad_name,
+      campaign_name: d.campaign_name ?? '',
+      spend: d.spend,
+      leads: d.leads,
+      cpl: d.cpl,
+      ctr: d.ctr,
+    }))
   }
 
   async getProblemAds(_options: MetaApiOptions = {}): Promise<ProblemAd[]> {
@@ -318,38 +363,54 @@ class SaaSMetaAdsApiService {
   // Audience Analysis Endpoints
   // ============================================================================
 
-  async getPerformanceByAge(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
-    // Not yet implemented for SaaS - needs demographic breakdowns from Meta API
-    return []
+  async getPerformanceByAge(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    const data = await this.fetch<Array<{
+      age: string; spend: number; leads: number; cpl: number; pct_total: number
+    }>>('/demographics/age', options)
+    return data.map(d => ({ segment: d.age, leads: d.leads, cpl: d.cpl, spend: d.spend, percentage: d.pct_total }))
   }
 
-  async getPerformanceByGender(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
-    // Not yet implemented for SaaS
-    return []
+  async getPerformanceByGender(options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
+    const data = await this.fetch<Array<{
+      gender: string; spend: number; leads: number; cpl: number; pct_total: number
+    }>>('/demographics/gender', options)
+    return data.map(d => ({ segment: d.gender, leads: d.leads, cpl: d.cpl, spend: d.spend, percentage: d.pct_total }))
   }
 
-  async getAgeGenderHeatmap(_options: MetaApiOptions = {}): Promise<AgeGenderHeatmap[]> {
-    // Not yet implemented for SaaS
-    return []
+  async getAgeGenderHeatmap(options: MetaApiOptions = {}): Promise<AgeGenderHeatmap[]> {
+    const data = await this.fetch<Array<{
+      age: string; gender: string; spend: number; leads: number; cpl: number
+    }>>('/demographics/age-gender-heatmap', options)
+
+    // Pivot flat age+gender rows into the {age_group, male_cpl, female_cpl} shape
+    const byAge: Record<string, { male_cpl: number; female_cpl: number }> = {}
+    for (const d of data) {
+      if (!byAge[d.age]) byAge[d.age] = { male_cpl: 0, female_cpl: 0 }
+      if (d.gender === 'male') byAge[d.age].male_cpl = d.cpl
+      else if (d.gender === 'female') byAge[d.age].female_cpl = d.cpl
+    }
+    return Object.entries(byAge).map(([age_group, v]) => ({
+      age_group,
+      male_cpl: v.male_cpl,
+      female_cpl: v.female_cpl,
+    }))
   }
 
   async getPerformanceByInterest(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
-    // Not yet implemented for SaaS
+    // Not available — Meta Pipeline does not sync interest breakdowns
     return []
   }
 
   async getPerformanceByLocation(_options: MetaApiOptions = {}): Promise<DemographicPerformance[]> {
-    // Not yet implemented for SaaS
+    // Not available — no location breakdown table synced
     return []
   }
 
   async getStatePerformance(_options: MetaApiOptions = {}): Promise<StatePerformance[]> {
-    // Not yet implemented for SaaS
     return []
   }
 
   async getCityPerformance(_options: MetaApiOptions = {}): Promise<CityPerformance[]> {
-    // Not yet implemented for SaaS
     return []
   }
 
@@ -367,12 +428,29 @@ class SaaSMetaAdsApiService {
     return []
   }
 
-  async getMediaGallery(_accountId: string, _limit: number = 50): Promise<MediaGalleryResponse> {
-    // Not yet implemented for SaaS
+  async getMediaGallery(accountId: string, limit: number = 50): Promise<MediaGalleryResponse> {
+    const data = await this.fetch<{
+      account_id: string
+      total_images: number
+      images: Array<{
+        image_hash: string
+        account_id: string
+        url: string
+        name: string
+        width: number | null
+        height: number | null
+        created_time: string | null
+      }>
+    }>(`/media/gallery/${accountId}?limit=${limit}`, {})
     return {
-      account_id: _accountId,
-      total_images: 0,
-      images: []
+      account_id: data.account_id,
+      total_images: data.total_images,
+      images: data.images.map(img => ({
+        image_hash: img.image_hash,
+        url: img.url,
+        size: 0,
+        last_modified: img.created_time ?? '',
+      })),
     }
   }
 

@@ -424,9 +424,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 12.0
-    _timeout_min: float = 8.0
-    _timeout_max: float = 20.0
+    _timeout_base: float = 20.0
+    _timeout_min: float = 15.0
+    _timeout_max: float = 30.0
 
     def __init__(self, platform: str = "meta"):
         """
@@ -461,9 +461,12 @@ class SmartQueryParser:
         if len(SmartQueryParser._shared_response_times) > 20:
             SmartQueryParser._shared_response_times = SmartQueryParser._shared_response_times[-20:]
 
-    def _get_facility_aliases_text(self) -> str:
+    def _get_facility_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
         """
         Generate facility aliases text from FacilityRegistry.
+
+        Uses org-scoped registry when organization_id is provided so only
+        that org's facility aliases appear in the Claude system prompt.
 
         Returns formatted string like:
         - "spark", "s2r" → Spark to Recovery
@@ -471,7 +474,7 @@ class SmartQueryParser:
         """
         try:
             from app.llm.facility_registry import FacilityRegistry
-            registry = FacilityRegistry.get_instance()
+            registry = FacilityRegistry.get_instance(db=db, organization_id=organization_id)
 
             aliases_lines = []
             for facility in registry.get_all_facilities():
@@ -496,6 +499,7 @@ class SmartQueryParser:
         user_id: Optional[int] = None,
         organization_id: Optional[str] = None,
         campaign_map: Optional[List[Dict[str, str]]] = None,
+        db=None,
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -522,8 +526,8 @@ class SmartQueryParser:
                 for acc in available_accounts
             ])
 
-            # Get facility variations from registry for better matching
-            facility_aliases = self._get_facility_aliases_text()
+            # Get facility variations from org-scoped registry for better matching
+            facility_aliases = self._get_facility_aliases_text(organization_id=organization_id, db=db)
 
             context_summary = ""
             if conversation_context:
@@ -582,7 +586,8 @@ Parse this query and return ONLY the JSON:"""
             parsed_json = self._extract_json(response)
 
             if parsed_json:
-                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts)
+                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts,
+                                                     organization_id=organization_id, db=db)
             else:
                 logger.warning(f"Failed to parse JSON from Claude response, requesting clarification")
                 parsed = self._build_parse_error_response(query, "Could not understand the response format")
@@ -665,7 +670,9 @@ Parse this query and return ONLY the JSON:"""
         self,
         query: str,
         parsed: Dict,
-        available_accounts: List[Dict]
+        available_accounts: List[Dict],
+        organization_id: Optional[str] = None,
+        db=None,
     ) -> ParsedQuery:
         """Convert parsed JSON to ParsedQuery object."""
         from app.llm.facility_registry import FacilityRegistry, ABBREVIATION_PRIORITY, Platform
@@ -680,8 +687,8 @@ Parse this query and return ONLY the JSON:"""
             facilities = []
         facilities = [f for f in facilities if f and isinstance(f, str)]
 
-        # Get registry for smart lookups
-        registry = FacilityRegistry.get_instance()
+        # Get org-scoped registry for smart lookups (prevents cross-tenant data leakage)
+        registry = FacilityRegistry.get_instance(db=db, organization_id=organization_id)
         platform = Platform.META if self.platform == "meta" else Platform.GOOGLE
 
         for facility in facilities:

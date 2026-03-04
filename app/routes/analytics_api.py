@@ -461,43 +461,73 @@ async def get_kpis(
         admissions_prev_query = add_campaign_filter(admissions_prev_query, CRMEnhancement)
         admissions_prev = admissions_prev_query.scalar() or 0
 
-        # Get cost and conversions from GoogleAdsData
+        # Get cost, conversions, clicks, and ROAS from CampaignPerformance.
+        # GoogleAdsData has no cost column — CampaignPerformance has cost_micros.
+        # CPA = sum(cost_micros)/1e6 / sum(conversions) — never avg(cost_per_conversion).
+        camp_query = db.query(
+            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
+            func.sum(CampaignPerformance.conversions).label('conversions'),
+            func.sum(CampaignPerformance.clicks).label('clicks'),
+            func.avg(CampaignPerformance.roas).label('avg_roas'),
+        ).filter(
+            CampaignPerformance.organization_id == ctx.org_id,
+            CampaignPerformance.date >= start_date,
+            CampaignPerformance.date <= end_date,
+        )
+        camp_query = add_campaign_filter(camp_query, CampaignPerformance)
+        camp_current = camp_query.first()
+
+        camp_prev_query = db.query(
+            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
+            func.sum(CampaignPerformance.conversions).label('conversions'),
+            func.sum(CampaignPerformance.clicks).label('clicks'),
+            func.avg(CampaignPerformance.roas).label('avg_roas'),
+        ).filter(
+            CampaignPerformance.organization_id == ctx.org_id,
+            CampaignPerformance.date >= prev_start_date,
+            CampaignPerformance.date < prev_end_date,
+        )
+        camp_prev_query = add_campaign_filter(camp_prev_query, CampaignPerformance)
+        camp_prev = camp_prev_query.first()
+
+        # Also keep GoogleAdsData query for clicks fallback (GoogleAdsData has no cost column)
         ads_query = db.query(
-            func.sum(GoogleAdsData.conversions).label('conversions'),
             func.sum(GoogleAdsData.clicks).label('clicks'),
-            func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
-            func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
         ).filter(
             GoogleAdsData.organization_id == ctx.org_id,
             GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date
+            GoogleAdsData.date <= end_date,
         )
         ads_query = add_campaign_filter(ads_query, GoogleAdsData)
         ads_current = ads_query.first()
 
         ads_prev_query = db.query(
-            func.avg(GoogleAdsData.cost_per_conversion).label('avg_cost_per_conv'),
-            func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas')
+            func.sum(GoogleAdsData.clicks).label('clicks'),
         ).filter(
             GoogleAdsData.organization_id == ctx.org_id,
             GoogleAdsData.date >= prev_start_date,
-            GoogleAdsData.date < prev_end_date
+            GoogleAdsData.date < prev_end_date,
         )
         ads_prev_query = add_campaign_filter(ads_prev_query, GoogleAdsData)
         ads_prev = ads_prev_query.first()
 
-        # Calculate metrics
-        cost_per_conversion = float(ads_current.avg_cost_per_conv or 0) if ads_current else 0
-        cost_per_conversion_prev = float(ads_prev.avg_cost_per_conv or 0) if ads_prev else 0
+        # Calculate metrics using correct formula: total_spend / total_conversions
+        _spend_current = float(camp_current.total_cost_micros or 0) / 1_000_000 if camp_current else 0.0
+        _conv_current = float(camp_current.conversions or 0) if camp_current else 0.0
+        cost_per_conversion = _spend_current / _conv_current if _conv_current > 0 else 0.0
 
-        roas = float(ads_current.avg_roas or 0) if ads_current else 0
-        roas_prev = float(ads_prev.avg_roas or 0) if ads_prev else 0
+        _spend_prev = float(camp_prev.total_cost_micros or 0) / 1_000_000 if camp_prev else 0.0
+        _conv_prev = float(camp_prev.conversions or 0) if camp_prev else 0.0
+        cost_per_conversion_prev = _spend_prev / _conv_prev if _conv_prev > 0 else 0.0
 
-        # Calculate click-to-lead rate (leads / clicks)
-        total_clicks_current = int(ads_current.clicks or 0) if ads_current else 0
+        roas = float(camp_current.avg_roas or 0) if camp_current else 0
+        roas_prev = float(camp_prev.avg_roas or 0) if camp_prev else 0
+
+        # Clicks: prefer CampaignPerformance, fall back to GoogleAdsData
+        total_clicks_current = int(camp_current.clicks or 0) if camp_current else int(ads_current.clicks or 0) if ads_current else 0
         click_to_lead_rate_current = (leads_current / total_clicks_current * 100) if total_clicks_current > 0 else 0.0
 
-        total_clicks_prev = int(ads_prev_query.with_entities(func.sum(GoogleAdsData.clicks)).scalar() or 0)
+        total_clicks_prev = int(camp_prev.clicks or 0) if camp_prev else int(ads_prev.clicks or 0) if ads_prev else 0
         click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.0
 
         # Get trend data (last 7 days) — batch queries instead of N+1 loop
@@ -535,11 +565,26 @@ async def get_kpis(
             'admissions': [float(crm_by_day[d].admissions) if d in crm_by_day else 0.0 for d in trend_dates],
         }
 
-        # Single query: ads metrics (cost_per_conversion, roas, clicks) grouped by day
+        # Single query: ads metrics grouped by day from CampaignPerformance (has cost_micros)
+        camp_trend_query = db.query(
+            CampaignPerformance.date.label('day'),
+            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
+            func.sum(CampaignPerformance.conversions).label('conversions'),
+            func.avg(CampaignPerformance.roas).label('roas'),
+            func.sum(CampaignPerformance.clicks).label('clicks'),
+        ).filter(
+            CampaignPerformance.organization_id == ctx.org_id,
+            CampaignPerformance.date >= trend_start,
+            CampaignPerformance.date < end_date,
+        )
+        camp_trend_query = add_campaign_filter(camp_trend_query, CampaignPerformance)
+        camp_trend_rows = camp_trend_query.group_by(CampaignPerformance.date).all()
+
+        camp_by_day = {row.day: row for row in camp_trend_rows}
+
+        # Also keep GoogleAdsData trend for clicks fallback
         ads_trend_query = db.query(
             cast(GoogleAdsData.date, Date).label('day'),
-            func.avg(GoogleAdsData.cost_per_conversion).label('cost_per_conversion'),
-            func.avg(GoogleAdsData.return_on_ad_spend).label('roas'),
             func.sum(GoogleAdsData.clicks).label('clicks'),
         ).filter(
             GoogleAdsData.organization_id == ctx.org_id,
@@ -547,18 +592,21 @@ async def get_kpis(
             GoogleAdsData.date < end_date,
         )
         ads_trend_query = add_campaign_filter(ads_trend_query, GoogleAdsData)
-        ads_trend_rows = ads_trend_query.group_by(
-            cast(GoogleAdsData.date, Date)
-        ).all()
-
+        ads_trend_rows = ads_trend_query.group_by(cast(GoogleAdsData.date, Date)).all()
         ads_by_day = {row.day: row for row in ads_trend_rows}
 
-        trends['cost_per_conversion'] = [
-            float(ads_by_day[d].cost_per_conversion or 0) if d in ads_by_day else 0.0
-            for d in trend_dates
-        ]
+        trends['cost_per_conversion'] = []
+        for d in trend_dates:
+            if d in camp_by_day:
+                row = camp_by_day[d]
+                spend = float(row.total_cost_micros or 0) / 1_000_000
+                conv = float(row.conversions or 0)
+                trends['cost_per_conversion'].append(spend / conv if conv > 0 else 0.0)
+            else:
+                trends['cost_per_conversion'].append(0.0)
+
         trends['roas'] = [
-            float(ads_by_day[d].roas or 0) if d in ads_by_day else 0.0
+            float(camp_by_day[d].roas or 0) if d in camp_by_day else 0.0
             for d in trend_dates
         ]
 
