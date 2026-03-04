@@ -1,0 +1,921 @@
+"""
+Demo / Sandbox Mode Service
+
+Generates and manages realistic demo data for sales demonstrations.
+All demo data is isolated to a fixed demo organization (DEMO_ORG_ID).
+
+Usage:
+    from app.services.demo_service import seed_all_demo_data, reset_demo_data
+    seed_all_demo_data(db)   # Create demo org + all sample data
+    reset_demo_data(db)      # Delete + re-seed
+"""
+import copy
+import random
+import uuid as _uuid
+from datetime import datetime, date, timedelta
+from decimal import Decimal
+from typing import List
+
+from loguru import logger
+from sqlalchemy.orm import Session
+
+from app.core.saas_security import get_password_hash
+from app.models.sqlalchemy_models import (
+    Organization,
+    OrganizationMember,
+    OrganizationGoogleAdsAccount,
+    OrganizationMetaAdsAccount,
+    GoogleAdsData,
+    MetaAdsCampaign,
+    MetaAdsAdSet,
+    MetaAdsAd,
+    MetaAdsInsightsDaily,
+    CRMEnhancement,
+    PowerDialerLead,
+    CallLevelData,
+    Conversation,
+    Message,
+    BenPatient,
+    BenInsurancePolicy,
+    BenEligibilityCheck,
+    User,
+)
+from app.services.organization_service import initialize_organization_settings
+
+# =============================================================================
+# Demo Constants
+# =============================================================================
+
+DEMO_ORG_ID = "00000000-0000-4000-a000-000000000099"
+DEMO_ORG_NAME = "Serenity Springs Recovery"
+DEMO_ORG_SLUG = "demo-serenity-springs"
+DEMO_USER_EMAIL = "demo@clarionlabs.ai"
+DEMO_USER_PASSWORD = "DemoAccess2026!"
+DEMO_MEMBER_ID = "00000000-0000-4000-a000-000000000098"
+DEMO_GOOGLE_CUSTOMER_ID = 9990000001
+DEMO_META_ACCOUNT_ID = "act_demo_99001"
+DEMO_GOOGLE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000097"
+DEMO_META_ACCOUNT_UUID = "00000000-0000-4000-a000-000000000096"
+
+# Seed for reproducibility
+_RNG = random.Random(42)
+
+
+def _demo_uuid(suffix: str) -> str:
+    """Generate a deterministic UUID-like string for demo data."""
+    return f"demo-0000-4000-a000-{suffix.zfill(12)}"
+
+
+def is_demo_org(org_id: str) -> bool:
+    """Check if an organization ID is the demo org."""
+    return org_id == DEMO_ORG_ID
+
+
+# =============================================================================
+# Facility & Campaign Configuration
+# =============================================================================
+
+FACILITIES = [
+    {
+        "name": "Serenity Springs Recovery",
+        "city": "Palm Beach",
+        "state": "FL",
+        "phone": "(555) 100-0001",
+        "type": "Residential/Detox",
+    },
+    {
+        "name": "New Horizons PHP Center",
+        "city": "Scottsdale",
+        "state": "AZ",
+        "phone": "(555) 200-0002",
+        "type": "PHP/IOP",
+    },
+    {
+        "name": "Pathway Outpatient Services",
+        "city": "Nashville",
+        "state": "TN",
+        "phone": "(555) 300-0003",
+        "type": "Outpatient/MAT",
+    },
+]
+
+# 5 campaigns per facility = 15 total
+CAMPAIGN_TEMPLATES = [
+    {"suffix": "Detox", "type": "Search", "daily_budget_range": (150, 300)},
+    {"suffix": "Residential", "type": "Search", "daily_budget_range": (100, 250)},
+    {"suffix": "Insurance VOB", "type": "Search", "daily_budget_range": (80, 200)},
+    {"suffix": "Brand", "type": "Search", "daily_budget_range": (50, 100)},
+    {"suffix": "Remarketing", "type": "Display", "daily_budget_range": (30, 80)},
+]
+
+# Lead name pools
+FIRST_NAMES = [
+    "James", "Mary", "Robert", "Patricia", "John", "Jennifer", "Michael", "Linda",
+    "David", "Elizabeth", "William", "Barbara", "Richard", "Susan", "Joseph", "Jessica",
+    "Thomas", "Sarah", "Christopher", "Karen", "Daniel", "Lisa", "Matthew", "Nancy",
+    "Anthony", "Betty", "Mark", "Margaret", "Donald", "Sandra", "Steven", "Ashley",
+    "Andrew", "Dorothy", "Paul", "Kimberly", "Joshua", "Emily", "Kenneth", "Donna",
+    "Kevin", "Michelle", "Brian", "Carol", "Timothy", "Amanda", "Ronald", "Melissa",
+    "George", "Deborah",
+]
+
+LAST_NAMES = [
+    "Smith", "Johnson", "Williams", "Brown", "Jones", "Garcia", "Miller", "Davis",
+    "Rodriguez", "Martinez", "Hernandez", "Lopez", "Gonzalez", "Wilson", "Anderson",
+    "Thomas", "Taylor", "Moore", "Jackson", "Martin", "Lee", "Perez", "Thompson",
+    "White", "Harris", "Sanchez", "Clark", "Ramirez", "Lewis", "Robinson", "Walker",
+    "Young", "Allen", "King", "Wright", "Scott", "Torres", "Nguyen", "Hill", "Flores",
+    "Green", "Adams", "Nelson", "Baker", "Hall", "Rivera", "Campbell", "Mitchell",
+    "Carter", "Roberts",
+]
+
+LEAD_STATUSES = ["New", "Contacted", "Qualified", "VOB Verified", "Admitted", "Lost"]
+LEAD_STATUS_WEIGHTS = [0.40, 0.20, 0.15, 0.10, 0.08, 0.07]
+
+PAYERS = [
+    {"name": "Aetna", "plan_type": "PPO", "member_prefix": "AET"},
+    {"name": "Blue Cross Blue Shield", "plan_type": "PPO", "member_prefix": "BCBS"},
+    {"name": "Cigna", "plan_type": "HMO", "member_prefix": "CIG"},
+    {"name": "UnitedHealthcare", "plan_type": "EPO", "member_prefix": "UHC"},
+]
+
+
+# =============================================================================
+# Seed Functions
+# =============================================================================
+
+def seed_demo_organization(db: Session) -> tuple:
+    """Create or update the demo Organization, User, and OrganizationMember."""
+    # Check if already exists
+    existing_org = db.query(Organization).filter(Organization.id == DEMO_ORG_ID).first()
+    if existing_org:
+        logger.info("Demo organization already exists, skipping org seed")
+        user = db.query(User).filter(User.email == DEMO_USER_EMAIL).first()
+        return existing_org, user
+
+    # Create organization
+    org = Organization(
+        id=DEMO_ORG_ID,
+        name=DEMO_ORG_NAME,
+        slug=DEMO_ORG_SLUG,
+        legal_name="Serenity Springs Recovery LLC",
+        industry="addiction_treatment",
+        npi="1234567890",
+        address={
+            "street": "123 Recovery Lane",
+            "city": "Palm Beach",
+            "state": "FL",
+            "zip": "33480",
+        },
+        phone="(555) 100-0001",
+        subscription_tier="professional",
+        subscription_status="active",
+        trial_ends_at=datetime.utcnow() + timedelta(days=365),
+        status="active",
+        add_ons={"ben": True, "media_generator": True},
+    )
+    initialize_organization_settings(org)
+
+    # Mark onboarding as complete for demo
+    settings = dict(org.settings)
+    settings["onboarding"] = {
+        "completed_steps": [
+            "connect_google_ads", "connect_meta_ads", "configure_facilities",
+            "import_leads", "setup_dialer", "verify_eligibility",
+        ],
+        "skipped_steps": [],
+        "wizard_dismissed": True,
+        "dashboard_dismissed": True,
+        "emails_sent": {},
+    }
+    settings["facilities"] = [
+        {"name": f["name"], "city": f["city"], "state": f["state"], "phone": f["phone"]}
+        for f in FACILITIES
+    ]
+    org.settings = settings
+    db.add(org)
+
+    # Create demo user
+    user = User(
+        email=DEMO_USER_EMAIL,
+        hashed_password=get_password_hash(DEMO_USER_PASSWORD),
+        full_name="Demo User",
+        first_name="Demo",
+        last_name="User",
+        user_type="saas",
+        role="client",
+        is_active=True,
+        is_email_verified=True,
+        company_name=DEMO_ORG_NAME,
+        facility_name=DEMO_ORG_NAME,
+        facility_npi="1234567890",
+    )
+    db.add(user)
+    db.flush()  # Get user.id
+
+    # Create membership
+    member = OrganizationMember(
+        id=DEMO_MEMBER_ID,
+        organization_id=DEMO_ORG_ID,
+        user_id=user.id,
+        role="owner",
+        status="active",
+    )
+    db.add(member)
+    db.commit()
+    logger.info(f"Created demo organization {DEMO_ORG_ID} with user {user.id}")
+    return org, user
+
+
+def seed_demo_accounts(db: Session) -> None:
+    """Create fake Google Ads and Meta Ads connected accounts."""
+    existing = db.query(OrganizationGoogleAdsAccount).filter(
+        OrganizationGoogleAdsAccount.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo accounts already exist, skipping")
+        return
+
+    google_account = OrganizationGoogleAdsAccount(
+        id=DEMO_GOOGLE_ACCOUNT_ID,
+        organization_id=DEMO_ORG_ID,
+        customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+        customer_name="Serenity Springs - Google Ads",
+        is_active=True,
+        currency_code="USD",
+        time_zone="America/New_York",
+        sync_enabled=True,
+        last_sync_status="success",
+        last_sync_at=datetime.utcnow() - timedelta(hours=2),
+        historical_sync_status="completed",
+        historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
+        campaigns_count=15,
+        last_30_days_spend=Decimal("45230.50"),
+    )
+    db.add(google_account)
+
+    meta_account = OrganizationMetaAdsAccount(
+        id=DEMO_META_ACCOUNT_UUID,
+        organization_id=DEMO_ORG_ID,
+        account_id=DEMO_META_ACCOUNT_ID,
+        account_name="Serenity Springs - Meta Ads",
+        is_active=True,
+        sync_enabled=True,
+        last_sync_status="success",
+        last_sync_at=datetime.utcnow() - timedelta(hours=3),
+        historical_sync_status="completed",
+        historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
+    )
+    db.add(meta_account)
+    db.commit()
+    logger.info("Created demo Google Ads and Meta Ads accounts")
+
+
+def seed_demo_google_ads(db: Session) -> None:
+    """Generate 90 days of Google Ads data: 15 campaigns x 90 days = ~1350 rows."""
+    existing = db.query(GoogleAdsData).filter(
+        GoogleAdsData.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo Google Ads data already exists, skipping")
+        return
+
+    rng = random.Random(42)
+    today = date.today()
+    rows = []
+    campaign_idx = 0
+
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl in CAMPAIGN_TEMPLATES:
+            campaign_idx += 1
+            campaign_id = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            campaign_name = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            ad_group_id = campaign_id * 10 + 1
+            ad_group_name = f"{tmpl['suffix']} - Primary"
+
+            base_budget = rng.uniform(*tmpl["daily_budget_range"])
+
+            for day_offset in range(90):
+                d = today - timedelta(days=90 - day_offset)
+                # Weekend reduction
+                day_factor = 0.65 if d.weekday() >= 5 else 1.0
+                # Slight monthly variation
+                month_factor = 1.0 + 0.1 * rng.gauss(0, 1)
+                month_factor = max(0.7, min(1.3, month_factor))
+
+                daily_spend = base_budget * day_factor * month_factor
+                cpc = rng.uniform(35, 85)
+                clicks = max(1, int(daily_spend / cpc))
+                impressions = int(clicks / rng.uniform(0.03, 0.07))
+                ctr = clicks / impressions if impressions > 0 else 0
+                conv_rate = rng.uniform(0.05, 0.15)
+                conversions = clicks * conv_rate
+                cost_per_conv = daily_spend / conversions if conversions > 0 else 0
+                roas = rng.uniform(2.0, 6.0)
+
+                rows.append(GoogleAdsData(
+                    organization_id=DEMO_ORG_ID,
+                    customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+                    campaign_id=campaign_id,
+                    campaign_name=campaign_name,
+                    ad_group_id=ad_group_id,
+                    ad_group_name=ad_group_name,
+                    clicks=clicks,
+                    impressions=impressions,
+                    click_through_rate=round(ctr, 4),
+                    average_cost_per_click=round(cpc, 2),
+                    conversions=round(conversions, 2),
+                    cost_per_conversion=round(cost_per_conv, 2),
+                    conversion_value=round(conversions * rng.uniform(500, 2000), 2),
+                    return_on_ad_spend=round(roas, 2),
+                    date=datetime(d.year, d.month, d.day),
+                ))
+
+    db.bulk_save_objects(rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo Google Ads data rows")
+
+
+def seed_demo_meta_ads(db: Session) -> None:
+    """Generate 30 days of Meta Ads data: campaigns, ad sets, ads, and daily insights."""
+    existing = db.query(MetaAdsCampaign).filter(
+        MetaAdsCampaign.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo Meta Ads data already exists, skipping")
+        return
+
+    rng = random.Random(43)
+    today = date.today()
+    campaigns = []
+    ad_sets = []
+    ads = []
+    insights = []
+
+    meta_objectives = ["OUTCOME_LEADS", "OUTCOME_AWARENESS", "OUTCOME_TRAFFIC"]
+    ad_set_goals = ["LEAD_GENERATION", "REACH", "LINK_CLICKS"]
+
+    for fac_idx, facility in enumerate(FACILITIES):
+        campaign_id = f"DEMO_C_{fac_idx + 1:03d}"
+        campaign_name = f"{facility['name']} - Lead Gen | {facility['state']}"
+
+        campaigns.append(MetaAdsCampaign(
+            campaign_id=campaign_id,
+            organization_id=DEMO_ORG_ID,
+            account_id=DEMO_META_ACCOUNT_ID,
+            name=campaign_name,
+            objective=meta_objectives[fac_idx],
+            status="ACTIVE",
+            effective_status="ACTIVE",
+            daily_budget=rng.randint(5000, 15000),  # cents
+            meta_created_time=datetime.utcnow() - timedelta(days=60),
+        ))
+
+        # 2 ad sets per campaign
+        for as_idx in range(2):
+            adset_id = f"DEMO_AS_{fac_idx + 1:03d}_{as_idx + 1:02d}"
+            age_min = 25 if as_idx == 0 else 35
+            age_max = 34 if as_idx == 0 else 54
+            adset_name = f"{facility['city']} | Ages {age_min}-{age_max}"
+
+            ad_sets.append(MetaAdsAdSet(
+                adset_id=adset_id,
+                organization_id=DEMO_ORG_ID,
+                account_id=DEMO_META_ACCOUNT_ID,
+                campaign_id=campaign_id,
+                name=adset_name,
+                status="ACTIVE",
+                effective_status="ACTIVE",
+                optimization_goal=ad_set_goals[fac_idx],
+                billing_event="IMPRESSIONS",
+                targeting={
+                    "age_min": age_min,
+                    "age_max": age_max,
+                    "geo_locations": {"cities": [{"key": facility["city"]}]},
+                    "interests": [
+                        {"id": "6003", "name": "Addiction recovery"},
+                        {"id": "6004", "name": "Mental health"},
+                    ],
+                },
+                meta_created_time=datetime.utcnow() - timedelta(days=55),
+            ))
+
+            # 2 ads per ad set
+            for ad_idx in range(2):
+                ad_id = f"DEMO_AD_{fac_idx + 1:03d}_{as_idx + 1:02d}_{ad_idx + 1:02d}"
+                media = "image" if ad_idx == 0 else "video"
+                ad_name = f"{facility['name']} - {'Static' if media == 'image' else 'Video'} | {adset_name}"
+
+                ads.append(MetaAdsAd(
+                    ad_id=ad_id,
+                    organization_id=DEMO_ORG_ID,
+                    account_id=DEMO_META_ACCOUNT_ID,
+                    campaign_id=campaign_id,
+                    adset_id=adset_id,
+                    name=ad_name,
+                    status="ACTIVE",
+                    effective_status="ACTIVE",
+                    media_type=media,
+                    meta_created_time=datetime.utcnow() - timedelta(days=50),
+                ))
+
+                # 30 days of daily insights per ad
+                for day_offset in range(30):
+                    d = today - timedelta(days=30 - day_offset)
+                    day_factor = 0.7 if d.weekday() >= 5 else 1.0
+
+                    spend = rng.uniform(20, 80) * day_factor
+                    impressions = int(spend / rng.uniform(0.015, 0.025) * 1000)
+                    reach = int(impressions * rng.uniform(0.75, 0.95))
+                    clicks = int(impressions * rng.uniform(0.015, 0.03))
+                    ctr = (clicks / impressions * 100) if impressions > 0 else 0
+                    cpc = spend / clicks if clicks > 0 else 0
+                    cpm = (spend / impressions * 1000) if impressions > 0 else 0
+
+                    lead_count = max(0, int(clicks * rng.uniform(0.08, 0.20)))
+                    actions_data = [
+                        {"action_type": "lead", "value": str(lead_count)},
+                        {"action_type": "link_click", "value": str(clicks)},
+                        {"action_type": "page_engagement", "value": str(int(clicks * 1.3))},
+                    ] if lead_count > 0 else None
+
+                    insights.append(MetaAdsInsightsDaily(
+                        organization_id=DEMO_ORG_ID,
+                        ad_id=ad_id,
+                        account_id=DEMO_META_ACCOUNT_ID,
+                        campaign_id=campaign_id,
+                        adset_id=adset_id,
+                        date=datetime(d.year, d.month, d.day),
+                        impressions=impressions,
+                        reach=reach,
+                        spend=round(spend, 2),
+                        clicks=clicks,
+                        ctr=round(ctr, 4),
+                        cpc=round(cpc, 2),
+                        cpm=round(cpm, 2),
+                        actions=actions_data,
+                        quality_ranking=rng.choice(["ABOVE_AVERAGE_35", "AVERAGE", "BELOW_AVERAGE_10"]),
+                        engagement_rate_ranking=rng.choice(["ABOVE_AVERAGE_35", "AVERAGE"]),
+                    ))
+
+    db.bulk_save_objects(campaigns)
+    db.bulk_save_objects(ad_sets)
+    db.bulk_save_objects(ads)
+    db.bulk_save_objects(insights)
+    db.commit()
+    logger.info(
+        f"Created demo Meta Ads: {len(campaigns)} campaigns, {len(ad_sets)} ad sets, "
+        f"{len(ads)} ads, {len(insights)} daily insight rows"
+    )
+
+
+def seed_demo_leads(db: Session) -> None:
+    """Generate 500 CRM leads and corresponding PowerDialerLead records."""
+    existing = db.query(CRMEnhancement).filter(
+        CRMEnhancement.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo leads already exist, skipping")
+        return
+
+    rng = random.Random(44)
+    today = date.today()
+    crm_rows = []
+    dialer_rows = []
+
+    # Build campaign list for lead attribution
+    campaign_list = []
+    campaign_idx = 0
+    for facility in FACILITIES:
+        for tmpl in CAMPAIGN_TEMPLATES:
+            campaign_idx += 1
+            campaign_list.append({
+                "campaign_id": DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx,
+                "campaign_name": f"{facility['name']} - {tmpl['suffix']} | {facility['city']}",
+                "facility": facility,
+            })
+
+    # State distribution weighted toward facility states
+    state_weights = {"FL": 0.40, "AZ": 0.25, "TN": 0.20}
+    other_states = ["CA", "TX", "NY", "OH", "PA", "IL", "GA", "NC"]
+
+    for i in range(500):
+        first_name = rng.choice(FIRST_NAMES)
+        last_name = rng.choice(LAST_NAMES)
+        campaign = rng.choice(campaign_list)
+
+        # Status with weighted distribution
+        status = rng.choices(LEAD_STATUSES, weights=LEAD_STATUS_WEIGHTS, k=1)[0]
+
+        # Lead score correlated with status
+        score_ranges = {
+            "New": (0, 30), "Contacted": (20, 50), "Qualified": (40, 70),
+            "VOB Verified": (60, 85), "Admitted": (75, 100), "Lost": (0, 25),
+        }
+        score_min, score_max = score_ranges[status]
+        lead_score = rng.randint(score_min, score_max)
+
+        # Date distribution — more recent leads weighted heavier
+        days_ago = int(rng.triangular(0, 90, 10))
+        lead_date = datetime.utcnow() - timedelta(days=days_ago)
+
+        # State selection
+        r = rng.random()
+        if r < 0.40:
+            state = "FL"
+        elif r < 0.65:
+            state = "AZ"
+        elif r < 0.85:
+            state = "TN"
+        else:
+            state = rng.choice(other_states)
+
+        phone = f"(555) {rng.randint(100, 999):03d}-{rng.randint(1000, 9999):04d}"
+        lead_id = f"DEMO-L-{i + 1:05d}"
+
+        # BEN fields for some leads
+        ben_fields = {}
+        if status in ("VOB Verified", "Admitted") or (status == "Qualified" and rng.random() < 0.3):
+            payer = rng.choice(PAYERS)
+            ben_fields = {
+                "ben_payer_name": payer["name"],
+                "ben_plan_name": f"{payer['name']} {payer['plan_type']} Select",
+                "ben_coverage_status": "active",
+                "ben_is_active": True,
+                "ben_deductible_remaining": Decimal(str(rng.randint(500, 4000))),
+                "ben_oop_remaining": Decimal(str(rng.randint(2000, 8000))),
+                "ben_copay_amount": Decimal(str(rng.choice([25, 30, 40, 50, 75]))),
+                "ben_coinsurance_percent": Decimal(str(rng.choice([20, 25, 30]))),
+                "vob_verified": True,
+                "vob_checked_at": lead_date + timedelta(hours=rng.randint(1, 48)),
+            }
+
+        crm_rows.append(CRMEnhancement(
+            organization_id=DEMO_ORG_ID,
+            lead_id=lead_id,
+            campaign_id=campaign["campaign_id"],
+            campaign_name=campaign["campaign_name"],
+            status=status,
+            lead_created_at=lead_date,
+            contact_name=f"{first_name} {last_name}",
+            contact_phone=phone,
+            contact_email=f"{first_name.lower()}.{last_name.lower()}{rng.randint(1, 99)}@example.com",
+            contact_state=state,
+            contact_city=campaign["facility"]["city"],
+            lead_score=lead_score,
+            lead_source="Google Ads" if rng.random() < 0.65 else "Meta Ads",
+            admitted=status == "Admitted",
+            is_deleted=False,
+            **ben_fields,
+        ))
+
+        # Create matching PowerDialerLead for ~60% of leads
+        if rng.random() < 0.60:
+            dialer_status_map = {
+                "New": "new", "Contacted": "contacted", "Qualified": "qualified",
+                "VOB Verified": "qualified", "Admitted": "contacted", "Lost": "no-answer",
+            }
+            dialer_rows.append(PowerDialerLead(
+                organization_id=DEMO_ORG_ID,
+                full_name=f"{first_name} {last_name}",
+                phone_number=f"+1555{rng.randint(1000000, 9999999)}",
+                phone_raw=phone,
+                state=state,
+                campaign_name=campaign["campaign_name"],
+                sheet_name="Demo Import",
+                facility_name=campaign["facility"]["name"],
+                dialer_status=dialer_status_map.get(status, "new"),
+                attempts=rng.randint(0, 5),
+                platform="fb" if rng.random() < 0.5 else "ig",
+                created_at=lead_date,
+            ))
+
+    db.bulk_save_objects(crm_rows)
+    db.bulk_save_objects(dialer_rows)
+    db.commit()
+    logger.info(f"Created {len(crm_rows)} demo CRM leads and {len(dialer_rows)} dialer leads")
+
+
+def seed_demo_calls(db: Session) -> None:
+    """Generate 200 call records tied to demo campaigns."""
+    existing = db.query(CallLevelData).filter(
+        CallLevelData.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo call data already exists, skipping")
+        return
+
+    rng = random.Random(45)
+    today = date.today()
+    rows = []
+
+    outcomes = ["qualified", "voicemail", "no_answer", "not_interested", "callback"]
+    outcome_weights = [0.30, 0.25, 0.20, 0.15, 0.10]
+    states = ["FL", "AZ", "TN", "CA", "TX", "NY"]
+    state_weights = [0.35, 0.25, 0.20, 0.07, 0.07, 0.06]
+
+    campaign_idx = 0
+    campaign_ids = []
+    for _ in FACILITIES:
+        for _ in CAMPAIGN_TEMPLATES:
+            campaign_idx += 1
+            campaign_ids.append(DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx)
+
+    for i in range(200):
+        days_ago = rng.randint(0, 89)
+        call_dt = datetime.utcnow() - timedelta(
+            days=days_ago,
+            hours=rng.randint(8, 18),
+            minutes=rng.randint(0, 59),
+        )
+        outcome = rng.choices(outcomes, weights=outcome_weights, k=1)[0]
+        # Bimodal duration: short hang-ups (15-30s) vs real conversations (120-600s)
+        if outcome in ("no_answer", "voicemail"):
+            duration = rng.randint(10, 35)
+        elif outcome == "not_interested":
+            duration = rng.randint(30, 90)
+        else:
+            duration = rng.randint(120, 600)
+
+        state = rng.choices(states, weights=state_weights, k=1)[0]
+
+        rows.append(CallLevelData(
+            call_id=9990000000 + i + 1,
+            organization_id=DEMO_ORG_ID,
+            caller_phone=f"+1555{rng.randint(1000000, 9999999)}",
+            call_datetime=call_dt,
+            call_duration_seconds=duration,
+            call_outcome=outcome,
+            state=state,
+            campaign_id=rng.choice(campaign_ids),
+            utm_source="google" if rng.random() < 0.65 else "meta",
+            utm_medium="cpc",
+        ))
+
+    db.bulk_save_objects(rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo call records")
+
+
+def seed_demo_conversations(db: Session, user_id: int) -> None:
+    """Generate 5 sample AI Analyst conversations."""
+    existing = db.query(Conversation).filter(
+        Conversation.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo conversations already exist, skipping")
+        return
+
+    conversations_data = [
+        {
+            "title": "Campaign Performance Overview",
+            "messages": [
+                ("user", "How are our Google Ads campaigns performing this month?"),
+                ("assistant", "Your Google Ads campaigns are performing well this month. Here's a quick summary:\n\n**Total Spend**: $48,230\n**Clicks**: 1,247\n**Conversions**: 156\n**Avg CPC**: $38.67\n**Cost Per Conversion**: $309.17\n\nYour top performer is **Serenity Springs - Detox | Palm Beach** with a 12.3% conversion rate and $245 cost per conversion. The Brand campaigns continue to deliver the lowest CPCs at $18-22.\n\nI'd recommend increasing budget on the Detox campaigns and reviewing the Remarketing audiences — they're showing diminishing returns compared to last month."),
+            ],
+        },
+        {
+            "title": "Cost Per Admission Analysis",
+            "messages": [
+                ("user", "Which campaigns have the best cost per admission?"),
+                ("assistant", "Based on CRM data matched to campaign attribution, here are your top campaigns by cost per admission:\n\n| Campaign | Admissions | Cost/Admission |\n|---|---|---|\n| Serenity Springs - Detox | 8 | $1,850 |\n| New Horizons - PHP/IOP | 5 | $2,340 |\n| Serenity Springs - Insurance VOB | 4 | $2,670 |\n| Pathway - Outpatient/MAT | 3 | $3,100 |\n\n**Key insight**: Detox-focused search campaigns convert to admissions 3x more efficiently than general residential campaigns. The Insurance VOB campaigns are also performing well — leads who search for insurance verification are 2.4x more likely to admit.\n\nConsider shifting 15-20% of Remarketing budget toward your Detox and VOB campaigns."),
+                ("user", "What's the average time from lead to admission?"),
+                ("assistant", "Based on the last 90 days of data:\n\n- **Average lead-to-admission**: 4.7 days\n- **Median lead-to-admission**: 3 days\n- **Google Ads leads**: 3.8 days (faster)\n- **Meta Ads leads**: 6.2 days (slower but higher volume)\n\nThe fastest path is: Google Search → VOB Verified → Admitted (avg 2.1 days). Leads that go through B.E.N. eligibility verification admit 67% faster than those without verification."),
+            ],
+        },
+        {
+            "title": "Google vs Meta Lead Quality",
+            "messages": [
+                ("user", "Compare our Meta vs Google lead quality"),
+                ("assistant", "Here's a cross-channel comparison for the last 30 days:\n\n| Metric | Google Ads | Meta Ads |\n|---|---|---|\n| Total Leads | 312 | 188 |\n| Cost Per Lead | $68 | $32 |\n| Qualified Rate | 34% | 21% |\n| VOB Verified | 18% | 9% |\n| Admission Rate | 8.2% | 4.8% |\n| Cost Per Admission | $2,150 | $2,890 |\n\n**Google Ads** delivers higher-intent leads — people actively searching for treatment convert to admissions at nearly 2x the rate. However, **Meta Ads** provides 3x cheaper leads and strong top-of-funnel volume.\n\n**Recommendation**: Use Meta for awareness and remarketing, Google for bottom-funnel conversion. Your blended cost per admission across both channels is $2,410 — well within industry benchmarks."),
+            ],
+        },
+        {
+            "title": "Geographic Expansion Analysis",
+            "messages": [
+                ("user", "What geographic areas should we expand to?"),
+                ("assistant", "Based on your current performance data and market analysis:\n\n**High-opportunity markets to consider:**\n\n1. **Tampa, FL** — 45 miles from Palm Beach, search volume for \"detox near me\" is 2.3x the national average. You could extend Serenity Springs campaigns here.\n\n2. **Phoenix, AZ** — Adjacent to Scottsdale. 28% of your Arizona leads already come from Phoenix ZIP codes. Dedicated campaigns could reduce CPA by 15-20%.\n\n3. **Atlanta, GA** — Limited competition in behavioral health PPC. Your Nashville facility could serve this market (5-hour drive). Google Ads search volume is high.\n\n**Current geographic performance:**\n- FL campaigns: 62% of total admissions, $1,920 avg CPA\n- AZ campaigns: 24% of admissions, $2,450 avg CPA\n- TN campaigns: 14% of admissions, $3,100 avg CPA\n\nTennessee has the highest CPA — consider testing broader geo-targeting or refining keyword strategy before expanding."),
+            ],
+        },
+        {
+            "title": "Insurance Verification Insights",
+            "messages": [
+                ("user", "Show me our insurance verification success rates"),
+                ("assistant", "Here's your B.E.N. eligibility verification data for the last 30 days:\n\n**Overall Stats:**\n- Total checks run: 87\n- Active coverage confirmed: 74 (85%)\n- Inactive/terminated: 10 (11.5%)\n- Errors/timeouts: 3 (3.5%)\n\n**By Payer:**\n| Payer | Checks | Active Rate | Avg Deductible Remaining |\n|---|---|---|---|\n| Blue Cross | 28 | 89% | $2,340 |\n| Aetna | 24 | 83% | $1,870 |\n| UnitedHealthcare | 19 | 84% | $3,120 |\n| Cigna | 16 | 81% | $2,560 |\n\n**Impact on Admissions:**\n- Leads with verified active coverage admit at **23%** vs **6%** without verification\n- Average time from VOB to admission: **2.1 days**\n- Running VOB within 1 hour of lead capture increases admission rate by 34%\n\n**Recommendation**: Prioritize running B.E.N. checks on all qualified leads immediately. The data shows a strong correlation between fast VOB turnaround and admission rates."),
+            ],
+        },
+    ]
+
+    for conv_data in conversations_data:
+        conv = Conversation(
+            organization_id=DEMO_ORG_ID,
+            title=conv_data["title"],
+            user_id=user_id,
+            is_pinned=False,
+            tags=[],
+        )
+        db.add(conv)
+        db.flush()
+
+        for idx, (role, content) in enumerate(conv_data["messages"]):
+            msg = Message(
+                organization_id=DEMO_ORG_ID,
+                conversation_id=conv.id,
+                role=role,
+                content=content,
+                created_at=datetime.utcnow() - timedelta(days=10, hours=-idx),
+            )
+            db.add(msg)
+
+    db.commit()
+    logger.info(f"Created {len(conversations_data)} demo AI Analyst conversations")
+
+
+def seed_demo_ben(db: Session) -> None:
+    """Generate 10 BEN patients with insurance policies and eligibility checks."""
+    existing = db.query(BenPatient).filter(
+        BenPatient.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo BEN data already exists, skipping")
+        return
+
+    rng = random.Random(46)
+    patients_data = [
+        ("Michael", "Thompson", "M", "FL", date(1988, 3, 15)),
+        ("Sarah", "Anderson", "F", "FL", date(1992, 7, 22)),
+        ("David", "Martinez", "M", "AZ", date(1985, 11, 8)),
+        ("Jennifer", "Williams", "F", "AZ", date(1990, 1, 30)),
+        ("Robert", "Garcia", "M", "FL", date(1979, 6, 14)),
+        ("Emily", "Johnson", "F", "TN", date(1995, 9, 3)),
+        ("Christopher", "Brown", "M", "TN", date(1987, 4, 19)),
+        ("Amanda", "Davis", "F", "FL", date(1993, 12, 7)),
+        ("James", "Wilson", "M", "AZ", date(1982, 8, 25)),
+        ("Lisa", "Taylor", "F", "FL", date(1991, 2, 11)),
+    ]
+
+    for idx, (first, last, gender, state, dob) in enumerate(patients_data):
+        patient_id = _demo_uuid(f"pat{idx + 1:04d}")
+        patient = BenPatient(
+            id=patient_id,
+            organization_id=DEMO_ORG_ID,
+            first_name=first,
+            last_name=last,
+            date_of_birth=dob,
+            gender=gender,
+            phone=f"(555) {rng.randint(100, 999):03d}-{rng.randint(1000, 9999):04d}",
+            state=state,
+            city=FACILITIES[idx % 3]["city"],
+            zip_code=rng.choice(["33480", "85251", "37201", "33401", "85260"]),
+        )
+        db.add(patient)
+
+        payer = PAYERS[idx % len(PAYERS)]
+        policy_id = _demo_uuid(f"pol{idx + 1:04d}")
+        policy = BenInsurancePolicy(
+            id=policy_id,
+            organization_id=DEMO_ORG_ID,
+            patient_id=patient_id,
+            payer_name=payer["name"],
+            member_id=f"{payer['member_prefix']}{rng.randint(100000000, 999999999)}",
+            group_number=f"GRP{rng.randint(10000, 99999)}",
+            plan_name=f"{payer['name']} {payer['plan_type']} Select",
+            plan_type=payer["plan_type"],
+            subscriber_relationship="self",
+            subscriber_first_name=first,
+            subscriber_last_name=last,
+            subscriber_dob=dob,
+            is_primary=True,
+        )
+        db.add(policy)
+
+        # Eligibility check: 7 active, 2 inactive, 1 error
+        check_id = _demo_uuid(f"chk{idx + 1:04d}")
+        if idx < 7:
+            check_status = "success"
+            is_active = True
+            coverage_status = "active"
+        elif idx < 9:
+            check_status = "success"
+            is_active = False
+            coverage_status = "inactive"
+        else:
+            check_status = "error"
+            is_active = None
+            coverage_status = None
+
+        deductible_total = rng.choice([1500, 2000, 2500, 3000, 5000])
+        deductible_met = rng.randint(0, deductible_total)
+        oop_max = rng.choice([5000, 6350, 7500, 8000, 10000])
+        oop_met = rng.randint(0, oop_max // 2)
+
+        check = BenEligibilityCheck(
+            id=check_id,
+            organization_id=DEMO_ORG_ID,
+            patient_id=patient_id,
+            policy_id=policy_id,
+            # Skip ARRAY fields (service_type_codes, tags) — they cause
+            # SQLite test failures and are nullable in PostgreSQL.
+            date_of_service=date.today() - timedelta(days=rng.randint(1, 14)),
+            provider_npi_used="1234567890",
+            provider_name_used=DEMO_ORG_NAME,
+            status=check_status,
+            is_active=is_active,
+            coverage_status=coverage_status,
+            plan_name=f"{payer['name']} {payer['plan_type']} Select",
+            plan_type=payer["plan_type"],
+            ind_deductible_total=float(deductible_total),
+            ind_deductible_met=float(deductible_met),
+            ind_deductible_remaining=float(deductible_total - deductible_met),
+            ind_oop_max=float(oop_max),
+            ind_oop_met=float(oop_met),
+            ind_oop_remaining=float(oop_max - oop_met),
+            copay_amount=float(rng.choice([25, 30, 40, 50])),
+            coinsurance_percent=rng.choice([20, 25, 30]),
+            prior_auth_required=rng.random() < 0.4,
+            workflow_status="completed" if idx < 7 else "new",
+            priority="normal",
+            error_message="Payer system timeout — retry recommended" if check_status == "error" else None,
+            summary_json={
+                "coverage": coverage_status or "unknown",
+                "payer": payer["name"],
+                "plan": f"{payer['plan_type']} Select",
+                "deductible_remaining": deductible_total - deductible_met,
+                "oop_remaining": oop_max - oop_met,
+            } if check_status == "success" else None,
+            created_at=datetime.utcnow() - timedelta(days=rng.randint(1, 20)),
+        )
+        # Override ARRAY-typed defaults to None to avoid SQLite compat issues in tests.
+        # In production (PostgreSQL), these will be properly set.
+        check.service_type_codes = None
+        check.tags = None
+        db.add(check)
+
+    db.commit()
+    logger.info("Created 10 demo BEN patients with policies and eligibility checks")
+
+
+# =============================================================================
+# Master Seed & Reset
+# =============================================================================
+
+def seed_all_demo_data(db: Session) -> None:
+    """Seed all demo data. Idempotent — skips tables that already have demo data."""
+    logger.info("Starting demo data seed...")
+    org, user = seed_demo_organization(db)
+    seed_demo_accounts(db)
+    seed_demo_google_ads(db)
+    seed_demo_meta_ads(db)
+    seed_demo_leads(db)
+    seed_demo_calls(db)
+    seed_demo_conversations(db, user_id=user.id)
+    seed_demo_ben(db)
+    logger.info("Demo data seed complete")
+
+
+def _delete_demo_data(db: Session) -> None:
+    """Delete all data belonging to the demo organization."""
+    logger.info("Deleting demo data...")
+
+    # Delete in reverse dependency order to avoid FK violations
+    tables_to_clear = [
+        Message,
+        Conversation,
+        BenEligibilityCheck,
+        BenInsurancePolicy,
+        BenPatient,
+        CallLevelData,
+        PowerDialerLead,
+        CRMEnhancement,
+        MetaAdsInsightsDaily,
+        MetaAdsAd,
+        MetaAdsAdSet,
+        MetaAdsCampaign,
+        GoogleAdsData,
+        OrganizationMetaAdsAccount,
+        OrganizationGoogleAdsAccount,
+        OrganizationMember,
+    ]
+
+    for model in tables_to_clear:
+        count = db.query(model).filter(
+            model.organization_id == DEMO_ORG_ID
+        ).delete(synchronize_session=False)
+        if count:
+            logger.debug(f"Deleted {count} rows from {model.__tablename__}")
+
+    # Delete demo user
+    db.query(User).filter(User.email == DEMO_USER_EMAIL).delete(synchronize_session=False)
+
+    # Delete demo org last
+    db.query(Organization).filter(Organization.id == DEMO_ORG_ID).delete(synchronize_session=False)
+
+    db.commit()
+    logger.info("Demo data deletion complete")
+
+
+def reset_demo_data(db: Session) -> None:
+    """Delete all demo data and re-seed from scratch."""
+    _delete_demo_data(db)
+    seed_all_demo_data(db)
+    logger.info("Demo data reset complete")

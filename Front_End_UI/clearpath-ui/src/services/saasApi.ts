@@ -444,6 +444,7 @@ class SaaSApiService {
     localStorage.removeItem('auth_token')
     localStorage.removeItem('auth_user')
     localStorage.removeItem('is_saas_user')
+    localStorage.removeItem('is_demo_user')
   }
 
   // ===========================================================================
@@ -1051,6 +1052,51 @@ class SaaSApiService {
       method: 'POST'
     })
     if (!response.ok) throw new Error('Failed to dismiss onboarding dashboard')
+  }
+
+  // ===========================================================================
+  // Demo / Sandbox Mode
+  // ===========================================================================
+
+  /**
+   * Instant demo login — no credentials required.
+   * Returns a read-only JWT scoped to the demo organization.
+   */
+  async demoLogin(): Promise<SaaSTokenResponse & { is_demo: boolean }> {
+    const response = await fetch(`${SAAS_BASE_URL}/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Demo login failed' }))
+      throw new Error(error.detail || 'Demo environment unavailable')
+    }
+
+    const result = await response.json()
+    this.setToken(result.access_token)
+    localStorage.setItem('is_demo_user', 'true')
+    return result
+  }
+
+  /**
+   * Reset demo data to baseline.
+   */
+  async resetDemoData(): Promise<{ message: string; status: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/demo-reset`, {
+      method: 'POST',
+    })
+    if (!response.ok) {
+      throw new Error('Failed to reset demo data')
+    }
+    return response.json()
+  }
+
+  /**
+   * Check if the current session is a demo session.
+   */
+  isDemoUser(): boolean {
+    return localStorage.getItem('is_demo_user') === 'true'
   }
 
   // ===========================================================================

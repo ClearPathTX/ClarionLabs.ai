@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { saasApi } from '../../services/saasApi'
+import { DemoModeBanner } from './DemoModeBanner'
 
 interface SaaSProtectedRouteProps {
   children: React.ReactNode
@@ -55,5 +56,10 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
     return <Navigate to="/saas/login" state={{ from: location.pathname }} replace />
   }
 
-  return <>{children}</>
+  return (
+    <>
+      <DemoModeBanner />
+      {children}
+    </>
+  )
 }
