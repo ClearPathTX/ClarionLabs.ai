@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import Depends, Header, HTTPException, Request
+from jose import JWTError, jwt
 from sqlalchemy.orm import Session, Query
 
 from app.core.security import get_current_user
@@ -24,6 +25,7 @@ TRIAL_EXEMPT_PREFIXES = (
     "/saas/billing", "/saas/profile", "/saas/settings",
     "/saas/baa", "/saas/logout", "/saas/refresh",
     "/saas/features", "/saas/onboarding",
+    "/saas/support",
     "/legal", "/health",
 )
 
@@ -44,6 +46,7 @@ class TenantContext:
     trial_days_remaining: Optional[int] = None
     is_trial_expired: bool = False
     is_trial_grace: bool = False
+    is_demo: bool = False
 
 
 async def get_tenant_context(
@@ -140,6 +143,36 @@ async def get_tenant_context(
                         detail="Your free trial has expired. Please upgrade to continue.",
                     )
 
+    # --- Demo read-only enforcement ---
+    _is_demo = False
+    if request:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.startswith("Bearer "):
+            try:
+                from app.core.config import settings as _settings
+                _payload = jwt.decode(
+                    auth_header[7:], _settings.SECRET_KEY,
+                    algorithms=["HS256"], options={"verify_sub": False},
+                )
+                if _payload.get("is_demo"):
+                    _is_demo = True
+                    _demo_writable = (
+                        "/demo-reset", "/demo-login", "/refresh",
+                        "/logout", "/profile",
+                    )
+                    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                        if not any(request.url.path.endswith(p) for p in _demo_writable):
+                            raise HTTPException(
+                                status_code=403,
+                                detail="Demo mode is read-only. Sign up for a free account to make changes.",
+                            )
+            except JWTError:
+                pass
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
     return TenantContext(
         organization=org,
         membership=membership,
@@ -149,6 +182,7 @@ async def get_tenant_context(
         trial_days_remaining=trial_days_remaining,
         is_trial_expired=is_trial_expired,
         is_trial_grace=is_trial_grace,
+        is_demo=_is_demo,
     )
 
 

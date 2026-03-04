@@ -30,6 +30,7 @@ DEFAULT_ORG_SETTINGS: Dict[str, Any] = {
         "completed_steps": [],
         "skipped_steps": [],
         "wizard_dismissed": False,
+        "emails_sent": {},
     },
     "facilities": [],
 }
