@@ -29,8 +29,9 @@ from app.db.session import get_db, activate_rls
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
-    OrganizationMetaAdsAccount, DataSyncJob,
+    OrganizationMetaAdsAccount, DataSyncJob, BAAAcceptance,
 )
+from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
 from app.models.saas_models import SaaSRefreshToken
 from app.core.saas_security import (
@@ -85,6 +86,7 @@ class SaaSRegisterRequest(BaseModel):
     company_name: str = Field(..., min_length=1, max_length=255)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
+    baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
 
 
 class SaaSLoginRequest(BaseModel):
@@ -112,6 +114,8 @@ class SaaSProfileResponse(BaseModel):
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
+    trial_days_remaining: Optional[int] = None
+    is_trial_expired: bool = False
     created_at: datetime
 
 
@@ -247,6 +251,7 @@ async def register(
         trial_ends_at=trial_ends_at,
         status='active'
     )
+    initialize_organization_settings(org)
     db.add(org)
 
     # 3. Create OrganizationMember (owner)
@@ -258,6 +263,19 @@ async def register(
         status='active'
     )
     db.add(member)
+
+    # 4. Record BAA acceptance if accepted during registration
+    if request.baa_accepted:
+        from app.core.config import settings as app_settings
+        baa = BAAAcceptance(
+            id=str(uuid_mod.uuid4()),
+            organization_id=org_id,
+            accepted_by_user_id=user.id,
+            baa_version=getattr(app_settings, 'BAA_CURRENT_VERSION', '1.0'),
+            ip_address=http_request.client.host if http_request.client else None,
+            user_agent=http_request.headers.get("User-Agent"),
+        )
+        db.add(baa)
 
     db.commit()
     db.refresh(user)
@@ -508,6 +526,19 @@ async def get_profile(
     org_id = _get_user_org_id(current_user.id, db)
     org = db.query(Organization).filter(Organization.id == org_id).first()
 
+    # Lazily ensure default settings for existing orgs
+    if org and ensure_default_settings(org):
+        db.commit()
+
+    # Calculate trial status
+    trial_days_remaining = None
+    is_trial_expired = False
+    if org and org.trial_ends_at:
+        remaining = (org.trial_ends_at - datetime.utcnow()).total_seconds()
+        trial_days_remaining = max(0, int(remaining / 86400))
+        if remaining <= 0:
+            is_trial_expired = True
+
     return SaaSProfileResponse(
         user_id=str(current_user.id),
         email=current_user.email,
@@ -517,6 +548,8 @@ async def get_profile(
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,
+        trial_days_remaining=trial_days_remaining,
+        is_trial_expired=is_trial_expired,
         created_at=current_user.created_at
     )
 
@@ -2655,3 +2688,291 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
         db.rollback()
     finally:
         db.close()
+
+
+# =============================================================================
+# Organization Settings Endpoints
+# =============================================================================
+
+@router.get("/settings")
+async def get_org_settings(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Get current organization settings."""
+    org = ctx.organization
+    ensure_default_settings(org)
+    db.commit()
+    return {"settings": org.settings}
+
+
+class UpdateSettingsRequest(BaseModel):
+    """Partial settings update request"""
+    settings: dict
+
+
+@router.put("/settings")
+async def update_org_settings(
+    request: UpdateSettingsRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """
+    Update organization settings via deep merge.
+
+    Only owner/admin can update settings. Accepts partial updates —
+    only the provided keys are merged, preserving existing values.
+    """
+    if ctx.membership.role not in ('owner', 'admin'):
+        raise HTTPException(status_code=403, detail="Only owners and admins can update settings")
+
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    # Deep merge the incoming settings into existing
+    org.settings = deep_merge(org.settings or {}, request.settings)
+    db.commit()
+
+    logger.info(f"Org {org.id} settings updated by user {ctx.user.id}")
+    return {"settings": org.settings}
+
+
+# =============================================================================
+# BAA (Business Associate Agreement) Endpoints
+# =============================================================================
+
+class BAAAcceptRequest(BaseModel):
+    """BAA acceptance request"""
+    baa_version: str = Field(default="1.0", description="Version of BAA being accepted")
+
+
+class BAAStatusResponse(BaseModel):
+    """BAA acceptance status"""
+    accepted: bool
+    version: Optional[str] = None
+    accepted_at: Optional[datetime] = None
+
+
+@router.get("/baa/status", response_model=BAAStatusResponse)
+async def get_baa_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Check whether the organization has accepted the current BAA version."""
+    from app.core.config import settings as app_settings
+    current_version = getattr(app_settings, 'BAA_CURRENT_VERSION', '1.0')
+
+    baa = db.query(BAAAcceptance).filter(
+        BAAAcceptance.organization_id == ctx.organization.id,
+        BAAAcceptance.baa_version == current_version,
+    ).first()
+
+    if baa:
+        return BAAStatusResponse(accepted=True, version=baa.baa_version, accepted_at=baa.accepted_at)
+    return BAAStatusResponse(accepted=False)
+
+
+@router.post("/baa/accept", response_model=BAAStatusResponse)
+async def accept_baa(
+    request: BAAAcceptRequest,
+    http_request: Request,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Record BAA acceptance for the organization."""
+    import uuid as uuid_mod
+
+    # Check if already accepted this version
+    existing = db.query(BAAAcceptance).filter(
+        BAAAcceptance.organization_id == ctx.organization.id,
+        BAAAcceptance.baa_version == request.baa_version,
+    ).first()
+
+    if existing:
+        return BAAStatusResponse(accepted=True, version=existing.baa_version, accepted_at=existing.accepted_at)
+
+    baa = BAAAcceptance(
+        id=str(uuid_mod.uuid4()),
+        organization_id=ctx.organization.id,
+        accepted_by_user_id=ctx.user.id,
+        baa_version=request.baa_version,
+        ip_address=http_request.client.host if http_request.client else None,
+        user_agent=http_request.headers.get("User-Agent"),
+    )
+    db.add(baa)
+    db.commit()
+
+    logger.info(f"BAA v{request.baa_version} accepted by user {ctx.user.id} for org {ctx.organization.id}")
+    return BAAStatusResponse(accepted=True, version=baa.baa_version, accepted_at=baa.accepted_at)
+
+
+# =============================================================================
+# Feature Access Endpoint
+# =============================================================================
+
+@router.get("/features")
+async def get_available_features(
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Return the features available to the current organization.
+
+    Used by the frontend to determine which nav items to show/lock.
+    """
+    from app.core.config import settings as app_settings
+    tier = ctx.organization.subscription_tier
+    tier_config = app_settings.SUBSCRIPTION_TIERS.get(tier, app_settings.SUBSCRIPTION_TIERS.get("free", {}))
+    tier_features = tier_config.get("features", [])
+
+    # Internal orgs get everything
+    if "all" in tier_features:
+        features = list(app_settings.SUBSCRIPTION_TIERS.get("standard", {}).get("features", []))
+        features.extend(["ben", "media_generator"])
+    else:
+        features = list(tier_features)
+
+    # Add active add-on features
+    add_ons = ctx.organization.add_ons or {}
+    active_add_ons = {}
+    for module_key, module_config in app_settings.ADD_ON_MODULES.items():
+        is_active = add_ons.get(module_key, False)
+        active_add_ons[module_key] = {
+            "active": is_active,
+            "display_name": module_config["display_name"],
+        }
+        if is_active:
+            features.append(module_config["feature"])
+
+    return {
+        "tier": tier,
+        "features": features,
+        "add_ons": active_add_ons,
+    }
+
+
+# =============================================================================
+# Onboarding Wizard Endpoints
+# =============================================================================
+
+ONBOARDING_STEPS = [
+    {"id": "org_profile", "title": "Set Up Your Organization"},
+    {"id": "connect_platforms", "title": "Connect Your Platforms"},
+    {"id": "import_leads", "title": "Import Your Leads"},
+    {"id": "invite_team", "title": "Invite Your Team"},
+    {"id": "explore_dashboard", "title": "Explore Your Dashboard"},
+]
+
+
+@router.get("/onboarding/status")
+async def get_onboarding_status(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Get current onboarding wizard progress."""
+    org = ctx.organization
+    ensure_default_settings(org)
+    db.commit()
+
+    onboarding = org.settings.get("onboarding", {})
+    completed = set(onboarding.get("completed_steps", []))
+    skipped = set(onboarding.get("skipped_steps", []))
+    wizard_dismissed = onboarding.get("wizard_dismissed", False)
+
+    steps = []
+    for step in ONBOARDING_STEPS:
+        steps.append({
+            "id": step["id"],
+            "title": step["title"],
+            "completed": step["id"] in completed,
+            "skipped": step["id"] in skipped,
+        })
+
+    done_count = len(completed) + len(skipped)
+    total = len(ONBOARDING_STEPS)
+
+    return {
+        "steps": steps,
+        "percent_complete": int((done_count / total) * 100) if total > 0 else 0,
+        "wizard_dismissed": wizard_dismissed,
+        "all_complete": done_count >= total,
+    }
+
+
+class OnboardingStepRequest(BaseModel):
+    """Request to complete or skip an onboarding step"""
+    step_id: str
+
+
+@router.post("/onboarding/complete-step")
+async def complete_onboarding_step(
+    request: OnboardingStepRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Mark an onboarding step as completed."""
+    valid_ids = {s["id"] for s in ONBOARDING_STEPS}
+    if request.step_id not in valid_ids:
+        raise HTTPException(status_code=400, detail=f"Invalid step_id: {request.step_id}")
+
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    settings = dict(org.settings)
+    onboarding = dict(settings.get("onboarding", {}))
+    completed = list(onboarding.get("completed_steps", []))
+
+    if request.step_id not in completed:
+        completed.append(request.step_id)
+    onboarding["completed_steps"] = completed
+    settings["onboarding"] = onboarding
+    org.settings = settings
+    db.commit()
+
+    return {"status": "ok", "step_id": request.step_id}
+
+
+@router.post("/onboarding/skip-step")
+async def skip_onboarding_step(
+    request: OnboardingStepRequest,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Mark an onboarding step as skipped."""
+    valid_ids = {s["id"] for s in ONBOARDING_STEPS}
+    if request.step_id not in valid_ids:
+        raise HTTPException(status_code=400, detail=f"Invalid step_id: {request.step_id}")
+
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    settings = dict(org.settings)
+    onboarding = dict(settings.get("onboarding", {}))
+    skipped = list(onboarding.get("skipped_steps", []))
+
+    if request.step_id not in skipped:
+        skipped.append(request.step_id)
+    onboarding["skipped_steps"] = skipped
+    settings["onboarding"] = onboarding
+    org.settings = settings
+    db.commit()
+
+    return {"status": "ok", "step_id": request.step_id}
+
+
+@router.post("/onboarding/dismiss")
+async def dismiss_onboarding(
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db)
+):
+    """Dismiss the onboarding wizard."""
+    org = ctx.organization
+    ensure_default_settings(org)
+
+    settings = dict(org.settings)
+    onboarding = dict(settings.get("onboarding", {}))
+    onboarding["wizard_dismissed"] = True
+    settings["onboarding"] = onboarding
+    org.settings = settings
+    db.commit()
+
+    return {"status": "ok"}

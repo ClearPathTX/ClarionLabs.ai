@@ -40,7 +40,7 @@ const SERVICE_META: Record<string, {
   description: string
   connectionType: 'oauth' | 'api_key' | 'token'
   oauthService?: 'google-ads' | 'meta-ads' | 'salesforce'
-  autoConnected?: boolean  // true = auto-created alongside another service (no standalone Connect button)
+  autoConnected?: boolean
 }> = {
   google_ads: {
     name: 'Google Ads',
@@ -111,7 +111,11 @@ const timeAgo = (dateString: string): string => {
   return `${months}mo ago`
 }
 
-export const SaaSConnections = () => {
+/**
+ * Embeddable connections panel — no page wrapper / header.
+ * Used inline in the Admin Console "Connections" tab.
+ */
+export const ConnectionsPanel = () => {
   const navigate = useNavigate()
   const [status, setStatus] = useState<ConnectionStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -259,7 +263,6 @@ export const SaaSConnections = () => {
       setShowMetaModal(false)
       setMetaToken('')
       setMetaReconnectId(null)
-      // Redirect to account picker with connection_id so the right connection is used
       navigate(`/saas/meta-accounts?connected=true&count=${result.accounts.length}&connection_id=${result.connection_id}`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to connect Meta Ads'
@@ -271,247 +274,206 @@ export const SaaSConnections = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-navy-900 flex items-center justify-center">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 text-cyan-500 animate-spin mx-auto mb-3" />
-          <p className="text-gray-500 text-sm">Loading connections...</p>
-        </div>
+      <div className="flex items-center justify-center py-16">
+        <div className="w-10 h-10 border-4 border-cyan-500 border-t-transparent rounded-full animate-spin" />
       </div>
     )
   }
 
-  const totalConnections = status?.connections?.length || 0
-
   return (
-    <div className="min-h-screen bg-navy-900">
-      {/* Header */}
-      <div className="border-b border-navy-700/50 bg-navy-900/80 backdrop-blur-md sticky top-0 z-10">
-        <div className="max-w-3xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => navigate('/saas/dashboard')}
-                className="p-1.5 rounded-lg hover:bg-navy-800 transition-colors"
-              >
-                <ArrowLeft className="w-5 h-5 text-gray-500" />
-              </button>
-              <div>
-                <h1 className="text-lg font-semibold text-white">Connections</h1>
-                <p className="text-xs text-gray-500">
-                  {totalConnections > 0
-                    ? `${totalConnections} service${totalConnections !== 1 ? 's' : ''} connected`
-                    : 'Connect your marketing platforms'}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={loadStatus}
-                className="p-2 rounded-lg hover:bg-navy-800 transition-colors text-gray-500 hover:text-gray-300"
-              >
-                <RefreshCw className="w-4 h-4" />
-              </button>
-              <SaaSProfileButton />
-            </div>
+    <>
+      {/* Error */}
+      {error && (
+        <div className="mb-6 flex items-start gap-3 p-4 rounded-xl bg-red-500/5 border border-red-500/20">
+          <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm text-red-400 font-medium">Connection Error</p>
+            <p className="text-xs text-red-400/70 mt-0.5">{error}</p>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Content */}
-      <div className="max-w-3xl mx-auto px-6 py-8">
-        {/* Error */}
-        {error && (
-          <div className="mb-6 flex items-start gap-3 p-4 rounded-xl bg-red-500/5 border border-red-500/20">
-            <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm text-red-400 font-medium">Connection Error</p>
-              <p className="text-xs text-red-400/70 mt-0.5">{error}</p>
-            </div>
-          </div>
-        )}
+      {/* Services */}
+      <div className="space-y-4">
+        {SERVICE_ORDER.map(serviceKey => {
+          const meta = SERVICE_META[serviceKey]
+          const connections = getConnectionsByService(serviceKey)
+          const hasConnections = connections.length > 0
 
-        {/* Services */}
-        <div className="space-y-4">
-          {SERVICE_ORDER.map(serviceKey => {
-            const meta = SERVICE_META[serviceKey]
-            const connections = getConnectionsByService(serviceKey)
-            const hasConnections = connections.length > 0
-
-            return (
-              <div key={serviceKey} className="rounded-xl border border-navy-700/40 bg-navy-800/20 overflow-hidden">
-                {/* Service Row */}
-                <div className="flex items-center gap-4 px-5 py-4">
-                  <div className={`p-2.5 rounded-xl ${meta.bgColor} ${meta.color}`}>
-                    {meta.icon}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-medium text-white text-[15px]">{meta.name}</h3>
-                      {hasConnections && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
-                          <Circle className="w-1.5 h-1.5 fill-green-400" />
-                          Active
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-500 mt-0.5">{meta.description}</p>
-                  </div>
-                  {!hasConnections && !meta.autoConnected && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => handleConnect(serviceKey)}
-                      disabled={connectingService === serviceKey}
-                      className="text-xs"
-                    >
-                      {connectingService === serviceKey ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
-                      ) : (
-                        <Plus className="w-3.5 h-3.5 mr-1.5" />
-                      )}
-                      Connect
-                    </Button>
-                  )}
-                  {!hasConnections && meta.autoConnected && (
-                    <span className="text-[11px] text-gray-600">Auto-connects with Google Ads</span>
-                  )}
+          return (
+            <div key={serviceKey} className="rounded-xl border border-navy-700/40 bg-navy-800/20 overflow-hidden">
+              {/* Service Row */}
+              <div className="flex items-center gap-4 px-5 py-4">
+                <div className={`p-2.5 rounded-xl ${meta.bgColor} ${meta.color}`}>
+                  {meta.icon}
                 </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-medium text-white text-[15px]">{meta.name}</h3>
+                    {hasConnections && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-green-500/10 text-green-400 border border-green-500/20">
+                        <Circle className="w-1.5 h-1.5 fill-green-400" />
+                        Active
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-0.5">{meta.description}</p>
+                </div>
+                {!hasConnections && !meta.autoConnected && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => handleConnect(serviceKey)}
+                    disabled={connectingService === serviceKey}
+                    className="text-xs"
+                  >
+                    {connectingService === serviceKey ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5 mr-1.5" />
+                    )}
+                    Connect
+                  </Button>
+                )}
+                {!hasConnections && meta.autoConnected && (
+                  <span className="text-[11px] text-gray-600">Auto-connects with Google Ads</span>
+                )}
+              </div>
 
-                {/* Connected accounts */}
-                {hasConnections && (
-                  <div className="border-t border-navy-700/30">
-                    {connections.map((conn, idx) => {
-                      const isExpanded = expandedConnections.has(conn.id)
-                      const hasAccounts = conn.discovered_accounts && conn.discovered_accounts.length > 0
-                      const connLabel = conn.label || conn.account_name || conn.account_id || 'Connected'
+              {/* Connected accounts */}
+              {hasConnections && (
+                <div className="border-t border-navy-700/30">
+                  {connections.map((conn, idx) => {
+                    const isExpanded = expandedConnections.has(conn.id)
+                    const hasAccounts = conn.discovered_accounts && conn.discovered_accounts.length > 0
+                    const connLabel = conn.label || conn.account_name || conn.account_id || 'Connected'
 
-                      return (
-                        <div key={conn.id}>
-                          {idx > 0 && <div className="mx-5 border-t border-navy-700/20" />}
-                          <div className="px-5 py-3.5">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0 flex-1">
-                                {/* Connection name + health */}
-                                <div className="flex items-center gap-2 mb-1">
-                                  <div className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                                    conn.healthy ? 'bg-green-400' : conn.connected ? 'bg-yellow-400' : 'bg-red-400'
-                                  }`} />
-                                  <span className="text-sm font-medium text-white truncate">
-                                    {connLabel}
-                                  </span>
-                                </div>
-
-                                {/* Account ID + metadata row */}
-                                <div className="flex items-center gap-2 ml-4 flex-wrap">
-                                  {conn.account_id && (
-                                    <span className="text-[11px] font-mono text-gray-500 bg-navy-700/40 px-1.5 py-0.5 rounded">
-                                      {conn.account_id}
-                                    </span>
-                                  )}
-                                  {conn.connected_at && (
-                                    <span className="text-[11px] text-gray-600">
-                                      {timeAgo(conn.connected_at)}
-                                    </span>
-                                  )}
-                                  {hasAccounts && (
-                                    <button
-                                      onClick={() => toggleExpanded(conn.id)}
-                                      className="inline-flex items-center gap-0.5 text-[11px] text-cyan-500 hover:text-cyan-400 transition-colors"
-                                    >
-                                      {conn.discovered_accounts_count} account{conn.discovered_accounts_count !== 1 ? 's' : ''}
-                                      {isExpanded ? (
-                                        <ChevronDown className="w-3 h-3" />
-                                      ) : (
-                                        <ChevronRight className="w-3 h-3" />
-                                      )}
-                                    </button>
-                                  )}
-                                  {conn.error_message && (
-                                    <span className="text-[11px] text-red-400 truncate max-w-[200px]">
-                                      {conn.error_message}
-                                    </span>
-                                  )}
-                                </div>
+                    return (
+                      <div key={conn.id}>
+                        {idx > 0 && <div className="mx-5 border-t border-navy-700/20" />}
+                        <div className="px-5 py-3.5">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              {/* Connection name + health */}
+                              <div className="flex items-center gap-2 mb-1">
+                                <div className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                                  conn.healthy ? 'bg-green-400' : conn.connected ? 'bg-yellow-400' : 'bg-red-400'
+                                }`} />
+                                <span className="text-sm font-medium text-white truncate">
+                                  {connLabel}
+                                </span>
                               </div>
 
-                              {/* Actions (hidden for auto-connected services) */}
-                              {!meta.autoConnected && (
-                                <div className="flex items-center gap-1 flex-shrink-0">
+                              {/* Account ID + metadata row */}
+                              <div className="flex items-center gap-2 ml-4 flex-wrap">
+                                {conn.account_id && (
+                                  <span className="text-[11px] font-mono text-gray-500 bg-navy-700/40 px-1.5 py-0.5 rounded">
+                                    {conn.account_id}
+                                  </span>
+                                )}
+                                {conn.connected_at && (
+                                  <span className="text-[11px] text-gray-600">
+                                    {timeAgo(conn.connected_at)}
+                                  </span>
+                                )}
+                                {hasAccounts && (
                                   <button
-                                    onClick={() => handleConnect(serviceKey, conn.id)}
-                                    disabled={connectingService === serviceKey}
-                                    className="p-1.5 rounded-lg text-gray-600 hover:text-gray-300 hover:bg-navy-700/50 transition-colors disabled:opacity-40"
-                                    title="Reconnect"
+                                    onClick={() => toggleExpanded(conn.id)}
+                                    className="inline-flex items-center gap-0.5 text-[11px] text-cyan-500 hover:text-cyan-400 transition-colors"
                                   >
-                                    {connectingService === serviceKey ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    {conn.discovered_accounts_count} account{conn.discovered_accounts_count !== 1 ? 's' : ''}
+                                    {isExpanded ? (
+                                      <ChevronDown className="w-3 h-3" />
                                     ) : (
-                                      <RefreshCw className="w-3.5 h-3.5" />
+                                      <ChevronRight className="w-3 h-3" />
                                     )}
                                   </button>
-                                  <button
-                                    onClick={() => handleDisconnect(serviceKey, conn.id, conn.label || conn.account_name)}
-                                    disabled={disconnectingId === conn.id}
-                                    className="p-1.5 rounded-lg text-gray-600 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-40"
-                                    title="Disconnect"
-                                  >
-                                    {disconnectingId === conn.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                </div>
-                              )}
+                                )}
+                                {conn.error_message && (
+                                  <span className="text-[11px] text-red-400 truncate max-w-[200px]">
+                                    {conn.error_message}
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
-                            {/* Expanded accounts list */}
-                            {isExpanded && hasAccounts && (
-                              <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
-                                {conn.discovered_accounts.map(acct => (
-                                  <div key={acct.id} className="flex items-center gap-2 py-1 text-xs">
-                                    <div className="w-1 h-1 rounded-full bg-green-500/60 flex-shrink-0" />
-                                    <span className="text-gray-300">{acct.name || acct.id}</span>
-                                    {acct.name && (
-                                      <span className="text-gray-600 font-mono text-[10px] ml-auto">{acct.id}</span>
-                                    )}
-                                  </div>
-                                ))}
+                            {/* Actions (hidden for auto-connected services) */}
+                            {!meta.autoConnected && (
+                              <div className="flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  onClick={() => handleConnect(serviceKey, conn.id)}
+                                  disabled={connectingService === serviceKey}
+                                  className="p-1.5 rounded-lg text-gray-600 hover:text-gray-300 hover:bg-navy-700/50 transition-colors disabled:opacity-40"
+                                  title="Reconnect"
+                                >
+                                  {connectingService === serviceKey ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <RefreshCw className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  onClick={() => handleDisconnect(serviceKey, conn.id, conn.label || conn.account_name)}
+                                  disabled={disconnectingId === conn.id}
+                                  className="p-1.5 rounded-lg text-gray-600 hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-40"
+                                  title="Disconnect"
+                                >
+                                  {disconnectingId === conn.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
                               </div>
                             )}
                           </div>
+
+                          {/* Expanded accounts list */}
+                          {isExpanded && hasAccounts && (
+                            <div className="mt-3 ml-4 pl-3 border-l-2 border-navy-700/30 space-y-0.5">
+                              {conn.discovered_accounts.map(acct => (
+                                <div key={acct.id} className="flex items-center gap-2 py-1 text-xs">
+                                  <div className="w-1 h-1 rounded-full bg-green-500/60 flex-shrink-0" />
+                                  <span className="text-gray-300">{acct.name || acct.id}</span>
+                                  {acct.name && (
+                                    <span className="text-gray-600 font-mono text-[10px] ml-auto">{acct.id}</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )
-                    })}
-
-                    {/* Add another connection (not for auto-connected services) */}
-                    {!meta.autoConnected && (
-                      <div className="border-t border-navy-700/20 px-5 py-2.5">
-                        <button
-                          onClick={() => handleConnect(serviceKey)}
-                          disabled={connectingService === serviceKey}
-                          className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-cyan-400 transition-colors disabled:opacity-40"
-                        >
-                          <Plus className="w-3 h-3" />
-                          Add connection
-                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
+                    )
+                  })}
 
-        {/* Help */}
-        <div className="mt-8 px-5 py-4 rounded-xl bg-navy-800/20 border border-navy-700/20">
-          <p className="text-xs text-gray-500 leading-relaxed">
-            Connect multiple accounts per service. Meta Ads uses System User tokens (permanent).
-            Salesforce and Google Ads use OAuth with auto-refreshing tokens. Each connection
-            can be reconnected or removed independently.
-          </p>
-        </div>
+                  {/* Add another connection (not for auto-connected services) */}
+                  {!meta.autoConnected && (
+                    <div className="border-t border-navy-700/20 px-5 py-2.5">
+                      <button
+                        onClick={() => handleConnect(serviceKey)}
+                        disabled={connectingService === serviceKey}
+                        className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-cyan-400 transition-colors disabled:opacity-40"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add connection
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Help */}
+      <div className="mt-8 px-5 py-4 rounded-xl bg-navy-800/20 border border-navy-700/20">
+        <p className="text-xs text-gray-500 leading-relaxed">
+          Connect multiple accounts per service. Meta Ads uses System User tokens (permanent).
+          Salesforce and Google Ads use OAuth with auto-refreshing tokens. Each connection
+          can be reconnected or removed independently.
+        </p>
       </div>
 
       {/* CTM Credentials Modal */}
@@ -746,6 +708,41 @@ export const SaaSConnections = () => {
           </div>
         </div>
       )}
+    </>
+  )
+}
+
+/**
+ * Full-page connections view (standalone /saas/connections route)
+ */
+export const SaaSConnections = () => {
+  const navigate = useNavigate()
+
+  return (
+    <div className="min-h-screen bg-navy-900">
+      <div className="border-b border-navy-700/50 bg-navy-900/80 backdrop-blur-md sticky top-0 z-10">
+        <div className="max-w-3xl mx-auto px-6 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => navigate('/saas/dashboard')}
+                className="p-1.5 rounded-lg hover:bg-navy-800 transition-colors"
+              >
+                <ArrowLeft className="w-5 h-5 text-gray-500" />
+              </button>
+              <div>
+                <h1 className="text-lg font-semibold text-white">Connections</h1>
+                <p className="text-xs text-gray-500">Manage your marketing platform connections</p>
+              </div>
+            </div>
+            <SaaSProfileButton />
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-3xl mx-auto px-6 py-8">
+        <ConnectionsPanel />
+      </div>
     </div>
   )
 }

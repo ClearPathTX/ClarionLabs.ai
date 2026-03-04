@@ -1,0 +1,2 @@
+This directory stores generated load test reports (HTML, CSV, logs).
+All generated files are gitignored.

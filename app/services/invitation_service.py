@@ -1,0 +1,184 @@
+"""
+Team Invitation Service
+
+Handles invitation CRUD, token generation, acceptance, and revocation.
+"""
+import secrets
+from datetime import datetime, timedelta
+from typing import Optional
+
+from loguru import logger
+from sqlalchemy.orm import Session
+
+from app.models.sqlalchemy_models import (
+    Organization, OrganizationMember, OrganizationInvitation, User
+)
+
+
+INVITATION_EXPIRY_DAYS = 7
+
+
+def _generate_token() -> str:
+    """Generate a secure 64-char hex token for invitation links."""
+    return secrets.token_hex(32)
+
+
+def create_invitation(
+    db: Session,
+    org_id: str,
+    email: str,
+    role: str,
+    invited_by_user_id: int,
+) -> OrganizationInvitation:
+    """
+    Create a new invitation for a team member.
+
+    Raises ValueError if the email is already an active member or has a pending invitation.
+    """
+    email = email.strip().lower()
+
+    # Check if already a member
+    existing_user = db.query(User).filter(User.email == email).first()
+    if existing_user:
+        existing_member = db.query(OrganizationMember).filter(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.user_id == existing_user.id,
+            OrganizationMember.status == 'active',
+        ).first()
+        if existing_member:
+            raise ValueError(f"{email} is already a member of this organization")
+
+    # Check for existing pending invitation
+    existing_invite = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.organization_id == org_id,
+        OrganizationInvitation.email == email,
+        OrganizationInvitation.status == 'pending',
+    ).first()
+    if existing_invite:
+        raise ValueError(f"A pending invitation already exists for {email}")
+
+    if role not in ('admin', 'member', 'viewer'):
+        raise ValueError(f"Invalid role: {role}")
+
+    invitation = OrganizationInvitation(
+        organization_id=org_id,
+        invited_by_user_id=invited_by_user_id,
+        email=email,
+        role=role,
+        token=_generate_token(),
+        status='pending',
+        expires_at=datetime.utcnow() + timedelta(days=INVITATION_EXPIRY_DAYS),
+    )
+    db.add(invitation)
+    db.flush()
+
+    logger.info(f"Created invitation {invitation.id} for {email} to org {org_id}")
+    return invitation
+
+
+def accept_invitation(
+    db: Session,
+    token: str,
+    user: Optional[User] = None,
+) -> OrganizationMember:
+    """
+    Accept an invitation by token.
+
+    If user is provided, uses that user. Otherwise the caller must handle
+    user creation before calling this function.
+
+    Returns the created OrganizationMember.
+    Raises ValueError if the token is invalid, expired, or already used.
+    """
+    invitation = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.token == token,
+    ).first()
+
+    if not invitation:
+        raise ValueError("Invalid invitation token")
+
+    if invitation.status != 'pending':
+        raise ValueError(f"Invitation has already been {invitation.status}")
+
+    if invitation.expires_at < datetime.utcnow():
+        invitation.status = 'expired'
+        db.flush()
+        raise ValueError("Invitation has expired")
+
+    if not user:
+        raise ValueError("User must be provided to accept invitation")
+
+    # Check if already a member
+    existing_member = db.query(OrganizationMember).filter(
+        OrganizationMember.organization_id == invitation.organization_id,
+        OrganizationMember.user_id == user.id,
+        OrganizationMember.status == 'active',
+    ).first()
+    if existing_member:
+        invitation.status = 'accepted'
+        invitation.accepted_at = datetime.utcnow()
+        db.flush()
+        return existing_member
+
+    # Create membership
+    import uuid
+    member = OrganizationMember(
+        id=str(uuid.uuid4()),
+        organization_id=invitation.organization_id,
+        user_id=user.id,
+        role=invitation.role,
+        status='active',
+    )
+    db.add(member)
+
+    invitation.status = 'accepted'
+    invitation.accepted_at = datetime.utcnow()
+    db.flush()
+
+    logger.info(
+        f"Invitation {invitation.id} accepted by user {user.id} "
+        f"for org {invitation.organization_id} as {invitation.role}"
+    )
+    return member
+
+
+def revoke_invitation(
+    db: Session,
+    invitation_id: str,
+    org_id: str,
+) -> OrganizationInvitation:
+    """
+    Revoke a pending invitation.
+
+    Raises ValueError if the invitation doesn't exist or is not pending.
+    """
+    invitation = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.id == invitation_id,
+        OrganizationInvitation.organization_id == org_id,
+    ).first()
+
+    if not invitation:
+        raise ValueError("Invitation not found")
+
+    if invitation.status != 'pending':
+        raise ValueError(f"Cannot revoke invitation with status '{invitation.status}'")
+
+    invitation.status = 'revoked'
+    db.flush()
+
+    logger.info(f"Revoked invitation {invitation.id}")
+    return invitation
+
+
+def list_invitations(
+    db: Session,
+    org_id: str,
+    status_filter: Optional[str] = None,
+) -> list:
+    """List invitations for an organization, optionally filtered by status."""
+    query = db.query(OrganizationInvitation).filter(
+        OrganizationInvitation.organization_id == org_id,
+    )
+    if status_filter:
+        query = query.filter(OrganizationInvitation.status == status_filter)
+    return query.order_by(OrganizationInvitation.created_at.desc()).all()

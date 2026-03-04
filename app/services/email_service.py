@@ -535,5 +535,105 @@ You can now log in with your new password.
         return self.send_email(to_email, subject, body_html, body_text)
 
 
+    def send_trial_expiring_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+        days_remaining: int
+    ) -> bool:
+        """Send trial expiration warning email."""
+        subject = f"Your ClarionLabs.AI trial expires in {days_remaining} day{'s' if days_remaining != 1 else ''}"
+        body_html = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <h2 style="color: #0891b2;">Your Free Trial is Ending Soon</h2>
+            <p>Hi {user_name},</p>
+            <p>Your ClarionLabs.AI free trial for <strong>{org_name}</strong> expires in
+            <strong>{days_remaining} day{'s' if days_remaining != 1 else ''}</strong>.</p>
+            <p>To keep your campaigns optimized and your data flowing, upgrade to the Standard plan today.</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{self._frontend_url}/saas/admin?tab=billing"
+                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                          font-weight: bold; display: inline-block;">
+                    Upgrade Now — $500/mo
+                </a>
+            </div>
+            <p style="color: #6b7280; font-size: 14px;">
+                After your trial ends, you'll still be able to view your data but won't be able to
+                create or modify records until you upgrade.
+            </p>
+            <p>- The ClarionLabs.AI Team</p>
+        </div>
+        """
+        return self.send_email(to_email, subject, body_html)
+
+    def send_trial_expired_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Send trial expired notification email."""
+        subject = "Your ClarionLabs.AI free trial has expired"
+        body_html = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <h2 style="color: #ef4444;">Your Free Trial Has Expired</h2>
+            <p>Hi {user_name},</p>
+            <p>Your ClarionLabs.AI free trial for <strong>{org_name}</strong> has expired.</p>
+            <p>Your data is safe — you can still log in and view everything. However, creating or
+            modifying records is paused until you upgrade.</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{self._frontend_url}/saas/admin?tab=billing"
+                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                          font-weight: bold; display: inline-block;">
+                    Upgrade Now — $500/mo
+                </a>
+            </div>
+            <p>- The ClarionLabs.AI Team</p>
+        </div>
+        """
+        return self.send_email(to_email, subject, body_html)
+
+    def send_invitation_email(
+        self,
+        to_email: str,
+        org_name: str,
+        inviter_name: str,
+        role: str,
+        accept_url: str,
+    ) -> bool:
+        """Send team invitation email."""
+        subject = f"You've been invited to join {org_name} on ClarionLabs.AI"
+        body_html = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <h2 style="color: #0891b2;">You're Invited!</h2>
+            <p>Hi there,</p>
+            <p><strong>{inviter_name}</strong> has invited you to join <strong>{org_name}</strong>
+            on ClarionLabs.AI as a <strong>{role}</strong>.</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <a href="{accept_url}"
+                   style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                          padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                          font-weight: bold; display: inline-block;">
+                    Accept Invitation
+                </a>
+            </div>
+            <p style="color: #6b7280; font-size: 14px;">
+                This invitation expires in 7 days. If you didn't expect this email, you can ignore it.
+            </p>
+            <p>- The ClarionLabs.AI Team</p>
+        </div>
+        """
+        return self.send_email(to_email, subject, body_html)
+
+    @property
+    def _frontend_url(self) -> str:
+        """Get frontend URL from settings."""
+        from app.core.config import settings
+        return settings.FRONTEND_URL
+
+
 # Singleton instance
 email_service = EmailService()

@@ -23,9 +23,18 @@ from app.models.sqlalchemy_models import User, Organization, OrganizationMember,
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
 
 # Configuration
-STRIPE_PRICE_ID = os.getenv("STRIPE_PRICE_ID")
+STRIPE_PRICE_ID_STANDARD = os.getenv("STRIPE_PRICE_ID_STANDARD") or os.getenv("STRIPE_PRICE_ID")
 STRIPE_SUCCESS_URL = os.getenv("STRIPE_SUCCESS_URL", "http://localhost:5173/saas/billing/success")
 STRIPE_CANCEL_URL = os.getenv("STRIPE_CANCEL_URL", "http://localhost:5173/saas/register?canceled=true")
+
+# Add-on module price IDs
+STRIPE_PRICE_ID_BEN = os.getenv("STRIPE_PRICE_ID_BEN")
+STRIPE_PRICE_ID_MEDIA_GENERATOR = os.getenv("STRIPE_PRICE_ID_MEDIA_GENERATOR")
+
+ADD_ON_PRICE_MAP = {
+    "ben": STRIPE_PRICE_ID_BEN,
+    "media_generator": STRIPE_PRICE_ID_MEDIA_GENERATOR,
+}
 
 
 class StripeService:
@@ -63,31 +72,46 @@ class StripeService:
         user: User,
         org: Organization,
         success_url: Optional[str] = None,
-        cancel_url: Optional[str] = None
+        cancel_url: Optional[str] = None,
+        add_on: Optional[str] = None,
     ) -> stripe.checkout.Session:
         """
-        Create a Stripe Checkout session for subscription signup.
+        Create a Stripe Checkout session for subscription signup or add-on purchase.
 
         Args:
             user: The User starting checkout
             org: The Organization being billed
             success_url: Override success redirect URL
             cancel_url: Override cancel redirect URL
+            add_on: Optional add-on module key ("ben", "media_generator")
 
         Returns:
             stripe.checkout.Session object with URL to redirect to
         """
-        logger.info(f"Creating checkout session for org: {org.id} (user: {user.id})")
+        logger.info(f"Creating checkout session for org: {org.id} (user: {user.id}, add_on={add_on})")
 
         if not org.stripe_customer_id:
             raise ValueError("Organization does not have a Stripe customer ID")
+
+        # Determine price ID and checkout type
+        if add_on:
+            price_id = ADD_ON_PRICE_MAP.get(add_on)
+            if not price_id:
+                raise ValueError(f"Unknown add-on module: {add_on}")
+            checkout_type = "add_on"
+        else:
+            price_id = STRIPE_PRICE_ID_STANDARD
+            checkout_type = "subscription"
+
+        if not price_id:
+            raise ValueError("Stripe price ID not configured")
 
         session = stripe.checkout.Session.create(
             customer=org.stripe_customer_id,
             payment_method_types=["card"],
             line_items=[
                 {
-                    "price": STRIPE_PRICE_ID,
+                    "price": price_id,
                     "quantity": 1,
                 }
             ],
@@ -97,6 +121,8 @@ class StripeService:
             metadata={
                 "organization_id": org.id,
                 "user_id": str(user.id),
+                "checkout_type": checkout_type,
+                "add_on": add_on or "",
             },
             subscription_data={
                 "metadata": {
@@ -106,7 +132,7 @@ class StripeService:
             allow_promotion_codes=True,
         )
 
-        logger.info(f"Created checkout session: {session.id} for org: {org.id}")
+        logger.info(f"Created checkout session: {session.id} for org: {org.id} (type={checkout_type})")
         return session
 
     @staticmethod
@@ -255,13 +281,25 @@ def handle_checkout_completed(
     subscription = stripe.Subscription.retrieve(subscription_id)
 
     # Update organization
-    org.stripe_subscription_id = subscription_id
-    org.subscription_tier = "professional"
-    org.subscription_status = "active"
-    org.subscription_current_period_end = datetime.fromtimestamp(
-        subscription.current_period_end
-    )
-    org.trial_ends_at = None
+    # Detect if this was an add-on checkout or main subscription
+    checkout_type = (session.metadata or {}).get("checkout_type", "subscription")
+    add_on_key = (session.metadata or {}).get("add_on", "")
+
+    if checkout_type == "add_on" and add_on_key:
+        # Enable the add-on module on the org
+        current_add_ons = org.add_ons or {}
+        current_add_ons[add_on_key] = True
+        org.add_ons = current_add_ons
+        logger.info(f"Enabled add-on '{add_on_key}' for org {org.id}")
+    else:
+        # Main subscription activation
+        org.stripe_subscription_id = subscription_id
+        org.subscription_tier = "standard"
+        org.subscription_status = "active"
+        org.subscription_current_period_end = datetime.fromtimestamp(
+            subscription.current_period_end
+        )
+        org.trial_ends_at = None
 
     _log_billing_event(
         db, org, event,
