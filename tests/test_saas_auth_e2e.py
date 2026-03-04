@@ -96,6 +96,7 @@ _REG_PAYLOAD = {
     "company_name": "Test Corp",
     "first_name": "Jane",
     "last_name": "Doe",
+    "baa_accepted": False,
 }
 
 
@@ -309,6 +310,15 @@ class TestAuthErrorPaths:
         resp = client.post("/saas/register", json={"email": "a@b.com"})
         assert resp.status_code == 422
 
+    @pytest.mark.skip(reason="Email verification not yet enforced at login — see ClickUp 86e00ha5p")
+    def test_login_unverified_email_rejected(self, client, registered_user):
+        """Login with unverified email should return 403 (ticket scenario #8)."""
+        resp = client.post("/saas/login", json={
+            "email": registered_user["email"],
+            "password": registered_user["password"],
+        })
+        assert resp.status_code == 403
+
     def test_login_wrong_password(self, client, registered_user):
         resp = client.post("/saas/login", json={
             "email": registered_user["email"],
@@ -322,6 +332,20 @@ class TestAuthErrorPaths:
             "password": "anything",
         })
         assert resp.status_code == 401
+
+    def test_login_error_no_info_leakage(self, client, registered_user):
+        """Wrong password and nonexistent email must return identical error responses
+        to prevent email enumeration (ticket scenario #9)."""
+        wrong_pw = client.post("/saas/login", json={
+            "email": registered_user["email"],
+            "password": "WrongPassword999!",
+        })
+        no_user = client.post("/saas/login", json={
+            "email": "nobody@nowhere.com",
+            "password": "anything",
+        })
+        assert wrong_pw.status_code == no_user.status_code == 401
+        assert wrong_pw.json()["detail"] == no_user.json()["detail"]
 
     def test_login_inactive_user(self, client, db_session, registered_user):
         user = db_session.query(User).filter(
@@ -340,6 +364,23 @@ class TestAuthErrorPaths:
     def test_refresh_with_invalid_token(self, client):
         resp = client.post("/saas/refresh", json={
             "refresh_token": "completely-bogus-token",
+        })
+        assert resp.status_code == 401
+
+    def test_refresh_with_expired_token(self, client, db_session, registered_user):
+        """Expired refresh token returns 401 (ticket scenario #12)."""
+        # Set the refresh token's expiry to the past
+        from app.core.saas_security import hash_refresh_token
+        token_hash = hash_refresh_token(registered_user["refresh_token"])
+        refresh_row = db_session.query(SaaSRefreshToken).filter(
+            SaaSRefreshToken.token_hash == token_hash,
+        ).first()
+        assert refresh_row is not None, "Refresh token not found in DB"
+        refresh_row.expires_at = datetime.utcnow() - timedelta(hours=1)
+        db_session.commit()
+
+        resp = client.post("/saas/refresh", json={
+            "refresh_token": registered_user["refresh_token"],
         })
         assert resp.status_code == 401
 
