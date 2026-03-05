@@ -570,7 +570,7 @@ class ClaudeService:
 
                 if summary.get('total_calls') is not None:
                     context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
-                    context_parts.append(f"- Total Calls: {summary.get('total_calls', 0)}\n")
+                    context_parts.append(f"- Qualified Calls (inbound, >30s): {summary.get('total_calls', 0)}\n")
                     context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
                 context_parts.append("\n")
 
@@ -811,8 +811,14 @@ class ClaudeService:
         # Add call data if present
         if "call_data" in context_data:
             calls = context_data["call_data"]
+            qualified_calls = calls.get('total_calls', 0)
+            raw_calls = calls.get('raw_total_calls', 0)
+            threshold = calls.get('qualified_call_threshold_seconds', 30)
             context_parts.append("**CALL TRACKING DATA:**\n")
-            context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
+            context_parts.append(f"- Qualified Calls (inbound, >{threshold}s): {qualified_calls}\n")
+            if raw_calls and raw_calls != qualified_calls:
+                context_parts.append(f"- Raw Call Events (all types incl. outbound, forms, SMS): {raw_calls}\n")
+                context_parts.append(f"  (When reporting call volume, always use the Qualified Calls number)\n")
             context_parts.append(f"- Average Call Duration: {(calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
