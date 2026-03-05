@@ -47,6 +47,9 @@ class User(Base):
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
+    # Timezone preference for date range calculations in AI Analyst
+    timezone = Column(String(50), default="America/New_York", nullable=False)
+
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
     facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
@@ -472,6 +475,7 @@ class CallLevelData(Base):
     # DB column is 'searchterm' (no underscore) - map explicitly
     search_term = Column('searchterm', String, index=True)
     ctm_call_id = Column(String, index=True)
+    direction = Column(String)  # 'inbound', 'outbound', 'msg_inbound', 'msg_outbound', 'form', etc.
     utm_source = Column(String)
     utm_medium = Column(String)
     utm_campaign = Column(String)

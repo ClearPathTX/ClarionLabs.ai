@@ -550,13 +550,23 @@ class ClaudeService:
                 context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
 
                 context_parts.append("**GOOGLE ADS CAMPAIGN BREAKDOWN:**\n")
+                outlier_notes = []
                 for c in campaigns[:10]:
                     # SECURITY: Sanitize campaign name to prevent indirect prompt injection
                     safe_name = sanitize_context_data(c.get('campaign_name', 'Unknown'), 'campaign_name')
+                    cpa_flag = " ⚠️[CPA OUTLIER — EXCLUDED FROM AVERAGES]" if c.get('cpa_is_outlier') else ""
+                    ctr_flag = " ⚠️[CTR OUTLIER — BAD DATA, CAPPED AT 100%]" if c.get('ctr_is_outlier') else ""
                     context_parts.append(f"- {safe_name}: ")
                     context_parts.append(f"${c.get('cost', 0):,.2f} spend, ")
                     context_parts.append(f"{c.get('conversions', 0):.1f} conv, ")
-                    context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}\n")
+                    context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}{cpa_flag}{ctr_flag}\n")
+                    if c.get('cpa_is_outlier') or c.get('ctr_is_outlier'):
+                        outlier_notes.append(safe_name)
+                if outlier_notes:
+                    context_parts.append(
+                        f"\n⚠️ DATA QUALITY: {', '.join(outlier_notes)} flagged as statistical outliers. "
+                        f"Do NOT include their CPA in overall averages. Mention the data quality issue to the user.\n"
+                    )
                 context_parts.append("\n")
 
                 context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
@@ -589,9 +599,29 @@ class ClaudeService:
 
                 if summary.get('total_calls') is not None:
                     context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
-                    context_parts.append(f"- Total Calls: {summary.get('total_calls', 0)}\n")
+                    context_parts.append(f"- Qualified Calls (inbound, >30s): {summary.get('total_calls', 0)}\n")
                     context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
                 context_parts.append("\n")
+
+                # Warn Claude about any outlier campaigns so it doesn't silently average them in
+                outlier_campaigns = [
+                    c for c in campaign_perf
+                    if c.get('cpa_is_outlier') or c.get('ctr_is_outlier')
+                ]
+                if outlier_campaigns:
+                    context_parts.append("\n⚠️ DATA QUALITY WARNING:\n")
+                    for oc in outlier_campaigns:
+                        safe_oc_name = sanitize_context_data(oc.get('campaign_name', 'Unknown'), 'campaign_name')
+                        if oc.get('cpa_is_outlier'):
+                            context_parts.append(
+                                f"  - {safe_oc_name}: CPA=${oc.get('cpa', 0):,.2f} is a statistical outlier (>${5000:,}). "
+                                f"EXCLUDE from average CPA calculations. Flag this to the user.\n"
+                            )
+                        if oc.get('ctr_is_outlier'):
+                            context_parts.append(
+                                f"  - {safe_oc_name}: CTR was >100% (mathematically impossible, bad synced data). Capped at 100%.\n"
+                            )
+                    context_parts.append("\n")
 
                 context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
                 context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
@@ -810,8 +840,14 @@ class ClaudeService:
         # Add call data if present
         if "call_data" in context_data:
             calls = context_data["call_data"]
+            qualified_calls = calls.get('total_calls', 0)
+            raw_calls = calls.get('raw_total_calls', 0)
+            threshold = calls.get('qualified_call_threshold_seconds', 30)
             context_parts.append("**CALL TRACKING DATA:**\n")
-            context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
+            context_parts.append(f"- Qualified Calls (inbound, >{threshold}s): {qualified_calls}\n")
+            if raw_calls and raw_calls != qualified_calls:
+                context_parts.append(f"- Raw Call Events (all types incl. outbound, forms, SMS): {raw_calls}\n")
+                context_parts.append(f"  (When reporting call volume, always use the Qualified Calls number)\n")
             context_parts.append(f"- Average Call Duration: {(calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
@@ -985,6 +1021,27 @@ class ClaudeService:
                         f"When asked 'how many keywords have zero impressions', the answer is {total_zero_imp}.\n\n"
                     )
 
+                # Warn Claude about keyword-level outliers before the spend table
+                kw_outliers = [
+                    kw for kw in keywords
+                    if kw.get('cpa_is_outlier') or kw.get('ctr_is_outlier') or kw.get('cpc_is_outlier')
+                ]
+                if kw_outliers:
+                    context_parts.append("⚠️ KEYWORD DATA QUALITY FLAGS:\n")
+                    for kw in kw_outliers[:10]:
+                        safe_kw = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        flags = []
+                        if kw.get('cpa_is_outlier'):
+                            flags.append(f"CPA=${kw.get('cost_per_conversion', 0):,.2f} (outlier >${5000:,})")
+                        if kw.get('cpc_is_outlier'):
+                            flags.append(f"CPC=${kw.get('average_cpc', 0):.2f} (outlier >${500})")
+                        if kw.get('ctr_is_outlier'):
+                            flags.append("CTR was >100% (bad data, capped)")
+                        context_parts.append(
+                            f"  ⚠️ [{safe_kw} {kw.get('match_type', '')}]: {', '.join(flags)} — EXCLUDE from averages\n"
+                        )
+                    context_parts.append("\n")
+
                 # Show top 50 keywords by SPEND (includes all fields Claude needs for cost analysis)
                 top_keywords_spend = sorted(keywords, key=lambda k: k.get('cost', 0), reverse=True)[:50]
                 if top_keywords_spend:
@@ -994,6 +1051,8 @@ class ClaudeService:
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        if kw.get('cpa_is_outlier'):
+                            cpa_str += " ⚠️[OUTLIER]"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
