@@ -55,12 +55,14 @@ class FunnelFetcherMixin:
             spend = float(ads_row.cost_micros or 0) / 1_000_000 if ads_row else 0
             ga_conversions = float(ads_row.conversions or 0) if ads_row else 0
 
-            # Stage 2: Calls from call_level_data
+            # Stage 2: Qualified calls from call_level_data (inbound, >30s)
             calls_query = self.db.query(
                 func.count(CallLevelData.call_id).label("total_calls"),
             ).filter(
                 CallLevelData.call_datetime >= start_date,
                 CallLevelData.call_datetime <= end_date,
+                CallLevelData.direction == 'inbound',
+                CallLevelData.call_duration_seconds > 30,
             )
             if campaign_ids:
                 calls_query = calls_query.filter(CallLevelData.campaign_id.in_(campaign_ids))
