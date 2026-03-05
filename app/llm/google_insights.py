@@ -519,12 +519,12 @@ class GoogleInsightsMixin:
                 try:
                     ga4_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     ga4_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
@@ -545,12 +545,12 @@ class GoogleInsightsMixin:
                 try:
                     rep_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     rep_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     rep_data = self.rep_data_fetcher.fetch_comprehensive_rep_data(
@@ -569,12 +569,12 @@ class GoogleInsightsMixin:
                 try:
                     lp_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     lp_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     lp_attribution = self.ga4_fetcher.fetch_landing_page_attribution(

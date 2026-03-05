@@ -950,6 +950,29 @@ class MetaInsightsMixin:
                 {"value": "comparison", "label": "Compare data"},
             ]
 
+        elif parsed.ambiguity in ["timeout", "error", "parse_error"]:
+            clarification["options"] = [
+                {"value": "retry", "label": "Try again"},
+                {"value": "simplify", "label": "I'll simplify my question"},
+            ]
+
+        # Defensive guard: if facility ambiguity produced no real account options,
+        # don't return an unanswerable dialog — return a clear error instead.
+        real_options = [o for o in clarification["options"] if o.get("value") != "all"]
+        if parsed.ambiguity == "facility" and not real_options:
+            logger.warning("_build_clarification_response: facility ambiguity but no account options — returning error")
+            return {
+                "response": (
+                    "No Meta Ads accounts are connected to your organization. "
+                    "Please connect a Meta Ads account in Settings to use the AI Analyst."
+                ),
+                "needs_clarification": False,
+                "error": "no_accounts_connected",
+                "data_summary": None,
+                "parsed_query": parsed.to_dict(),
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+
         return {
             "response": None,
             "needs_clarification": True,
