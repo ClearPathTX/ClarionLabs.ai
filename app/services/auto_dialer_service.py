@@ -2061,30 +2061,30 @@ class AutoDialerService:
                 # answered webhook fires after AMD completes (with short 2.5s timeout)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
-                # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
+                # Timeout: Twilio fallback at 20 seconds (our app also cancels at 20s for retry logic)
                 "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD with SHORT timeout - detects machines quickly, transfers humans fast
+                # SYNC AMD - balanced timeout for accurate voicemail detection without losing humans
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 2500,  # 2.5 seconds max (default is 5s)
-                "machine_detection_speech_threshold": 1500,  # 1.5s of speech = human
-                "machine_detection_speech_end_threshold": 500,  # 0.5s silence after speech = done
-                "machine_detection_silence_timeout": 2500,  # 2.5s silence = machine/voicemail
+                "machine_detection_timeout": 3500,  # 3.5 seconds (was 2.5s - too aggressive, voicemails slipping through as 'unknown')
+                "machine_detection_speech_threshold": 2200,  # 2.2s of speech = voicemail greeting (was 1.5s)
+                "machine_detection_speech_end_threshold": 800,  # 0.8s silence after speech = determination done (was 0.5s)
+                "machine_detection_silence_timeout": 3500,  # 3.5s silence = machine/voicemail (was 2.5s)
             }
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):\n")
             sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
-            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):")
+            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):")
             logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - AMD timeout: 2.5 seconds (fast detection)")
-            logger.info(f"  - call timeout: 20 seconds (app cancels at 15s for retry)")
+            logger.info(f"  - AMD timeout: 3.5 seconds (balanced detection)")
+            logger.info(f"  - call timeout: 20 seconds (app cancels at 20s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
             sys.stderr.flush()
@@ -2147,19 +2147,19 @@ class AutoDialerService:
 
             self._state.last_call_at = datetime.utcnow()
 
-            # Schedule automatic cancellation after 15 seconds if not answered
-            # (15 seconds to allow ringing, then hang up before voicemail)
+            # Schedule automatic cancellation after 20 seconds if not answered
+            # (20 seconds to allow ringing - matches Twilio timeout; was 15s which canceled 49+ calls/session)
             import sys
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Creating timeout task for {call.sid} to {lead.phone_number}\n")
             sys.stderr.flush()
             # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
-            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 15, lead))
+            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 20, lead))
             # IMPORTANT: Store reference to prevent garbage collection and ensure proper cleanup
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created and tracked: {task}\n")
             sys.stderr.flush()
-            logger.info(f"[TIMEOUT] Scheduled 15-second timeout for call {call.sid}")
+            logger.info(f"[TIMEOUT] Scheduled 20-second timeout for call {call.sid}")
 
             logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
             return call_record
@@ -2201,7 +2201,7 @@ class AutoDialerService:
         """
         Cancel a call after timeout_seconds if it's still ringing (not answered).
 
-        This prevents calls from going to voicemail. If the call rings for 15+ seconds,
+        This prevents calls from going to voicemail. If the call rings for 20+ seconds,
         we cancel it and trigger retry logic for immediate callback.
 
         Args:
@@ -3181,7 +3181,7 @@ class AutoDialerService:
             sys.stderr.flush()
 
         elif status in ["no-answer", "canceled"]:
-            # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
+            # Treat canceled (timeout after 20s app cancel or Twilio fallback) same as no-answer
             # This also handles iPhone spam screening rejections
 
             # LAYER 3: Detect iPhone screening (call answered but hung up quickly)

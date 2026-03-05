@@ -1,6 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, Suspense, lazy } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { saasApi } from '../../services/saasApi'
+import { DemoModeBanner } from './DemoModeBanner'
+
+const HelpWidget = lazy(() => import('./HelpWidget').then(m => ({ default: m.HelpWidget })))
 
 interface SaaSProtectedRouteProps {
   children: React.ReactNode
@@ -55,5 +58,13 @@ export const SaaSProtectedRoute = ({ children }: SaaSProtectedRouteProps) => {
     return <Navigate to="/saas/login" state={{ from: location.pathname }} replace />
   }
 
-  return <>{children}</>
+  return (
+    <>
+      <DemoModeBanner />
+      {children}
+      <Suspense fallback={null}>
+        <HelpWidget />
+      </Suspense>
+    </>
+  )
 }

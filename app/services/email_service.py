@@ -196,81 +196,159 @@ Manage your notification preferences in your account settings.
         user_name: str,
         summary_data: dict
     ) -> bool:
-        """
-        Send weekly performance digest email
-
-        Args:
-            to_email: Recipient email
-            user_name: User's full name
-            summary_data: Dictionary containing weekly summary metrics
-
-        Returns:
-            bool: True if sent successfully
-        """
+        """Send weekly performance digest email with KPIs, WoW changes, top campaigns, and AI analysis."""
         subject = "Your Weekly Campaign Performance Digest"
 
+        total_spend = summary_data.get('total_spend', 0)
+        total_conversions = summary_data.get('total_conversions', 0)
+        avg_roas = summary_data.get('avg_roas', 0)
+        total_clicks = summary_data.get('total_clicks', 0)
+        total_leads = summary_data.get('total_leads', 0)
+        total_admits = summary_data.get('total_admits', 0)
+        top_campaigns = summary_data.get('top_campaigns', [])
+        digest_text = summary_data.get('digest_text', '')
+
+        def _wow_badge(pct):
+            if pct is None:
+                return ""
+            color = "#10b981" if pct >= 0 else "#ef4444"
+            arrow = "\u2191" if pct >= 0 else "\u2193"
+            return (f'<span style="font-size: 12px; color: {color}; '
+                    f'font-weight: bold; margin-left: 6px;">'
+                    f'{arrow} {abs(pct):.1f}%</span>')
+
+        wow_spend = _wow_badge(summary_data.get('wow_spend'))
+        wow_conv = _wow_badge(summary_data.get('wow_conversions'))
+        wow_clicks = _wow_badge(summary_data.get('wow_clicks'))
+
+        # Top campaigns rows
+        campaigns_html = ""
+        if top_campaigns:
+            rows = ""
+            for tc in top_campaigns:
+                rows += f"""
+                <tr>
+                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
+                               color: #374151;">{tc['name']}</td>
+                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
+                               color: #374151; text-align: right;">{tc['conversions']:.1f}</td>
+                    <td style="padding: 8px 12px; border-bottom: 1px solid #e5e7eb; font-size: 13px;
+                               color: #374151; text-align: right;">${tc['spend']:,.2f}</td>
+                </tr>"""
+            campaigns_html = f"""
+            <div style="margin-top: 24px;">
+                <h3 style="color: #374151; font-size: 14px; text-transform: uppercase;
+                           letter-spacing: 0.5px; margin-bottom: 8px;">Top Campaigns</h3>
+                <table style="width: 100%; border-collapse: collapse; background: white;
+                              border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+                    <tr style="background: #f3f4f6;">
+                        <th style="padding: 8px 12px; text-align: left; font-size: 11px;
+                                   color: #6b7280; text-transform: uppercase;">Campaign</th>
+                        <th style="padding: 8px 12px; text-align: right; font-size: 11px;
+                                   color: #6b7280; text-transform: uppercase;">Conv.</th>
+                        <th style="padding: 8px 12px; text-align: right; font-size: 11px;
+                                   color: #6b7280; text-transform: uppercase;">Spend</th>
+                    </tr>
+                    {rows}
+                </table>
+            </div>"""
+
+        # AI analysis section
+        analysis_html = ""
+        if digest_text:
+            # Convert markdown-style headers/bullets to simple HTML
+            formatted = digest_text.replace("## ", "<h4 style='color: #06b6d4; margin: 12px 0 6px;'>")
+            formatted = formatted.replace("\n- ", "\n<br>\u2022 ")
+            analysis_html = f"""
+            <div style="margin-top: 24px; background: #f0f9ff; border-left: 4px solid #06b6d4;
+                        padding: 16px; border-radius: 0 8px 8px 0;">
+                <h3 style="color: #0891b2; font-size: 14px; margin: 0 0 8px 0;">AI Analysis</h3>
+                <div style="font-size: 13px; color: #374151; line-height: 1.7;">{formatted}</div>
+            </div>"""
+
+        # Leads section
+        leads_html = ""
+        if total_leads > 0:
+            leads_html = f"""
+            <div style="margin-top: 16px; display: flex; gap: 12px;">
+                <div style="flex: 1; background: white; border-radius: 8px; padding: 14px;
+                            box-shadow: 0 1px 3px rgba(0,0,0,0.08); text-align: center;">
+                    <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">New Leads</div>
+                    <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">{total_leads:,}</div>
+                </div>
+                <div style="flex: 1; background: white; border-radius: 8px; padding: 14px;
+                            box-shadow: 0 1px 3px rgba(0,0,0,0.08); text-align: center;">
+                    <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Admitted</div>
+                    <div style="font-size: 24px; font-weight: bold; color: #10b981;">{total_admits:,}</div>
+                </div>
+            </div>"""
+
         body_html = f"""
-        <html>
-            <head>
-                <style>
-                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
-                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-                    .header {{ background: linear-gradient(135deg, #667eea 0%, #06b6d4 100%);
-                              color: white; padding: 20px; border-radius: 8px 8px 0 0; }}
-                    .content {{ background: #f9fafb; padding: 20px; }}
-                    .metric-card {{ background: white; border-radius: 8px; padding: 15px; margin: 10px 0;
-                                   box-shadow: 0 1px 3px rgba(0,0,0,0.1); }}
-                    .metric-value {{ font-size: 28px; font-weight: bold; color: #667eea; }}
-                    .metric-label {{ font-size: 14px; color: #666; text-transform: uppercase; }}
-                    .footer {{ margin-top: 20px; padding: 20px; background: #1e293b; color: #94a3b8;
-                              border-radius: 0 0 8px 8px; font-size: 12px; text-align: center; }}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header">
-                        <h1 style="margin: 0;">Weekly Performance Digest</h1>
-                        <p style="margin: 5px 0 0 0; opacity: 0.9;">Your campaign summary for the past 7 days</p>
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                        padding: 30px; border-radius: 8px 8px 0 0; text-align: center;">
+                <h1 style="margin: 0; font-size: 22px;">Weekly Performance Digest</h1>
+                <p style="margin: 5px 0 0 0; opacity: 0.9; font-size: 14px;">
+                    Your campaign summary for the past 7 days
+                </p>
+            </div>
+            <div style="background: #f9fafb; padding: 24px; border-radius: 0 0 8px 8px;">
+                <p style="color: #374151;">Hi {user_name},</p>
+
+                <!-- KPI Cards Grid -->
+                <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px;">
+                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
+                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Total Spend</div>
+                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
+                            ${total_spend:,.2f}{wow_spend}
+                        </div>
                     </div>
-                    <div class="content">
-                        <p>Hi {user_name},</p>
-                        <p>Here's your weekly campaign performance summary:</p>
-
-                        <div class="metric-card">
-                            <div class="metric-label">Total Spend</div>
-                            <div class="metric-value">${summary_data.get('total_spend', 0):,.2f}</div>
+                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
+                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Conversions</div>
+                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
+                            {total_conversions:,.0f}{wow_conv}
                         </div>
-
-                        <div class="metric-card">
-                            <div class="metric-label">Total Conversions</div>
-                            <div class="metric-value">{summary_data.get('total_conversions', 0):,.0f}</div>
-                        </div>
-
-                        <div class="metric-card">
-                            <div class="metric-label">Average ROAS</div>
-                            <div class="metric-value">{summary_data.get('avg_roas', 0):.2f}x</div>
-                        </div>
-
-                        <div class="metric-card">
-                            <div class="metric-label">Total Clicks</div>
-                            <div class="metric-value">{summary_data.get('total_clicks', 0):,}</div>
-                        </div>
-
-                        <p style="margin-top: 20px;">
-                            <a href="https://your-app-domain.com/analytics"
-                               style="background: #667eea; color: white; padding: 12px 24px;
-                                      text-decoration: none; border-radius: 6px; display: inline-block;">
-                                View Full Analytics
-                            </a>
-                        </p>
                     </div>
-                    <div class="footer">
-                        <p>You're receiving this weekly digest because you have it enabled in your preferences.</p>
-                        <p>Manage your notification settings in your account.</p>
+                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
+                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">ROAS</div>
+                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
+                            {avg_roas:.2f}x
+                        </div>
+                    </div>
+                    <div style="flex: 1; min-width: 120px; background: white; border-radius: 8px;
+                                padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.08);">
+                        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Clicks</div>
+                        <div style="font-size: 24px; font-weight: bold; color: #06b6d4;">
+                            {total_clicks:,}{wow_clicks}
+                        </div>
                     </div>
                 </div>
-            </body>
-        </html>
+
+                {leads_html}
+                {campaigns_html}
+                {analysis_html}
+
+                <div style="text-align: center; margin: 30px 0 10px 0;">
+                    <a href="{self._frontend_url}/saas/dashboard"
+                       style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                              padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                              font-weight: bold; display: inline-block;">
+                        View Full Dashboard
+                    </a>
+                </div>
+
+                <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb;
+                            font-size: 12px; color: #9ca3af; text-align: center;">
+                    <p>ClarionLabs.AI \u2014 AI-Powered Marketing Analytics</p>
+                    <p>You're receiving this because weekly digests are enabled.
+                    <a href="{self._frontend_url}/saas/admin?tab=settings"
+                       style="color: #06b6d4;">Manage preferences</a></p>
+                </div>
+            </div>
+        </div>
         """
 
         body_text = f"""
@@ -280,14 +358,18 @@ Hi {user_name},
 
 Here's your weekly campaign performance summary:
 
-Total Spend: ${summary_data.get('total_spend', 0):,.2f}
-Total Conversions: {summary_data.get('total_conversions', 0):,.0f}
-Average ROAS: {summary_data.get('avg_roas', 0):.2f}x
-Total Clicks: {summary_data.get('total_clicks', 0):,}
+Total Spend: ${total_spend:,.2f}
+Total Conversions: {total_conversions:,.0f}
+ROAS: {avg_roas:.2f}x
+Total Clicks: {total_clicks:,}
+New Leads: {total_leads:,}
+Admitted: {total_admits:,}
 
-View full analytics at: https://your-app-domain.com/analytics
+{digest_text}
 
-You're receiving this weekly digest because you have it enabled in your preferences.
+View full dashboard at: {self._frontend_url}/saas/dashboard
+
+You're receiving this because weekly digests are enabled in your preferences.
         """
 
         return self.send_email(to_email, subject, body_html, body_text)
@@ -633,6 +715,204 @@ You can now log in with your new password.
         """Get frontend URL from settings."""
         from app.core.config import settings
         return settings.FRONTEND_URL
+
+    def _onboarding_email_wrapper(self, title: str, body_content: str) -> str:
+        """Wrap onboarding email body content in the standard template."""
+        return f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                        padding: 30px; border-radius: 8px 8px 0 0; text-align: center;">
+                <h1 style="margin: 0; font-size: 22px;">{title}</h1>
+            </div>
+            <div style="background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px;">
+                {body_content}
+                <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;
+                            font-size: 12px; color: #9ca3af; text-align: center;">
+                    <p>ClarionLabs.AI — AI-Powered Marketing Analytics</p>
+                    <p>Questions? Reply to this email or reach us at support@clarionlabs.ai</p>
+                </div>
+            </div>
+        </div>
+        """
+
+    def _onboarding_cta_button(self, label: str, url: str) -> str:
+        """Generate a styled CTA button for onboarding emails."""
+        return f"""
+        <div style="text-align: center; margin: 30px 0;">
+            <a href="{url}"
+               style="background: linear-gradient(135deg, #06b6d4, #3b82f6); color: white;
+                      padding: 14px 32px; border-radius: 8px; text-decoration: none;
+                      font-weight: bold; display: inline-block;">
+                {label}
+            </a>
+        </div>
+        """
+
+    def send_welcome_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 0: Welcome email sent immediately after registration."""
+        subject = "Welcome to ClarionLabs.AI \u2014 Let's Get Started"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>Welcome to ClarionLabs.AI! Your organization <strong>{org_name}</strong> is set up
+            and ready to go.</p>
+            <p>Here's what to do next:</p>
+            <ol style="color: #374151; line-height: 2;">
+                <li><strong>Connect a platform</strong> \u2014 Link Google Ads, Meta Ads, or GA4</li>
+                <li><strong>Invite your team</strong> \u2014 Add colleagues to collaborate</li>
+                <li><strong>Explore AI insights</strong> \u2014 Ask questions about your data</li>
+            </ol>
+            {self._onboarding_cta_button("Go to Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
+            <p style="color: #6b7280; font-size: 14px;">
+                Your 14-day free trial is now active. You have full access to all features.
+            </p>
+            <p>We're excited to have you on board!</p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Welcome to ClarionLabs.AI", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_connect_platforms_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 1: Nudge to connect their first ad platform."""
+        subject = "Connect Your First Platform in 2 Minutes"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>The fastest way to unlock ClarionLabs.AI is to connect your first advertising platform.
+            It takes about 2 minutes.</p>
+            <p>We support:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li><strong>Google Ads</strong> \u2014 Campaign performance, search terms, conversions</li>
+                <li><strong>Meta Ads</strong> \u2014 Facebook & Instagram campaigns, creatives, audiences</li>
+                <li><strong>Google Analytics 4</strong> \u2014 Website traffic and conversion data</li>
+            </ul>
+            <p>Once connected, your data starts syncing automatically \u2014 no manual uploads needed.</p>
+            {self._onboarding_cta_button("Connect a Platform", f"{self._frontend_url}/saas/connections")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Connect Your Data", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_invite_team_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 3: Encourage inviting team members."""
+        subject = "Your Team is Missing Out"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>ClarionLabs.AI works best as a team tool. Invite your colleagues to
+            <strong>{org_name}</strong> so everyone can access the same insights.</p>
+            <p>Team members can:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>Ask the AI Analyst questions about your campaigns</li>
+                <li>View real-time performance dashboards</li>
+                <li>Receive automated alerts and weekly digests</li>
+            </ul>
+            {self._onboarding_cta_button("Invite Team Members", f"{self._frontend_url}/saas/admin?tab=team")}
+            <p style="color: #6b7280; font-size: 14px;">
+                You can add up to 10 team members on your current plan.
+            </p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Collaborate With Your Team", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_first_insights_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 5: Notify that first insights are ready (only sent if sync completed)."""
+        subject = "Your First Insights Are Ready"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>Great news \u2014 your data has synced and your AI-powered insights are ready!</p>
+            <p>Try asking the AI Analyst things like:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>"Which campaigns had the best ROAS this week?"</li>
+                <li>"Show me my top converting search terms"</li>
+                <li>"How is my spend trending month over month?"</li>
+            </ul>
+            <p>The more data that flows in, the smarter the insights get.</p>
+            {self._onboarding_cta_button("Ask the AI Analyst", f"{self._frontend_url}/saas/analyst")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Your Insights Are Ready", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_power_features_email(
+        self,
+        to_email: str,
+        user_name: str,
+    ) -> bool:
+        """Day 7: Highlight lesser-known features."""
+        subject = "5 Things Most Users Miss"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>You've been using ClarionLabs.AI for a week \u2014 here are some features
+            you might not have tried yet:</p>
+            <ol style="color: #374151; line-height: 2.2;">
+                <li><strong>Weekly Digests</strong> \u2014 Automated performance summaries delivered
+                    to your inbox every Monday</li>
+                <li><strong>Campaign Alerts</strong> \u2014 Get notified when spend or conversions
+                    cross your thresholds</li>
+                <li><strong>Cross-Platform Analysis</strong> \u2014 Compare Google Ads vs Meta Ads
+                    performance side by side</li>
+                <li><strong>Natural Language Queries</strong> \u2014 Ask complex questions in plain
+                    English and get instant answers</li>
+                <li><strong>BAA Compliance</strong> \u2014 HIPAA-compliant data handling with
+                    signed Business Associate Agreements</li>
+            </ol>
+            {self._onboarding_cta_button("Explore Features", f"{self._frontend_url}/saas/dashboard")}
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Get More From ClarionLabs.AI", body)
+        return self.send_email(to_email, subject, body_html)
+
+    def send_checkin_email(
+        self,
+        to_email: str,
+        user_name: str,
+        org_name: str,
+    ) -> bool:
+        """Day 10: Personal check-in email."""
+        subject = "How's It Going? We're Here to Help"
+        display_name = user_name or "there"
+        body = f"""
+            <p>Hi {display_name},</p>
+            <p>You've had <strong>{org_name}</strong> on ClarionLabs.AI for 10 days now.
+            How's everything going?</p>
+            <p>If you have any questions about setup, features, or best practices \u2014 we're
+            here to help. Just reply to this email and a real person will get back to you.</p>
+            <p>A few things to check on:</p>
+            <ul style="color: #374151; line-height: 2;">
+                <li>Are all your ad accounts connected and syncing?</li>
+                <li>Have you tried the AI Analyst yet?</li>
+                <li>Is your team set up with the right access levels?</li>
+            </ul>
+            {self._onboarding_cta_button("View Your Dashboard", f"{self._frontend_url}/saas/dashboard")}
+            <p style="color: #6b7280; font-size: 14px;">
+                Your free trial has a few days left. Upgrade anytime to keep your data flowing.
+            </p>
+            <p>\u2014 The ClarionLabs.AI Team</p>
+        """
+        body_html = self._onboarding_email_wrapper("Quick Check-In", body)
+        return self.send_email(to_email, subject, body_html)
 
 
 # Singleton instance

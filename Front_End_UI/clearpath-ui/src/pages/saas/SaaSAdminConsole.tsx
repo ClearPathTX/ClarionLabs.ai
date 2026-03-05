@@ -1,17 +1,18 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, LayoutDashboard, Users, Link2, CreditCard, Settings, Building2,
-  Plus, Trash2, Pencil, Shield, Loader2, Check, Zap, ExternalLink, Globe, Bell,
+  ArrowLeft, LayoutDashboard, Users, Link2, CreditCard, Settings,
+  Shield, Loader2, Check, Zap, ExternalLink, Globe, Bell,
   BellRing, Clock, CheckCircle2,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { BillingEvent } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
+import { ProductTour, getAdminTourSteps } from '../../components/saas/ProductTour'
 import { TeamPanel } from './SaaSTeamManagement'
 import { ConnectionsPanel } from './SaaSConnections'
 
-type Tab = 'overview' | 'team' | 'connections' | 'billing' | 'settings' | 'facilities'
+type Tab = 'overview' | 'team' | 'connections' | 'billing' | 'settings'
 
 interface AdminOverview {
   organization: { id: string; name: string; industry: string }
@@ -21,15 +22,6 @@ interface AdminOverview {
   usage: { daily: Record<string, number>; monthly: Record<string, number> }
   features: string[]
   add_ons: Record<string, boolean>
-}
-
-interface Facility {
-  name: string
-  address?: string
-  city?: string
-  state?: string
-  zip_code?: string
-  phone?: string
 }
 
 interface OrgSettings {
@@ -49,7 +41,6 @@ const TAB_CONFIG: { key: Tab; label: string; icon: React.ComponentType<{ classNa
   { key: 'team', label: 'Team', icon: Users },
   { key: 'connections', label: 'Connections', icon: Link2 },
   { key: 'billing', label: 'Billing', icon: CreditCard },
-  { key: 'facilities', label: 'Facilities', icon: Building2 },
   { key: 'settings', label: 'Settings', icon: Settings },
 ]
 
@@ -84,9 +75,13 @@ export const SaaSAdminConsole = () => {
 
   const [activeTab, setActiveTab] = useState<Tab>(validTab)
   const [overview, setOverview] = useState<AdminOverview | null>(null)
-  const [facilities, setFacilities] = useState<Facility[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [showTour, setShowTour] = useState(false)
+
+  const handleTourCompleted = useCallback((tourId: string) => {
+    saasApi.markTourCompleted(tourId).catch(() => {})
+  }, [])
 
   // Billing state
   const [billingHistory, setBillingHistory] = useState<BillingEvent[]>([])
@@ -122,8 +117,6 @@ export const SaaSAdminConsole = () => {
     try {
       const data = await saasApi.getAdminOverview()
       setOverview(data)
-      const facilityData = await saasApi.getFacilities()
-      setFacilities(facilityData.facilities || [])
     } catch (err: any) {
       setError(err.message || 'Failed to load admin data')
     } finally {
@@ -147,7 +140,7 @@ export const SaaSAdminConsole = () => {
     setSettingsLoading(true)
     try {
       const data = await saasApi.getOrgSettings()
-      setOrgSettings(data)
+      setOrgSettings(data.settings || data)
     } catch {
       // Fall back to defaults
       setOrgSettings({
@@ -193,7 +186,7 @@ export const SaaSAdminConsole = () => {
     setSettingsSaving(true)
     setSettingsSaved(false)
     try {
-      await saasApi.updateOrgSettings(orgSettings)
+      await saasApi.updateOrgSettings({ settings: orgSettings })
       setSettingsSaved(true)
       setTimeout(() => setSettingsSaved(false), 3000)
     } catch (err: any) {
@@ -240,9 +233,20 @@ export const SaaSAdminConsole = () => {
               <p className="text-sm text-gray-400">{overview?.organization.name}</p>
             </div>
           </div>
-          <SaaSProfileButton />
+          <SaaSProfileButton onStartTour={() => setShowTour(true)} />
         </div>
       </header>
+
+      {/* Product Tour */}
+      {showTour && (
+        <ProductTour
+          steps={getAdminTourSteps()}
+          tourId="admin"
+          onComplete={() => setShowTour(false)}
+          onDismiss={() => setShowTour(false)}
+          onTourCompleted={handleTourCompleted}
+        />
+      )}
 
       <div className="max-w-6xl mx-auto px-6 py-6">
         {error && (
@@ -255,6 +259,7 @@ export const SaaSAdminConsole = () => {
             <button
               key={key}
               onClick={() => setActiveTab(key)}
+              data-tour={`admin-tab-${key}`}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap ${
                 activeTab === key
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
@@ -271,7 +276,7 @@ export const SaaSAdminConsole = () => {
         {/* Overview Tab                                                     */}
         {/* ================================================================ */}
         {activeTab === 'overview' && overview && (
-          <div className="space-y-6">
+          <div className="space-y-6" data-tour="admin-overview">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Subscription Card */}
               <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-5">
@@ -505,16 +510,6 @@ export const SaaSAdminConsole = () => {
         )}
 
         {/* ================================================================ */}
-        {/* Facilities Tab                                                   */}
-        {/* ================================================================ */}
-        {activeTab === 'facilities' && (
-          <FacilitiesPanel
-            facilities={facilities}
-            onUpdate={loadOverview}
-          />
-        )}
-
-        {/* ================================================================ */}
         {/* Settings Tab                                                     */}
         {/* ================================================================ */}
         {activeTab === 'settings' && (
@@ -610,160 +605,6 @@ export const SaaSAdminConsole = () => {
           </div>
         )}
       </div>
-    </div>
-  )
-}
-
-// ============================================================================
-// Facilities sub-panel
-// ============================================================================
-const FacilitiesPanel = ({
-  facilities,
-  onUpdate,
-}: {
-  facilities: Facility[]
-  onUpdate: () => void
-}) => {
-  const [showForm, setShowForm] = useState(false)
-  const [editIndex, setEditIndex] = useState<number | null>(null)
-  const [form, setForm] = useState<Facility>({ name: '' })
-  const [saving, setSaving] = useState(false)
-
-  const handleSave = async () => {
-    setSaving(true)
-    try {
-      if (editIndex !== null) {
-        await saasApi.updateFacility(editIndex, form)
-      } else {
-        await saasApi.addFacility(form)
-      }
-      setShowForm(false)
-      setEditIndex(null)
-      setForm({ name: '' })
-      onUpdate()
-    } catch {
-      // silent
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async (index: number) => {
-    if (!confirm('Remove this facility?')) return
-    try {
-      await saasApi.removeFacility(index)
-      onUpdate()
-    } catch {
-      // silent
-    }
-  }
-
-  const handleEdit = (index: number) => {
-    setForm(facilities[index])
-    setEditIndex(index)
-    setShowForm(true)
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-bold text-white flex items-center gap-2">
-          <Building2 className="w-5 h-5 text-cyan-400" />
-          Facilities ({facilities.length})
-        </h3>
-        <button
-          onClick={() => { setShowForm(true); setEditIndex(null); setForm({ name: '' }) }}
-          className="flex items-center gap-2 px-4 py-2 bg-cyan-500/20 text-cyan-300 text-sm font-medium rounded-lg border border-cyan-500/30 hover:bg-cyan-500/30 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Add Facility
-        </button>
-      </div>
-
-      {/* Facility List */}
-      <div className="space-y-2">
-        {facilities.map((facility, index) => (
-          <div key={index} className="flex items-center gap-4 px-4 py-3 bg-navy-800/50 border border-navy-600/30 rounded-xl">
-            <Building2 className="w-5 h-5 text-gray-400 shrink-0" />
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-semibold text-white">{facility.name}</div>
-              {facility.city && facility.state && (
-                <div className="text-xs text-gray-400">{facility.city}, {facility.state} {facility.zip_code}</div>
-              )}
-            </div>
-            <div className="flex gap-1 shrink-0">
-              <button onClick={() => handleEdit(index)} className="p-1.5 rounded-lg text-gray-400 hover:text-cyan-400 hover:bg-cyan-500/10 transition-colors">
-                <Pencil className="w-4 h-4" />
-              </button>
-              <button onClick={() => handleDelete(index)} className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ))}
-        {facilities.length === 0 && (
-          <div className="text-center py-8 text-gray-500 text-sm">
-            No facilities added yet
-          </div>
-        )}
-      </div>
-
-      {/* Add/Edit Form */}
-      {showForm && (
-        <div className="bg-navy-800/50 border border-cyan-500/20 rounded-xl p-6">
-          <h4 className="text-sm font-bold text-white mb-4">{editIndex !== null ? 'Edit Facility' : 'Add Facility'}</h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <input
-              placeholder="Facility Name *"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="col-span-full px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            <input
-              placeholder="Address"
-              value={form.address || ''}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            <input
-              placeholder="City"
-              value={form.city || ''}
-              onChange={(e) => setForm({ ...form, city: e.target.value })}
-              className="px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            <input
-              placeholder="State"
-              value={form.state || ''}
-              onChange={(e) => setForm({ ...form, state: e.target.value })}
-              className="px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            <input
-              placeholder="ZIP Code"
-              value={form.zip_code || ''}
-              onChange={(e) => setForm({ ...form, zip_code: e.target.value })}
-              className="px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-            <input
-              placeholder="Phone"
-              value={form.phone || ''}
-              onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              className="col-span-full px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm placeholder-gray-500 focus:border-cyan-500/50 focus:outline-none"
-            />
-          </div>
-          <div className="mt-4 flex gap-2 justify-end">
-            <button onClick={() => { setShowForm(false); setEditIndex(null) }} className="px-4 py-2 text-sm text-gray-400 hover:text-white transition-colors">
-              Cancel
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving || !form.name}
-              className="px-4 py-2 bg-cyan-500 hover:bg-cyan-400 text-white text-sm font-semibold rounded-lg transition-colors disabled:opacity-50"
-            >
-              {saving ? 'Saving...' : editIndex !== null ? 'Update' : 'Add'}
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
