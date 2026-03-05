@@ -574,6 +574,56 @@ async def get_profile(
     )
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(..., min_length=8, max_length=100)
+
+
+@router.put("/profile/password")
+async def change_password(
+    request: ChangePasswordRequest,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Change current SaaS user's password."""
+    if not verify_password(request.current_password, current_user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+
+    try:
+        current_user.hashed_password = get_password_hash(request.new_password)
+        current_user.updated_at = datetime.utcnow()
+
+        # Revoke all existing refresh tokens
+        revoke_all_user_tokens(db, current_user.id)
+        db.commit()
+
+        logger.info(f"SaaS password changed for user {current_user.id}")
+
+        # Return a fresh access token so the current session stays alive
+        new_token = create_saas_access_token(
+            user_id=current_user.id,
+            email=current_user.email,
+        )
+
+        return {
+            "message": "Password changed successfully",
+            "access_token": new_token,
+            "token_type": "bearer",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Error changing SaaS password: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to change password",
+        )
+
+
 @router.post("/refresh", response_model=SaaSTokenResponse)
 async def refresh_token(
     request: SaaSRefreshRequest,
