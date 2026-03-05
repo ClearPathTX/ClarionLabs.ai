@@ -7,7 +7,8 @@ Intelligently fetches data from 4 active database tables based on query context:
 3. CallLevelData - Call tracking, transcripts, demographics
 4. CRMEnhancement - Lead status, admissions, VOB verification
 
-Note: campaign_performance and conversion_actions tables are not used (empty/no data).
+Note: campaign_performance and conversion_actions are active tables with 2026 data and are
+used for KPI calculations (CPA, conversion tracking) outside this fetcher.
 
 Architecture: Domain-specific fetch methods are implemented as mixins in
 app/llm/fetchers/. This facade class inherits from all mixins and provides
