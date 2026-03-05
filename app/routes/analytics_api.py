@@ -44,7 +44,7 @@ async def get_user_or_api_key(
             # Try JWT authentication - use app_db for user lookup
             user = await get_current_user(credentials, app_db)
             return user
-        except:
+        except Exception:
             # If JWT fails, try API key
             pass
 
@@ -52,7 +52,7 @@ async def get_user_or_api_key(
     try:
         await get_api_key(credentials.credentials if credentials else None)
         return None  # API key auth - no user restrictions
-    except:
+    except Exception:
         raise HTTPException(
             status_code=401,
             detail="Invalid authentication credentials",

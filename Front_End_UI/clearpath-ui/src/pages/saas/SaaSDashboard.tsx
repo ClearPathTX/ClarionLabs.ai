@@ -99,7 +99,7 @@ export const SaaSDashboard = () => {
     },
     {
       id: 'dashboard',
-      title: 'Dashboard',
+      title: 'Google Ads Dashboard',
       description: 'Real-time KPIs & metrics',
       icon: BarChart3,
       path: '/saas/analytics',

@@ -519,12 +519,12 @@ class GoogleInsightsMixin:
                 try:
                     ga4_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     ga4_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
@@ -545,12 +545,12 @@ class GoogleInsightsMixin:
                 try:
                     rep_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     rep_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     rep_data = self.rep_data_fetcher.fetch_comprehensive_rep_data(
@@ -569,12 +569,12 @@ class GoogleInsightsMixin:
                 try:
                     lp_start = (
                         datetime.combine(start_date, datetime.min.time())
-                        if type(start_date) is date_type
+                        if isinstance(start_date, date_type)
                         else start_date
                     )
                     lp_end = (
                         datetime.combine(end_date, datetime.min.time())
-                        if type(end_date) is date_type
+                        if isinstance(end_date, date_type)
                         else end_date
                     )
                     lp_attribution = self.ga4_fetcher.fetch_landing_page_attribution(
@@ -1363,6 +1363,20 @@ search_term_analysis
             campaign_map = self._build_campaign_map(registry)
             logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Google accounts visible")
 
+            # Guard: no accounts linked → hard prerequisite failure, not a clarification question
+            if not available_accounts and not customer_ids and not campaign_ids:
+                logger.warning(f"[org-scope] Org {organization_id}: no Google Ads accounts connected, returning error")
+                return {
+                    "response": (
+                        "No Google Ads accounts are connected to your organization. "
+                        "Please connect a Google Ads account in Settings to use the AI Analyst."
+                    ),
+                    "needs_clarification": False,
+                    "error": "no_accounts_connected",
+                    "data_summary": None,
+                    "timestamp": datetime.utcnow().isoformat()
+                }
+
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
             if conv_context.has_context():
@@ -1512,6 +1526,16 @@ search_term_analysis
                     parsed.ambiguity = None
                     parsed.facilities = [available_accounts[0]["name"]]
                     logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                # Auto-resolve account-info queries (customer ID, org name, account info) —
+                # these don't require campaign data, just pass through to Claude with account context
+                elif parsed.ambiguity == "intent" and any(
+                    kw in user_message.lower()
+                    for kw in ["customer id", "customer_id", "account id", "organization", "what org", "which org",
+                               "what account", "which account", "account name", "my id", "my account"]
+                ):
+                    parsed.ambiguity = None
+                    parsed.intent = "account_info"
+                    logger.info("Auto-resolved account-info query, passing through to Claude")
                 else:
                     logger.info(f"Query needs clarification: {parsed.ambiguity}")
                     return self._build_google_clarification_response(parsed, available_accounts)
@@ -1646,6 +1670,21 @@ Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
 You MAY mention the {len(paused)} paused campaigns separately as context."""
 
             # 13. Generate insight using Claude
+            # For account-info queries, inject account details so Claude can answer directly
+            if parsed.intent == "account_info":
+                # effective_customer_ids may be empty (frontend doesn't send customer_ids) —
+                # fall back to available_accounts which always has the org's linked accounts
+                account_info_ids = effective_customer_ids or [
+                    acc.get("account_id", "") for acc in available_accounts if acc.get("account_id")
+                ]
+                if account_info_ids:
+                    smart_system_prompt += (
+                        f"\n\n## ACCOUNT INFORMATION\n"
+                        f"Google Ads Customer ID(s): {', '.join(str(c) for c in account_info_ids)}\n"
+                        f"Organization: {available_accounts[0]['name'] if available_accounts else 'unknown'}\n"
+                        f"Answer account-info questions ONLY using the exact Customer ID(s) listed above. "
+                        f"Do NOT make up or guess any IDs."
+                    )
             # Always anchor the date range so Claude never hallucinates a wrong year
             smart_system_prompt += (
                 f"\n\n## REQUESTED DATE RANGE (MANDATORY)\n"
@@ -1776,6 +1815,23 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 {"value": "retry", "label": "Try again"},
                 {"value": "simplify", "label": "I'll simplify my question"},
             ]
+
+        # Defensive guard: if facility ambiguity produced no real account options,
+        # don't return an unanswerable dialog — return a clear error instead.
+        real_options = [o for o in clarification["options"] if o.get("value") != "all"]
+        if parsed.ambiguity == "facility" and not real_options:
+            logger.warning("_build_google_clarification_response: facility ambiguity but no account options — returning error")
+            return {
+                "response": (
+                    "No Google Ads accounts are connected to your organization. "
+                    "Please connect a Google Ads account in Settings to use the AI Analyst."
+                ),
+                "needs_clarification": False,
+                "error": "no_accounts_connected",
+                "data_summary": None,
+                "parsed_query": parsed.to_dict(),
+                "timestamp": datetime.utcnow().isoformat()
+            }
 
         return {
             "response": None,

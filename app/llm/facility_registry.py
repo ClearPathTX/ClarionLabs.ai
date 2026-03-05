@@ -283,7 +283,7 @@ class FacilityRegistry:
                 instance = cls(db, organization_id=organization_id)
                 cls._instances[cache_key] = instance
             elif db is not None:
-                instance.db = db
+                instance.db = db  # update session while holding the lock
 
         instance.refresh_if_stale()
         return instance
@@ -458,7 +458,7 @@ class FacilityRegistry:
     def _load_saas_org_from_database(
         self,
         GoogleAdsAccount,
-        MetaAdsAccount,
+        MetaAdsAccountModel,
     ) -> bool:
         """
         Build per-org registry using organizations.name as the canonical
@@ -489,9 +489,9 @@ class FacilityRegistry:
             GoogleAdsAccount.is_active == True,
         ).all()
 
-        meta_rows = self.db.query(MetaAdsAccount).filter(
-            MetaAdsAccount.organization_id == self.organization_id,
-            MetaAdsAccount.is_active == True,
+        meta_rows = self.db.query(MetaAdsAccountModel).filter(
+            MetaAdsAccountModel.organization_id == self.organization_id,
+            MetaAdsAccountModel.is_active == True,
         ).all()
 
         if not google_rows and not meta_rows:

@@ -439,7 +439,7 @@ async def chat_analysis(
                 from app.llm.insights_generator import InsightsGenerator
                 logger.info("Using InsightsGenerator for ALL campaigns query")
 
-                insights_gen = InsightsGenerator(db)
+                insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
                 result = await insights_gen.generate_smart_insight(
                     user_message=request.question,
                     conversation_history=conversation_history if conversation_history else None
@@ -508,7 +508,7 @@ async def chat_analysis(
             from app.llm.insights_generator import InsightsGenerator
             logger.info("Using LLM-only mode (InsightsGenerator) for chat analysis")
 
-            insights_gen = InsightsGenerator(db)
+            insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
             # Use the smart insight generation which handles all query parsing
             result = await insights_gen.generate_smart_insight(
