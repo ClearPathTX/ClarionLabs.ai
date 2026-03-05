@@ -12,6 +12,7 @@ import json
 import asyncio
 import time
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -70,9 +71,12 @@ class DateRange:
     start_date: Optional[str] = None  # YYYY-MM-DD
     end_date: Optional[str] = None  # YYYY-MM-DD
 
-    def to_dates(self) -> tuple:
-        """Convert to actual date objects."""
-        today = datetime.now().date()
+    def to_dates(self, user_tz: str = "America/New_York") -> tuple:
+        """Convert to actual date objects using the user's local timezone."""
+        try:
+            today = datetime.now(ZoneInfo(user_tz)).date()
+        except Exception:
+            today = datetime.now(ZoneInfo("America/New_York")).date()
 
         if self.start_date and self.end_date:
             start = datetime.strptime(self.start_date, "%Y-%m-%d").date()
@@ -508,6 +512,7 @@ class SmartQueryParser:
         organization_id: Optional[str] = None,
         campaign_map: Optional[List[Dict[str, str]]] = None,
         db=None,
+        user_tz: str = "America/New_York",
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -563,7 +568,10 @@ PREVIOUS CONTEXT:
                     )
 
             # SECURITY: Use sanitized query to prevent prompt injection
-            today_str = datetime.now().strftime("%Y-%m-%d")
+            try:
+                today_str = datetime.now(ZoneInfo(user_tz)).strftime("%Y-%m-%d")
+            except Exception:
+                today_str = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
             user_message = f"""TODAY'S DATE: {today_str} (use this year when inferring years for partial dates like "Feb 23 - March 2")
 
 AVAILABLE ACCOUNTS:

@@ -468,7 +468,8 @@ class MetaInsightsMixin:
         conversation_history: Optional[List[Dict[str, str]]] = None,
         clarification_response: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[str] = None
+        organization_id: Optional[str] = None,
+        user_tz: str = "America/New_York",
     ) -> Dict[str, Any]:
         """
         Generate AI insights for Meta Ads with smart parsing and clarification support.
@@ -613,6 +614,7 @@ class MetaInsightsMixin:
                         user_id=user_id,
                         organization_id=organization_id,
                         db=self.db,
+                        user_tz=user_tz,
                     )
                     parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                     parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -664,7 +666,7 @@ class MetaInsightsMixin:
 
             # 8. Calculate date range from parsed query
             if parsed.date_range:
-                start_date_dt, end_date_dt = parsed.date_range.to_dates()
+                start_date_dt, end_date_dt = parsed.date_range.to_dates(user_tz=user_tz)
                 start_date = datetime.combine(start_date_dt, datetime.min.time())
                 end_date = datetime.combine(end_date_dt, datetime.max.time())
             else:

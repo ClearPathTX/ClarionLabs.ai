@@ -242,7 +242,8 @@ async def generate_smart_google_insights(
             conversation_history=request.conversation_history,
             clarification_response=request.clarification_response,
             user_id=current_user.id,
-            organization_id=ctx.org_id
+            organization_id=ctx.org_id,
+            user_tz=getattr(current_user, "timezone", "America/New_York"),
         )
 
         logger.info(f"Smart Google insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
