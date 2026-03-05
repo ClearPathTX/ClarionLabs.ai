@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { User, LogOut, Settings, ChevronDown, Link2, Users, Shield, HelpCircle } from 'lucide-react'
+import { User, LogOut, Settings, ChevronDown, Link2, Users, Shield, HelpCircle, ListChecks } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { SaaSUser } from '../../services/saasApi'
 
-export const SaaSProfileButton = ({ onStartTour }: { onStartTour?: () => void } = {}) => {
+export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTour?: () => void; onShowChecklist?: () => void } = {}) => {
   const navigate = useNavigate()
   const [isOpen, setIsOpen] = useState(false)
   const [user, setUser] = useState<SaaSUser | null>(null)
@@ -141,6 +141,22 @@ export const SaaSProfileButton = ({ onStartTour }: { onStartTour?: () => void } 
           </div>
           <span className="font-medium">Settings</span>
         </button>
+
+        {/* Setup Progress */}
+        {onShowChecklist && (
+          <button
+            onClick={() => {
+              setIsOpen(false)
+              onShowChecklist()
+            }}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm text-gray-300 hover:text-white hover:bg-navy-800/80 transition-all duration-150 group"
+          >
+            <div className="w-8 h-8 rounded-lg bg-navy-800/50 flex items-center justify-center group-hover:bg-emerald-500/20 transition-colors">
+              <ListChecks className="w-4 h-4 text-gray-400 group-hover:text-emerald-400 transition-colors" />
+            </div>
+            <span className="font-medium">Setup Progress</span>
+          </button>
+        )}
 
         {/* Take a Tour */}
         {onStartTour && (

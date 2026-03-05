@@ -3282,12 +3282,25 @@ async def demo_login(db: Session = Depends(get_db)):
     The token includes an ``is_demo`` claim that triggers read-only
     enforcement in the tenant context layer.
     """
-    from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL
+    from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
 
     user = db.query(User).filter(
         User.email == DEMO_USER_EMAIL,
         User.user_type == "saas",
     ).first()
+
+    if not user:
+        # Auto-provision demo org + user + sample data on first use
+        try:
+            logger.info("Demo environment not found — auto-provisioning...")
+            seed_all_demo_data(db)
+            user = db.query(User).filter(
+                User.email == DEMO_USER_EMAIL,
+                User.user_type == "saas",
+            ).first()
+        except Exception as e:
+            logger.error(f"Failed to auto-provision demo environment: {e}")
+            db.rollback()
 
     if not user:
         raise HTTPException(
