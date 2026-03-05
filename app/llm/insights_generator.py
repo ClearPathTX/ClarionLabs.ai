@@ -14,6 +14,8 @@ layer that sets up all required services (ClaudeService, data fetchers,
 parsers, etc.) on self.
 """
 
+from typing import Optional
+
 from loguru import logger
 from sqlalchemy.orm import Session
 
@@ -57,16 +59,19 @@ class InsightsGenerator(
     - ContextBuilderMixin: aggregate metrics and overview statistics helpers
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         """
         Initialize the insights generator.
 
         Args:
             db: SQLAlchemy database session
+            organization_id: SaaS org UUID for per-org registry scoping.
+                             Pass None for the global/internal registry.
         """
         self.db = db
+        self.organization_id = organization_id
         self.claude_service = ClaudeService()
-        self.facility_matcher = FacilityMatcher(db)
+        self.facility_matcher = FacilityMatcher(db, organization_id=organization_id)
         self.data_fetcher = EnhancedDataFetcher(db)
         # Meta Ads integration
         self.meta_query_parser = MetaQueryParser()
@@ -81,6 +86,6 @@ class InsightsGenerator(
         self.rep_data_fetcher = RepDataFetcher(db)
         # Cross-platform budget optimizer
         self.budget_optimizer = CrossPlatformBudgetOptimizer()
-        # Facility registry for facility name extraction from text
-        self._registry = FacilityRegistry.get_instance(db)
-        logger.info("InsightsGenerator initialized with smart parser and conversation context support")
+        # Facility registry for facility name extraction from text (org-scoped)
+        self._registry = FacilityRegistry.get_instance(db, organization_id=organization_id)
+        logger.info(f"InsightsGenerator initialized (org={organization_id or 'global'})")

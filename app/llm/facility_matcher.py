@@ -78,82 +78,28 @@ class FacilityMatcher:
     of truth. Legacy methods are kept for backward compatibility.
     """
 
-    def __init__(self, db: Session):
+    def __init__(self, db: Session, organization_id: Optional[str] = None):
         """
         Initialize the facility matcher.
 
         Args:
             db: SQLAlchemy database session
+            organization_id: SaaS org UUID for per-org registry scoping.
+                             Pass None for the global/internal registry.
         """
         self.db = db
+        self.organization_id = organization_id
         self._campaign_cache = None
-        self._meta_account_cache = None
         self._registry = None  # Lazy-loaded FacilityRegistry
-        logger.info("FacilityMatcher initialized")
+        logger.info(f"FacilityMatcher initialized (org={organization_id or 'global'})")
 
     @property
     def registry(self):
-        """Get or create FacilityRegistry instance."""
+        """Get or create org-scoped FacilityRegistry instance."""
         if self._registry is None:
             from app.llm.facility_registry import FacilityRegistry
-            self._registry = FacilityRegistry.get_instance(self.db)
+            self._registry = FacilityRegistry.get_instance(self.db, organization_id=self.organization_id)
         return self._registry
-
-    def _get_meta_accounts_from_db(self) -> Dict[str, Dict]:
-        """
-        Load Meta accounts from database with caching.
-
-        Returns:
-            Dict mapping lowercase name variations to account info.
-            Falls back to hardcoded META_ACCOUNT_MAPPINGS on error.
-        """
-        if self._meta_account_cache is not None:
-            return self._meta_account_cache
-
-        try:
-            accounts = self.db.query(MetaAdsAccount).all()
-
-            if not accounts:
-                logger.warning("No Meta accounts found in database, using hardcoded fallback")
-                self._meta_account_cache = META_ACCOUNT_MAPPINGS
-                return self._meta_account_cache
-
-            # Build mapping with multiple name variations for fuzzy matching
-            mapping = {}
-            for acc in accounts:
-                account_data = {
-                    "account_id": acc.account_id,
-                    "name": acc.name
-                }
-
-                # Add exact name (lowercase)
-                name_lower = acc.name.lower()
-                mapping[name_lower] = account_data
-
-                # Add normalized version (no spaces/special chars)
-                normalized = name_lower.replace(" ", "").replace("-", "").replace("_", "")
-                mapping[normalized] = account_data
-
-                # Add common short versions (first two words)
-                words = name_lower.split()
-                if len(words) >= 2:
-                    mapping[" ".join(words[:2])] = account_data
-                if len(words) >= 1:
-                    mapping[words[0]] = account_data
-
-            # Merge with hardcoded for any manual aliases not in DB
-            for key, value in META_ACCOUNT_MAPPINGS.items():
-                if key not in mapping:
-                    mapping[key] = value
-
-            self._meta_account_cache = mapping
-            logger.info(f"Loaded {len(accounts)} Meta accounts from database ({len(mapping)} name variations)")
-            return self._meta_account_cache
-
-        except Exception as e:
-            logger.error(f"Error loading Meta accounts from DB: {e}, using hardcoded fallback")
-            self._meta_account_cache = META_ACCOUNT_MAPPINGS
-            return self._meta_account_cache
 
     def match_facilities(self, facility_names: List[str]) -> List[Dict]:
         """
@@ -621,7 +567,10 @@ class FacilityMatcher:
         """
         Match facility names to Meta ad account IDs.
 
-        Now uses database-driven mappings with hardcoded fallback.
+        Uses the org-scoped FacilityRegistry for all matching — no cross-tenant
+        account leakage. Resolves via smart lookup (abbreviation priority →
+        exact variation → fuzzy). Handles multi-account facilities correctly
+        (e.g. a facility with 2 Meta accounts returns 2 entries).
 
         Args:
             facility_names: List of facility names from query
@@ -632,49 +581,34 @@ class FacilityMatcher:
         if not facility_names:
             return []
 
-        # Get accounts from database (with caching)
-        account_mappings = self._get_meta_accounts_from_db()
+        from app.llm.facility_registry import Platform
 
         matched_accounts = []
+        seen_account_ids: set = set()
 
         for name in facility_names:
-            name_lower = name.lower().strip()
-
-            # Direct match in account mappings
-            if name_lower in account_mappings:
-                matched_accounts.append({
-                    **account_mappings[name_lower],
-                    "matched_name": name,
-                    "confidence": 1.0,
-                    "match_type": "exact"
-                })
-                logger.info(f"Exact Meta match for '{name}': {account_mappings[name_lower]['name']}")
+            result = self.registry.find_facility_smart(name, platform=Platform.META)
+            if not result:
+                logger.warning(f"No Meta account match found for '{name}'")
                 continue
 
-            # Fuzzy match against all known Meta account names
-            best_match = None
-            best_score = 0.0
+            facility_mapping, confidence = result
+            match_type = self._determine_match_type(confidence)
 
-            for key, value in account_mappings.items():
-                score = self._calculate_similarity(name_lower, key)
-                if score > best_score:
-                    best_score = score
-                    best_match = {
-                        **value,
+            for account_id in facility_mapping.meta_account_ids:
+                if account_id not in seen_account_ids:
+                    seen_account_ids.add(account_id)
+                    matched_accounts.append({
+                        "account_id": account_id,
+                        "name": facility_mapping.canonical_name,
                         "matched_name": name,
-                        "confidence": round(score, 2),
-                        "match_type": self._determine_match_type(score)
-                    }
-
-            # Only add if confidence is above threshold
-            if best_match and best_score >= 0.6:
-                matched_accounts.append(best_match)
-                logger.info(
-                    f"Fuzzy Meta match for '{name}': {best_match['name']} "
-                    f"(confidence: {best_score:.2f})"
-                )
-            else:
-                logger.warning(f"No Meta account match found for '{name}'")
+                        "confidence": round(confidence, 2),
+                        "match_type": match_type,
+                    })
+                    logger.info(
+                        f"Meta match: '{name}' → '{facility_mapping.canonical_name}' "
+                        f"(account={account_id}, confidence={confidence:.2f})"
+                    )
 
         return matched_accounts
 
