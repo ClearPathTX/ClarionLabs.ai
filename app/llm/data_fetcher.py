@@ -9,6 +9,8 @@ Intelligently fetches data from 4 active database tables based on query context:
 
 Note: campaign_performance is the authoritative spend source (uses cost_micros).
 google_ads_data is only fetched for ad-group drill-downs or as a fallback.
+campaign_performance and conversion_actions are used for KPI calculations
+(CPA, conversion tracking) outside this fetcher.
 
 Architecture: Domain-specific fetch methods are implemented as mixins in
 app/llm/fetchers/. This facade class inherits from all mixins and provides

@@ -907,6 +907,34 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                     f"Do not skip or paraphrase this warning.\n"
                 )
 
+            # Per-account staleness check — fires even when the global is fresh.
+            # One up-to-date account can mask several stale ones in the global max.
+            per_account = data_freshness.get("per_account", {})
+            stale_accounts = [
+                (cust_id, info)
+                for cust_id, info in per_account.items()
+                if (info.get("data_age_hours") or 0) > 48
+            ]
+            if stale_accounts:
+                stale_lines = "\n".join(
+                    f"- Account {cust_id}: last synced {info.get('latest_data_date', 'unknown')} "
+                    f"({round((info.get('data_age_hours') or 0) / 24, 1)} days ago)"
+                    for cust_id, info in stale_accounts
+                )
+                logger.warning(
+                    f"[Freshness] {len(stale_accounts)} stale account(s) detected: "
+                    + ", ".join(str(c) for c, _ in stale_accounts)
+                )
+                enhanced_prompt += (
+                    f"\n\n## ⚠️ PER-ACCOUNT DATA STALENESS WARNING\n"
+                    f"The following Google Ads accounts have not synced recently. "
+                    f"Any metrics you report for these accounts reflect OLD data — "
+                    f"you MUST warn the user explicitly:\n"
+                    f"{stale_lines}\n"
+                    f"Begin your response by naming these accounts and their last sync date "
+                    f"so the user knows their data is outdated before reading your analysis.\n"
+                )
+
             # Inject freshness into context so Claude has it as structured data
             context["data_freshness"] = data_freshness
 
@@ -1651,6 +1679,80 @@ RULE: When asked "what's running" or "what's active", say "{len(enabled)} active
 Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
 You MAY mention the {len(paused)} paused campaigns separately as context."""
 
+            # 12c. Check data freshness and inject per-account staleness warnings
+            data_freshness = self._get_google_data_freshness(
+                campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
+                customer_ids=effective_customer_ids if effective_customer_ids else None,
+            )
+            data_age_hours = data_freshness.get("data_age_hours") or 0
+
+            # Hard block: data older than 30 days — return without calling Claude
+            if data_age_hours >= 720:
+                days_old = round(data_age_hours / 24)
+                return {
+                    "response": (
+                        f"⚠️ **Data Too Stale to Answer Reliably**\n\n"
+                        f"The Google Ads data for the requested account(s) is **{days_old} days old** "
+                        f"(last synced: {data_freshness.get('latest_data_date', 'unknown')}).\n\n"
+                        f"Answering this question with {days_old}-day-old data would likely produce "
+                        f"misleading recommendations. Please contact support to trigger a data sync "
+                        f"before using the AI Analyst for this account."
+                    ),
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": {
+                        "data_freshness": data_freshness,
+                        "data_blocked": True,
+                        "block_reason": f"Data is {days_old} days old (threshold: 30 days)",
+                    },
+                    "timestamp": datetime.utcnow().isoformat(),
+                }
+
+            # Soft warning: global data 7–30 days old
+            global_freshness_warning = data_freshness.get("freshness_warning")
+            if global_freshness_warning:
+                days_old = round(data_age_hours / 24)
+                smart_system_prompt += (
+                    f"\n\n## ⚠️ DATA FRESHNESS WARNING\n"
+                    f"IMPORTANT: You MUST start your response with this exact notice:\n"
+                    f"\"⚠️ Note: This data is {days_old} days old (last synced: "
+                    f"{data_freshness.get('latest_data_date', 'unknown')}). "
+                    f"Recommendations reflect the most recent available data but may not "
+                    f"represent current performance.\"\n"
+                    f"Do not skip or paraphrase this warning.\n"
+                )
+
+            # Per-account staleness: fires even when the global looks fresh.
+            # One up-to-date account can mask several stale ones in the global max.
+            per_account = data_freshness.get("per_account", {})
+            stale_accounts = [
+                (cust_id, info)
+                for cust_id, info in per_account.items()
+                if (info.get("data_age_hours") or 0) > 48
+            ]
+            if stale_accounts:
+                stale_lines = "\n".join(
+                    f"- Account {cust_id}: last synced {info.get('latest_data_date', 'unknown')} "
+                    f"({round((info.get('data_age_hours') or 0) / 24, 1)} days ago)"
+                    for cust_id, info in stale_accounts
+                )
+                logger.warning(
+                    f"[Freshness] {len(stale_accounts)} stale account(s) detected: "
+                    + ", ".join(str(c) for c, _ in stale_accounts)
+                )
+                smart_system_prompt += (
+                    f"\n\n## ⚠️ PER-ACCOUNT DATA STALENESS WARNING\n"
+                    f"The following Google Ads accounts have not synced recently. "
+                    f"Any metrics you report for these accounts reflect OLD data — "
+                    f"you MUST warn the user explicitly:\n"
+                    f"{stale_lines}\n"
+                    f"Begin your response by naming these accounts and their last sync date "
+                    f"so the user knows their data is outdated before reading your analysis.\n"
+                )
+
+            # Inject freshness into context so Claude has it as structured data
+            context["data_freshness"] = data_freshness
+
             # 13. Generate insight using Claude
             # For account-info queries, inject account details so Claude can answer directly
             if parsed.intent == "account_info":
@@ -1714,6 +1816,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 ),
                 "anomaly_detection_available": False,
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
+                "data_freshness": data_freshness,
             }
 
             return {
