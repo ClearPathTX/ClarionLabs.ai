@@ -185,44 +185,44 @@ class ContextBuilderMixin:
         Checks GoogleAdsData and CampaignPerformance via max(date), and
         KeywordPerformance via max(updated_at) which has an onupdate trigger.
 
+        When customer_ids are provided, also returns a per_account breakdown so
+        callers can surface staleness for individual accounts even when the global
+        max date looks fresh (e.g. one healthy account masking three stale ones).
+
         Returns:
             Dict with latest_data_date, last_synced_at, data_age_hours,
             freshness_status ('fresh' | 'stale' | 'very_stale' | 'unknown'),
-            and freshness_warning (str or None).
+            freshness_warning (str or None), and optionally per_account dict
+            keyed by customer_id with the same shape per entry.
         """
-        try:
-            # Each sub-query returns the max data date for the relevant table.
-            # CampaignPerformance.updated_at has no onupdate trigger so we use
-            # max(date) across all three tables for consistency.
-
-            gads_q = self.db.query(
-                func.max(GoogleAdsData.date).label("latest")
-            )
-            if campaign_ids:
-                gads_q = gads_q.filter(GoogleAdsData.campaign_id.in_(campaign_ids))
-
-            cp_q = self.db.query(
-                func.max(CampaignPerformance.date).label("latest")
-            )
-            if campaign_ids:
-                cp_q = cp_q.filter(CampaignPerformance.campaign_id.in_(campaign_ids))
-            elif customer_ids:
-                cp_q = cp_q.filter(CampaignPerformance.customer_id.in_(customer_ids))
-
-            kp_q = self.db.query(
-                func.max(KeywordPerformance.updated_at).label("latest")
-            )
-            if campaign_ids:
-                kp_q = kp_q.filter(KeywordPerformance.campaign_id.in_(campaign_ids))
-            elif customer_ids:
-                kp_q = kp_q.filter(KeywordPerformance.customer_id.in_(customer_ids))
-
-            # Collect non-null results and take the most recent
+        def _freshness_for(cust_id=None, camp_ids=None) -> Dict[str, Any]:
+            """Compute freshness for a single account or campaign set."""
             candidates = []
-            for q in (gads_q, cp_q, kp_q):
-                row = q.first()
-                if row and row.latest:
-                    candidates.append(row.latest)
+
+            gads_q = self.db.query(func.max(GoogleAdsData.date).label("latest"))
+            if camp_ids:
+                gads_q = gads_q.filter(GoogleAdsData.campaign_id.in_(camp_ids))
+            row = gads_q.first()
+            if row and row.latest:
+                candidates.append(row.latest)
+
+            cp_q = self.db.query(func.max(CampaignPerformance.date).label("latest"))
+            if camp_ids:
+                cp_q = cp_q.filter(CampaignPerformance.campaign_id.in_(camp_ids))
+            elif cust_id is not None:
+                cp_q = cp_q.filter(CampaignPerformance.customer_id == cust_id)
+            row = cp_q.first()
+            if row and row.latest:
+                candidates.append(row.latest)
+
+            kp_q = self.db.query(func.max(KeywordPerformance.updated_at).label("latest"))
+            if camp_ids:
+                kp_q = kp_q.filter(KeywordPerformance.campaign_id.in_(camp_ids))
+            elif cust_id is not None:
+                kp_q = kp_q.filter(KeywordPerformance.customer_id == cust_id)
+            row = kp_q.first()
+            if row and row.latest:
+                candidates.append(row.latest)
 
             if not candidates:
                 return {
@@ -234,15 +234,12 @@ class ContextBuilderMixin:
                 }
 
             latest = max(candidates)
-
-            # Normalise to UTC-aware datetime for age calculation
             sync_time = latest if isinstance(latest, datetime) else datetime.combine(latest, datetime.min.time())
             if sync_time.tzinfo is None:
                 sync_time = sync_time.replace(tzinfo=timezone.utc)
 
             now = datetime.now(timezone.utc)
             hours_old = (now - sync_time).total_seconds() / 3600
-
             latest_date = latest.date() if isinstance(latest, datetime) else latest
 
             return {
@@ -259,6 +256,27 @@ class ContextBuilderMixin:
                     else f"Data is {round(hours_old / 24, 1)} days old"
                 ),
             }
+
+        try:
+            # Global result — same as before for backward compatibility.
+            # Uses max(date) across all filtered rows, so one fresh account can
+            # mask stale ones. Per-account breakdown below fixes that.
+            global_result = _freshness_for(camp_ids=campaign_ids)
+
+            # Per-account breakdown: one entry per customer_id so callers can
+            # detect accounts that stopped syncing even when the global is fresh.
+            if customer_ids:
+                per_account = {}
+                for cust_id in customer_ids:
+                    per_account[cust_id] = _freshness_for(cust_id=cust_id)
+                    logger.debug(
+                        f"[Freshness] account {cust_id}: "
+                        f"{per_account[cust_id].get('latest_data_date')} "
+                        f"({per_account[cust_id].get('data_age_hours')}h old)"
+                    )
+                global_result["per_account"] = per_account
+
+            return global_result
 
         except Exception as e:
             logger.warning(f"Error getting Google data freshness: {e}")

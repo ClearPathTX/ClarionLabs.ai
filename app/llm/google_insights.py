@@ -925,6 +925,34 @@ Present changes in a clear markdown table when possible with columns: Date, Who,
                     f"Do not skip or paraphrase this warning.\n"
                 )
 
+            # Per-account staleness check — fires even when the global is fresh.
+            # One up-to-date account can mask several stale ones in the global max.
+            per_account = data_freshness.get("per_account", {})
+            stale_accounts = [
+                (cust_id, info)
+                for cust_id, info in per_account.items()
+                if (info.get("data_age_hours") or 0) > 48
+            ]
+            if stale_accounts:
+                stale_lines = "\n".join(
+                    f"- Account {cust_id}: last synced {info.get('latest_data_date', 'unknown')} "
+                    f"({round((info.get('data_age_hours') or 0) / 24, 1)} days ago)"
+                    for cust_id, info in stale_accounts
+                )
+                logger.warning(
+                    f"[Freshness] {len(stale_accounts)} stale account(s) detected: "
+                    + ", ".join(str(c) for c, _ in stale_accounts)
+                )
+                enhanced_prompt += (
+                    f"\n\n## ⚠️ PER-ACCOUNT DATA STALENESS WARNING\n"
+                    f"The following Google Ads accounts have not synced recently. "
+                    f"Any metrics you report for these accounts reflect OLD data — "
+                    f"you MUST warn the user explicitly:\n"
+                    f"{stale_lines}\n"
+                    f"Begin your response by naming these accounts and their last sync date "
+                    f"so the user knows their data is outdated before reading your analysis.\n"
+                )
+
             # Inject freshness into context so Claude has it as structured data
             context["data_freshness"] = data_freshness
 
