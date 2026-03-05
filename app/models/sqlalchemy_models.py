@@ -557,6 +557,7 @@ class CampaignPerformance(Base):
         Index('ix_campaign_perf_customer_date', 'customer_id', 'date'),
         Index('ix_campaign_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_campaign_perf_type_date', 'campaign_type', 'date'),
+        Index('ix_camp_perf_org_date', 'organization_id', 'date'),
     )
 
 
@@ -603,6 +604,7 @@ class KeywordPerformance(Base):
         Index('ix_keyword_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_keyword_perf_quality', 'quality_score', 'date'),
         Index('ix_keyword_perf_text_customer', 'keyword_text', 'customer_id'),
+        Index('ix_keyword_perf_org_date', 'organization_id', 'date'),
     )
 
 
