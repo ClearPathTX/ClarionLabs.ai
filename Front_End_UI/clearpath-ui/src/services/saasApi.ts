@@ -389,6 +389,34 @@ class SaaSApiService {
   }
 
   /**
+   * Change current user's password.
+   * Returns a new access token to keep the session alive.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<{ message: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/profile/password`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to change password' }))
+      throw new Error(error.detail || 'Failed to change password')
+    }
+
+    const result = await response.json()
+
+    // Store the new access token (old ones were revoked)
+    if (result.access_token) {
+      this.setToken(result.access_token)
+    }
+
+    return result
+  }
+
+  /**
    * Refresh the access token
    */
   async refreshToken(): Promise<SaaSTokenResponse | null> {

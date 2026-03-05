@@ -5,6 +5,8 @@ import { saasApi } from '../../services/saasApi'
 
 interface ContactSupportModalProps {
   onClose: () => void
+  initialSubject?: string
+  initialCategory?: string
 }
 
 const CATEGORIES = [
@@ -16,9 +18,9 @@ const CATEGORIES = [
   'Other',
 ]
 
-export const ContactSupportModal = ({ onClose }: ContactSupportModalProps) => {
-  const [subject, setSubject] = useState('')
-  const [category, setCategory] = useState(CATEGORIES[0])
+export const ContactSupportModal = ({ onClose, initialSubject, initialCategory }: ContactSupportModalProps) => {
+  const [subject, setSubject] = useState(initialSubject || '')
+  const [category, setCategory] = useState(initialCategory || CATEGORIES[0])
   const [description, setDescription] = useState('')
   const [screenshotUrl, setScreenshotUrl] = useState('')
   const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle')

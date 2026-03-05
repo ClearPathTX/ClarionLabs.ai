@@ -3,12 +3,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, LayoutDashboard, Users, Link2, CreditCard, Settings,
   Shield, Loader2, Check, Zap, ExternalLink, Globe, Bell,
-  BellRing, Clock, CheckCircle2,
+  BellRing, Clock, CheckCircle2, Palette, Database, AlertTriangle,
 } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 import type { BillingEvent } from '../../services/saasApi'
 import { SaaSProfileButton } from '../../components/saas/SaaSProfileButton'
 import { ProductTour, getAdminTourSteps } from '../../components/saas/ProductTour'
+import { ContactSupportModal } from '../../components/saas/ContactSupportModal'
 import { TeamPanel } from './SaaSTeamManagement'
 import { ConnectionsPanel } from './SaaSConnections'
 
@@ -91,9 +92,18 @@ export const SaaSAdminConsole = () => {
 
   // Settings state
   const [orgSettings, setOrgSettings] = useState<OrgSettings | null>(null)
+  const [originalSettings, setOriginalSettings] = useState<OrgSettings | null>(null)
   const [settingsLoading, setSettingsLoading] = useState(false)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsSaved, setSettingsSaved] = useState(false)
+  const [settingsError, setSettingsError] = useState<string | null>(null)
+
+  // Contact Sales modal
+  const [showContactSales, setShowContactSales] = useState(false)
+  const [contactSalesAddon, setContactSalesAddon] = useState('')
+
+  // Unsaved changes dialog
+  const [pendingTab, setPendingTab] = useState<Tab | null>(null)
 
   useEffect(() => {
     loadOverview()
@@ -138,17 +148,22 @@ export const SaaSAdminConsole = () => {
 
   const loadSettings = async () => {
     setSettingsLoading(true)
+    setSettingsError(null)
     try {
       const data = await saasApi.getOrgSettings()
-      setOrgSettings(data.settings || data)
+      const s = data.settings || data
+      setOrgSettings(s)
+      setOriginalSettings(JSON.parse(JSON.stringify(s)))
     } catch {
-      // Fall back to defaults
-      setOrgSettings({
+      setSettingsError('Failed to load organization settings. Showing defaults.')
+      const defaults: OrgSettings = {
         timezone: 'America/New_York',
         notifications: { email_digest: true, campaign_alerts: true, sync_failure_alerts: true, trial_alerts: true },
         data_retention: { months: 24 },
         branding: { primary_color: '#06b6d4', logo_url: null },
-      })
+      }
+      setOrgSettings(defaults)
+      setOriginalSettings(JSON.parse(JSON.stringify(defaults)))
     } finally {
       setSettingsLoading(false)
     }
@@ -187,6 +202,7 @@ export const SaaSAdminConsole = () => {
     setSettingsSaved(false)
     try {
       await saasApi.updateOrgSettings({ settings: orgSettings })
+      setOriginalSettings(JSON.parse(JSON.stringify(orgSettings)))
       setSettingsSaved(true)
       setTimeout(() => setSettingsSaved(false), 3000)
     } catch (err: any) {
@@ -213,6 +229,10 @@ export const SaaSAdminConsole = () => {
       default: return 'text-gray-400 bg-gray-500/10 border-gray-500/30'
     }
   }
+
+  const isSettingsDirty = orgSettings && originalSettings
+    ? JSON.stringify(orgSettings) !== JSON.stringify(originalSettings)
+    : false
 
   const isTrialingOrFree = overview?.subscription.tier === 'free' || overview?.subscription.status === 'trialing'
   const isActive = overview?.subscription.status === 'active'
@@ -258,7 +278,13 @@ export const SaaSAdminConsole = () => {
           {TAB_CONFIG.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
-              onClick={() => setActiveTab(key)}
+              onClick={() => {
+                if (activeTab === 'settings' && isSettingsDirty && key !== 'settings') {
+                  setPendingTab(key)
+                } else {
+                  setActiveTab(key)
+                }
+              }}
               data-tour={`admin-tab-${key}`}
               className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all whitespace-nowrap ${
                 activeTab === key
@@ -469,7 +495,10 @@ export const SaaSAdminConsole = () => {
                       {active ? (
                         <span className="text-xs font-medium text-emerald-400 bg-emerald-500/20 px-2.5 py-0.5 rounded-full">Active</span>
                       ) : (
-                        <button className="text-xs text-cyan-400 hover:text-cyan-300 px-3 py-1.5 rounded-lg border border-cyan-500/20 hover:bg-cyan-500/10 transition-colors">
+                        <button
+                          onClick={() => { setContactSalesAddon(name); setShowContactSales(true) }}
+                          className="text-xs text-cyan-400 hover:text-cyan-300 px-3 py-1.5 rounded-lg border border-cyan-500/20 hover:bg-cyan-500/10 transition-colors"
+                        >
                           Contact Sales
                         </button>
                       )}
@@ -520,6 +549,20 @@ export const SaaSAdminConsole = () => {
               </div>
             ) : orgSettings && (
               <>
+                {/* Settings error banner */}
+                {settingsError && (
+                  <div className="mb-4 flex items-center gap-2 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="text-sm text-amber-300">{settingsError}</span>
+                    <button
+                      onClick={() => { setSettingsError(null); loadSettings() }}
+                      className="ml-auto text-xs text-cyan-400 hover:text-cyan-300"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
                 {/* Timezone */}
                 <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
                   <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
@@ -582,6 +625,77 @@ export const SaaSAdminConsole = () => {
                   </div>
                 </div>
 
+                {/* Branding */}
+                <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
+                  <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
+                    <Palette className="w-4 h-4 text-cyan-400" />
+                    Branding
+                  </h3>
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-gray-400 mb-1.5">Primary Color</label>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="color"
+                          value={orgSettings.branding.primary_color}
+                          onChange={(e) => setOrgSettings({
+                            ...orgSettings,
+                            branding: { ...orgSettings.branding, primary_color: e.target.value },
+                          })}
+                          className="w-10 h-10 rounded-lg border border-navy-600/50 bg-navy-900/50 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={orgSettings.branding.primary_color}
+                          onChange={(e) => setOrgSettings({
+                            ...orgSettings,
+                            branding: { ...orgSettings.branding, primary_color: e.target.value },
+                          })}
+                          placeholder="#06b6d4"
+                          className="w-32 px-3 py-2 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none"
+                        />
+                      </div>
+                      <p className="text-xs text-gray-500 mt-1.5">Used for branded reports and client-facing pages</p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-gray-400 mb-1.5">Logo URL</label>
+                      <input
+                        type="url"
+                        value={orgSettings.branding.logo_url || ''}
+                        onChange={(e) => setOrgSettings({
+                          ...orgSettings,
+                          branding: { ...orgSettings.branding, logo_url: e.target.value || null },
+                        })}
+                        placeholder="https://example.com/logo.png"
+                        className="w-full max-w-md px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none"
+                      />
+                      <p className="text-xs text-gray-500 mt-1.5">URL to your company logo (PNG, SVG, or JPG)</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Data Retention */}
+                <div className="bg-navy-800/50 border border-navy-600/30 rounded-xl p-6">
+                  <h3 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
+                    <Database className="w-4 h-4 text-cyan-400" />
+                    Data Retention
+                  </h3>
+                  <select
+                    value={orgSettings.data_retention.months}
+                    onChange={(e) => setOrgSettings({
+                      ...orgSettings,
+                      data_retention: { months: parseInt(e.target.value) },
+                    })}
+                    className="w-full max-w-xs px-4 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-white text-sm focus:border-cyan-500/50 focus:outline-none"
+                  >
+                    <option value={6}>6 months</option>
+                    <option value={12}>12 months</option>
+                    <option value={24}>24 months</option>
+                    <option value={36}>36 months</option>
+                  </select>
+                  <p className="text-xs text-gray-500 mt-2">How long historical data is retained before automatic cleanup</p>
+                </div>
+
                 {/* Save */}
                 <div className="flex items-center gap-3">
                   <button
@@ -605,6 +719,45 @@ export const SaaSAdminConsole = () => {
           </div>
         )}
       </div>
+
+      {/* Unsaved changes dialog */}
+      {pendingTab && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="w-full max-w-sm mx-4 bg-navy-900 border border-navy-600/50 rounded-xl p-6 shadow-2xl">
+            <h3 className="text-white font-semibold mb-2">Unsaved Changes</h3>
+            <p className="text-sm text-gray-400 mb-5">
+              You have unsaved settings changes. Do you want to discard them?
+            </p>
+            <div className="flex items-center gap-3 justify-end">
+              <button
+                onClick={() => setPendingTab(null)}
+                className="px-4 py-2 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-800 transition-colors"
+              >
+                Stay
+              </button>
+              <button
+                onClick={() => {
+                  if (originalSettings) setOrgSettings(JSON.parse(JSON.stringify(originalSettings)))
+                  setActiveTab(pendingTab)
+                  setPendingTab(null)
+                }}
+                className="px-4 py-2 text-sm font-medium text-white bg-red-500/20 border border-red-500/30 rounded-lg hover:bg-red-500/30 transition-colors"
+              >
+                Discard Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Contact Sales modal */}
+      {showContactSales && (
+        <ContactSupportModal
+          onClose={() => setShowContactSales(false)}
+          initialSubject={`Add-on inquiry: ${contactSalesAddon}`}
+          initialCategory="Billing Question"
+        />
+      )}
     </div>
   )
 }
