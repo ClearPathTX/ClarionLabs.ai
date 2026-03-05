@@ -505,19 +505,21 @@ class ClaudeService:
             context_parts.append("📊 GOOGLE ADS METRICS - USE THESE EXACT VALUES\n")
             context_parts.append("=" * 80 + "\n\n")
 
-            context_parts.append("**OVERALL GOOGLE ADS PERFORMANCE:**\n")
-            context_parts.append(f"- Total Spend: ${summary.get('total_cost', 0):,.2f}\n")
-            context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0):,.1f}\n")
-            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
-            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
-            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
-            context_parts.append(f"- Cost Per Conversion (CPA): ${summary.get('overall_cpa', 0):,.2f}\n")
-            context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
-            context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
+            if not campaigns:
+                context_parts.append("⚠️ NO DATA AVAILABLE: No campaign performance records found for this date range.\n")
+                context_parts.append("Do NOT report $0 spend. Tell the user data is not yet available for this period.\n\n")
+            else:
+                context_parts.append("**OVERALL GOOGLE ADS PERFORMANCE:**\n")
+                context_parts.append(f"- Total Spend: ${summary.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0):,.1f}\n")
+                context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Cost Per Conversion (CPA): ${summary.get('overall_cpa', 0):,.2f}\n")
+                context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
+                context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
+                context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
 
-            # Add campaign breakdown
-            if campaigns:
                 context_parts.append("**GOOGLE ADS CAMPAIGN BREAKDOWN:**\n")
                 for c in campaigns[:10]:
                     # SECURITY: Sanitize campaign name to prevent indirect prompt injection
@@ -528,35 +530,42 @@ class ClaudeService:
                     context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}\n")
                 context_parts.append("\n")
 
-            context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
+                context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
             context_parts.append("=" * 80 + "\n\n")
 
         # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
         elif "summary" in context_data and "meta_data" not in context_data:
             summary = context_data["summary"]
+            campaign_perf = context_data.get("campaign_performance") or context_data.get("google_ads_data") or []
+
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 KEY METRICS - USE THESE EXACT VALUES IN YOUR RESPONSE\n")
             context_parts.append("=" * 80 + "\n\n")
 
-            context_parts.append("**CAMPAIGN PERFORMANCE:**\n")
-            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
-            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
-            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
-            context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0)}\n")
-            context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
-            context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
-            context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
-            context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n")
+            if not campaign_perf:
+                context_parts.append("⚠️ NO DATA AVAILABLE: No campaign performance records found for this date range.\n")
+                context_parts.append("Do NOT report $0 spend. Tell the user data is not yet available for this period.\n")
+                context_parts.append("Google Ads data typically syncs within a few hours after the day ends.\n\n")
+            else:
+                context_parts.append("**CAMPAIGN PERFORMANCE:**\n")
+                context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0)}\n")
+                context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
+                context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
+                context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
+                context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n")
 
-            if summary.get('total_calls') is not None:
-                context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
-                context_parts.append(f"- Total Calls: {summary.get('total_calls', 0)}\n")
-                context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
-            context_parts.append("\n")
+                if summary.get('total_calls') is not None:
+                    context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
+                    context_parts.append(f"- Total Calls: {summary.get('total_calls', 0)}\n")
+                    context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
+                context_parts.append("\n")
 
-            context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
-            context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
+                context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
+                context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
             context_parts.append("=" * 80 + "\n\n")
 
         # ========================================================================

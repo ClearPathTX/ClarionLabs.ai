@@ -1615,6 +1615,15 @@ search_term_analysis
             # 12b. Build campaign status note for the system prompt
             campaign_perf = comprehensive_data.get("campaign_performance", [])
             smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+            if not campaign_perf:
+                smart_system_prompt += (
+                    f"\n\n## ⚠️ NO DATA AVAILABLE FOR THIS DATE RANGE — MANDATORY\n"
+                    f"No campaign performance records were found for {start_date_dt} to {end_date_dt}.\n"
+                    f"You MUST NOT report $0.00 spend or any zeroed metrics.\n"
+                    f"Instead, tell the user that data for this period is not yet available.\n"
+                    f"Explain that Google Ads data typically syncs within a few hours after the day ends.\n"
+                    f"Suggest they check back later or ask about a confirmed past date range."
+                )
             if campaign_perf:
                 enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
                 paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
