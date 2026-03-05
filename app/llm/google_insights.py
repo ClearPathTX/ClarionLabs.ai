@@ -671,6 +671,7 @@ search_term_analysis
         clarification_response: Optional[Dict[str, Any]] = None,
         user_id: Optional[int] = None,
         organization_id: Optional[str] = None,
+        user_tz: str = "America/New_York",
         last_data_summary: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
@@ -772,6 +773,7 @@ search_term_analysis
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
                         db=self.db,
+                        user_tz=user_tz,
                     )
 
                     # Handle "all facilities / all campaigns" selections
@@ -817,6 +819,7 @@ search_term_analysis
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
                         db=self.db,
+                        user_tz=user_tz,
                     )
                     base.date_range = DateRange(type="relative", value=selected_value)
                     base.confidence = 0.95
@@ -833,6 +836,7 @@ search_term_analysis
                         conversation_context=conv_context.to_dict() if conv_context.has_context() else None,
                         campaign_map=campaign_map,
                         db=self.db,
+                        user_tz=user_tz,
                     )
                     base.metrics = ["performance"] if selected_value == "all" else [selected_value]
                     base.confidence = 0.95
@@ -860,6 +864,7 @@ search_term_analysis
                         organization_id=organization_id,
                         campaign_map=campaign_map,
                         db=self.db,
+                        user_tz=user_tz,
                     )
                     parse_span.set_attribute("llm.parse_confidence", float(parsed.confidence))
                     parse_span.set_attribute("llm.parse_method", parsed.parse_method or "")
@@ -916,7 +921,7 @@ search_term_analysis
 
             # 8. Calculate date range from parsed query
             if parsed.date_range:
-                start_date_dt, end_date_dt = parsed.date_range.to_dates()
+                start_date_dt, end_date_dt = parsed.date_range.to_dates(user_tz=user_tz)
             else:
                 end_date_dt = datetime.utcnow().date()
                 start_date_dt = end_date_dt - timedelta(days=days)
