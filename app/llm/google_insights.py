@@ -5,10 +5,16 @@ Provides Google Ads insight generation methods for the InsightsGenerator class.
 Includes campaign, keyword, search term, smart, and general insights.
 """
 
+import asyncio
 import re
 from typing import Optional, Dict, Any, List
 from datetime import datetime, date as date_type, timedelta
 from loguru import logger
+
+def _to_dt(d):
+    """Convert a date to datetime (midnight) if needed; pass datetime through unchanged."""
+    return datetime.combine(d, datetime.min.time()) if isinstance(d, date_type) else d
+
 
 from app.llm.prompts import (
     MARKETING_ANALYST_SYSTEM_PROMPT,
@@ -510,114 +516,90 @@ class GoogleInsightsMixin:
                 fetch_span.set_attribute("llm.keywords_fetched",
                                          len(comprehensive_data.get("keyword_performance", [])))
 
-            # 9. Fetch GA4 data if the user's query mentions website/GA4-related terms
+            # 9–9e. Optional context-triggered fetches.
+            #
+            # GA4, rep, and landing-page fetchers use a synchronous SQLAlchemy session
+            # (self.db) and are not thread-safe — they run sequentially.
+            # Insurance and funnel fetchers are true async coroutines and are gathered
+            # concurrently to eliminate the additive wait time.
+            query_lower = user_message.lower()
+
+            # 9. GA4 website analytics (sync — sequential)
             ga4_trigger_terms = {'landing page', 'bounce rate', 'website', 'traffic source',
                                  'session', 'device', 'site search', 'ga4', 'google analytics',
                                  'web analytics', 'page performance', 'mobile vs desktop'}
-            query_lower = user_message.lower()
             if any(term in query_lower for term in ga4_trigger_terms):
                 try:
-                    ga4_start = (
-                        datetime.combine(start_date, datetime.min.time())
-                        if isinstance(start_date, date_type)
-                        else start_date
-                    )
-                    ga4_end = (
-                        datetime.combine(end_date, datetime.min.time())
-                        if isinstance(end_date, date_type)
-                        else end_date
-                    )
                     ga4_data = self.ga4_fetcher.fetch_comprehensive_ga4_data(
                         customer_ids=customer_ids,
-                        start_date=ga4_start,
-                        end_date=ga4_end,
+                        start_date=_to_dt(start_date),
+                        end_date=_to_dt(end_date),
                     )
                     comprehensive_data.update(ga4_data)
                 except Exception as e:
                     logger.warning(f"Could not fetch GA4 data: {e}")
 
-            # 9b. Fetch rep/dialer data if query mentions rep-related terms
+            # 9b. Rep/dialer performance (sync — sequential)
             rep_trigger_terms = {'rep ', 'reps ', 'representative', 'follow up time',
                                  'speed to call', 'response time', 'dialer', 'call back time',
                                  'call attempts', 'answer rate', 'transfer rate', 'ring time',
                                  'talk time', 'calls per rep', 'rep performance', 'speed to lead'}
             if any(term in query_lower for term in rep_trigger_terms):
                 try:
-                    rep_start = (
-                        datetime.combine(start_date, datetime.min.time())
-                        if isinstance(start_date, date_type)
-                        else start_date
-                    )
-                    rep_end = (
-                        datetime.combine(end_date, datetime.min.time())
-                        if isinstance(end_date, date_type)
-                        else end_date
-                    )
                     rep_data = self.rep_data_fetcher.fetch_comprehensive_rep_data(
-                        start_date=rep_start,
-                        end_date=rep_end,
+                        start_date=_to_dt(start_date),
+                        end_date=_to_dt(end_date),
                     )
                     comprehensive_data.update(rep_data)
                 except Exception as e:
                     logger.warning(f"Could not fetch rep data: {e}")
 
-            # 9c. Fetch landing page attribution if query mentions page performance
+            # 9c. Landing page attribution (sync — sequential)
             lp_trigger_terms = {'landing page', 'which page', 'best page', 'worst page',
                                 'page convert', 'page admission', 'page lead',
                                 'page performance', 'page attribution'}
             if any(term in query_lower for term in lp_trigger_terms):
                 try:
-                    lp_start = (
-                        datetime.combine(start_date, datetime.min.time())
-                        if isinstance(start_date, date_type)
-                        else start_date
-                    )
-                    lp_end = (
-                        datetime.combine(end_date, datetime.min.time())
-                        if isinstance(end_date, date_type)
-                        else end_date
-                    )
                     lp_attribution = self.ga4_fetcher.fetch_landing_page_attribution(
                         customer_ids=customer_ids,
-                        start_date=lp_start,
-                        end_date=lp_end,
+                        start_date=_to_dt(start_date),
+                        end_date=_to_dt(end_date),
                     )
                     if lp_attribution:
                         comprehensive_data["landing_page_attribution"] = lp_attribution
                 except Exception as e:
                     logger.warning(f"Could not fetch landing page attribution: {e}")
 
-            # 9d. Fetch insurance-by-campaign if query mentions insurance/coverage terms
+            # 9d–9e. Insurance + funnel — true async coroutines, gathered concurrently.
             ins_trigger_terms = {'insurance', 'coverage', 'deductible', 'oop',
                                  'insured', 'uninsured', 'eligibility', 'vob',
                                  'payer', 'ben ', 'b.e.n'}
-            if any(term in query_lower for term in ins_trigger_terms):
-                try:
-                    insurance_campaigns = await self.data_fetcher.fetch_insurance_by_campaign(
-                        campaign_ids=campaign_ids,
-                        start_date=start_date,
-                        end_date=end_date,
-                    )
-                    if insurance_campaigns:
-                        comprehensive_data["insurance_by_campaign"] = insurance_campaigns
-                except Exception as e:
-                    logger.warning(f"Could not fetch insurance by campaign: {e}")
-
-            # 9e. Fetch full funnel if query mentions funnel/pipeline terms
             funnel_trigger_terms = {'funnel', 'full funnel', 'attribution', 'pipeline',
                                     'spend to admit', 'end to end', 'cost per stage',
                                     'cost per admit', 'stages', 'conversion funnel'}
+
+            _async_tasks = []
+            _async_labels = []
+            if any(term in query_lower for term in ins_trigger_terms):
+                _async_tasks.append(self.data_fetcher.fetch_insurance_by_campaign(
+                    campaign_ids=campaign_ids, start_date=start_date, end_date=end_date,
+                ))
+                _async_labels.append('insurance')
             if any(term in query_lower for term in funnel_trigger_terms):
-                try:
-                    google_funnel = await self.data_fetcher.fetch_full_funnel(
-                        campaign_ids=campaign_ids,
-                        start_date=start_date,
-                        end_date=end_date,
-                    )
-                    if google_funnel:
-                        comprehensive_data["full_funnel"] = {"google": google_funnel}
-                except Exception as e:
-                    logger.warning(f"Could not fetch Google funnel: {e}")
+                _async_tasks.append(self.data_fetcher.fetch_full_funnel(
+                    campaign_ids=campaign_ids, start_date=start_date, end_date=end_date,
+                ))
+                _async_labels.append('funnel')
+
+            if _async_tasks:
+                _async_results = await asyncio.gather(*_async_tasks, return_exceptions=True)
+                for label, result in zip(_async_labels, _async_results):
+                    if isinstance(result, Exception):
+                        logger.warning(f"Could not fetch {label} data: {result}")
+                    elif label == 'insurance' and result:
+                        comprehensive_data["insurance_by_campaign"] = result
+                    elif label == 'funnel' and result:
+                        comprehensive_data["full_funnel"] = {"google": result}
 
             # Log what data was actually fetched
             logger.info("DATA FETCHED:")

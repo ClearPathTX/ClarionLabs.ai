@@ -7,7 +7,8 @@ Intelligently fetches data from 4 active database tables based on query context:
 3. CallLevelData - Call tracking, transcripts, demographics
 4. CRMEnhancement - Lead status, admissions, VOB verification
 
-Note: campaign_performance and conversion_actions tables are not used (empty/no data).
+Note: campaign_performance is the authoritative spend source (uses cost_micros).
+google_ads_data is only fetched for ad-group drill-downs or as a fallback.
 
 Architecture: Domain-specific fetch methods are implemented as mixins in
 app/llm/fetchers/. This facade class inherits from all mixins and provides
@@ -359,7 +360,7 @@ class EnhancedDataFetcher(
             'admission': ['admit_attribution', 'crm_data'],
             'admission_rate': ['admit_attribution', 'crm_data'],
             'cost_per_admit': ['admit_attribution', 'crm_data'],
-            'cpa': ['admit_attribution', 'crm_data'],
+            'cpa': ['campaign_performance', 'admit_attribution', 'crm_data'],
             'funnel': ['admit_attribution', 'crm_data', 'call_data'],
             'roi': ['admit_attribution', 'crm_data', 'campaign_performance'],
             'attribution': ['admit_attribution', 'crm_data', 'call_data'],
