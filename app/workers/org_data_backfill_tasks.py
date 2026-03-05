@@ -328,3 +328,87 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
     finally:
         db.close()
+
+
+@celery_app.task(
+    name="app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance",
+    bind=True,
+    max_retries=1,
+    soft_time_limit=300,  # 5 min
+    time_limit=600,        # 10 min hard limit
+)
+def retag_sentinel_campaign_performance(self):
+    """
+    Periodic task: re-tag campaign_performance rows that CPTS Backend wrote under
+    the internal sentinel org (00000000-0000-4000-a000-000000000001) but should
+    belong to a real SaaS org.
+
+    Strategy: for each customer_id that maps to exactly one non-sentinel org in
+    organization_google_ads_accounts, update any sentinel rows for that customer_id.
+    Customer_ids with ambiguous multi-org mappings are skipped (safe by default).
+
+    Idempotent — safe to run repeatedly. Handles duplicates by deleting the
+    sentinel row when a real-org-id row already exists for the same campaign+date.
+    """
+    logger.info("Starting retag_sentinel_campaign_performance task")
+    db = get_unscoped_session()
+    total_deleted = 0
+    total_updated = 0
+    try:
+        # Find customer_ids that map to EXACTLY ONE non-sentinel org.
+        # Multi-org customer_ids are skipped to avoid incorrect tagging.
+        unique_mappings = db.execute(text("""
+            SELECT customer_id, MAX(organization_id) AS org_id
+            FROM organization_google_ads_accounts
+            WHERE organization_id != :sentinel
+              AND is_active = true
+            GROUP BY customer_id
+            HAVING COUNT(DISTINCT organization_id) = 1
+        """), {"sentinel": INTERNAL_ORG_ID}).fetchall()
+
+        if not unique_mappings:
+            logger.info("No unambiguous customer_id→org mappings found — nothing to retag")
+            return {"status": "success", "deleted": 0, "updated": 0}
+
+        for row in unique_mappings:
+            customer_id = row.customer_id
+            org_id = row.org_id
+
+            # Step 1: delete sentinel rows that are exact duplicates of existing real-org rows.
+            deleted = db.execute(text("""
+                DELETE FROM campaign_performance cp
+                WHERE cp.customer_id = :cid
+                  AND cp.organization_id = :sentinel
+                  AND EXISTS (
+                      SELECT 1 FROM campaign_performance cp2
+                      WHERE cp2.customer_id = cp.customer_id
+                        AND cp2.campaign_id = cp.campaign_id
+                        AND cp2.date = cp.date
+                        AND cp2.organization_id = :org_id
+                  )
+            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
+            total_deleted += deleted.rowcount
+
+            # Step 2: update remaining sentinel rows to the real org_id.
+            updated = db.execute(text("""
+                UPDATE campaign_performance
+                SET organization_id = :org_id
+                WHERE customer_id = :cid
+                  AND organization_id = :sentinel
+            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
+            total_updated += updated.rowcount
+
+        db.commit()
+        logger.info(
+            f"retag_sentinel_campaign_performance complete — "
+            f"deleted {total_deleted} duplicates, updated {total_updated} rows"
+        )
+        return {"status": "success", "deleted": total_deleted, "updated": total_updated}
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"retag_sentinel_campaign_performance failed: {e}")
+        raise
+
+    finally:
+        db.close()
