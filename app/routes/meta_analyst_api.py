@@ -32,6 +32,8 @@ from app.llm.schemas import (
 )
 from app.llm.llm_service import ClaudeService
 from app.llm.rag_service import RAGService
+from app.services.circuit_breaker import CircuitBreakerOpen
+import anthropic
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy import text
 import httpx
@@ -219,6 +221,16 @@ async def generate_meta_insights(
             timestamp=result["timestamp"]
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -340,6 +352,16 @@ async def generate_smart_meta_insights(
         # Return the result directly - it matches SmartMetaInsightResponse schema
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -802,6 +824,16 @@ async def analyze_call_notes(
 
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -879,6 +911,16 @@ async def stream_meta_insights(
             }
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:

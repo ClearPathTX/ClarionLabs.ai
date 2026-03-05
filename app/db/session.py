@@ -20,8 +20,8 @@ from app.core.config import settings
 # ============================================================================
 POOL_SETTINGS = {
     "poolclass": QueuePool,
-    "pool_size": int(os.environ.get("DB_POOL_SIZE", "20")),
-    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "30")),
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "40")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "60")),
     "pool_timeout": 10,        # Fail fast (10s) instead of blocking 30s — prevents cascading
     "pool_recycle": 1800,      # Recycle connections every 30 minutes
     "pool_pre_ping": True,     # Verify connection is alive
