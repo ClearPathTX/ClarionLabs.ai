@@ -1512,6 +1512,16 @@ search_term_analysis
                     parsed.ambiguity = None
                     parsed.facilities = [available_accounts[0]["name"]]
                     logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
+                # Auto-resolve account-info queries (customer ID, org name, account info) —
+                # these don't require campaign data, just pass through to Claude with account context
+                elif parsed.ambiguity == "intent" and any(
+                    kw in user_message.lower()
+                    for kw in ["customer id", "customer_id", "account id", "organization", "what org", "which org",
+                               "what account", "which account", "account name", "my id", "my account"]
+                ):
+                    parsed.ambiguity = None
+                    parsed.intent = "account_info"
+                    logger.info("Auto-resolved account-info query, passing through to Claude")
                 else:
                     logger.info(f"Query needs clarification: {parsed.ambiguity}")
                     return self._build_google_clarification_response(parsed, available_accounts)
@@ -1637,6 +1647,21 @@ Do NOT say "{len(campaign_perf)} campaigns" as if all are running.
 You MAY mention the {len(paused)} paused campaigns separately as context."""
 
             # 13. Generate insight using Claude
+            # For account-info queries, inject account details so Claude can answer directly
+            if parsed.intent == "account_info":
+                # effective_customer_ids may be empty (frontend doesn't send customer_ids) —
+                # fall back to available_accounts which always has the org's linked accounts
+                account_info_ids = effective_customer_ids or [
+                    acc.get("account_id", "") for acc in available_accounts if acc.get("account_id")
+                ]
+                if account_info_ids:
+                    smart_system_prompt += (
+                        f"\n\n## ACCOUNT INFORMATION\n"
+                        f"Google Ads Customer ID(s): {', '.join(str(c) for c in account_info_ids)}\n"
+                        f"Organization: {available_accounts[0]['name'] if available_accounts else 'unknown'}\n"
+                        f"Answer account-info questions ONLY using the exact Customer ID(s) listed above. "
+                        f"Do NOT make up or guess any IDs."
+                    )
             # Always anchor the date range so Claude never hallucinates a wrong year
             smart_system_prompt += (
                 f"\n\n## REQUESTED DATE RANGE (MANDATORY)\n"

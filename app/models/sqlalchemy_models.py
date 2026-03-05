@@ -1717,22 +1717,6 @@ class GeneratedMedia(Base):
 # Matches existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily, etc.
 # =============================================================================
 
-class MetaAdsAccount(Base):
-    """Meta Ads accounts"""
-    __tablename__ = "meta_ads_accounts"
-
-    account_id = Column(String(50), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    name = Column(String(500), nullable=True)
-    currency = Column(String(10), nullable=True)
-    timezone_name = Column(String(100), nullable=True)
-    timezone_offset_hours = Column(Integer, nullable=True)
-    account_status = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    last_synced_at = Column(DateTime, nullable=True)
-
-
 class MetaAdsCampaign(Base):
     """Meta Ads campaigns from Facebook/Instagram"""
     __tablename__ = "meta_ads_campaigns"
