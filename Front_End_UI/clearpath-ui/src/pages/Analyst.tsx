@@ -84,7 +84,7 @@ const parseAndSaveRecommendations = async (
   userQuestion: string,
   dataSummary?: InsightResponse['data_summary']
 ): Promise<{ count: number; recommendations: Recommendation[]; savedIds: number[] }> => {
-  const token = localStorage.getItem('auth_token')
+  const token = authApi.getToken()
   if (!token) return { count: 0, recommendations: [], savedIds: [] }
 
   let savedCount = 0
@@ -96,20 +96,12 @@ const parseAndSaveRecommendations = async (
   let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
   let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
 
-  // Only extract facility from text if a single specific facility was requested
-  // For multi-facility / all-facility queries, leave campaignName null to avoid
-  // incorrectly stamping the first mentioned facility onto every recommendation
+  // If no campaign from dataSummary, use the facility name for display only (no ID lookup)
   const facilitiesRequested = dataSummary?.facilities_requested
   const isSingleFacilityQuery = facilitiesRequested && facilitiesRequested.length === 1
   if (!campaignName && isSingleFacilityQuery) {
-    const facilityName = facilitiesRequested[0]
-    const knownCampaigns: Record<string, number> = {
-      'ForwardRecovery': 23027192055,
-      'Forward Recovery': 23027192055,
-      'Golden Road Recovery': 20941867162,
-    }
-    campaignName = facilityName
-    campaignId = knownCampaigns[facilityName] || campaignId
+    campaignName = facilitiesRequested[0]
+    // campaignId remains null — we only save recommendations when we have a real campaign_id
   }
 
   // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
@@ -245,10 +237,21 @@ const parseAndSaveRecommendations = async (
 
   // Save each recommendation
   for (const rec of finalRecs) {
+    // Skip DB save if we don't have the user's own campaign_id — never use another org's ID
+    if (!campaignId) {
+      parsedRecommendations.push({
+        text: rec.text,
+        type: rec.type,
+        campaignId: undefined,
+        campaignName: campaignName || undefined,
+        status: 'pending'
+      })
+      continue
+    }
     try {
       const payload = {
-        campaign_id: campaignId || 23027192055, // Default to ForwardRecovery (actual ID)
-        campaign_name: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaign_id: campaignId,
+        campaign_name: campaignName || undefined,
         source_question: userQuestion,
         recommendation_type: rec.type,
         recommendation_text: rec.text,
