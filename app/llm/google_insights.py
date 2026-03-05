@@ -343,6 +343,11 @@ class GoogleInsightsMixin:
         This wrapper exists for backward compatibility with /llm/insights, /llm/chat,
         and /call-analysis/chat, which predate the clarification flow and per-account
         staleness checks added to the canonical function.
+
+        Note: if the canonical function decides clarification is needed (ambiguous facility,
+        date, etc.), the clarification question is returned as plain response text. Legacy
+        callers have no UI to respond to clarification, so the user sees the question but
+        cannot interact with it. This is intentional degradation, not a bug.
         """
         logger.info(f"generate_smart_insight delegating to generate_google_insight_smart: {user_message[:50]}")
         result = await self.generate_google_insight_smart(
@@ -359,18 +364,6 @@ class GoogleInsightsMixin:
             "data_summary": result.get("data_summary"),
             "timestamp": result["timestamp"],
         }
-
-    # ---------------------------------------------------------------------------
-    # DEAD CODE BLOCK — kept here temporarily so git blame stays readable.
-    # The ~680 lines that used to live here were the original generate_smart_insight
-    # implementation. They have been consolidated into generate_google_insight_smart
-    # as part of task 86e03k90r. Remove this comment after the next deploy confirms
-    # all callers work correctly with the wrapper.
-    # ---------------------------------------------------------------------------
-
-    async def _generate_smart_insight_REMOVED(self):
-        """Tombstone — do not call. Body deleted in task 86e03k90r."""
-        raise NotImplementedError("generate_smart_insight is now a wrapper — see generate_google_insight_smart")
 
     async def generate_search_term_insight(
         self,
@@ -693,6 +686,9 @@ search_term_analysis
             include_calls: Whether to include call data analysis
             conversation_history: Previous conversation for context
             clarification_response: User's response to a clarification request
+            last_data_summary: Data summary from the previous turn (context_memory from
+                data_summary). Enables follow-up queries to reference previously shown data.
+                Used by /llm/chat via the generate_smart_insight wrapper.
 
         Returns:
             Dictionary with insight response, clarification request, or error
