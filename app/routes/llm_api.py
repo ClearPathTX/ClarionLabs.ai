@@ -28,6 +28,37 @@ from app.llm.schemas import (
 )
 from app.llm.insights_generator import InsightsGenerator
 from app.llm.llm_service import ClaudeService
+
+# Maximum tokens reserved for conversation history in each Claude API call.
+# Mirrors the budget documented in data_budget.py (system ~10K, history ~20K,
+# data ~50K, response ~20K). Stays well under the 200K context window.
+HISTORY_TOKEN_BUDGET = 20_000
+
+
+def _trim_history_by_tokens(
+    messages: list, budget: int = HISTORY_TOKEN_BUDGET
+) -> list:
+    """
+    Return the most-recent messages that fit within *budget* tokens.
+
+    Walks newest→oldest, accumulates estimated tokens (len // 4), stops
+    when the budget is exhausted, then returns the surviving messages in
+    chronological order.
+    """
+    kept = []
+    used = 0
+    for msg in reversed(messages):
+        cost = len(msg.get("content") or "") // 4
+        if used + cost > budget:
+            break
+        kept.append(msg)
+        used += cost
+    kept.reverse()
+    logger.debug(
+        f"[chat history] kept {len(kept)}/{len(messages)} messages "
+        f"(~{used:,} / {budget:,} tokens)"
+    )
+    return kept
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
@@ -513,16 +544,18 @@ async def chat_with_assistant(
                     detail="Conversation not found or access denied"
                 )
 
-            # Load last 100 messages for LLM context window
+            # Load recent messages and trim to token budget.
+            # Load more than we need so the trimmer has room to find the right
+            # cutoff; 200 messages is a practical ceiling for any conversation.
             messages = app_db.query(Message).filter(
                 Message.conversation_id == conversation_id
-            ).order_by(Message.created_at.desc()).limit(100).all()
+            ).order_by(Message.created_at.desc()).limit(200).all()
             messages.reverse()
 
-            conversation_history = [
+            conversation_history = _trim_history_by_tokens([
                 {"role": msg.role, "content": msg.content}
                 for msg in messages
-            ]
+            ])
 
             # Extract context_memory from last assistant message for multi-turn memory
             last_context_memory = None
@@ -643,13 +676,13 @@ async def stream_chat_with_assistant(
 
                 messages = app_db.query(Message).filter(
                     Message.conversation_id == conversation_id
-                ).order_by(Message.created_at.desc()).limit(100).all()
+                ).order_by(Message.created_at.desc()).limit(200).all()
                 messages.reverse()
 
-                conversation_history = [
+                conversation_history = _trim_history_by_tokens([
                     {"role": msg.role, "content": msg.content}
                     for msg in messages
-                ]
+                ])
             else:
                 title = message[:60] + "..." if len(message) > 60 else message
                 conversation = Conversation(
