@@ -189,7 +189,7 @@ async def generate_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -311,7 +311,7 @@ async def generate_smart_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -844,7 +844,7 @@ async def stream_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -1469,7 +1469,7 @@ async def compare_platforms(
             current_user, app_db, request.meta_account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
