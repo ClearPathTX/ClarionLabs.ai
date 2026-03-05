@@ -146,7 +146,7 @@ async def generate_insight(
         _bypass_rls_for_internal_user(db, current_user)
 
         # Initialize insights generator
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         # Convert conversation history if provided
         conversation_history = None
@@ -229,7 +229,7 @@ async def generate_smart_google_insights(
         # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
         _bypass_rls_for_internal_user(db, current_user)
 
-        generator = InsightsGenerator(db)
+        generator = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await generator.generate_google_insight_smart(
             user_message=request.message,
@@ -278,7 +278,7 @@ async def stream_insight(
         try:
             logger.info("Starting streaming insight generation")
 
-            insights_gen = InsightsGenerator(db)
+            insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
             claude_service = insights_gen.claude_service
 
             # Fetch data
@@ -349,7 +349,7 @@ async def analyze_campaign(
         logger.info(f"Analyzing campaign {request.campaign_id}")
 
         _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await insights_gen.generate_campaign_insight(
             user_message=request.question,
@@ -390,7 +390,7 @@ async def analyze_keywords(
         logger.info("Analyzing keyword performance")
 
         _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await insights_gen.generate_keyword_insight(
             user_message=request.question,
@@ -430,7 +430,7 @@ async def compare_performance(
     try:
         logger.info(f"Performing {request.comparison_type} comparison")
 
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         if request.comparison_type == "time_period":
             # Fetch data for both periods
@@ -588,7 +588,7 @@ async def chat_with_assistant(
         app_db.add(user_message)
 
         # Generate AI insight (uses marketing_db for data queries)
-        insights_gen = InsightsGenerator(marketing_db)
+        insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
             conversation_history=conversation_history,
@@ -707,7 +707,7 @@ async def stream_chat_with_assistant(
             app_db.commit()
 
             # Stream AI response (uses marketing_db for data queries)
-            insights_gen = InsightsGenerator(marketing_db)
+            insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
             claude_service = insights_gen.claude_service
 
             # Fetch context data

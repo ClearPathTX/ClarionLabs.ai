@@ -13,7 +13,7 @@ from sqlalchemy import func, and_, desc
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
-    MetaAdsAccount,
+    OrganizationMetaAdsAccount,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -37,19 +37,21 @@ class MetaCampaignFetcherMixin:
     ) -> List[Dict]:
         """Fetch account-level summary."""
         try:
-            query = self.db.query(MetaAdsAccount)
+            query = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            )
             if account_ids:
-                query = query.filter(MetaAdsAccount.account_id.in_(account_ids))
+                query = query.filter(OrganizationMetaAdsAccount.account_id.in_(account_ids))
 
             accounts = query.all()
 
             return [
                 {
                     "account_id": acc.account_id,
-                    "name": acc.name,
-                    "currency": acc.currency,
-                    "timezone": acc.timezone_name,
-                    "status": acc.account_status
+                    "name": acc.account_name,
+                    "currency": None,
+                    "timezone": None,
+                    "status": "active" if acc.is_active else "inactive"
                 }
                 for acc in accounts
             ]
@@ -352,9 +354,9 @@ class MetaCampaignFetcherMixin:
                 MetaAdsCampaign.account_id,
                 MetaAdsCampaign.objective,
                 MetaAdsCampaign.status,
-                MetaAdsAccount.name.label("account_name")
-            ).join(
-                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsCampaign.account_id
+                OrganizationMetaAdsAccount.account_name.label("account_name")
+            ).outerjoin(
+                OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id
             ).filter(
                 MetaAdsCampaign.name.ilike(f"%{campaign_name}%")
             )
@@ -401,9 +403,9 @@ class MetaCampaignFetcherMixin:
                 MetaAdsAdSet.account_id,
                 MetaAdsAdSet.campaign_id,
                 MetaAdsAdSet.status,
-                MetaAdsAccount.name.label("account_name")
-            ).join(
-                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsAdSet.account_id
+                OrganizationMetaAdsAccount.account_name.label("account_name")
+            ).outerjoin(
+                OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.account_id == MetaAdsAdSet.account_id
             ).filter(
                 MetaAdsAdSet.name.ilike(f"%{adset_name}%")
             )

@@ -320,4 +320,11 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour=3, minute=30),
         'options': {'expires': 3600}
     },
+    # Re-tag campaign_performance rows written by CPTS under the internal sentinel
+    # org_id so SaaS users can see them through RLS. Runs every 6 hours.
+    'retag-sentinel-campaign-performance': {
+        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
+        'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
+    },
 }

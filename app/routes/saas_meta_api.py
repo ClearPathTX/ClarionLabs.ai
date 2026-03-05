@@ -233,14 +233,14 @@ async def get_available_accounts(
 
             return [
                 SaaSMetaAccount(
-                    account_id=acc["id"],
+                    account_id=acc.get("id", ""),
                     name=acc.get("name", "Unknown"),
                     currency=acc.get("currency"),
                     business_name=acc.get("business_name"),
-                    is_selected=acc["id"] == connection.account_id
+                    is_selected=acc.get("id") == connection.account_id
                 )
                 for acc in data
-                if acc.get("account_status") == 1  # Active accounts only
+                if acc.get("account_status") == 1 and acc.get("id")  # Active accounts with valid id only
             ]
 
     except HTTPException:
@@ -400,21 +400,22 @@ async def get_campaigns(
             if not campaigns_data:
                 return []
 
-            # Build campaign lookup
+            # Build campaign lookup (skip any campaign missing an id)
             campaign_lookup = {
-                c["id"]: {
+                c.get("id"): {
                     "name": c.get("name", "Unknown"),
                     "status": c.get("status", "UNKNOWN"),
                     "objective": c.get("objective")
                 }
                 for c in campaigns_data
+                if c.get("id")
             }
 
             # Filter by status if specified
             if status_filter:
                 campaign_lookup = {
                     k: v for k, v in campaign_lookup.items()
-                    if v["status"] == status_filter.upper()
+                    if v["status"] == (status_filter.upper() if isinstance(status_filter, str) else status_filter)
                 }
 
             if not campaign_lookup:

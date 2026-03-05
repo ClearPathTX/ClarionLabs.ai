@@ -48,7 +48,7 @@ from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
     Conversation, Message,
-    MetaAdsAccount, MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
+    MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
     OrganizationOAuthConnection, OrganizationMetaAdsAccount,
 )
 from app.core.security import get_current_user, get_current_active_user
@@ -80,7 +80,6 @@ _TEST_TABLES = [
     OrganizationMember.__table__,
     Conversation.__table__,
     Message.__table__,
-    MetaAdsAccount.__table__,
     MetaAdsAd.__table__,
     MetaAdsCreative.__table__,
     MetaAdsInsightsDaily.__table__,
@@ -1113,9 +1112,9 @@ class TestMetaAccountsEndpoint:
 
     def test_26_1_internal_user_gets_accounts(self, admin_client, db, seed):
         """TEST 26.1 — Internal user gets all DB accounts + mapping accounts."""
-        db.add(MetaAdsAccount(
-            account_id=META_ACCOUNT_A, organization_id=ORG_ID,
-            name="Test Account", account_status=1,
+        db.add(OrganizationMetaAdsAccount(
+            id=str(uuid.uuid4()), account_id=META_ACCOUNT_A, organization_id=ORG_ID,
+            account_name="Test Account", is_active=True,
         ))
         db.commit()
         resp = admin_client.get("/api/v1/meta-analyst/accounts")
@@ -1128,9 +1127,9 @@ class TestMetaAccountsEndpoint:
 
     def test_26_2_account_response_format(self, admin_client, db, seed):
         """TEST 26.2 — Each account has account_id, name, status."""
-        db.add(MetaAdsAccount(
-            account_id=META_ACCOUNT_A, organization_id=ORG_ID,
-            name="Test Account", account_status=1,
+        db.add(OrganizationMetaAdsAccount(
+            id=str(uuid.uuid4()), account_id=META_ACCOUNT_A, organization_id=ORG_ID,
+            account_name="Test Account", is_active=True,
         ))
         db.commit()
         resp = admin_client.get("/api/v1/meta-analyst/accounts")
@@ -1142,9 +1141,9 @@ class TestMetaAccountsEndpoint:
 
     def test_26_3_no_duplicate_accounts(self, admin_client, db, seed):
         """TEST 26.3 — No duplicate account_ids in response."""
-        db.add(MetaAdsAccount(
-            account_id=META_ACCOUNT_A, organization_id=ORG_ID,
-            name="Test Account", account_status=1,
+        db.add(OrganizationMetaAdsAccount(
+            id=str(uuid.uuid4()), account_id=META_ACCOUNT_A, organization_id=ORG_ID,
+            account_name="Test Account", is_active=True,
         ))
         db.commit()
         resp = admin_client.get("/api/v1/meta-analyst/accounts")

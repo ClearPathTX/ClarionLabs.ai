@@ -204,6 +204,9 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
 
         # ------------------------------------------------------------------ #
         # 1. power_dialer_leads — identified by facility_name
+        #    COPY (INSERT...SELECT) instead of UPDATE so the internal org keeps its data.
+        #    power_dialer_leads has UNIQUE(meta_lead_id, form_id) so we use ON CONFLICT
+        #    DO NOTHING to skip rows that already exist for the target org.
         # ------------------------------------------------------------------ #
         existing = db.execute(
             text(
@@ -218,21 +221,36 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
                 f"  power_dialer_leads: {existing} rows already present — skipping"
             )
         else:
-            # UPDATE rather than INSERT: power_dialer_leads has a UNIQUE(meta_lead_id, form_id)
-            # constraint that prevents duplicating rows with those fields set.
-            # These leads belong to this facility — move them to their SaaS org.
+            cols = [
+                row[0]
+                for row in db.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_name = 'power_dialer_leads' AND column_name != 'id' "
+                        "ORDER BY ordinal_position"
+                    )
+                ).fetchall()
+            ]
+
+            insert_cols = ", ".join(cols)
+            select_cols = ", ".join(
+                f"'{saas_org_id}'" if c == "organization_id" else c
+                for c in cols
+            )
+
             result = db.execute(
                 text(
-                    "UPDATE power_dialer_leads "
-                    "SET organization_id = :org_id "
-                    "WHERE organization_id = :internal_org_id "
-                    "  AND facility_name = :fname"
+                    f"INSERT INTO power_dialer_leads ({insert_cols}) "
+                    f"SELECT {select_cols} FROM power_dialer_leads "
+                    f"WHERE organization_id = :internal_org_id "
+                    f"  AND facility_name = :fname "
+                    f"ON CONFLICT DO NOTHING"
                 ),
-                {"org_id": saas_org_id, "internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
+                {"internal_org_id": INTERNAL_ORG_ID, "fname": facility_name},
             )
             rows = result.rowcount
             total_copied += rows
-            logger.info(f"  power_dialer_leads: moved {rows} rows to SaaS org")
+            logger.info(f"  power_dialer_leads: copied {rows} rows to SaaS org")
 
         # ------------------------------------------------------------------ #
         # 2. crm_enhancement — identified by facility_name where set,
@@ -324,6 +342,125 @@ def backfill_crm_for_org(self, saas_org_id: str, facility_name: str):
         logger.error(
             f"CRM backfill failed for org={saas_org_id}, facility='{facility_name}': {e}"
         )
+        raise
+
+    finally:
+        db.close()
+
+
+@celery_app.task(
+    name="app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance",
+    bind=True,
+    max_retries=1,
+    soft_time_limit=300,  # 5 min
+    time_limit=600,        # 10 min hard limit
+)
+def retag_sentinel_campaign_performance(self):
+    """
+    Periodic task: copy campaign_performance rows that CPTS Backend wrote under
+    the internal sentinel org (00000000-0000-4000-a000-000000000001) to the
+    real SaaS org so they're visible through RLS.
+
+    The internal org keeps its data — this task only duplicates rows into the
+    SaaS org. Rows that already exist for the SaaS org are skipped via a
+    NOT EXISTS check (campaign_performance has no unique constraint, so we
+    match on customer_id + campaign_id + date to avoid duplicates).
+
+    Strategy: for each customer_id that maps to exactly one non-sentinel org in
+    organization_google_ads_accounts, copy any sentinel rows for that customer_id
+    that don't already exist under the SaaS org.
+    Customer_ids with ambiguous multi-org mappings are skipped (safe by default).
+
+    Idempotent — safe to run repeatedly.
+    """
+    logger.info("Starting retag_sentinel_campaign_performance task")
+    db = get_unscoped_session()
+    total_copied = 0
+    total_skipped = 0
+    try:
+        # Find customer_ids that map to EXACTLY ONE non-sentinel org.
+        # Multi-org customer_ids are skipped to avoid incorrect tagging.
+        unique_mappings = db.execute(text("""
+            SELECT customer_id, MAX(organization_id) AS org_id
+            FROM organization_google_ads_accounts
+            WHERE organization_id != :sentinel
+              AND is_active = true
+            GROUP BY customer_id
+            HAVING COUNT(DISTINCT organization_id) = 1
+        """), {"sentinel": INTERNAL_ORG_ID}).fetchall()
+
+        if not unique_mappings:
+            logger.info("No unambiguous customer_id→org mappings found — nothing to copy")
+            return {"status": "success", "copied": 0, "skipped": 0}
+
+        # Get column names (excluding 'id' — auto-generated serial PK)
+        cols = [
+            row[0]
+            for row in db.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'campaign_performance' AND column_name != 'id' "
+                    "ORDER BY ordinal_position"
+                )
+            ).fetchall()
+        ]
+
+        if not cols:
+            logger.error("campaign_performance: no columns found")
+            return {"status": "error", "message": "no columns found"}
+
+        for row in unique_mappings:
+            customer_id = row.customer_id
+            org_id = row.org_id
+
+            insert_cols = ", ".join(cols)
+            select_cols = ", ".join(
+                f"'{org_id}'" if c == "organization_id" else f"src.{c}"
+                for c in cols
+            )
+
+            # Copy sentinel rows that don't already exist under the SaaS org.
+            result = db.execute(text(f"""
+                INSERT INTO campaign_performance ({insert_cols})
+                SELECT {select_cols}
+                FROM campaign_performance src
+                WHERE src.customer_id = :cid
+                  AND src.organization_id = :sentinel
+                  AND NOT EXISTS (
+                      SELECT 1 FROM campaign_performance dst
+                      WHERE dst.customer_id = src.customer_id
+                        AND dst.campaign_id = src.campaign_id
+                        AND dst.date = src.date
+                        AND dst.organization_id = :org_id
+                  )
+            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id})
+            total_copied += result.rowcount
+
+            # Count how many sentinel rows were already duplicated (for logging)
+            already = db.execute(text("""
+                SELECT COUNT(*) FROM campaign_performance src
+                WHERE src.customer_id = :cid
+                  AND src.organization_id = :sentinel
+                  AND EXISTS (
+                      SELECT 1 FROM campaign_performance dst
+                      WHERE dst.customer_id = src.customer_id
+                        AND dst.campaign_id = src.campaign_id
+                        AND dst.date = src.date
+                        AND dst.organization_id = :org_id
+                  )
+            """), {"cid": customer_id, "sentinel": INTERNAL_ORG_ID, "org_id": org_id}).scalar()
+            total_skipped += already
+
+        db.commit()
+        logger.info(
+            f"retag_sentinel_campaign_performance complete — "
+            f"copied {total_copied} rows, skipped {total_skipped} already-present rows"
+        )
+        return {"status": "success", "copied": total_copied, "skipped": total_skipped}
+
+    except Exception as e:
+        db.rollback()
+        logger.error(f"retag_sentinel_campaign_performance failed: {e}")
         raise
 
     finally:

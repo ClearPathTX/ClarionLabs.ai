@@ -432,9 +432,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 20.0
-    _timeout_min: float = 15.0
-    _timeout_max: float = 30.0
+    _timeout_base: float = 25.0
+    _timeout_min: float = 25.0
+    _timeout_max: float = 45.0
 
     def __init__(self, platform: str = "meta"):
         """
