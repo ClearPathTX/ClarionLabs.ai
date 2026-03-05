@@ -546,7 +546,7 @@ class ClaudeService:
             context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
             context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
             context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
+            context_parts.append(f"- Cost per Conversion: ${(summary.get('overall_cpa') or summary.get('cost_per_conversion') or 0):,.2f}\n")
             context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n")
 
             if summary.get('total_calls') is not None:
@@ -774,7 +774,7 @@ class ClaudeService:
             calls = context_data["call_data"]
             context_parts.append("**CALL TRACKING DATA:**\n")
             context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
-            context_parts.append(f"- Average Call Duration: {calls.get('average_duration_seconds', calls.get('avg_duration_seconds', 0)):.1f} seconds\n")
+            context_parts.append(f"- Average Call Duration: {(calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
             if "state_metrics" in calls and calls["state_metrics"]:
@@ -782,7 +782,7 @@ class ClaudeService:
                 for state_data in calls["state_metrics"][:10]:  # Top 10 states
                     state = state_data.get('state', 'Unknown')
                     call_count = state_data.get('call_count', 0)
-                    avg_duration = state_data.get('avg_duration_seconds', 0)
+                    avg_duration = state_data.get('avg_duration_seconds') or 0
                     context_parts.append(
                         f"  • {state}: {call_count} calls, "
                         f"avg duration {avg_duration:.1f} seconds\n"
@@ -796,7 +796,7 @@ class ClaudeService:
                     city = city_data.get('city', 'Unknown')
                     state = city_data.get('state', '')
                     call_count = city_data.get('call_count', 0)
-                    avg_duration = city_data.get('avg_duration_seconds', 0)
+                    avg_duration = city_data.get('avg_duration_seconds') or 0
                     context_parts.append(
                         f"  • {city}, {state}: {call_count} calls, "
                         f"avg duration {avg_duration:.1f} seconds\n"

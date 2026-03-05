@@ -283,7 +283,7 @@ class FacilityRegistry:
                 instance = cls(db, organization_id=organization_id)
                 cls._instances[cache_key] = instance
             elif db is not None:
-                instance.db = db
+                instance.db = db  # update session while holding the lock
 
         instance.refresh_if_stale()
         return instance
