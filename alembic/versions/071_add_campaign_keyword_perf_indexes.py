@@ -1,15 +1,15 @@
 """Add composite indexes on (organization_id, date) for campaign_performance
 and keyword_performance tables to speed up multi-tenant date-range queries.
 
-Revision ID: 070_add_campaign_keyword_perf_indexes
-Revises: 069_drop_meta_ads_accounts
+Revision ID: 071_add_campaign_keyword_perf_indexes
+Revises: 070_add_user_timezone
 Create Date: 2026-03-05
 """
 from alembic import op
 
 # revision identifiers
-revision = '070_add_campaign_keyword_perf_indexes'
-down_revision = '069_drop_meta_ads_accounts'
+revision = '071_add_campaign_keyword_perf_indexes'
+down_revision = '070_add_user_timezone'
 branch_labels = None
 depends_on = None
 
