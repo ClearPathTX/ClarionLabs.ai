@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount, OrganizationGoogleAdsAccount
+from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount
 
 
 def _get_legacy_meta_mappings() -> Dict:
@@ -630,12 +630,14 @@ class FacilityMatcher:
 
         # Fallback: Try database
         try:
-            accounts = self.db.query(MetaAdsAccount).all()
+            accounts = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            ).all()
             if accounts:
                 return [
                     {
                         "account_id": acc.account_id,
-                        "name": acc.name
+                        "name": acc.account_name
                     }
                     for acc in accounts
                 ]

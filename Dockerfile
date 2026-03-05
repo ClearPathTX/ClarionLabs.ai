@@ -15,8 +15,8 @@ RUN apt-get update && apt-get install -y \
 # Install Poetry
 RUN pip install --no-cache-dir poetry==1.8.3
 
-# Copy dependency files
-COPY pyproject.toml ./
+# Copy dependency files (lock file ensures deterministic installs + better Docker cache)
+COPY pyproject.toml poetry.lock ./
 
 # Configure poetry to not create virtual env
 RUN poetry config virtualenvs.create false

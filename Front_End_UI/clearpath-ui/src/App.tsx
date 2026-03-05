@@ -51,6 +51,7 @@ import { SaaSTeamManagement } from './pages/saas/SaaSTeamManagement'
 import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
+import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
@@ -168,6 +169,7 @@ function App() {
         <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSTeamManagement /></SaaSProtectedRoute>} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminConsole /></SaaSProtectedRoute>} />
+        <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
 
         {/* Fallback - redirect to login */}

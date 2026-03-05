@@ -16,7 +16,7 @@ from app.core.security import get_current_user
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
-    MetaAdsAccount,
+    OrganizationMetaAdsAccount,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -207,9 +207,8 @@ async def get_meta_accounts(
     try:
         # Get accounts with campaign counts and spend
         results = db.query(
-            MetaAdsAccount.account_id,
-            MetaAdsAccount.name,
-            MetaAdsAccount.currency,
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
             func.count(distinct(MetaAdsCampaign.campaign_id)).label('campaign_count'),
             func.coalesce(func.sum(MetaAdsInsightsDaily.spend), 0).label('total_spend'),
             func.coalesce(
@@ -225,17 +224,17 @@ async def get_meta_accounts(
                 ), 0
             ).label('total_leads')
         ).filter(
-            MetaAdsAccount.organization_id == ctx.org_id
+            OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+            OrganizationMetaAdsAccount.is_active == True
         ).outerjoin(
             MetaAdsCampaign,
-            MetaAdsAccount.account_id == MetaAdsCampaign.account_id
+            OrganizationMetaAdsAccount.account_id == MetaAdsCampaign.account_id
         ).outerjoin(
             MetaAdsInsightsDaily,
             MetaAdsCampaign.campaign_id == MetaAdsInsightsDaily.campaign_id
         ).group_by(
-            MetaAdsAccount.account_id,
-            MetaAdsAccount.name,
-            MetaAdsAccount.currency
+            OrganizationMetaAdsAccount.account_id,
+            OrganizationMetaAdsAccount.account_name,
         ).order_by(
             desc('total_spend')
         ).all()
@@ -244,8 +243,8 @@ async def get_meta_accounts(
         for row in results:
             accounts.append(MetaAccountResponse(
                 account_id=row.account_id,
-                name=row.name or f"Account {row.account_id}",
-                currency=row.currency,
+                name=row.account_name or f"Account {row.account_id}",
+                currency=None,
                 campaign_count=row.campaign_count or 0,
                 total_spend=float(row.total_spend or 0),
                 total_leads=int(row.total_leads or 0)
@@ -2168,9 +2167,10 @@ async def list_account_media(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """List all media files for an account"""
-    account = db.query(MetaAdsAccount).filter(
-        MetaAdsAccount.account_id == account_id,
-        MetaAdsAccount.organization_id == ctx.org_id,
+    account = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.account_id == account_id,
+        OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+        OrganizationMetaAdsAccount.is_active == True,
     ).first()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -2227,9 +2227,10 @@ async def get_media_gallery(
     ctx: TenantContext = Depends(get_tenant_context),
 ):
     """Get presigned URLs for all images in an account's S3 folder"""
-    account = db.query(MetaAdsAccount).filter(
-        MetaAdsAccount.account_id == account_id,
-        MetaAdsAccount.organization_id == ctx.org_id,
+    account = db.query(OrganizationMetaAdsAccount).filter(
+        OrganizationMetaAdsAccount.account_id == account_id,
+        OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+        OrganizationMetaAdsAccount.is_active == True,
     ).first()
     if not account:
         raise HTTPException(status_code=404, detail="Account not found")

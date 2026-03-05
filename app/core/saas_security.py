@@ -64,13 +64,15 @@ def get_password_hash(password: str) -> str:
 def create_saas_access_token(
     user_id,
     email: str,
-    expires_delta: Optional[timedelta] = None
+    expires_delta: Optional[timedelta] = None,
+    extra_claims: Optional[dict] = None,
 ) -> str:
     """
     Create a JWT access token for SaaS user.
     Default expiry: 30 minutes.
 
     user_id: Integer ID from the unified users table.
+    extra_claims: Optional dict merged into the JWT payload (e.g. {"is_demo": True}).
     """
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -84,6 +86,9 @@ def create_saas_access_token(
         "exp": expire,
         "iat": datetime.utcnow()
     }
+
+    if extra_claims:
+        to_encode.update(extra_claims)
 
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 

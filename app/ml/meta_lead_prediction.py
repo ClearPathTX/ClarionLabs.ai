@@ -50,13 +50,13 @@ class MetaLeadFeatureEngineer:
         query = text("""
             SELECT DISTINCT
                 i.account_id,
-                a.name as account_name,
+                a.account_name as account_name,
                 COUNT(DISTINCT i.campaign_id) as campaign_count,
                 COUNT(DISTINCT i.ad_id) as ad_count
             FROM meta_ads_insights_daily i
-            LEFT JOIN meta_ads_accounts a ON i.account_id = a.account_id
+            LEFT JOIN organization_meta_ads_accounts a ON i.account_id = a.account_id AND a.is_active = true
             WHERE i.account_id IS NOT NULL
-            GROUP BY i.account_id, a.name
+            GROUP BY i.account_id, a.account_name
             ORDER BY ad_count DESC
         """)
 
