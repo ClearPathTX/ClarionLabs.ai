@@ -159,6 +159,17 @@ async def get_tenant_context(
                     _demo_writable = (
                         "/demo-reset", "/demo-login", "/refresh",
                         "/logout", "/profile",
+                        # AI Analyst uses POST for queries (read-only, just sends body)
+                        "/meta-analyst/insights",
+                        "/meta-analyst/insights/smart",
+                        "/meta-analyst/insights/stream",
+                        "/meta-analyst/insights/call-notes",
+                        # Onboarding/tour progress (harmless state for demo)
+                        "/onboarding/complete-step",
+                        "/onboarding/skip-step",
+                        "/onboarding/dismiss",
+                        "/onboarding/dismiss-dashboard",
+                        "/onboarding/tour-completed",
                     )
                     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
                         if not any(request.url.path.endswith(p) for p in _demo_writable):
