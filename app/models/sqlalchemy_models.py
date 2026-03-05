@@ -472,6 +472,7 @@ class CallLevelData(Base):
     # DB column is 'searchterm' (no underscore) - map explicitly
     search_term = Column('searchterm', String, index=True)
     ctm_call_id = Column(String, index=True)
+    direction = Column(String)  # 'inbound', 'outbound', 'msg_inbound', 'msg_outbound', 'form', etc.
     utm_source = Column(String)
     utm_medium = Column(String)
     utm_campaign = Column(String)
