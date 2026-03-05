@@ -295,8 +295,19 @@ async def get_facilities(
     """
     Get list of unique facilities/customers from campaigns.
     Filtered by user permissions if authenticated via JWT.
+    Results are cached for 10 minutes.
     """
     try:
+        # Check cache first
+        cache_key = generate_cache_key(
+            CachePrefix.ANALYTICS_FACILITIES,
+            org=ctx.org_id
+        )
+        cached_result = cache_get(cache_key)
+        if cached_result:
+            logger.debug(f"Facilities cache hit for key: {cache_key}")
+            return cached_result
+
         # Get unique campaign names from google_ads_data
         facilities = apply_org_filter(
             db.query(
@@ -337,7 +348,9 @@ async def get_facilities(
             for name, ids in facility_map.items()
         ]
 
-        logger.success(f"Retrieved {len(result)} facilities for user {user.email if user else 'API_KEY'}")
+        # Cache the result for 10 minutes
+        cache_set(cache_key, result, CacheTTL.ANALYTICS)
+        logger.success(f"Retrieved {len(result)} facilities for user {user.email if user else 'API_KEY'} (cached)")
         return result
 
     except Exception as e:
@@ -406,128 +419,91 @@ async def get_kpis(
                 return query.filter(model.campaign_id.in_(campaign_id_list))
             return query
 
-        # Get leads from CRM
-        leads_query = db.query(func.count(CRMEnhancement.id)).filter(
+        # Consolidated CRM query: leads + VOB + admissions in one query (current period)
+        # Reduces 6 separate CRM queries to 2 using CASE expressions
+        crm_current_query = db.query(
+            func.count(CRMEnhancement.id).label('total_leads'),
+            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob_count'),
+            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions_count'),
+        ).filter(
             CRMEnhancement.organization_id == ctx.org_id,
             CRMEnhancement.lead_created_at >= start_date,
             CRMEnhancement.lead_created_at <= end_date
         )
-        leads_query = add_campaign_filter(leads_query, CRMEnhancement)
-        leads_current = leads_query.scalar() or 0
+        crm_current_query = add_campaign_filter(crm_current_query, CRMEnhancement)
+        crm_current = crm_current_query.first()
 
-        leads_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
+        leads_current = crm_current.total_leads or 0
+        vob_current = crm_current.vob_count or 0
+        admissions_current = crm_current.admissions_count or 0
+
+        # Consolidated CRM query (previous period)
+        crm_prev_query = db.query(
+            func.count(CRMEnhancement.id).label('total_leads'),
+            func.count(case((CRMEnhancement.vob_verified == True, 1))).label('vob_count'),
+            func.count(case((CRMEnhancement.admitted == True, 1))).label('admissions_count'),
+        ).filter(
             CRMEnhancement.organization_id == ctx.org_id,
             CRMEnhancement.lead_created_at >= prev_start_date,
             CRMEnhancement.lead_created_at < prev_end_date
         )
-        leads_prev_query = add_campaign_filter(leads_prev_query, CRMEnhancement)
-        leads_prev = leads_prev_query.scalar() or 0
+        crm_prev_query = add_campaign_filter(crm_prev_query, CRMEnhancement)
+        crm_prev = crm_prev_query.first()
 
-        # Get VOB verified
-        vob_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date,
-            CRMEnhancement.vob_verified == True
-        )
-        vob_query = add_campaign_filter(vob_query, CRMEnhancement)
-        vob_current = vob_query.scalar() or 0
+        leads_prev = crm_prev.total_leads or 0
+        vob_prev = crm_prev.vob_count or 0
+        admissions_prev = crm_prev.admissions_count or 0
 
-        vob_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date,
-            CRMEnhancement.vob_verified == True
-        )
-        vob_prev_query = add_campaign_filter(vob_prev_query, CRMEnhancement)
-        vob_prev = vob_prev_query.scalar() or 0
-
-        # Get admissions
-        admissions_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= start_date,
-            CRMEnhancement.lead_created_at <= end_date,
-            CRMEnhancement.admitted == True
-        )
-        admissions_query = add_campaign_filter(admissions_query, CRMEnhancement)
-        admissions_current = admissions_query.scalar() or 0
-
-        admissions_prev_query = db.query(func.count(CRMEnhancement.id)).filter(
-            CRMEnhancement.organization_id == ctx.org_id,
-            CRMEnhancement.lead_created_at >= prev_start_date,
-            CRMEnhancement.lead_created_at < prev_end_date,
-            CRMEnhancement.admitted == True
-        )
-        admissions_prev_query = add_campaign_filter(admissions_prev_query, CRMEnhancement)
-        admissions_prev = admissions_prev_query.scalar() or 0
-
-        # Get cost, conversions, clicks, and ROAS from CampaignPerformance.
-        # GoogleAdsData has no cost column — CampaignPerformance has cost_micros.
+        # Consolidated CampaignPerformance: both periods in one query using CASE
         # CPA = sum(cost_micros)/1e6 / sum(conversions) — never avg(cost_per_conversion).
-        camp_query = db.query(
-            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
-            func.sum(CampaignPerformance.conversions).label('conversions'),
-            func.sum(CampaignPerformance.clicks).label('clicks'),
-            func.avg(CampaignPerformance.roas).label('avg_roas'),
-        ).filter(
-            CampaignPerformance.organization_id == ctx.org_id,
-            CampaignPerformance.date >= start_date,
-            CampaignPerformance.date <= end_date,
-        )
-        camp_query = add_campaign_filter(camp_query, CampaignPerformance)
-        camp_current = camp_query.first()
-
-        camp_prev_query = db.query(
-            func.sum(CampaignPerformance.cost_micros).label('total_cost_micros'),
-            func.sum(CampaignPerformance.conversions).label('conversions'),
-            func.sum(CampaignPerformance.clicks).label('clicks'),
-            func.avg(CampaignPerformance.roas).label('avg_roas'),
+        camp_both_query = db.query(
+            # Current period
+            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.cost_micros), else_=0)).label('current_cost_micros'),
+            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.conversions), else_=0)).label('current_conversions'),
+            func.sum(case((CampaignPerformance.date >= start_date, CampaignPerformance.clicks), else_=0)).label('current_clicks'),
+            func.avg(case((CampaignPerformance.date >= start_date, CampaignPerformance.roas))).label('current_roas'),
+            # Previous period
+            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.cost_micros), else_=0)).label('prev_cost_micros'),
+            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.conversions), else_=0)).label('prev_conversions'),
+            func.sum(case((CampaignPerformance.date < start_date, CampaignPerformance.clicks), else_=0)).label('prev_clicks'),
+            func.avg(case((CampaignPerformance.date < start_date, CampaignPerformance.roas))).label('prev_roas'),
         ).filter(
             CampaignPerformance.organization_id == ctx.org_id,
             CampaignPerformance.date >= prev_start_date,
-            CampaignPerformance.date < prev_end_date,
+            CampaignPerformance.date <= end_date,
         )
-        camp_prev_query = add_campaign_filter(camp_prev_query, CampaignPerformance)
-        camp_prev = camp_prev_query.first()
+        camp_both_query = add_campaign_filter(camp_both_query, CampaignPerformance)
+        camp_result = camp_both_query.first()
 
-        # Also keep GoogleAdsData query for clicks fallback (GoogleAdsData has no cost column)
-        ads_query = db.query(
-            func.sum(GoogleAdsData.clicks).label('clicks'),
-        ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
-            GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date,
-        )
-        ads_query = add_campaign_filter(ads_query, GoogleAdsData)
-        ads_current = ads_query.first()
-
-        ads_prev_query = db.query(
-            func.sum(GoogleAdsData.clicks).label('clicks'),
+        # Consolidated GoogleAdsData: both periods in one query (clicks fallback)
+        ads_both_query = db.query(
+            func.sum(case((GoogleAdsData.date >= start_date, GoogleAdsData.clicks), else_=0)).label('current_clicks'),
+            func.sum(case((GoogleAdsData.date < start_date, GoogleAdsData.clicks), else_=0)).label('prev_clicks'),
         ).filter(
             GoogleAdsData.organization_id == ctx.org_id,
             GoogleAdsData.date >= prev_start_date,
-            GoogleAdsData.date < prev_end_date,
+            GoogleAdsData.date <= end_date,
         )
-        ads_prev_query = add_campaign_filter(ads_prev_query, GoogleAdsData)
-        ads_prev = ads_prev_query.first()
+        ads_both_query = add_campaign_filter(ads_both_query, GoogleAdsData)
+        ads_result = ads_both_query.first()
 
         # Calculate metrics using correct formula: total_spend / total_conversions
-        _spend_current = float(camp_current.total_cost_micros or 0) / 1_000_000 if camp_current else 0.0
-        _conv_current = float(camp_current.conversions or 0) if camp_current else 0.0
+        _spend_current = float(camp_result.current_cost_micros or 0) / 1_000_000 if camp_result else 0.0
+        _conv_current = float(camp_result.current_conversions or 0) if camp_result else 0.0
         cost_per_conversion = _spend_current / _conv_current if _conv_current > 0 else 0.0
 
-        _spend_prev = float(camp_prev.total_cost_micros or 0) / 1_000_000 if camp_prev else 0.0
-        _conv_prev = float(camp_prev.conversions or 0) if camp_prev else 0.0
+        _spend_prev = float(camp_result.prev_cost_micros or 0) / 1_000_000 if camp_result else 0.0
+        _conv_prev = float(camp_result.prev_conversions or 0) if camp_result else 0.0
         cost_per_conversion_prev = _spend_prev / _conv_prev if _conv_prev > 0 else 0.0
 
-        roas = float(camp_current.avg_roas or 0) if camp_current else 0
-        roas_prev = float(camp_prev.avg_roas or 0) if camp_prev else 0
+        roas = float(camp_result.current_roas or 0) if camp_result else 0
+        roas_prev = float(camp_result.prev_roas or 0) if camp_result else 0
 
         # Clicks: prefer CampaignPerformance, fall back to GoogleAdsData
-        total_clicks_current = int(camp_current.clicks or 0) if camp_current else int(ads_current.clicks or 0) if ads_current else 0
+        total_clicks_current = int(camp_result.current_clicks or 0) if camp_result and camp_result.current_clicks else int(ads_result.current_clicks or 0) if ads_result else 0
         click_to_lead_rate_current = (leads_current / total_clicks_current * 100) if total_clicks_current > 0 else 0.0
 
-        total_clicks_prev = int(camp_prev.clicks or 0) if camp_prev else int(ads_prev.clicks or 0) if ads_prev else 0
+        total_clicks_prev = int(camp_result.prev_clicks or 0) if camp_result and camp_result.prev_clicks else int(ads_result.prev_clicks or 0) if ads_result else 0
         click_to_lead_rate_prev = (leads_prev / total_clicks_prev * 100) if total_clicks_prev > 0 else 0.0
 
         # Get trend data (last 7 days) — batch queries instead of N+1 loop
@@ -796,6 +772,7 @@ async def get_timeseries(
     """
     Get time series data for charts.
     Filtered by user permissions if authenticated via JWT.
+    Results are cached for 10 minutes.
     """
     logger.info(f"Fetching time series for last {days} days")
 
@@ -805,7 +782,19 @@ async def get_timeseries(
         if campaign_ids:
             campaign_id_list = [int(id.strip()) for id in campaign_ids.split(',')]
 
-
+        # Check cache first (before start_date/end_date are overwritten to datetime)
+        cache_key = generate_cache_key(
+            CachePrefix.ANALYTICS_TIMESERIES,
+            org=ctx.org_id,
+            days=days,
+            start=start_date if isinstance(start_date, str) else None,
+            end=end_date if isinstance(end_date, str) else None,
+            campaigns=",".join(map(str, sorted(campaign_id_list))) if campaign_id_list else "all"
+        )
+        cached_result = cache_get(cache_key)
+        if cached_result:
+            logger.debug(f"Timeseries cache hit for key: {cache_key}")
+            return cached_result
 
         # Date range - use full calendar days, not hours
         if start_date and end_date:
@@ -835,31 +824,41 @@ async def get_timeseries(
 
         results = query.all()
 
-        # Get accurate cost from KeywordPerformance
+        # Pre-aggregate cost from KeywordPerformance in a single query (not N+1)
+        cost_query = db.query(
+            func.date(KeywordPerformance.date).label('cost_date'),
+            func.sum(KeywordPerformance.cost_micros).label('total_cost_micros')
+        ).filter(
+            KeywordPerformance.organization_id == ctx.org_id,
+            KeywordPerformance.date >= start_date,
+            KeywordPerformance.date <= end_date
+        )
+        if campaign_id_list:
+            cost_query = cost_query.filter(KeywordPerformance.campaign_id.in_(campaign_id_list))
+        cost_query = cost_query.group_by(func.date(KeywordPerformance.date))
+        cost_rows = cost_query.all()
+
+        # Index by date string for O(1) lookup (matches row.date format from GoogleAdsData query)
+        cost_by_date = {}
+        for crow in cost_rows:
+            key = crow.cost_date.isoformat() if isinstance(crow.cost_date, date) else str(crow.cost_date)
+            cost_by_date[key] = float(crow.total_cost_micros or 0) / 1_000_000
+
+        # Merge GoogleAdsData metrics with KeywordPerformance cost
         timeseries = []
         for row in results:
-            # Get actual cost from KeywordPerformance for this date
-            cost_query = db.query(
-                func.sum(KeywordPerformance.cost_micros)
-            ).filter(
-                KeywordPerformance.organization_id == ctx.org_id,
-                func.date(KeywordPerformance.date) == row.date
-            )
-            if campaign_id_list:
-                cost_query = cost_query.filter(KeywordPerformance.campaign_id.in_(campaign_id_list))
-
-            cost_micros = cost_query.scalar() or 0
-            cost = float(cost_micros) / 1_000_000  # Convert micros to dollars
-
+            date_key = row.date.isoformat() if isinstance(row.date, date) else str(row.date)
             timeseries.append({
-                "date": row.date.isoformat() if isinstance(row.date, date) else str(row.date),
+                "date": date_key,
                 "clicks": int(row.clicks or 0),
-                "cost": cost,
+                "cost": cost_by_date.get(date_key, 0.0),
                 "conversions": float(row.conversions or 0),
                 "impressions": int(row.impressions or 0)
             })
 
-        logger.success(f"Retrieved {len(timeseries)} data points")
+        # Cache the result for 10 minutes
+        cache_set(cache_key, timeseries, CacheTTL.ANALYTICS)
+        logger.success(f"Retrieved {len(timeseries)} data points (cached)")
         return timeseries
 
     except Exception as e:
@@ -1501,3 +1500,50 @@ async def get_campaign_details(
     except Exception as e:
         logger.error(f"Error fetching campaign details: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+
+@router.get("/dashboard")
+async def get_dashboard_batch(
+    days: int = Query(default=30, description="Number of days for current period"),
+    campaign_ids: Optional[str] = Query(None, description="Comma-separated campaign IDs"),
+    start_date: Optional[str] = Query(None, description="Custom start date (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="Custom end date (YYYY-MM-DD)"),
+    user: Optional[User] = Depends(get_user_or_api_key),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Batch endpoint returning all dashboard data in one response.
+    Reduces 4 HTTP round-trips to 1. Each sub-query uses its own cache.
+    """
+    logger.info(f"Fetching dashboard batch for org={ctx.org_id}, days={days}")
+
+    try:
+        kpis_data = await get_kpis(
+            days=days, campaign_ids=campaign_ids,
+            start_date=start_date, end_date=end_date,
+            user=user, db=db, ctx=ctx
+        )
+        campaigns_data = await get_campaigns(
+            days=days, campaign_ids=campaign_ids,
+            start_date=start_date, end_date=end_date,
+            user=user, db=db, ctx=ctx
+        )
+        timeseries_data = await get_timeseries(
+            days=days, campaign_ids=campaign_ids,
+            start_date=start_date, end_date=end_date,
+            user=user, db=db, ctx=ctx
+        )
+        facilities_data = await get_facilities(user=user, db=db, ctx=ctx)
+
+        return {
+            "kpis": kpis_data,
+            "campaigns": campaigns_data,
+            "timeseries": timeseries_data,
+            "facilities": facilities_data
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching dashboard batch: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Dashboard batch error: {str(e)}")

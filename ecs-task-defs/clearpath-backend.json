@@ -172,7 +172,7 @@
         {"name": "MAC_MINI_DEVICE_5_LON", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:MAC_MINI_DEVICE_5_LON::"},
         {"name": "API_BASE_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:API_BASE_URL::"}
       ],
-      "healthCheck": {"command": ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"], "interval": 30, "timeout": 5, "retries": 3, "startPeriod": 60},
+      "healthCheck": {"command": ["CMD-SHELL", "curl -f http://localhost:8000/health && curl -f http://localhost:8001/llm-worker/health || exit 1"], "interval": 30, "timeout": 5, "retries": 3, "startPeriod": 60},
       "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": "/ecs/clearpath-backend", "awslogs-region": "us-east-2", "awslogs-stream-prefix": "ecs"}}
     },
     {

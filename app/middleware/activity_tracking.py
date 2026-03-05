@@ -7,7 +7,9 @@ Captures request metadata for:
 - Rate limiting enforcement
 - Security monitoring
 """
+import asyncio
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional, Set
 from loguru import logger
 
@@ -48,6 +50,9 @@ RATE_LIMITS = {
     "authenticated": {"limit": 100, "window": 60},  # 100 per minute
     "unauthenticated": {"limit": 30, "window": 60}, # 30 per minute
 }
+
+# Thread pool for fire-and-forget post-response Redis operations
+_post_response_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="activity")
 
 
 class ActivityTrackingMiddleware(BaseHTTPMiddleware):
@@ -91,25 +96,30 @@ class ActivityTrackingMiddleware(BaseHTTPMiddleware):
         # Get user_id from request state (set by auth dependency)
         user_id = getattr(request.state, "user_id", None)
 
-        # Update presence for authenticated users
-        if user_id:
-            update_presence(user_id, path, ip_address)
+        # Fire-and-forget: post-response tracking in background thread
+        # IP blocking and rate limiting above MUST stay synchronous (they gate the request).
+        def _post_response_tracking():
+            try:
+                if user_id:
+                    update_presence(user_id, path, ip_address)
 
-        # Queue activity for batch insert (non-blocking)
-        self._queue_activity(
-            user_id=user_id,
-            endpoint=path,
-            method=request.method,
-            status_code=response.status_code,
-            response_time_ms=response_time_ms,
-            ip_address=ip_address,
-            user_agent=user_agent,
-        )
+                self._queue_activity(
+                    user_id=user_id,
+                    endpoint=path,
+                    method=request.method,
+                    status_code=response.status_code,
+                    response_time_ms=response_time_ms,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                )
 
-        # Update real-time stats
-        ActivityService.increment_daily_stats()
-        if user_id:
-            ActivityService.track_unique_user(user_id)
+                ActivityService.increment_daily_stats()
+                if user_id:
+                    ActivityService.track_unique_user(user_id)
+            except Exception as e:
+                logger.warning(f"Post-response tracking error: {e}")
+
+        asyncio.get_event_loop().run_in_executor(_post_response_executor, _post_response_tracking)
 
         return response
 

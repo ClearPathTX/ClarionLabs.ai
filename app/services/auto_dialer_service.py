@@ -659,7 +659,15 @@ class AutoDialerService:
     # =========================================================================
 
     def get_state(self) -> DialerState:
-        """Get current dialer state."""
+        """Get current dialer state.
+
+        If this instance is a remote proxy (dialing loop is on another instance),
+        returns the Redis state snapshot instead of blank local state.
+        """
+        if getattr(self, '_is_remote_proxy', False):
+            redis_state = self._store.get_state(self._rep_id)
+            if redis_state:
+                return redis_state
         self._state.queued_leads = len(self._lead_queue)
         self._state.active_calls = len(self._active_calls)
         return self._state
@@ -1587,6 +1595,15 @@ class AutoDialerService:
 
     async def start(self, config: Optional[DialerConfig] = None) -> DialerState:
         """Start the auto-dialer."""
+        # Remote proxy — cannot start a dialing loop here, forward via pub/sub
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "start",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded start command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         if config:
             self._config = config
 
@@ -1657,6 +1674,15 @@ class AutoDialerService:
 
     async def stop(self) -> DialerState:
         """Stop the auto-dialer completely."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "stop",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded stop command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
 
@@ -1683,6 +1709,15 @@ class AutoDialerService:
 
     async def pause(self) -> DialerState:
         """Pause the dialer (stop making new calls)."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "pause",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded pause command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.is_paused = True
         self._state.status = DialerStatus.PAUSED
         self._state.paused_at = datetime.utcnow()
@@ -1697,6 +1732,15 @@ class AutoDialerService:
 
     async def resume(self) -> DialerState:
         """Resume the dialer."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "resume",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded resume command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
@@ -4099,6 +4143,10 @@ class RepDialerSessionManager:
         """
         Get or create a dialer session for a specific rep.
 
+        If this rep has an active session on ANOTHER instance (checked via Redis),
+        creates a remote proxy that reads state from Redis and forwards commands
+        via pub/sub instead of executing locally.
+
         Args:
             rep_id: The rep's user ID
             rep_name: The rep's display name (optional, for new sessions)
@@ -4109,7 +4157,23 @@ class RepDialerSessionManager:
         """
         async with self._sessions_lock:
             if rep_id not in self._sessions:
-                # Create new session for this rep
+                # Check if this rep has an active session on another instance
+                try:
+                    store = get_dialer_store()
+                    owner = store.get_session_owner(rep_id)
+                    if owner and owner != INSTANCE_ID:
+                        service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
+                        service._is_remote_proxy = True
+                        redis_state = store.get_state(rep_id)
+                        if redis_state:
+                            service._state = redis_state
+                        self._sessions[rep_id] = service
+                        logger.info(f"Created remote proxy session for rep {rep_id} (owner: {owner[:8]})")
+                        return service
+                except Exception as e:
+                    logger.warning(f"[REDIS] Failed to check session owner for rep {rep_id}: {e}")
+
+                # No active session anywhere — create fresh
                 service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
                 self._sessions[rep_id] = service
                 logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
@@ -4124,8 +4188,31 @@ class RepDialerSessionManager:
         Get or create a dialer session for a specific rep (synchronous version).
 
         For use in non-async contexts like dependency injection.
+
+        If this rep has an active session on ANOTHER instance (checked via Redis),
+        creates a remote proxy that reads state from Redis and forwards commands
+        via pub/sub instead of executing locally.
         """
         if rep_id not in self._sessions:
+            # Check if this rep has an active session on another instance
+            try:
+                store = get_dialer_store()
+                owner = store.get_session_owner(rep_id)
+                if owner and owner != INSTANCE_ID:
+                    # Session is running on another instance — create a proxy
+                    service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
+                    service._is_remote_proxy = True
+                    # Hydrate state from Redis snapshot
+                    redis_state = store.get_state(rep_id)
+                    if redis_state:
+                        service._state = redis_state
+                    self._sessions[rep_id] = service
+                    logger.info(f"Created remote proxy session for rep {rep_id} (owner: {owner[:8]})")
+                    return service
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to check session owner for rep {rep_id}: {e}")
+
+            # No active session anywhere — create fresh (existing behavior)
             service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
             self._sessions[rep_id] = service
             logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")

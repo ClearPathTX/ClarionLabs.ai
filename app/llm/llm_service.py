@@ -8,9 +8,11 @@ marketing insights, campaign analysis, and AI-powered recommendations.
 import time
 from datetime import datetime
 from typing import Optional, List, Dict, Any
+import httpx
 import anthropic
 from loguru import logger
 from app.core.config import settings
+from app.services.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
 from app.services.token_usage_service import TokenUsageTracker
 from app.services.llm_quota_service import LLMQuotaService
 from app.llm.prompt_security import (
@@ -67,7 +69,13 @@ class ClaudeService:
                 logger.warning("ANTHROPIC_API_KEY not found in environment variables")
                 raise ValueError("ANTHROPIC_API_KEY must be set in environment")
 
-            self.client = anthropic.Anthropic(api_key=self.api_key)
+            self.client = anthropic.Anthropic(
+                api_key=self.api_key,
+                timeout=httpx.Timeout(
+                    settings.LLM_TIMEOUT_SECONDS,
+                    connect=settings.LLM_CONNECT_TIMEOUT_SECONDS,
+                ),
+            )
             self.model = model or settings.ANTHROPIC_MODEL
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
 
@@ -114,6 +122,12 @@ class ClaudeService:
             Claude's response as a string
         """
         start_time = time.time()
+        cb = CircuitBreaker(
+            failure_threshold=settings.LLM_CB_FAILURE_THRESHOLD,
+            failure_window=settings.LLM_CB_FAILURE_WINDOW,
+            recovery_timeout=settings.LLM_CB_RECOVERY_TIMEOUT,
+        )
+        cb.check()  # Raises CircuitBreakerOpen if circuit is open
 
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
@@ -178,6 +192,9 @@ class ClaudeService:
             # SECURITY: Filter output for potential system prompt leakage
             filtered_response = filter_output(response_text)
 
+            # Circuit breaker: record success
+            cb.record_success()
+
             # Track token usage
             TokenUsageTracker.track_usage(
                 input_tokens=response.usage.input_tokens,
@@ -204,6 +221,8 @@ class ClaudeService:
             return filtered_response
 
         except anthropic.APIError as e:
+            # Circuit breaker: record failure
+            cb.record_failure()
             # Track failed API call
             TokenUsageTracker.track_usage(
                 input_tokens=0,
@@ -261,6 +280,12 @@ class ClaudeService:
             Chunks of Claude's response as they arrive
         """
         start_time = time.time()
+        cb = CircuitBreaker(
+            failure_threshold=settings.LLM_CB_FAILURE_THRESHOLD,
+            failure_window=settings.LLM_CB_FAILURE_WINDOW,
+            recovery_timeout=settings.LLM_CB_RECOVERY_TIMEOUT,
+        )
+        cb.check()  # Raises CircuitBreakerOpen if circuit is open
 
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
@@ -345,9 +370,13 @@ class ClaudeService:
                         LLMQuotaService.increment_query(user_id)
                         LLMQuotaService.increment_tokens(user_id, total_tokens)
 
+            # Circuit breaker: record success
+            cb.record_success()
             logger.info("Streaming response completed")
 
         except anthropic.APIError as e:
+            # Circuit breaker: record failure
+            cb.record_failure()
             # Track failed API call
             TokenUsageTracker.track_usage(
                 input_tokens=0,
