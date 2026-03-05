@@ -15,6 +15,10 @@ from app.models.sqlalchemy_models import (
     CampaignPerformance,
     GoogleAdsData,
 )
+from app.llm.fetchers._outlier_thresholds import (
+    CPA_OUTLIER_THRESHOLD as _CPA_OUTLIER_THRESHOLD,
+    CTR_MAX_VALID as _CTR_MAX_VALID,
+)
 
 
 class CampaignFetcherMixin:
@@ -97,6 +101,22 @@ class CampaignFetcherMixin:
                 # Calculate CPA
                 cpa = (total_cost / total_conversions) if total_conversions > 0 else 0.0
 
+                # Outlier detection — flag but retain so Claude can explicitly acknowledge bad data
+                ctr_is_outlier = ctr > _CTR_MAX_VALID
+                cpa_is_outlier = cpa > _CPA_OUTLIER_THRESHOLD
+
+                if ctr_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] Impossible CTR for '{r.campaign_name}': {ctr:.2f}% "
+                        f"(clicks={total_clicks}, impressions={total_impressions}). Capping at 100%."
+                    )
+                    ctr = 100.0
+                if cpa_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] CPA outlier for '{r.campaign_name}': ${cpa:,.2f} "
+                        f"(cost=${total_cost:,.2f}, conversions={total_conversions:.1f}). Flagging."
+                    )
+
                 campaigns.append({
                     'customer_id': r.customer_id,
                     'campaign_id': r.campaign_id,
@@ -114,6 +134,8 @@ class CampaignFetcherMixin:
                     'conversion_rate': round(conversion_rate, 3),  # As percentage (e.g., 0.21 means 0.21%)
                     'ctr': round(ctr, 2),
                     'cpa': round(cpa, 2),
+                    'cpa_is_outlier': cpa_is_outlier,
+                    'ctr_is_outlier': ctr_is_outlier,
                     'search_impression_share': float(r.avg_search_impression_share) if r.avg_search_impression_share else 0,
                     'optimization_score': float(r.avg_optimization_score) if r.avg_optimization_score else 0,
                 })
@@ -232,6 +254,18 @@ class CampaignFetcherMixin:
                     if ag['cost'] > 0:
                         roas = ag['conversion_value'] / ag['cost']
 
+                    cpa_is_outlier = cpa > _CPA_OUTLIER_THRESHOLD
+                    ctr_is_outlier = ctr > _CTR_MAX_VALID
+                    if ctr_is_outlier:
+                        logger.warning(
+                            f"[DATA QUALITY] Impossible CTR for ad group '{ag['ad_group_name']}': {ctr:.2f}%. Capping at 100%."
+                        )
+                        ctr = 100.0
+                    if cpa_is_outlier:
+                        logger.warning(
+                            f"[DATA QUALITY] CPA outlier for ad group '{ag['ad_group_name']}': ${cpa:,.2f}. Flagging."
+                        )
+
                     result.append({
                         'ad_group_id': ag['ad_group_id'],
                         'ad_group_name': ag['ad_group_name'],
@@ -244,6 +278,8 @@ class CampaignFetcherMixin:
                         'cost': ag['cost'],
                         'ctr': ctr,
                         'cpa': cpa,
+                        'cpa_is_outlier': cpa_is_outlier,
+                        'ctr_is_outlier': ctr_is_outlier,
                         'roas': roas,
                     })
 
@@ -284,9 +320,9 @@ class CampaignFetcherMixin:
                 # GoogleAdsData doesn't have accurate cost column
                 campaigns_dict[cid]['engagements'] = row.engagements or 0
 
-                # Use averages for rates
-                if row.click_through_rate:
-                    campaigns_dict[cid]['ctr'] = float(row.click_through_rate)
+                # Do NOT use stored click_through_rate — it's a per-row value and the last
+                # row's stored CTR would overwrite the aggregated result. CTR is computed
+                # from aggregated clicks/impressions after the loop instead.
                 if row.conversions_from_interactions_rate:
                     campaigns_dict[cid]['conversion_rate'] = float(row.conversions_from_interactions_rate)
                 if row.return_on_ad_spend:
@@ -295,6 +331,22 @@ class CampaignFetcherMixin:
                     campaigns_dict[cid]['engagement_rate'] = float(row.engagement_rate)
                 if row.search_impression_share:
                     campaigns_dict[cid]['search_impression_share'] = float(row.search_impression_share)
+
+            # Compute CTR from aggregated clicks/impressions — never from stored per-row CTR.
+            # ctr_is_outlier MUST be evaluated before capping so we don't lose the signal.
+            for cid, camp in campaigns_dict.items():
+                imp = camp['impressions']
+                clk = camp['clicks']
+                ctr = (clk / imp * 100) if imp > 0 else 0.0
+                ctr_is_outlier = ctr > _CTR_MAX_VALID  # capture before capping
+                if ctr_is_outlier:
+                    logger.warning(
+                        f"[DATA QUALITY] Impossible CTR for campaign {cid}: {ctr:.2f}% "
+                        f"(clicks={clk}, impressions={imp}). Capping at 100%."
+                    )
+                    ctr = 100.0
+                camp['ctr'] = round(ctr, 2)
+                camp['ctr_is_outlier'] = ctr_is_outlier
 
             # Fetch actual costs from GoogleAdsData (average_cost_per_click * clicks)
             logger.info("  💰 Fetching actual costs from GoogleAdsData...")
@@ -311,6 +363,20 @@ class CampaignFetcherMixin:
                 if total_cost_result:
                     campaigns_dict[cid]['cost'] = float(total_cost_result)
                     logger.info(f"    Campaign {cid}: ${campaigns_dict[cid]['cost']:,.2f}")
+
+            # Flag CPA outliers now that costs are populated.
+            # ctr_is_outlier was already set in the CTR loop above — do not re-derive here.
+            for cid, camp in campaigns_dict.items():
+                cost = camp['cost']
+                conv = camp['conversions']
+                cpa = (cost / conv) if conv > 0 else 0.0
+                camp['cpa'] = round(cpa, 2)
+                camp['cpa_is_outlier'] = cpa > _CPA_OUTLIER_THRESHOLD
+                if camp['cpa_is_outlier']:
+                    logger.warning(
+                        f"[DATA QUALITY] CPA outlier for campaign {cid}: ${cpa:,.2f} "
+                        f"(cost=${cost:,.2f}, conversions={conv:.1f}). Flagging."
+                    )
 
             # Calculate and log totals
             result = list(campaigns_dict.values())
