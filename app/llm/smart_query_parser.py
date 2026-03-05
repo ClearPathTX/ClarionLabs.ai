@@ -12,17 +12,25 @@ import json
 import asyncio
 import time
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, field, asdict
+from typing import Dict, List, Optional
+from dataclasses import dataclass, field
 from enum import Enum
 from uuid import uuid4
 import anthropic
 from loguru import logger
+from prometheus_client import Counter
 
 from app.core.config import settings
-from app.llm.prompt_security import sanitize_user_input, detect_injection
+from app.llm.prompt_security import sanitize_user_input
 from app.llm.cost_monitoring import track_usage
 # Note: MetaQueryParser and QueryParser imports removed - no longer using regex fallback
+
+# Tracks JSON parse failures per platform — used to detect prompt regressions via monitoring
+PARSE_FAILURE_COUNTER = Counter(
+    "smart_query_parser_parse_failures_total",
+    "Total number of JSON parse failures in SmartQueryParser",
+    ["platform"],
+)
 
 
 class QueryIntent(Enum):
@@ -589,7 +597,9 @@ Parse this query and return ONLY the JSON:"""
                 parsed = self._json_to_parsed_query(query, parsed_json, available_accounts,
                                                      organization_id=organization_id, db=db)
             else:
-                logger.warning(f"Failed to parse JSON from Claude response, requesting clarification")
+                logger.warning("Failed to parse JSON from Claude response, requesting clarification")
+                logger.debug(f"Raw Claude response (parse failure): {response!r}")
+                PARSE_FAILURE_COUNTER.labels(platform=self.platform).inc()
                 parsed = self._build_parse_error_response(query, "Could not understand the response format")
 
             return parsed

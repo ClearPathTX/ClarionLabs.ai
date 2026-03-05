@@ -1296,6 +1296,27 @@ class ClaudeService:
 
                     context_parts.append("\n")
 
+        # Add conversion actions if present
+        # IMPORTANT: conversion_actions is ACCOUNT-LEVEL — no campaign_id exists in this table.
+        # Always label it clearly so Claude never attributes these totals to a single campaign.
+        if "conversion_actions" in context_data and context_data["conversion_actions"]:
+            actions = context_data["conversion_actions"]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 CONVERSION ACTION BREAKDOWN\n")
+            context_parts.append("⚠️  ACCOUNT-LEVEL TOTALS — These numbers span the ENTIRE Google Ads account\n")
+            context_parts.append("    across ALL campaigns. DO NOT attribute them to any individual campaign.\n")
+            context_parts.append("=" * 80 + "\n\n")
+            for action in actions[:20]:
+                safe_name = sanitize_context_data(
+                    action.get('conversion_action_name', 'Unknown'), 'conversion_action_name'
+                )
+                context_parts.append(
+                    f"- {safe_name} ({action.get('conversion_action_category', 'N/A')}): "
+                    f"{action.get('all_conversions', 0):.1f} conversions, "
+                    f"${action.get('all_conversions_value', 0):,.0f} value\n"
+                )
+            context_parts.append("\n")
+
         # Add query understanding if present
         if "query_understanding" in context_data:
             qu = context_data["query_understanding"]

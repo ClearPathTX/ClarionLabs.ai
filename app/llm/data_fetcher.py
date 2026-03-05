@@ -206,7 +206,7 @@ class EnhancedDataFetcher(
 
         if 'conversion_actions' in tables_needed:
             result['conversion_actions'] = await self.fetch_conversion_actions(
-                campaign_ids, start_date, end_date
+                campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
         if 'change_events' in tables_needed:
