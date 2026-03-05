@@ -3283,6 +3283,7 @@ async def demo_login(db: Session = Depends(get_db)):
     enforcement in the tenant context layer.
     """
     from app.services.demo_service import DEMO_ORG_ID, DEMO_USER_EMAIL, seed_all_demo_data
+    from app.models.sqlalchemy_models import CampaignPerformance
 
     user = db.query(User).filter(
         User.email == DEMO_USER_EMAIL,
@@ -3301,6 +3302,19 @@ async def demo_login(db: Session = Depends(get_db)):
         except Exception as e:
             logger.error(f"Failed to auto-provision demo environment: {e}")
             db.rollback()
+    else:
+        # User exists but data may be missing (partial seed from earlier failure).
+        # Re-run seed — each function is idempotent and skips if data exists.
+        has_data = db.query(CampaignPerformance).filter(
+            CampaignPerformance.organization_id == DEMO_ORG_ID
+        ).first()
+        if not has_data:
+            try:
+                logger.info("Demo user exists but data missing — re-seeding...")
+                seed_all_demo_data(db)
+            except Exception as e:
+                logger.error(f"Failed to re-seed demo data: {e}")
+                db.rollback()
 
     if not user:
         raise HTTPException(

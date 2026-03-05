@@ -61,7 +61,8 @@ from app.models.sqlalchemy_models import (
     Organization,
     User,
     OrganizationMember,
-    MetaAdsAccount,
+    OrganizationOAuthConnection,
+    OrganizationMetaAdsAccount,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -95,7 +96,8 @@ _TEST_TABLES = [
         Organization,
         User,
         OrganizationMember,
-        MetaAdsAccount,
+        OrganizationOAuthConnection,
+        OrganizationMetaAdsAccount,
         MetaAdsCampaign,
         MetaAdsAdSet,
         MetaAdsAd,
@@ -203,13 +205,14 @@ def seed(SessionFactory):
     db.flush()
 
     # --- Meta Accounts ---
-    db.add(MetaAdsAccount(
-        account_id=TEST_ACCOUNT_ID, organization_id=TEST_ORG_ID,
-        name="Test Account 1", currency="USD",
+    import uuid as _uuid
+    db.add(OrganizationMetaAdsAccount(
+        id=str(_uuid.uuid4()), account_id=TEST_ACCOUNT_ID, organization_id=TEST_ORG_ID,
+        account_name="Test Account 1", is_active=True,
     ))
-    db.add(MetaAdsAccount(
-        account_id=TEST_ACCOUNT_ID_2, organization_id=TEST_ORG_ID_2,
-        name="Other Org Account", currency="USD",
+    db.add(OrganizationMetaAdsAccount(
+        id=str(_uuid.uuid4()), account_id=TEST_ACCOUNT_ID_2, organization_id=TEST_ORG_ID_2,
+        account_name="Other Org Account", is_active=True,
     ))
     db.flush()
 
@@ -1016,8 +1019,8 @@ class TestDBModelIntegrity:
         assert required.issubset(cols)
 
     def test_account_columns(self):
-        cols = {c.name for c in MetaAdsAccount.__table__.columns}
-        required = {"account_id", "organization_id", "name", "currency"}
+        cols = {c.name for c in OrganizationMetaAdsAccount.__table__.columns}
+        required = {"id", "account_id", "organization_id", "account_name", "is_active"}
         assert required.issubset(cols)
 
     def test_power_dialer_lead_columns(self):
@@ -1031,7 +1034,7 @@ class TestDBModelIntegrity:
         assert MetaAdsCampaign.__tablename__ == "meta_ads_campaigns"
         assert MetaAdsAd.__tablename__ == "meta_ads_ads"
         assert MetaAdsCreative.__tablename__ == "meta_ads_creatives"
-        assert MetaAdsAccount.__tablename__ == "meta_ads_accounts"
+        assert OrganizationMetaAdsAccount.__tablename__ == "organization_meta_ads_accounts"
         assert MetaAdsAdSet.__tablename__ == "meta_ads_ad_sets"
         assert MetaAdsImage.__tablename__ == "meta_ads_images"
         assert PowerDialerLead.__tablename__ == "power_dialer_leads"

@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, MetaAdsAccount, OrganizationGoogleAdsAccount
+from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount
 
 
 def _get_legacy_meta_mappings() -> Dict:
@@ -111,7 +111,9 @@ class FacilityMatcher:
             return self._meta_account_cache
 
         try:
-            accounts = self.db.query(MetaAdsAccount).all()
+            accounts = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            ).all()
 
             if not accounts:
                 logger.warning("No Meta accounts found in database, using hardcoded fallback")
@@ -123,11 +125,14 @@ class FacilityMatcher:
             for acc in accounts:
                 account_data = {
                     "account_id": acc.account_id,
-                    "name": acc.name
+                    "name": acc.account_name
                 }
 
+                if not acc.account_name:
+                    continue
+
                 # Add exact name (lowercase)
-                name_lower = acc.name.lower()
+                name_lower = acc.account_name.lower()
                 mapping[name_lower] = account_data
 
                 # Add normalized version (no spaces/special chars)
@@ -696,12 +701,14 @@ class FacilityMatcher:
 
         # Fallback: Try database
         try:
-            accounts = self.db.query(MetaAdsAccount).all()
+            accounts = self.db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.is_active == True
+            ).all()
             if accounts:
                 return [
                     {
                         "account_id": acc.account_id,
-                        "name": acc.name
+                        "name": acc.account_name
                     }
                     for acc in accounts
                 ]

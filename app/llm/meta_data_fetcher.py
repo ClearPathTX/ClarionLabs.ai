@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from loguru import logger
 
 from app.models.sqlalchemy_models import (
-    MetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet,
+    OrganizationMetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet,
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
     MetaAdsInsightsDemographics, MetaAdsImage,
     PowerDialerLead,

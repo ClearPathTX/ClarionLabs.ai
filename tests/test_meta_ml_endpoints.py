@@ -49,7 +49,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
-    MetaAdsAccount, MetaAdsCampaign, MetaAdsAd, MetaAdsInsightsDaily,
+    OrganizationMetaAdsAccount, MetaAdsCampaign, MetaAdsAd, MetaAdsInsightsDaily,
 )
 from app.core.security import get_current_active_user
 from app.core.tenant import TenantContext, get_tenant_context
@@ -117,8 +117,10 @@ def seed(db):
     db.add(mem)
     db.commit()
 
-    acct = MetaAdsAccount(account_id=ACCOUNT_ID, organization_id=ORG_ID,
-                          name="Test Account", account_status="ACTIVE", currency="USD")
+    acct = OrganizationMetaAdsAccount(
+        id=str(uuid.uuid4()), account_id=ACCOUNT_ID, organization_id=ORG_ID,
+        account_name="Test Account", is_active=True,
+    )
     db.add(acct)
     db.commit()
 

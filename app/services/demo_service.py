@@ -9,9 +9,8 @@ Usage:
     seed_all_demo_data(db)   # Create demo org + all sample data
     reset_demo_data(db)      # Delete + re-seed
 """
-import copy
 import random
-import uuid as _uuid
+import traceback
 from datetime import datetime, date, timedelta
 from decimal import Decimal
 from typing import List
@@ -25,7 +24,9 @@ from app.models.sqlalchemy_models import (
     OrganizationMember,
     OrganizationGoogleAdsAccount,
     OrganizationMetaAdsAccount,
+    OrganizationOAuthConnection,
     GoogleAdsData,
+    CampaignPerformance,
     MetaAdsCampaign,
     MetaAdsAdSet,
     MetaAdsAd,
@@ -56,19 +57,40 @@ DEMO_GOOGLE_CUSTOMER_ID = 9990000001
 DEMO_META_ACCOUNT_ID = "act_demo_99001"
 DEMO_GOOGLE_ACCOUNT_ID = "00000000-0000-4000-a000-000000000097"
 DEMO_META_ACCOUNT_UUID = "00000000-0000-4000-a000-000000000096"
+DEMO_GOOGLE_OAUTH_ID = "00000000-0000-4000-a000-000000000095"
+DEMO_META_OAUTH_ID = "00000000-0000-4000-a000-000000000094"
+
+# Batch size for bulk inserts to avoid overwhelming the DB
+_BULK_BATCH_SIZE = 200
 
 # Seed for reproducibility
 _RNG = random.Random(42)
 
 
 def _demo_uuid(suffix: str) -> str:
-    """Generate a deterministic UUID-like string for demo data."""
-    return f"demo-0000-4000-a000-{suffix.zfill(12)}"
+    """Generate a deterministic valid UUID string for demo data.
+
+    Ensures the result is a valid UUID format (8-4-4-4-12 hex chars).
+    """
+    import hashlib
+    hex_hash = hashlib.md5(f"demo-{suffix}".encode()).hexdigest()
+    return f"{hex_hash[:8]}-{hex_hash[8:12]}-4{hex_hash[13:16]}-a{hex_hash[17:20]}-{hex_hash[20:32]}"
 
 
 def is_demo_org(org_id: str) -> bool:
     """Check if an organization ID is the demo org."""
     return org_id == DEMO_ORG_ID
+
+
+def _bulk_insert_batched(db: Session, objects: list, batch_size: int = _BULK_BATCH_SIZE) -> int:
+    """Insert objects in batches to avoid parameter count / memory issues."""
+    total = 0
+    for i in range(0, len(objects), batch_size):
+        batch = objects[i : i + batch_size]
+        db.bulk_save_objects(batch)
+        db.flush()
+        total += len(batch)
+    return total
 
 
 # =============================================================================
@@ -227,13 +249,69 @@ def seed_demo_organization(db: Session) -> tuple:
     return org, user
 
 
+def seed_demo_connections(db: Session, user_id: int) -> None:
+    """Create OrganizationOAuthConnection records so connections page shows connected."""
+    existing = db.query(OrganizationOAuthConnection).filter(
+        OrganizationOAuthConnection.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo OAuth connections already exist, skipping")
+        return
+
+    now = datetime.utcnow()
+    google_conn = OrganizationOAuthConnection(
+        id=DEMO_GOOGLE_OAUTH_ID,
+        organization_id=DEMO_ORG_ID,
+        connected_by_user_id=user_id,
+        service="google_ads",
+        account_id=str(DEMO_GOOGLE_CUSTOMER_ID),
+        account_name="Serenity Springs - Google Ads",
+        is_connected=True,
+        is_healthy=True,
+        connected_at=now - timedelta(days=30),
+        last_refresh_at=now - timedelta(hours=1),
+        last_health_check=now - timedelta(hours=1),
+        label="Primary Google Ads",
+    )
+    db.add(google_conn)
+
+    meta_conn = OrganizationOAuthConnection(
+        id=DEMO_META_OAUTH_ID,
+        organization_id=DEMO_ORG_ID,
+        connected_by_user_id=user_id,
+        service="meta_ads",
+        account_id=DEMO_META_ACCOUNT_ID,
+        account_name="Serenity Springs - Meta Ads",
+        is_connected=True,
+        is_healthy=True,
+        connected_at=now - timedelta(days=25),
+        last_refresh_at=now - timedelta(hours=2),
+        last_health_check=now - timedelta(hours=2),
+        label="Primary Meta Ads",
+    )
+    db.add(meta_conn)
+    db.commit()
+    logger.info("Created demo OAuth connections (Google Ads + Meta Ads)")
+
+
 def seed_demo_accounts(db: Session) -> None:
     """Create fake Google Ads and Meta Ads connected accounts."""
     existing = db.query(OrganizationGoogleAdsAccount).filter(
         OrganizationGoogleAdsAccount.organization_id == DEMO_ORG_ID
     ).first()
     if existing:
-        logger.info("Demo accounts already exist, skipping")
+        # Ensure accounts are linked to OAuth connections (may be missing from earlier seed)
+        if not existing.oauth_connection_id:
+            existing.oauth_connection_id = DEMO_GOOGLE_OAUTH_ID
+            meta = db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.organization_id == DEMO_ORG_ID
+            ).first()
+            if meta and not meta.oauth_connection_id:
+                meta.oauth_connection_id = DEMO_META_OAUTH_ID
+            db.commit()
+            logger.info("Linked existing demo accounts to OAuth connections")
+        else:
+            logger.info("Demo accounts already exist, skipping")
         return
 
     google_account = OrganizationGoogleAdsAccount(
@@ -251,6 +329,7 @@ def seed_demo_accounts(db: Session) -> None:
         historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
         campaigns_count=15,
         last_30_days_spend=Decimal("45230.50"),
+        oauth_connection_id=DEMO_GOOGLE_OAUTH_ID,
     )
     db.add(google_account)
 
@@ -265,8 +344,10 @@ def seed_demo_accounts(db: Session) -> None:
         last_sync_at=datetime.utcnow() - timedelta(hours=3),
         historical_sync_status="completed",
         historical_sync_completed_at=datetime.utcnow() - timedelta(days=1),
+        oauth_connection_id=DEMO_META_OAUTH_ID,
     )
     db.add(meta_account)
+
     db.commit()
     logger.info("Created demo Google Ads and Meta Ads accounts")
 
@@ -331,9 +412,73 @@ def seed_demo_google_ads(db: Session) -> None:
                     date=datetime(d.year, d.month, d.day),
                 ))
 
-    db.bulk_save_objects(rows)
+    _bulk_insert_batched(db, rows)
     db.commit()
     logger.info(f"Created {len(rows)} demo Google Ads data rows")
+
+
+def seed_demo_campaign_performance(db: Session) -> None:
+    """Generate 90 days of CampaignPerformance data (used by /analytics/campaigns and KPI cost metrics)."""
+    existing = db.query(CampaignPerformance).filter(
+        CampaignPerformance.organization_id == DEMO_ORG_ID
+    ).first()
+    if existing:
+        logger.info("Demo campaign performance data already exists, skipping")
+        return
+
+    rng = random.Random(47)
+    today = date.today()
+    rows = []
+    campaign_idx = 0
+
+    campaign_statuses = ["ENABLED"]
+    campaign_types = ["SEARCH", "SEARCH", "SEARCH", "SEARCH", "DISPLAY"]
+
+    for fac_idx, facility in enumerate(FACILITIES):
+        for tmpl_idx, tmpl in enumerate(CAMPAIGN_TEMPLATES):
+            campaign_idx += 1
+            campaign_id = DEMO_GOOGLE_CUSTOMER_ID * 100 + campaign_idx
+            campaign_name = f"{facility['name']} - {tmpl['suffix']} | {facility['city']}"
+            base_budget = rng.uniform(*tmpl["daily_budget_range"])
+
+            for day_offset in range(90):
+                d = today - timedelta(days=90 - day_offset)
+                day_factor = 0.65 if d.weekday() >= 5 else 1.0
+                month_factor = max(0.7, min(1.3, 1.0 + 0.1 * rng.gauss(0, 1)))
+
+                daily_spend = base_budget * day_factor * month_factor
+                cost_micros = int(daily_spend * 1_000_000)
+                cpc = rng.uniform(35, 85)
+                clicks = max(1, int(daily_spend / cpc))
+                impressions = int(clicks / rng.uniform(0.03, 0.07))
+                ctr = clicks / impressions if impressions > 0 else 0
+                conv_rate = rng.uniform(0.05, 0.15)
+                conversions = clicks * conv_rate
+                cost_per_conv = daily_spend / conversions if conversions > 0 else 0
+                roas_val = rng.uniform(2.0, 6.0)
+
+                rows.append(CampaignPerformance(
+                    organization_id=DEMO_ORG_ID,
+                    customer_id=DEMO_GOOGLE_CUSTOMER_ID,
+                    campaign_id=campaign_id,
+                    campaign_name=campaign_name,
+                    campaign_status="ENABLED",
+                    campaign_type=campaign_types[tmpl_idx],
+                    cost_micros=cost_micros,
+                    clicks=clicks,
+                    impressions=impressions,
+                    click_through_rate=round(ctr, 4),
+                    average_cpc=round(cpc, 2),
+                    conversions=round(conversions, 2),
+                    cost_per_conversion=round(cost_per_conv, 2),
+                    conversion_value=round(conversions * rng.uniform(500, 2000), 2),
+                    roas=round(roas_val, 2),
+                    date=datetime(d.year, d.month, d.day),
+                ))
+
+    _bulk_insert_batched(db, rows)
+    db.commit()
+    logger.info(f"Created {len(rows)} demo campaign performance rows")
 
 
 def seed_demo_meta_ads(db: Session) -> None:
@@ -458,10 +603,10 @@ def seed_demo_meta_ads(db: Session) -> None:
                         engagement_rate_ranking=rng.choice(["ABOVE_AVERAGE_35", "AVERAGE"]),
                     ))
 
-    db.bulk_save_objects(campaigns)
-    db.bulk_save_objects(ad_sets)
-    db.bulk_save_objects(ads)
-    db.bulk_save_objects(insights)
+    _bulk_insert_batched(db, campaigns)
+    _bulk_insert_batched(db, ad_sets)
+    _bulk_insert_batched(db, ads)
+    _bulk_insert_batched(db, insights)
     db.commit()
     logger.info(
         f"Created demo Meta Ads: {len(campaigns)} campaigns, {len(ad_sets)} ad sets, "
@@ -590,8 +735,8 @@ def seed_demo_leads(db: Session) -> None:
                 created_at=lead_date,
             ))
 
-    db.bulk_save_objects(crm_rows)
-    db.bulk_save_objects(dialer_rows)
+    _bulk_insert_batched(db, crm_rows)
+    _bulk_insert_batched(db, dialer_rows)
     db.commit()
     logger.info(f"Created {len(crm_rows)} demo CRM leads and {len(dialer_rows)} dialer leads")
 
@@ -652,7 +797,7 @@ def seed_demo_calls(db: Session) -> None:
             utm_medium="cpc",
         ))
 
-    db.bulk_save_objects(rows)
+    _bulk_insert_batched(db, rows)
     db.commit()
     logger.info(f"Created {len(rows)} demo call records")
 
@@ -863,14 +1008,33 @@ def seed_all_demo_data(db: Session) -> None:
     """Seed all demo data. Idempotent — skips tables that already have demo data."""
     logger.info("Starting demo data seed...")
     org, user = seed_demo_organization(db)
-    seed_demo_accounts(db)
-    seed_demo_google_ads(db)
-    seed_demo_meta_ads(db)
-    seed_demo_leads(db)
-    seed_demo_calls(db)
-    seed_demo_conversations(db, user_id=user.id)
-    seed_demo_ben(db)
-    logger.info("Demo data seed complete")
+
+    # Each seed function is isolated so a failure in one doesn't prevent the rest
+    seed_steps = [
+        ("connections", lambda: seed_demo_connections(db, user_id=user.id)),
+        ("accounts", lambda: seed_demo_accounts(db)),
+        ("google_ads", lambda: seed_demo_google_ads(db)),
+        ("campaign_performance", lambda: seed_demo_campaign_performance(db)),
+        ("meta_ads", lambda: seed_demo_meta_ads(db)),
+        ("leads", lambda: seed_demo_leads(db)),
+        ("calls", lambda: seed_demo_calls(db)),
+        ("conversations", lambda: seed_demo_conversations(db, user_id=user.id)),
+        ("ben", lambda: seed_demo_ben(db)),
+    ]
+
+    failures = []
+    for name, fn in seed_steps:
+        try:
+            fn()
+        except Exception as e:
+            logger.error(f"Demo seed '{name}' failed: {e}\n{traceback.format_exc()}")
+            db.rollback()
+            failures.append(name)
+
+    if failures:
+        logger.warning(f"Demo seed completed with failures: {failures}")
+    else:
+        logger.info("Demo data seed complete")
 
 
 def _delete_demo_data(db: Session) -> None:
@@ -891,9 +1055,11 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsAd,
         MetaAdsAdSet,
         MetaAdsCampaign,
+        CampaignPerformance,
         GoogleAdsData,
         OrganizationMetaAdsAccount,
         OrganizationGoogleAdsAccount,
+        OrganizationOAuthConnection,
         OrganizationMember,
     ]
 
