@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db, SessionLocal
-from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, MetaAdsAccount, Facility
+from app.models.sqlalchemy_models import PowerDialerLead, MetaAdsCampaign, Facility
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.org_resolver import resolve_organization_id
 from app.services.audit_service import log_audit, get_client_ip, ACTION_CREATE, ACTION_UPDATE

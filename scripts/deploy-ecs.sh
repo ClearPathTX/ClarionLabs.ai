@@ -63,9 +63,18 @@ echo "=== Deploying to $ENV (tag: $TAG, services: $SERVICE) ==="
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ECR
 
 if [[ "$SKIP_BUILD" == "false" ]]; then
+  # Use BuildKit for inline layer caching — pulls previous image as cache source
+  # so dependency layers (poetry install) are reused across builds.
+  export DOCKER_BUILDKIT=1
+
   if [[ "$SERVICE" == "all" || "$SERVICE" == "backend" ]]; then
-    echo "--- Building backend ---"
-    docker build --platform linux/amd64 -t $ECR/clearpath/backend:$TAG -f Dockerfile .
+    echo "--- Pulling cache for backend ---"
+    docker pull $ECR/clearpath/backend:$TAG 2>/dev/null || true
+    echo "--- Building backend (with cache) ---"
+    docker build --platform linux/amd64 \
+      --cache-from $ECR/clearpath/backend:$TAG \
+      --build-arg BUILDKIT_INLINE_CACHE=1 \
+      -t $ECR/clearpath/backend:$TAG -f Dockerfile .
     echo "--- Building nginx sidecar ---"
     docker build --platform linux/amd64 -t $ECR/clearpath/nginx:$TAG -f Dockerfile.nginx .
     docker push $ECR/clearpath/backend:$TAG
@@ -73,8 +82,13 @@ if [[ "$SKIP_BUILD" == "false" ]]; then
   fi
 
   if [[ "$SERVICE" == "all" || "$SERVICE" == "celery" ]]; then
-    echo "--- Building celery ---"
-    docker build --platform linux/amd64 -t $ECR/clearpath/celery-worker:$TAG -f Dockerfile.celery .
+    echo "--- Pulling cache for celery ---"
+    docker pull $ECR/clearpath/celery-worker:$TAG 2>/dev/null || true
+    echo "--- Building celery (with cache) ---"
+    docker build --platform linux/amd64 \
+      --cache-from $ECR/clearpath/celery-worker:$TAG \
+      --build-arg BUILDKIT_INLINE_CACHE=1 \
+      -t $ECR/clearpath/celery-worker:$TAG -f Dockerfile.celery .
     docker push $ECR/clearpath/celery-worker:$TAG
   fi
 

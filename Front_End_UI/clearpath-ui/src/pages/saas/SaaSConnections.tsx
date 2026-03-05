@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { saasApi } from '../../services/saasApi'
 import type { ConnectionStatus, ServiceConnectionDetail } from '../../services/saasApi'
+import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
 import {
   CheckCircle2,
   ExternalLink,
@@ -294,14 +295,15 @@ export const ConnectionsPanel = () => {
       )}
 
       {/* Services */}
-      <div className="space-y-4">
-        {SERVICE_ORDER.map(serviceKey => {
+      <div className="space-y-4" data-tour="connections-services">
+        {SERVICE_ORDER.map((serviceKey, serviceIdx) => {
           const meta = SERVICE_META[serviceKey]
           const connections = getConnectionsByService(serviceKey)
           const hasConnections = connections.length > 0
 
           return (
-            <div key={serviceKey} className="rounded-xl border border-navy-700/40 bg-navy-800/20 overflow-hidden">
+            <div key={serviceKey} className="rounded-xl border border-navy-700/40 bg-navy-800/20 overflow-hidden" {...(serviceIdx === 0 && hasConnections ? { 'data-tour': 'connections-health' } : {})}>
+
               {/* Service Row */}
               <div className="flex items-center gap-4 px-5 py-4">
                 <div className={`p-2.5 rounded-xl ${meta.bgColor} ${meta.color}`}>
@@ -326,6 +328,7 @@ export const ConnectionsPanel = () => {
                     onClick={() => handleConnect(serviceKey)}
                     disabled={connectingService === serviceKey}
                     className="text-xs"
+                    {...(serviceIdx === 0 ? { 'data-tour': 'connections-connect-btn' } : {})}
                   >
                     {connectingService === serviceKey ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />
@@ -717,9 +720,25 @@ export const ConnectionsPanel = () => {
  */
 export const SaaSConnections = () => {
   const navigate = useNavigate()
+  const [showTour, setShowTour] = useState(false)
+
+  const handleTourCompleted = useCallback((tourId: string) => {
+    saasApi.markTourCompleted(tourId).catch(() => {})
+  }, [])
 
   return (
     <div className="min-h-screen bg-navy-900">
+      {/* Product Tour */}
+      {showTour && (
+        <ProductTour
+          steps={getConnectionsTourSteps()}
+          tourId="connections"
+          onComplete={() => setShowTour(false)}
+          onDismiss={() => setShowTour(false)}
+          onTourCompleted={handleTourCompleted}
+        />
+      )}
+
       <div className="border-b border-navy-700/50 bg-navy-900/80 backdrop-blur-md sticky top-0 z-10">
         <div className="max-w-3xl mx-auto px-6 py-4">
           <div className="flex items-center justify-between">
@@ -735,7 +754,7 @@ export const SaaSConnections = () => {
                 <p className="text-xs text-gray-500">Manage your marketing platform connections</p>
               </div>
             </div>
-            <SaaSProfileButton />
+            <SaaSProfileButton onStartTour={() => setShowTour(true)} />
           </div>
         </div>
       </div>

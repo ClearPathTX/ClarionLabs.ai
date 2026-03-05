@@ -10,7 +10,7 @@ from loguru import logger
 
 from app.models.sqlalchemy_models import (
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    MetaAdsImage, MetaAdsAccount, MetaAdsCampaign,
+    MetaAdsImage, OrganizationMetaAdsAccount, MetaAdsCampaign,
     MetaAdsAdSet,
 )
 from app.schemas.meta_jsonb import extract_leads_from_actions as _shared_extract_leads
@@ -352,9 +352,9 @@ class MetaCreativeFetcherMixin:
                 MetaAdsCreative.account_id,
                 MetaAdsCreative.headline,
                 MetaAdsCreative.body,
-                MetaAdsAccount.name.label("account_name")
-            ).join(
-                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsCreative.account_id
+                OrganizationMetaAdsAccount.account_name.label("account_name")
+            ).outerjoin(
+                OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.account_id == MetaAdsCreative.account_id
             ).filter(
                 MetaAdsCreative.name.ilike(f"%{creative_name}%")
             )
@@ -401,9 +401,9 @@ class MetaCreativeFetcherMixin:
                 MetaAdsAd.account_id,
                 MetaAdsAd.campaign_id,
                 MetaAdsAd.status,
-                MetaAdsAccount.name.label("account_name")
-            ).join(
-                MetaAdsAccount, MetaAdsAccount.account_id == MetaAdsAd.account_id
+                OrganizationMetaAdsAccount.account_name.label("account_name")
+            ).outerjoin(
+                OrganizationMetaAdsAccount, OrganizationMetaAdsAccount.account_id == MetaAdsAd.account_id
             ).filter(
                 MetaAdsAd.name.ilike(f"%{ad_name}%")
             )

@@ -70,7 +70,7 @@ def _compile_cast_date_sqlite(element, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
-    MetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd,
+    OrganizationMetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd,
     MetaAdsCreative, MetaAdsImage, MetaAdsInsightsDaily,
     MetaAdsInsightsDemographics,
 )
@@ -153,9 +153,10 @@ def make_membership(db: Session, org_id: str, user_id: int, role: str = "admin")
 
 
 def make_account(db: Session, org_id: str, account_id: str = ACCOUNT_ID, name: str = "Test Account"):
-    acct = MetaAdsAccount(
-        account_id=account_id, organization_id=org_id, name=name,
-        account_status="ACTIVE", currency="USD",
+    import uuid as _uuid
+    acct = OrganizationMetaAdsAccount(
+        id=str(_uuid.uuid4()), account_id=account_id, organization_id=org_id,
+        account_name=name, is_active=True,
     )
     db.add(acct)
     db.commit()
@@ -553,7 +554,7 @@ class TestDemographics:
 class TestDatabaseModels:
 
     def test_33_1_meta_ads_account_has_org_id(self):
-        cols = [c.name for c in MetaAdsAccount.__table__.columns]
+        cols = [c.name for c in OrganizationMetaAdsAccount.__table__.columns]
         assert "organization_id" in cols
 
     def test_33_2_meta_ads_campaign_has_org_id(self):
@@ -583,11 +584,11 @@ class TestDatabaseModels:
         assert col.index is True, "updated_at should be indexed"
 
     def test_33_6_org_id_indexed_on_accounts(self):
-        col = MetaAdsAccount.__table__.columns["organization_id"]
+        col = OrganizationMetaAdsAccount.__table__.columns["organization_id"]
         assert col.index is True
 
-    def test_33_7_account_id_is_primary_key(self):
-        assert MetaAdsAccount.__table__.columns["account_id"].primary_key
+    def test_33_7_id_is_primary_key(self):
+        assert OrganizationMetaAdsAccount.__table__.columns["id"].primary_key
 
     def test_33_8_campaign_id_is_primary_key(self):
         assert MetaAdsCampaign.__table__.columns["campaign_id"].primary_key
