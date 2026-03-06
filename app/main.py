@@ -22,6 +22,7 @@ from app.routes.crm import router as crm_router
 from app.routes.auto_dialer import router as auto_dialer_router
 from app.middleware.activity_tracking import ActivityTrackingMiddleware
 from app.middleware.auth_state import AuthStateMiddleware
+from app.middleware.sticky_session import StickySessionMiddleware
 
 # Create tables
 # TEMPORARILY DISABLED - Enable when database connection is fixed
@@ -49,6 +50,10 @@ app.add_middleware(ActivityTrackingMiddleware)
 # Add Auth State Middleware (runs BEFORE activity tracking due to LIFO order)
 # This extracts user_id from JWT token and sets it in request.state
 app.add_middleware(AuthStateMiddleware)
+
+# Add Sticky Session Middleware (runs BEFORE auth — sets CLEARPATH_STICKY cookie
+# so ALB routes subsequent requests to the same ECS task)
+app.add_middleware(StickySessionMiddleware)
 
 logger.info(f"CORS configured with allowed origins: {settings.get_allowed_origins}")
 logger.info("Activity tracking middleware enabled with auth state extraction")

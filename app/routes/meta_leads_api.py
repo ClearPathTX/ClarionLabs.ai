@@ -168,6 +168,13 @@ class SyncLeadsResponse(BaseModel):
     forms_processed: List[str]
 
 
+class SyncLeadsAcceptedResponse(BaseModel):
+    """Response from async leads sync (202 Accepted)"""
+    task_id: str
+    status: str = "accepted"
+    message: str = "Sync task has been queued"
+
+
 class BulkSyncRequest(BaseModel):
     """Request to sync all leads from all accessible forms"""
     days_back: int = Field(default=30, ge=1, le=90, description="How many days back to fetch leads")
@@ -270,7 +277,7 @@ async def get_lead_forms(
 # Manual Sync Endpoint (Backup for missed webhooks)
 # =============================================================================
 
-@router.post("/sync", response_model=SyncLeadsResponse)
+@router.post("/sync", response_model=SyncLeadsAcceptedResponse, status_code=202)
 async def sync_leads_from_form(
     request: SyncLeadsRequest,
     http_request: Request,
@@ -279,14 +286,14 @@ async def sync_leads_from_form(
     ctx: TenantContext = Depends(get_tenant_context)
 ):
     """
-    Manually sync leads from a Meta lead form.
+    Queue a Celery task to sync leads from a Meta lead form.
 
-    Use this to catch up on leads that may have been missed by webhooks,
-    or to import historical leads from a form.
+    Returns 202 Accepted immediately with a task_id.
+    Use GET /meta-leads/sync-status/{task_id} to poll for results.
 
     Requires form_id and facility_name to properly route the leads.
     """
-    if not META_ACCESS_TOKEN:
+    if not os.getenv("META_ACCESS_TOKEN"):
         raise HTTPException(status_code=500, detail="META_ACCESS_TOKEN not configured")
 
     if not request.form_id:
@@ -296,122 +303,49 @@ async def sync_leads_from_form(
     from app.services.org_resolver import CLEARPATH_ORG_ID
     sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
 
-    try:
-        synced = 0
-        duplicates = 0
-        errors = 0
-        forms_processed = []
+    from app.workers.meta_leads_sync_tasks import sync_single_form_task
+    task = sync_single_form_task.delay(
+        form_id=request.form_id,
+        facility_name=request.facility_name,
+        days_back=request.days_back,
+        org_id=sync_org_id,
+    )
 
-        # Fetch leads from the form
-        leads = await fetch_form_leads(request.form_id, request.days_back)
-        forms_processed.append(request.form_id)
+    log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
+              resource_id=request.form_id, ip_address=get_client_ip(http_request),
+              changes={"task_id": task.id, "days_back": request.days_back})
+    db.commit()
 
-        for lead_data in leads:
-            lead_id = lead_data.get("id")
+    # Ensure facility exists in background
+    background_tasks.add_task(ensure_facility_exists, request.facility_name, sync_org_id)
 
-            # Check for duplicate (scoped to org)
-            existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == sync_org_id
-            ).first()
+    return SyncLeadsAcceptedResponse(task_id=task.id)
 
-            if existing:
-                duplicates += 1
-                continue
 
-            try:
-                # Parse form fields
-                field_data = parse_lead_fields(lead_data.get("field_data", []))
+@router.get("/sync-status/{task_id}")
+async def get_sync_status(
+    task_id: str,
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Poll for the result of a sync task dispatched by POST /meta-leads/sync.
 
-                # Normalize phone
-                phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
-                if not phone:
-                    errors += 1
-                    continue
+    Returns:
+    - pending: Task is queued or running
+    - success: Task completed with result data
+    - failure: Task failed with error message
+    """
+    from celery.result import AsyncResult
+    result = AsyncResult(task_id)
 
-                # Build full name
-                full_name = field_data.get("full_name") or ""
-                if not full_name:
-                    first = field_data.get("first_name", "")
-                    last = field_data.get("last_name", "")
-                    full_name = f"{first} {last}".strip()
-
-                # Build form_responses
-                standard_fields = {"full_name", "first_name", "last_name", "email",
-                                  "phone_number", "phone", "city", "state", "zip",
-                                  "zip_code", "country", "street_address"}
-                form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
-
-                # Create lead
-                new_lead = PowerDialerLead(
-                    organization_id=sync_org_id,
-                    meta_lead_id=lead_id,
-                    form_id=request.form_id,
-                    ad_id=lead_data.get("ad_id"),
-                    campaign_id=lead_data.get("campaign_id"),
-                    ad_name=lead_data.get("ad_name"),
-                    campaign_name=lead_data.get("campaign_name"),
-                    form_name=lead_data.get("form_name", ""),
-                    full_name=full_name or None,
-                    phone_number=phone,
-                    phone_raw=field_data.get("phone_number") or field_data.get("phone"),
-                    state=normalize_state(field_data.get("state")),
-                    created_time=parse_iso_datetime(lead_data.get("created_time")),
-                    platform=lead_data.get("platform", "fb"),
-                    is_organic=lead_data.get("is_organic", False),
-                    sheet_name=f"meta_sync_{request.facility_name[:30]}",
-                    facility_name=request.facility_name,
-                    meta_lead_status="CREATED",
-                    dialer_status="new",
-                    max_attempts=5,
-                    form_responses=form_responses if form_responses else None,
-                    is_duplicate=False,
-                )
-
-                db.add(new_lead)
-                synced += 1
-
-            except Exception as e:
-                logger.error(f"Error creating lead {lead_id}: {e}")
-                errors += 1
-
-        log_audit(db, sync_org_id, ctx.user.id, ACTION_CREATE, "meta_leads_sync",
-                  resource_id=request.form_id, ip_address=get_client_ip(http_request),
-                  changes={"synced": synced, "duplicates_skipped": duplicates, "errors": errors})
-        db.commit()
-
-        # Queue welcome messages for all newly created leads
-        for lead_data in leads:
-            lead_id = lead_data.get("id")
-            existing = db.query(PowerDialerLead).filter(
-                PowerDialerLead.meta_lead_id == lead_id,
-                PowerDialerLead.organization_id == sync_org_id
-            ).first()
-
-            if existing and not existing.welcome_message_sent_at:
-                # Queue welcome message for new lead
-                from app.workers.mac_mini_polling_tasks import send_welcome_message
-                send_welcome_message.delay(
-                    lead_id=existing.id,
-                    phone_number=existing.phone_number,
-                    full_name=existing.full_name,
-                    facility_name=existing.facility_name,
-                    organization_id=sync_org_id,
-                )
-
-        # Ensure facility exists
-        background_tasks.add_task(ensure_facility_exists, request.facility_name, sync_org_id)
-
-        return SyncLeadsResponse(
-            synced=synced,
-            duplicates_skipped=duplicates,
-            errors=errors,
-            forms_processed=forms_processed
-        )
-
-    except Exception as e:
-        logger.error(f"Error syncing leads: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    if result.state == "PENDING":
+        return {"task_id": task_id, "status": "pending"}
+    elif result.state == "SUCCESS":
+        return {"task_id": task_id, "status": "success", "result": result.result}
+    elif result.state == "FAILURE":
+        return {"task_id": task_id, "status": "failure", "error": str(result.result)}
+    else:
+        return {"task_id": task_id, "status": result.state.lower()}
 
 
 @router.post("/sync-all", response_model=BulkSyncResponse)

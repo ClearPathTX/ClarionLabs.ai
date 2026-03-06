@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy import inspect
 
 revision = "070_add_user_timezone"
-down_revision = "069_drop_meta_ads_accounts"
+down_revision = "070_backfill_google_ads_customer_accounts_org_id"
 branch_labels = None
 depends_on = None
 

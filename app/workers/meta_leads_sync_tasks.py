@@ -4,10 +4,14 @@ Meta Lead Ads Sync Tasks
 Periodic sync of leads from Meta Lead Ads API.
 Replaces the EC2 cron job (scripts/cron/sync_meta_leads.sh) that was
 lost when production moved to ECS Fargate.
+
+Also provides sync_single_form_task for on-demand form syncing via the API.
 """
 import os
 import time
+from datetime import datetime, timedelta
 
+import httpx
 import redis
 import requests
 from loguru import logger
@@ -138,3 +142,175 @@ def sync_meta_leads(self, days_back: int = 3):
         logger.error(f"Meta leads sync request failed: {e}")
         _write_heartbeat("error")
         raise self.retry(exc=e)
+
+
+# =============================================================================
+# On-Demand Single Form Sync (dispatched by POST /meta-leads/sync)
+# =============================================================================
+
+META_ACCESS_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
+META_GRAPH_API_VERSION = "v21.0"
+META_GRAPH_API_BASE = f"https://graph.facebook.com/{META_GRAPH_API_VERSION}"
+
+
+def _fetch_form_leads_sync(form_id: str, days_back: int = 7) -> list:
+    """Synchronous version of fetch_form_leads for use in Celery tasks."""
+    try:
+        url = f"{META_GRAPH_API_BASE}/{form_id}/leads"
+        params = {
+            "access_token": META_ACCESS_TOKEN,
+            "fields": "id,created_time,ad_id,ad_name,campaign_id,campaign_name,form_name,platform,is_organic,field_data",
+        }
+        since = datetime.utcnow() - timedelta(days=days_back)
+        params["filtering"] = f'[{{"field":"time_created","operator":"GREATER_THAN","value":"{int(since.timestamp())}"}}]'
+
+        all_leads = []
+        with httpx.Client(timeout=60.0) as client:
+            while url:
+                if params:
+                    response = client.get(url, params=params)
+                else:
+                    response = client.get(url)
+
+                if response.status_code == 200:
+                    data = response.json()
+                    all_leads.extend(data.get("data", []))
+                    paging = data.get("paging", {})
+                    url = paging.get("next")
+                    params = None
+                else:
+                    logger.error(f"Failed to fetch leads from form {form_id}: {response.status_code}")
+                    break
+        return all_leads
+    except Exception as e:
+        logger.error(f"Error fetching leads from form {form_id}: {e}")
+        return []
+
+
+@celery_app.task(
+    name="app.workers.meta_leads_sync_tasks.sync_single_form_task",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=60,
+)
+def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int = 7, org_id: str = None):
+    """
+    Sync leads from a single Meta lead form (dispatched by POST /meta-leads/sync).
+
+    Returns dict with synced/duplicates/errors counts.
+    """
+    from app.db.session import get_org_scoped_session
+    from app.models.sqlalchemy_models import PowerDialerLead
+    from app.routes.meta_leads_api import parse_lead_fields, normalize_phone, normalize_state, parse_iso_datetime
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+
+    sync_org_id = org_id or CLEARPATH_ORG_ID
+
+    logger.info(f"sync_single_form_task: form={form_id}, facility={facility_name}, days={days_back}, org={sync_org_id}")
+
+    db = get_org_scoped_session(sync_org_id)
+    try:
+        leads = _fetch_form_leads_sync(form_id, days_back)
+        synced = 0
+        duplicates = 0
+        errors = 0
+
+        for lead_data in leads:
+            lead_id = lead_data.get("id")
+
+            existing = db.query(PowerDialerLead).filter(
+                PowerDialerLead.meta_lead_id == lead_id,
+                PowerDialerLead.organization_id == sync_org_id,
+            ).first()
+
+            if existing:
+                duplicates += 1
+                continue
+
+            try:
+                field_data = parse_lead_fields(lead_data.get("field_data", []))
+                phone = normalize_phone(field_data.get("phone_number") or field_data.get("phone"))
+                if not phone:
+                    errors += 1
+                    continue
+
+                full_name = field_data.get("full_name") or ""
+                if not full_name:
+                    first = field_data.get("first_name", "")
+                    last = field_data.get("last_name", "")
+                    full_name = f"{first} {last}".strip()
+
+                standard_fields = {
+                    "full_name", "first_name", "last_name", "email",
+                    "phone_number", "phone", "city", "state", "zip",
+                    "zip_code", "country", "street_address",
+                }
+                form_responses = {k: v for k, v in field_data.items() if k not in standard_fields}
+
+                new_lead = PowerDialerLead(
+                    organization_id=sync_org_id,
+                    meta_lead_id=lead_id,
+                    form_id=form_id,
+                    ad_id=lead_data.get("ad_id"),
+                    campaign_id=lead_data.get("campaign_id"),
+                    ad_name=lead_data.get("ad_name"),
+                    campaign_name=lead_data.get("campaign_name"),
+                    form_name=lead_data.get("form_name", ""),
+                    full_name=full_name or None,
+                    phone_number=phone,
+                    phone_raw=field_data.get("phone_number") or field_data.get("phone"),
+                    state=normalize_state(field_data.get("state")),
+                    created_time=parse_iso_datetime(lead_data.get("created_time")),
+                    platform=lead_data.get("platform", "fb"),
+                    is_organic=lead_data.get("is_organic", False),
+                    sheet_name=f"meta_sync_{facility_name[:30]}",
+                    facility_name=facility_name,
+                    meta_lead_status="CREATED",
+                    dialer_status="new",
+                    max_attempts=5,
+                    form_responses=form_responses if form_responses else None,
+                    is_duplicate=False,
+                )
+                db.add(new_lead)
+                synced += 1
+
+            except Exception as e:
+                logger.error(f"Error creating lead {lead_id}: {e}")
+                errors += 1
+
+        db.commit()
+
+        # Queue welcome messages for newly synced leads
+        if synced > 0:
+            try:
+                from app.workers.mac_mini_polling_tasks import send_welcome_message
+                new_leads = db.query(PowerDialerLead).filter(
+                    PowerDialerLead.form_id == form_id,
+                    PowerDialerLead.organization_id == sync_org_id,
+                    PowerDialerLead.welcome_message_sent_at.is_(None),
+                ).all()
+                for lead in new_leads:
+                    send_welcome_message.delay(
+                        lead_id=lead.id,
+                        phone_number=lead.phone_number,
+                        full_name=lead.full_name,
+                        facility_name=lead.facility_name,
+                        organization_id=sync_org_id,
+                    )
+            except Exception as e:
+                logger.warning(f"Welcome message queueing failed (non-fatal): {e}")
+
+        logger.info(f"sync_single_form_task complete: {synced} synced, {duplicates} duplicates, {errors} errors")
+        return {
+            "synced": synced,
+            "duplicates_skipped": duplicates,
+            "errors": errors,
+            "forms_processed": [form_id],
+        }
+
+    except Exception as e:
+        logger.error(f"sync_single_form_task failed: {e}")
+        db.rollback()
+        raise self.retry(exc=e)
+    finally:
+        db.close()

@@ -5,6 +5,7 @@ Analyzes ad creative effectiveness for behavioral health marketing.
 
 import os
 import time
+import httpx
 from anthropic import Anthropic
 from typing import Dict, Optional, List, Any
 from loguru import logger
@@ -24,7 +25,10 @@ class CreativeAnalyzer:
     """
 
     def __init__(self):
-        self.client = Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        self.client = Anthropic(
+            api_key=os.getenv("ANTHROPIC_API_KEY"),
+            timeout=httpx.Timeout(25.0, connect=5.0),
+        )
         self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
 
     def analyze_creative(

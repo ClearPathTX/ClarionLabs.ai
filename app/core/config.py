@@ -116,6 +116,13 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
+    # LLM Timeout & Circuit Breaker settings
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "25.0"))
+    LLM_CONNECT_TIMEOUT_SECONDS: float = float(os.getenv("LLM_CONNECT_TIMEOUT_SECONDS", "5.0"))
+    LLM_CB_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CB_FAILURE_THRESHOLD", "5"))
+    LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
+    LLM_CB_RECOVERY_TIMEOUT: int = int(os.getenv("LLM_CB_RECOVERY_TIMEOUT", "30"))
+
     # Anthropic API Pricing (cents per million tokens)
     # Updated: 2026-02-03
     # Source: https://www.anthropic.com/pricing
