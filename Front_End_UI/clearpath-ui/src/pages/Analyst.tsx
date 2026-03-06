@@ -623,7 +623,9 @@ export const Analyst = () => {
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
       // Keyword analysis queries must go to Google Ads endpoint even if they contain "waste" etc.
       const hasKeywordIntent = /\bkeywords?\b/i.test(messageText)
-      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent
+      // Call count/volume queries ("how many calls", "total calls") belong to Google Ads endpoint (call_level_data in context)
+      const isCallCountQuestion = /how many calls|total calls|call (count|volume|number|total)|calls (did|have|received|got|were|i get)/i.test(messageText)
+      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent && !isCallCountQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
       const platform = detectPlatform(messageText)

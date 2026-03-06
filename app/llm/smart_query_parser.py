@@ -10,8 +10,9 @@ No regex fallback: Returns clarification request on timeout/error instead of gue
 
 import json
 import asyncio
+import re as _re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date as _date_type
 from zoneinfo import ZoneInfo
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
@@ -25,6 +26,62 @@ from app.core.config import settings
 from app.llm.prompt_security import sanitize_user_input
 from app.llm.cost_monitoring import track_usage
 # Note: MetaQueryParser and QueryParser imports removed - no longer using regex fallback
+
+# ---------------------------------------------------------------------------
+# Absolute date range regex extractor (fallback when Claude misses inline dates)
+# Handles patterns like "Feb 23 to Mar 2", "January 15 - February 28", etc.
+# ---------------------------------------------------------------------------
+_MONTH_MAP = {
+    'jan': 1, 'january': 1, 'feb': 2, 'february': 2,
+    'mar': 3, 'march': 3, 'apr': 4, 'april': 4,
+    'may': 5, 'jun': 6, 'june': 6, 'jul': 7, 'july': 7,
+    'aug': 8, 'august': 8, 'sep': 9, 'sept': 9, 'september': 9,
+    'oct': 10, 'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
+}
+_MONTH_PAT = (
+    r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|'
+    r'aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+)
+_ABS_DATE_RE = _re.compile(
+    _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?'
+    r'\s*(?:to|-|through|–)\s*'
+    + _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?',
+    _re.IGNORECASE,
+)
+
+
+def _extract_absolute_date_range(query: str) -> 'Optional[DateRange]':
+    """
+    Extract an explicit date range like 'Feb 23 to Mar 2' from query text.
+    Returns a DateRange with type='absolute' if found, else None.
+    Only called when Claude's parse didn't return start_date/end_date.
+    """
+    match = _ABS_DATE_RE.search(query)
+    if not match:
+        return None
+    m1_str, d1, m2_str, d2 = match.group(1), int(match.group(2)), match.group(3), int(match.group(4))
+    month1 = _MONTH_MAP.get(m1_str.lower())
+    month2 = _MONTH_MAP.get(m2_str.lower())
+    if not month1 or not month2:
+        return None
+    today = datetime.now().date()
+    year = today.year
+    try:
+        start = _date_type(year, month1, d1)
+        end = _date_type(year, month2, d2)
+        # Span crosses year boundary (e.g. Dec 28 to Jan 5)
+        if start > end:
+            end = _date_type(year + 1, month2, d2)
+        # Both dates are in the future — try previous year
+        if start > today and end > today:
+            start = _date_type(year - 1, month1, d1)
+            end = _date_type(year - 1, month2, d2)
+    except ValueError:
+        return None
+    # Forward import — DateRange is defined later in this module; we return a dict sentinel
+    # that _apply_absolute_date_override() converts after DateRange is available.
+    return {"type": "absolute", "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")}
+
 
 # Tracks JSON parse failures per platform — used to detect prompt regressions via monitoring
 PARSE_FAILURE_COUNTER = Counter(
@@ -609,6 +666,23 @@ Parse this query and return ONLY the JSON:"""
                 logger.debug(f"Raw Claude response (parse failure): {response!r}")
                 PARSE_FAILURE_COUNTER.labels(platform=self.platform).inc()
                 parsed = self._build_parse_error_response(query, "Could not understand the response format")
+
+            # Absolute date override: if Claude returned a relative/default date range
+            # but the query contains an explicit absolute date pattern (e.g. "Feb 23 to Mar 2"),
+            # override with regex-extracted dates. This is a pure safety net — Claude should
+            # handle this, but doesn't reliably when confidence is low or intent is uncertain.
+            if parsed.date_range and not parsed.date_range.start_date:
+                extracted = _extract_absolute_date_range(query)
+                if extracted:
+                    parsed.date_range = DateRange(
+                        type=extracted["type"],
+                        start_date=extracted["start_date"],
+                        end_date=extracted["end_date"],
+                    )
+                    logger.info(
+                        f"[date-override] Regex extracted absolute dates from query: "
+                        f"{extracted['start_date']} to {extracted['end_date']}"
+                    )
 
             return parsed
 

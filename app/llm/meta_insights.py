@@ -7,6 +7,7 @@ Extracted from InsightsGenerator as part of the modular refactor.
 
 from typing import Optional, Dict, Any, List
 import json
+import re
 from loguru import logger
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,49 @@ from app.llm.facility_registry import FacilityRegistry
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.tracer import llm_tracer, StatusCode, Status
 from opentelemetry import context as otel_context, trace as otel_trace
+
+
+def _query_names_different_facility(query: str, own_account_name: str) -> bool:
+    """Return True if the query appears to reference a specific facility that is NOT
+    the org's own account. Used to block auto-resolve for cross-org queries.
+
+    Heuristics checked (in order):
+    1. Possessive pattern: "Forward Recovery's" — if the named entity doesn't match
+       the org's own account name, it's a cross-org query.
+    2. Multi-word proper noun phrase: "Quest Behavioral Health performance" — two+
+       capitalised words that don't appear in the org's account name.
+    """
+    own_lower = own_account_name.lower()
+
+    # 1. Possessive: "SomeName's ..."
+    for match in re.finditer(r"([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){0,4})'s", query):
+        named = match.group(1).lower()
+        if own_lower not in named and named not in own_lower:
+            return True
+
+    # 2. Multi-word proper noun phrase (≥2 capitalised words, not possessive)
+    # Strip leading skip words so sentence-initial verbs ("Show", "Tell") don't absorb
+    # the facility name into the match and cause the whole phrase to be skipped.
+    skip = {"january", "february", "march", "april", "june", "july", "august",
+            "september", "october", "november", "december", "monday", "tuesday",
+            "wednesday", "thursday", "friday", "saturday", "sunday",
+            "last", "this", "next", "show", "tell", "give", "get",
+            "what", "which", "how", "does", "do", "can", "is", "are"}
+    for match in re.finditer(r"\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){1,4})\b", query):
+        words = match.group(1).split()
+        # Drop leading skip words (e.g. "Show" in "Show Golden Road Recovery")
+        while words and words[0].lower() in skip:
+            words = words[1:]
+        if len(words) < 2:
+            continue
+        phrase = " ".join(words).lower()
+        # Also skip if any remaining word is a skip word
+        if any(w in skip for w in phrase.split()):
+            continue
+        if own_lower not in phrase and phrase not in own_lower:
+            return True
+
+    return False
 
 
 def _fetch_recent_anomalies(
@@ -636,12 +680,49 @@ class MetaInsightsMixin:
                 )
                 logger.info(f"After context merge: facilities={parsed.facilities}")
 
+            # 5.5 Pre-emptive cross-org block for single-account SaaS orgs.
+            # Fires regardless of what Claude parsed — catches the case where Claude
+            # substituted the org's own facility name instead of flagging ambiguity.
+            if len(available_accounts) == 1:
+                own_name = available_accounts[0]["name"]
+                if _query_names_different_facility(user_message, own_name):
+                    logger.warning(
+                        f"[pre-check] Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocked"
+                    )
+                    return {
+                        "response": (
+                            f"Your account only has access to {own_name} data. "
+                            "I'm unable to retrieve data for other organizations."
+                        ),
+                        "needs_clarification": False,
+                        "clarification": None,
+                        "data_summary": None,
+                        "timestamp": datetime.utcnow().isoformat(),
+                    }
+
             # 6. Check if clarification is needed
             if parsed.needs_clarification():
-                # Auto-resolve facility ambiguity when org has exactly one account
+                # Auto-resolve facility ambiguity when org has exactly one account.
+                # Guard: if the query explicitly names a facility outside this org's accounts,
+                # do NOT auto-resolve — return a clear no-access message instead.
                 if parsed.ambiguity == "facility" and len(available_accounts) == 1:
+                    own_name = available_accounts[0]["name"]
+                    if _query_names_different_facility(user_message, own_name):
+                        logger.warning(
+                            f"Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocking auto-resolve"
+                        )
+                        return {
+                            "response": (
+                                f"Your account only has access to {own_name} data. "
+                                "I'm unable to retrieve data for other organizations."
+                            ),
+                            "needs_clarification": False,
+                            "clarification": None,
+                            "data_summary": None,
+                            "timestamp": datetime.utcnow().isoformat(),
+                        }
                     parsed.ambiguity = None
-                    parsed.facilities = [available_accounts[0]["name"]]
+                    parsed.facilities = [own_name]
                     logger.info(f"Auto-resolved single-account org to: {parsed.facilities[0]}")
                 else:
                     logger.info(f"Query needs clarification: {parsed.ambiguity}")
@@ -664,6 +745,14 @@ class MetaInsightsMixin:
                 matched = self.facility_matcher.match_meta_accounts(parsed.facilities)
                 effective_account_ids = [m["account_id"] for m in matched]
                 logger.info(f"Matched accounts from parsed facilities: {effective_account_ids}")
+
+            # Org-level safety net: scope to org's own Meta accounts when nothing resolved.
+            # Prevents cross-tenant leakage for SaaS orgs. CP returns None → no restriction.
+            if not effective_account_ids:
+                org_allowed = self._get_org_allowed_meta_account_ids(organization_id)
+                if org_allowed:
+                    effective_account_ids = list(org_allowed)
+                    logger.info(f"[org-scope] Applied org-level Meta account constraint: {effective_account_ids}")
 
             # 8. Calculate date range from parsed query
             if parsed.date_range:
