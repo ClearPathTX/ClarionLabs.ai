@@ -182,18 +182,16 @@ export async function mockAllApiRoutes(page: Page) {
   );
 
   // ---- AI Analyst ----
-  // Conversations endpoint: getConversations() expects an array
-  await page.route(`${API}/conversations*`, (route) => {
-    const url = route.request().url();
-    // GET /conversations/ (list) returns array, GET /conversations/{id} returns object
-    if (url.match(/\/conversations\/\d+/)) {
-      route.fulfill({ json: data.mockConversation });
-    } else {
-      route.fulfill({ json: [] });
-    }
-  });
+  // Conversations: separate routes for list vs detail (avoids fragile regex matching)
+  await page.route(`${API}/conversations*`, (route) =>
+    route.fulfill({ json: [] })
+  );
   await page.route(`${API}/conversations/*/messages*`, (route) =>
     route.fulfill({ json: { id: 1, role: 'assistant', content: 'OK' } })
+  );
+  // Detail route registered last = highest priority; matches /conversations/123 with optional query params
+  await page.route(new RegExp(`${API.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/conversations/\\d+(?:\\?.*)?$`), (route) =>
+    route.fulfill({ json: data.mockConversation })
   );
   await page.route(`${API}/llm/**`, (route) =>
     route.fulfill({

@@ -1,7 +1,7 @@
 # Cross-Browser & Mobile Responsiveness Test Results
 
 **Date:** 2026-03-05
-**Branch:** `testing/build-input-validation-and-injection-attack-tests`
+**Branch:** `testing/cross-browser-and-mobile-responsiveness-tests`
 **Playwright Version:** 1.58.2
 **Total Tests:** 927 | **Passed:** 572 | **Failed:** 157 | **Skipped:** 198
 

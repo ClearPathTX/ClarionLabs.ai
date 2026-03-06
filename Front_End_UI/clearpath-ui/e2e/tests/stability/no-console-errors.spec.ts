@@ -50,8 +50,8 @@ for (const { name, path } of pages) {
     await authedPage.goto(path);
     await authedPage.waitForLoadState('networkidle');
 
-    // Wait a moment for any async errors to surface
-    await authedPage.waitForTimeout(1000);
+    // Wait for async errors to surface (lazy-loaded components, delayed API calls)
+    await authedPage.waitForTimeout(3000);
 
     expect(
       pageErrors,
@@ -79,7 +79,7 @@ test('login page loads without JS errors (unauthenticated)', async ({ page }) =>
 
   await page.goto('/login');
   await page.waitForLoadState('networkidle');
-  await page.waitForTimeout(1000);
+  await page.waitForTimeout(3000);
 
   expect(
     pageErrors,
