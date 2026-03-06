@@ -24,6 +24,7 @@ from app.models.sqlalchemy_models import (
     RepDialerSessionDB,
     FacilityRepAssignmentDB,
 )
+from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
 from app.models.auto_dialer_schemas import (
     DialerConfig,
     DialerLead,
@@ -810,6 +811,11 @@ async def submit_lead_decision(
         lead.dialer_status = 'claimed'
         lead.blocked_at = datetime.utcnow()
         lead.blocked_reason = 'claimed'
+        # Sync to all duplicates across facilities
+        sync_lead_status_to_duplicates(
+            db=marketing_db, lead_id=lead.id, phone_number=lead.phone_number,
+            new_status='claimed', reason='claimed', source_facility=lead.facility_name,
+        )
         # NOTE: Do NOT clear pending decision, set rep_available, or clear active calls here.
         # The call may still be in progress. Those cleanups happen naturally when
         # the Twilio call ends via handle_call_status webhook.

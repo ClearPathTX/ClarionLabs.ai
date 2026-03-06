@@ -2231,6 +2231,13 @@ class AutoDialerService:
                 )
                 # Add to blocked numbers to prevent re-selection this session
                 self._blocked_numbers[lead.phone_number] = 'invalid_number'
+
+                # Sync to all duplicates — no point calling an invalid number from other facilities
+                from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                sync_lead_status_to_duplicates_standalone(
+                    lead_id=int(lead.id), phone_number=lead.phone_number,
+                    new_status='invalid', reason='invalid_number',
+                )
             else:
                 # Transient failure: mark as failed, can retry later
                 self._update_lead_in_db(
@@ -3162,12 +3169,16 @@ class AutoDialerService:
                     lead.status = LeadStatus.CONTACTED
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = "contacted"
-                    # Note: Do NOT add to _blocked_numbers by phone - other lead records
-                    # with the same phone number should still be callable. The SQL query
-                    # filters by dialer_status per-lead, so this lead won't be returned again.
 
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
+
+                    # Sync to all duplicates of this phone across all facilities
+                    from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                    sync_lead_status_to_duplicates_standalone(
+                        lead_id=int(lead.id), phone_number=lead.phone_number,
+                        new_status='contacted', reason='contacted',
+                    )
 
                     logger.info(
                         f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s transferred call "
@@ -3752,12 +3763,15 @@ class AutoDialerService:
             # Remove from scheduled retries
             self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
-        # Note: Do NOT add to _blocked_numbers by phone - blocking is per-lead, not per-phone.
-        # Other lead records with the same phone number should still be callable.
-        # The SQL query filters by dialer_status per-lead, so this lead won't be returned again.
-
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
+
+        # Sync to all duplicates of this phone across all facilities
+        from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+        sync_lead_status_to_duplicates_standalone(
+            lead_id=int(lead_id), phone_number=phone_number,
+            new_status='do_not_call', reason=reason,
+        )
 
         logger.info(f"Blocked lead {phone_number} (ID: {lead_id}, reason: {reason})")
         return True
