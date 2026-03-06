@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../config';
+import { authApi } from '../services/authApi';
 import RecommendationCard from '../components/RecommendationCard';
 import ManualActionCard from '../components/ManualActionCard';
 import AddManualActionModal from '../components/AddManualActionModal';
@@ -62,7 +63,7 @@ const Recommendations: React.FC = () => {
 
   useEffect(() => {
     console.log('[Recommendations] useEffect triggered. activeTab:', activeTab, 'selectedCampaign:', selectedCampaign);
-    const token = localStorage.getItem('auth_token');
+    const token = authApi.getToken();
     console.log('[Recommendations] Token exists:', !!token);
     console.log('[Recommendations] All localStorage keys:', Object.keys(localStorage));
 
@@ -83,7 +84,7 @@ const Recommendations: React.FC = () => {
   const loadRecommendations = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       console.log('[Recommendations] Token from localStorage:', token ? `${token.substring(0, 20)}...` : 'NULL');
       console.log('[Recommendations] localStorage keys:', Object.keys(localStorage));
       console.log('[Recommendations] Full localStorage content:', JSON.stringify(localStorage));
@@ -142,7 +143,7 @@ const Recommendations: React.FC = () => {
   const loadManualActions = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       if (!token) {
         setManualActions([]);
         setLoading(false);
@@ -182,7 +183,7 @@ const Recommendations: React.FC = () => {
 
   const loadCampaigns = async () => {
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       // Get campaigns from analytics endpoint (supports user auth)
       const response = await axios.get(`${API_URL}/analytics/campaigns`, {
         headers: {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { API_URL } from '../config';
+import { authApi } from '../services/authApi';
 import { ProfileButton } from '../components/ProfileButton';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
 import { TrendingUp, TrendingDown, Award, History, Filter, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, User, Settings, ArrowUpRight, ArrowDownRight, Minus, BarChart3, X, Loader2 } from 'lucide-react';
@@ -176,7 +177,7 @@ const OutcomesDashboard: React.FC = () => {
   const loadRecommendationsData = async () => {
     setLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
 
       const summaryResponse = await axios.get(`${API_URL}/recommendations/outcomes/summary`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -199,7 +200,7 @@ const OutcomesDashboard: React.FC = () => {
   const loadChangeHistoryData = async () => {
     setChangesLoading(true);
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
 
       // Load filter options if not loaded
       if (accounts.length === 0) {
@@ -886,7 +887,7 @@ const OutcomesDashboard: React.FC = () => {
     setMeasurePeriod(days);
 
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = authApi.getToken();
       const response = await axios.get(`${API_URL}/change-history/measure/${measureChangeId}`, {
         headers: { Authorization: `Bearer ${token}` },
         params: { days },

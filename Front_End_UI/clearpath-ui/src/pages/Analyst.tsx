@@ -365,6 +365,7 @@ export const Analyst = () => {
 
   // Check if user is media_generator (Meta-only access)
   const isMediaGenerator = authApi.isMediaGenerator()
+  const isSaaSUser = localStorage.getItem('is_saas_user') === 'true'
   const initialWelcomeMessage = isMediaGenerator ? MEDIA_GENERATOR_WELCOME_MESSAGE : WELCOME_MESSAGE
 
   const [messages, setMessages] = useState<Message[]>([initialWelcomeMessage])
@@ -1023,7 +1024,7 @@ export const Analyst = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => navigate('/recommendations')}
+                  onClick={() => navigate(isSaaSUser ? '/saas/recommendations' : '/recommendations')}
                   className="rounded-full hover:shadow-lg hover:shadow-blue-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
                 >
                   <TrendingUp className="w-4 h-4 mr-2" />
@@ -1032,7 +1033,7 @@ export const Analyst = () => {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => navigate('/outcomes')}
+                  onClick={() => navigate(isSaaSUser ? '/saas/outcomes' : '/outcomes')}
                   className="rounded-full hover:shadow-lg hover:shadow-green-500/40 hover:scale-105 active:scale-95 transition-all duration-200"
                 >
                   <Award className="w-4 h-4 mr-2" />
@@ -1411,7 +1412,7 @@ export const Analyst = () => {
                             📋 {message.recommendations.length} Recommendation{message.recommendations.length > 1 ? 's' : ''} Found
                           </span>
                           <a
-                            href="/recommendations"
+                            href={isSaaSUser ? '/saas/recommendations' : '/recommendations'}
                             className="ml-auto text-xs text-cyan-400 hover:text-cyan-300 hover:underline"
                           >
                             View All →
