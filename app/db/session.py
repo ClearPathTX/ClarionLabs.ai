@@ -35,12 +35,26 @@ POOL_SETTINGS = {
 # - statement_timeout: Kill queries running longer than 2 minutes (120000ms)
 # ============================================================================
 def set_pg_session_options(dbapi_conn, connection_record):
-    """Set PostgreSQL session options on each connection checkout."""
+    """Set PostgreSQL session options on each new connection."""
     cursor = dbapi_conn.cursor()
     # Terminate idle in transaction sessions after 5 minutes
     cursor.execute("SET idle_in_transaction_session_timeout = '300000'")
     # Terminate long-running statements after 2 minutes
     cursor.execute("SET statement_timeout = '120000'")
+    cursor.close()
+
+
+def reset_role_on_checkout(dbapi_conn, connection_record, connection_proxy):
+    """
+    Reset PostgreSQL ROLE on every connection checkout from the pool.
+
+    Prevents stale SET ROLE app_user from leaking between sessions.
+    Without this, get_unscoped_session() can receive a connection that
+    still has RLS active from a previous request, causing queries to
+    return 0 rows instead of the full dataset.
+    """
+    cursor = dbapi_conn.cursor()
+    cursor.execute("RESET ROLE")
     cursor.close()
 
 # ============================================================================
@@ -49,6 +63,7 @@ def set_pg_session_options(dbapi_conn, connection_record):
 # ============================================================================
 engine = create_engine(settings.DATABASE_URI, **POOL_SETTINGS)
 event.listen(engine, "connect", set_pg_session_options)
+event.listen(engine, "checkout", reset_role_on_checkout)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
