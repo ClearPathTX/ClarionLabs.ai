@@ -40,8 +40,14 @@ def _query_names_different_facility(query: str, own_account_name: str) -> bool:
     own_lower = own_account_name.lower()
 
     # 1. Possessive: "SomeName's ..."
+    # Skip contractions like "What's", "How's", "That's" — these are question/common words,
+    # not proper-noun possessives.
+    possessive_skip = {"what", "how", "that", "it", "he", "she", "they", "who", "there",
+                       "here", "my", "your", "our", "their", "its"}
     for match in re.finditer(r"([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){0,4})'s", query):
         named = match.group(1).lower()
+        if named in possessive_skip:
+            continue
         if own_lower not in named and named not in own_lower:
             return True
 
@@ -52,7 +58,12 @@ def _query_names_different_facility(query: str, own_account_name: str) -> bool:
             "september", "october", "november", "december", "monday", "tuesday",
             "wednesday", "thursday", "friday", "saturday", "sunday",
             "last", "this", "next", "show", "tell", "give", "get",
-            "what", "which", "how", "does", "do", "can", "is", "are"}
+            "what", "which", "how", "does", "do", "can", "is", "are",
+            # Ad platforms / products — never a facility name
+            "google", "meta", "facebook", "instagram", "youtube", "bing",
+            "tiktok", "linkedin", "twitter", "ads", "adwords",
+            # Common account/query terms
+            "id", "customer", "account", "campaign", "keyword", "report"}
     for match in re.finditer(r"\b([A-Z][a-zA-Z]+(?: [A-Z][a-zA-Z]+){1,4})\b", query):
         words = match.group(1).split()
         # Drop leading skip words (e.g. "Show" in "Show Golden Road Recovery")
