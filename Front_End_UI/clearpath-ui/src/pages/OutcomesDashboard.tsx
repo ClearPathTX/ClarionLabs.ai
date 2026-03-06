@@ -5,7 +5,7 @@ import { API_URL } from '../config';
 import { authApi } from '../services/authApi';
 import { ProfileButton } from '../components/ProfileButton';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select';
-import { TrendingUp, TrendingDown, Award, History, Filter, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, User, Settings, ArrowUpRight, ArrowDownRight, Minus, BarChart3, X, Loader2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, Award, History, Filter, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Calendar, User, Settings, ArrowUpRight, ArrowDownRight, Minus, BarChart3, X, Loader2, DollarSign, Pause, Key, Lightbulb, Target, FolderOpen, FileText, CheckCircle, AlertTriangle, Star } from 'lucide-react';
 
 interface OutcomesSummary {
   total_recommendations: number;
@@ -272,28 +272,28 @@ const OutcomesDashboard: React.FC = () => {
     });
   };
 
-  const getTypeIcon = (type: string) => {
-    const icons: Record<string, string> = {
-      bid_adjustment: '💰',
-      keyword_pause: '⏸️',
-      budget_shift: '💸',
-      keyword_recommendation: '🔑',
-      general: '��',
+  const getTypeIcon = (type: string): React.ElementType => {
+    const icons: Record<string, React.ElementType> = {
+      bid_adjustment: DollarSign,
+      keyword_pause: Pause,
+      budget_shift: DollarSign,
+      keyword_recommendation: Key,
+      general: Lightbulb,
     };
-    return icons[type] || '📊';
+    return icons[type] || BarChart3;
   };
 
-  const getChangeTypeIcon = (type: string | null) => {
-    if (!type) return '📝';
-    const icons: Record<string, string> = {
-      'Campaign Budget': '💰',
-      'Ad Group Criterion': '🎯',
-      'Campaign': '📊',
-      'Ad Group': '📁',
-      'Ad': '📝',
-      'Keyword': '🔑',
+  const getChangeTypeIcon = (type: string | null): React.ElementType => {
+    if (!type) return FileText;
+    const icons: Record<string, React.ElementType> = {
+      'Campaign Budget': DollarSign,
+      'Ad Group Criterion': Target,
+      'Campaign': BarChart3,
+      'Ad Group': FolderOpen,
+      'Ad': FileText,
+      'Keyword': Key,
     };
-    return icons[type] || '⚙️';
+    return icons[type] || Settings;
   };
 
   const getOperationColor = (operation: string | null) => {
@@ -389,9 +389,9 @@ const OutcomesDashboard: React.FC = () => {
     // Format status values
     if (field === 'status') {
       const statusMap: Record<string, string> = {
-        'ENABLED': '✓ Enabled',
-        'PAUSED': '⏸ Paused',
-        'REMOVED': '✗ Removed',
+        'ENABLED': 'Enabled',
+        'PAUSED': 'Paused',
+        'REMOVED': 'Removed',
       };
       return statusMap[value] || value;
     }
@@ -1022,7 +1022,7 @@ const OutcomesDashboard: React.FC = () => {
                     <div className="bg-navy-900/50 backdrop-blur-xl rounded-lg shadow-lg shadow-cyan-500/10 border border-cyan-500/20 p-6 hover:border-cyan-500/40 transition-all duration-300">
                       <div className="flex items-center justify-between mb-2">
                         <h3 className="text-sm font-medium text-cyan-100">Total Given</h3>
-                        <span className="text-2xl">💡</span>
+                        <Lightbulb className="w-5 h-5 text-cyan-400" />
                       </div>
                       <div className="text-3xl font-bold bg-gradient-to-r from-cyan-400 to-blue-600 bg-clip-text text-transparent mb-1">
                         {summary.total_recommendations}
@@ -1055,7 +1055,7 @@ const OutcomesDashboard: React.FC = () => {
                     <div className="bg-navy-900/50 backdrop-blur-xl rounded-lg shadow-lg shadow-yellow-500/10 border border-yellow-500/20 p-6 hover:border-yellow-500/40 transition-all duration-300">
                       <div className="flex items-center justify-between mb-2">
                         <h3 className="text-sm font-medium text-cyan-100">Avg Impact Score</h3>
-                        <span className="text-2xl">⭐</span>
+                        <Star className="w-5 h-5 text-yellow-400" />
                       </div>
                       <div className="text-3xl font-bold bg-gradient-to-r from-yellow-400 to-orange-600 bg-clip-text text-transparent mb-1">
                         {(summary.average_impact_score * 100).toFixed(1)}%
@@ -1078,7 +1078,7 @@ const OutcomesDashboard: React.FC = () => {
 
                   {topPerformers.length === 0 ? (
                     <div className="p-12 text-center">
-                      <div className="text-6xl mb-4">📊</div>
+                      <div className="flex justify-center mb-4"><BarChart3 className="w-16 h-16 text-cyan-500/30" /></div>
                       <h3 className="text-xl font-semibold bg-gradient-to-r from-white via-cyan-100 to-blue-100 bg-clip-text text-transparent mb-2">
                         No measured outcomes yet
                       </h3>
@@ -1106,7 +1106,9 @@ const OutcomesDashboard: React.FC = () => {
                               <div className="flex items-start justify-between gap-4">
                                 <div className="flex-1">
                                   <div className="flex items-center gap-2 mb-2">
-                                    <span className="text-2xl">{getTypeIcon(rec.recommendation_type)}</span>
+                                    <span className="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 flex-shrink-0">
+                                      {React.createElement(getTypeIcon(rec.recommendation_type), { className: 'w-4 h-4' })}
+                                    </span>
                                     <span className="text-sm font-medium text-cyan-100">
                                       {rec.campaign_name}
                                     </span>
@@ -1368,7 +1370,9 @@ const OutcomesDashboard: React.FC = () => {
                     >
                       <div className="flex items-start justify-between gap-4">
                         <div className="flex items-start gap-3 flex-1 min-w-0">
-                          <span className="text-2xl flex-shrink-0">{getChangeTypeIcon(change.change_resource_type)}</span>
+                          <span className="p-1.5 rounded-lg bg-purple-500/10 text-purple-400 flex-shrink-0">
+                            {React.createElement(getChangeTypeIcon(change.change_resource_type), { className: 'w-4 h-4' })}
+                          </span>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 flex-wrap mb-1">
                               <span className={`px-2 py-0.5 text-xs font-medium rounded border ${getOperationColor(change.operation)}`}>
@@ -1640,7 +1644,9 @@ const OutcomesDashboard: React.FC = () => {
                   {/* Change Info */}
                   <div className="bg-navy-800/50 rounded-lg p-4">
                     <div className="flex items-center gap-3 mb-3">
-                      <span className="text-2xl">{getChangeTypeIcon(measureData.change_type)}</span>
+                      <span className="p-1.5 rounded-lg bg-purple-500/10 text-purple-400">
+                        {React.createElement(getChangeTypeIcon(measureData.change_type), { className: 'w-4 h-4' })}
+                      </span>
                       <div>
                         <div className="font-medium text-white">{measureData.change_type}</div>
                         <div className="text-sm text-cyan-500/70">
@@ -1788,10 +1794,11 @@ const OutcomesDashboard: React.FC = () => {
                     'bg-yellow-500/10 border border-yellow-500/30'
                   }`}>
                     <div className="flex items-center gap-3 mb-2">
-                      <span className="text-2xl">
-                        {measureData.outcome_score === 'positive' ? '🎉' :
-                         measureData.outcome_score === 'negative' ? '⚠️' :
-                         measureData.outcome_score === 'no_data' ? '📊' : '➖'}
+                      <span className="flex-shrink-0">
+                        {measureData.outcome_score === 'positive' ? <CheckCircle className="w-6 h-6 text-green-400" /> :
+                         measureData.outcome_score === 'negative' ? <AlertTriangle className="w-6 h-6 text-red-400" /> :
+                         measureData.outcome_score === 'no_data' ? <BarChart3 className="w-6 h-6 text-gray-400" /> :
+                         <Minus className="w-6 h-6 text-yellow-400" />}
                       </span>
                       <span className={`text-lg font-bold ${
                         measureData.outcome_score === 'positive' ? 'text-green-400' :

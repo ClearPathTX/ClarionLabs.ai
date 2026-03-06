@@ -50,6 +50,7 @@ import {
   ChevronDown,
   ChevronRight,
   BookOpen,
+  Target,
 } from 'lucide-react'
 import { API_BASE_URL } from '../config'
 import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
@@ -3068,7 +3069,12 @@ export const AutoDialer = () => {
                         <span className={`text-xs font-bold uppercase tracking-wider ${
                           call.status === 'dialing' ? 'text-yellow-400' : isRepActive ? 'text-purple-300' : 'text-green-400'
                         }`}>
-                          {call.status === 'dialing' ? '📞 Dialing' : isRepActive ? '🎯 WITH REP' : '�� Live'}
+                          {call.status === 'dialing'
+                            ? <span className="flex items-center gap-1"><Phone className="w-3 h-3" /> Dialing</span>
+                            : isRepActive
+                            ? <span className="flex items-center gap-1"><Target className="w-3 h-3" /> WITH REP</span>
+                            : <span className="flex items-center gap-1"><CheckCircle className="w-3 h-3" /> Live</span>
+                          }
                         </span>
                         {isRepActive && call.transfer_to_name && (
                           <span className="text-xs px-2 py-0.5 bg-purple-500/50 border border-purple-400 rounded text-white font-bold">
@@ -3118,7 +3124,7 @@ export const AutoDialer = () => {
                       </div>
                       <div>
                         <div className="text-sm text-green-400 font-bold uppercase tracking-wider mb-1 flex items-center gap-2">
-                          ✅ LIVE CALL
+                          <CheckCircle className="w-4 h-4" /> LIVE CALL
                           {detailCall.transfer_to_name && (
                             <span className="px-3 py-1 bg-purple-500/30 border border-purple-500/50 rounded-lg text-purple-300 text-xs font-bold">
                               → Transferring to {detailCall.transfer_to_name}
@@ -6201,7 +6207,7 @@ export const AutoDialer = () => {
             {dialerState?.is_paused && (
               <div className="bg-yellow-500/20 border-t border-b border-yellow-500/30 px-6 py-3">
                 <div className="flex items-center gap-2">
-                  <span className="text-yellow-400 text-xl">⏸️</span>
+                  <Pause className="w-5 h-5 text-yellow-400 flex-shrink-0" />
                   <p className="text-yellow-400 text-sm font-medium">
                     Dialer is paused - click Resume when ready for next call
                   </p>

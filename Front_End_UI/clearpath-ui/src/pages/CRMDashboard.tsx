@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp } from 'lucide-react'
+import { List, Clock, MapPin, Calendar, BarChart3, Globe, Building, CheckCircle, XCircle, TrendingUp, Phone, Zap, Lightbulb } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LineChart, Line } from 'recharts'
 import { Button } from '../components/ui/Button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
@@ -133,7 +133,7 @@ export const CRMDashboard = () => {
                     <CheckCircle className="w-5 h-5 text-emerald-400" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-semibold text-white">📞 Actual First-Call Response Time</h3>
+                    <h3 className="text-lg font-semibold text-white flex items-center gap-2"><Phone className="w-4 h-4 text-emerald-400" /> Actual First-Call Response Time</h3>
                     <p className="text-emerald-400/70 text-sm">Accurate data from CTM API</p>
                   </div>
                 </div>
@@ -188,7 +188,7 @@ export const CRMDashboard = () => {
                 <div className="rounded-xl bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border border-blue-500/30 p-4 mb-6">
                   <div className="flex items-start gap-4">
                     <div className="flex-1">
-                      <p className="text-blue-400 font-medium mb-3">📊 Comparison: First Call vs Last Call</p>
+                      <p className="text-blue-400 font-medium mb-3 flex items-center gap-1.5"><BarChart3 className="w-4 h-4" /> Comparison: First Call vs Last Call</p>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
                           <p className="text-blue-400/70 text-sm mb-1">Database (Last Call)</p>
@@ -197,7 +197,7 @@ export const CRMDashboard = () => {
                           </p>
                         </div>
                         <div>
-                          <p className="text-emerald-400/70 text-sm mb-1">CTM (First Call) ✅</p>
+                          <p className="text-emerald-400/70 text-sm mb-1 flex items-center gap-1"><CheckCircle className="w-3.5 h-3.5" /> CTM (First Call)</p>
                           <p className="text-2xl font-bold text-emerald-300">
                             {ctmMetrics.avg_response_hours.toFixed(1)}h
                           </p>
@@ -209,11 +209,11 @@ export const CRMDashboard = () => {
                         {ctmMetrics.comparison_with_database.improvement_pct ?
                           ctmMetrics.comparison_with_database.improvement_pct.toFixed(0) : '—'}%
                       </p>
-                      <p className="text-cyan-400/70 text-sm">faster 🚀</p>
+                      <p className="text-cyan-400/70 text-sm flex items-center gap-1">faster <Zap className="w-3.5 h-3.5" /></p>
                     </div>
                   </div>
                   <p className="text-blue-400/60 text-xs mt-3">
-                    💡 {ctmMetrics.comparison_with_database.note}
+                    <span className="flex items-center gap-1"><Lightbulb className="w-3.5 h-3.5" /> {ctmMetrics.comparison_with_database.note}</span>
                   </p>
                 </div>
               )}

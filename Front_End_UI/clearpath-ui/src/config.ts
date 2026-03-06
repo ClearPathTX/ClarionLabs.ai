@@ -59,7 +59,7 @@ export const DEBUG = isDevelopment;
 
 // Log configuration in development
 if (DEBUG) {
-  console.log('🔧 App Configuration:', {
+  console.log('[Config] App Configuration:', {
     API_BASE_URL,
     API_URL,
     IS_PRODUCTION,

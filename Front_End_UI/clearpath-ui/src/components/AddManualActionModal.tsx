@@ -169,13 +169,13 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
                   <SelectValue placeholder="Select action type" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="keyword_pause">⏸️ Keyword Pause</SelectItem>
-                  <SelectItem value="keyword_insert">➕ Add Keyword</SelectItem>
-                  <SelectItem value="bid_adjustment">💰 Bid Adjustment</SelectItem>
-                  <SelectItem value="budget_change">💸 Budget Change</SelectItem>
-                  <SelectItem value="ad_copy_change">✍️ Ad Copy Change</SelectItem>
-                  <SelectItem value="landing_page_update">🌐 Landing Page Update</SelectItem>
-                  <SelectItem value="other">🔧 Other</SelectItem>
+                  <SelectItem value="keyword_pause">Keyword Pause</SelectItem>
+                  <SelectItem value="keyword_insert">Add Keyword</SelectItem>
+                  <SelectItem value="bid_adjustment">Bid Adjustment</SelectItem>
+                  <SelectItem value="budget_change">Budget Change</SelectItem>
+                  <SelectItem value="ad_copy_change">Ad Copy Change</SelectItem>
+                  <SelectItem value="landing_page_update">Landing Page Update</SelectItem>
+                  <SelectItem value="other">Other</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -205,9 +205,9 @@ const AddManualActionModal: React.FC<AddManualActionModalProps> = ({
                   <SelectValue placeholder="Select measurement period" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="7">📊 7 Days (Quick Assessment)</SelectItem>
-                  <SelectItem value="30">📈 30 Days (Standard Period)</SelectItem>
-                  <SelectItem value="90">📉 90 Days (Long-term Impact)</SelectItem>
+                  <SelectItem value="7">7 Days (Quick Assessment)</SelectItem>
+                  <SelectItem value="30">30 Days (Standard Period)</SelectItem>
+                  <SelectItem value="90">90 Days (Long-term Impact)</SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-xs text-cyan-500/50 mt-1">
