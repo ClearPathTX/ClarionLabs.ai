@@ -28,6 +28,8 @@ from app.llm.schemas import (
 )
 from app.llm.insights_generator import InsightsGenerator
 from app.llm.llm_service import ClaudeService
+from app.services.circuit_breaker import CircuitBreakerOpen
+import anthropic
 
 # Maximum tokens reserved for conversation history in each Claude API call.
 # Mirrors the budget documented in data_budget.py (system ~10K, history ~20K,
@@ -168,6 +170,16 @@ async def generate_insight(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except ValueError as e:
         logger.error(f"Validation error: {str(e)}")
         raise HTTPException(
@@ -250,6 +262,16 @@ async def generate_smart_google_insights(
 
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -278,6 +300,15 @@ async def stream_insight(
     async def generate_stream() -> AsyncGenerator[str, None]:
         try:
             logger.info("Starting streaming insight generation")
+
+            # Check circuit breaker before starting stream
+            try:
+                from app.services.circuit_breaker import CircuitBreaker
+                cb = CircuitBreaker()
+                cb.check()
+            except CircuitBreakerOpen:
+                yield "\n\nAI service temporarily unavailable. Please try again in a moment."
+                return
 
             insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
             claude_service = insights_gen.claude_service
@@ -361,6 +392,16 @@ async def analyze_campaign(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except Exception as e:
         logger.error(f"Error analyzing campaign: {str(e)}")
         raise HTTPException(
@@ -404,6 +445,16 @@ async def analyze_keywords(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except Exception as e:
         logger.error(f"Error analyzing keywords: {str(e)}")
         raise HTTPException(
@@ -490,6 +541,16 @@ async def compare_performance(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -628,6 +689,16 @@ async def chat_with_assistant(
             "created_at": assistant_message.created_at
         }
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:

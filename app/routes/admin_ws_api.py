@@ -565,6 +565,48 @@ async def broadcast_call_ended(
 
 
 # =============================================================================
+# Remote Dialer Command Handler (Cross-Instance)
+# =============================================================================
+
+async def _handle_remote_dialer_command(data: dict):
+    """
+    Handle a dialer command forwarded from a remote proxy instance via pub/sub.
+
+    When a rep's request hits the wrong ECS task (sticky session failed), the
+    proxy forwards start/stop/pause/resume commands here. This instance executes
+    the command on the actual local session that owns the dialing loop.
+    """
+    command = data.get("command")
+    rep_id = data.get("rep_id")
+    if not command or not rep_id:
+        return
+
+    from app.services.auto_dialer_service import RepDialerSessionManager, INSTANCE_ID
+    manager = RepDialerSessionManager.get_instance_sync()
+    sessions = manager.get_all_sessions()
+    session = sessions.get(rep_id)
+
+    if not session or getattr(session, '_is_remote_proxy', False):
+        logger.debug(f"[PUBSUB] Ignoring command '{command}' for rep {rep_id} — not owned locally")
+        return
+
+    logger.info(f"[PUBSUB] Executing remote command '{command}' for rep {rep_id}")
+    try:
+        if command == "start":
+            await session.start()
+        elif command == "stop":
+            await session.stop()
+        elif command == "pause":
+            await session.pause()
+        elif command == "resume":
+            await session.resume()
+        else:
+            logger.warning(f"[PUBSUB] Unknown dialer command: {command}")
+    except Exception as e:
+        logger.error(f"[PUBSUB] Failed to execute '{command}' for rep {rep_id}: {e}")
+
+
+# =============================================================================
 # Redis Pub/Sub Listener for Cross-Instance WebSocket Broadcasting
 # =============================================================================
 
@@ -602,9 +644,15 @@ async def start_redis_pubsub_listener():
                     if event.get('source_instance') == INSTANCE_ID:
                         continue
 
-                    # Forward to local WebSocket clients
                     event_type = event.get('event_type', 'rep_status_update')
                     event_data = event.get('data', {})
+
+                    # Handle dialer commands forwarded from remote proxy instances
+                    if event_type == 'dialer_command':
+                        await _handle_remote_dialer_command(event_data)
+                        continue
+
+                    # Forward to local WebSocket clients
 
                     admin_manager = AdminWebSocketManager.get_instance()
                     await admin_manager.broadcast({

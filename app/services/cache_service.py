@@ -231,6 +231,8 @@ class CachePrefix:
     ANALYTICS_OVERVIEW = "analytics:overview"
     ANALYTICS_FUNNEL = "analytics:funnel"
     ANALYTICS_CAMPAIGNS = "analytics:campaigns"
+    ANALYTICS_TIMESERIES = "analytics:timeseries"
+    ANALYTICS_FACILITIES = "analytics:facilities"
     ANALYTICS_GEOGRAPHIC = "analytics:geographic"
     ANALYTICS_CALLS = "analytics:calls"
 

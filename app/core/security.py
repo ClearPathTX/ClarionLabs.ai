@@ -219,12 +219,18 @@ async def get_current_user(
     token = credentials.credentials
     logger.debug(f"Attempting authentication with token: {token[:20]}...")
 
-    try:
-        payload = decode_access_token(token)
-        logger.debug(f"Token decoded successfully: type={payload.get('type', 'internal')}")
-    except HTTPException as e:
-        logger.warning(f"Token decode failed: {e.detail}")
-        raise
+    # Use cached JWT payload from AuthStateMiddleware if available
+    cached_payload = getattr(request.state, "jwt_payload", None)
+    if cached_payload is not None:
+        payload = cached_payload
+        logger.debug(f"Using cached JWT payload: type={payload.get('type', 'internal')}")
+    else:
+        try:
+            payload = decode_access_token(token)
+            logger.debug(f"Token decoded successfully: type={payload.get('type', 'internal')}")
+        except HTTPException as e:
+            logger.warning(f"Token decode failed: {e.detail}")
+            raise
 
     sub = payload.get("sub")
     if sub is None:
@@ -300,6 +306,7 @@ async def get_current_active_user(
 
 
 async def get_current_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
     db: Session = Depends(get_db)
 ) -> Optional[User]:
@@ -311,7 +318,12 @@ async def get_current_user_optional(
         return None
 
     try:
-        payload = decode_access_token(credentials.credentials)
+        # Use cached JWT payload from AuthStateMiddleware if available
+        cached_payload = getattr(request.state, "jwt_payload", None)
+        if cached_payload is not None:
+            payload = cached_payload
+        else:
+            payload = decode_access_token(credentials.credentials)
         user_id: int = payload.get("sub")
         if user_id is None:
             return None
