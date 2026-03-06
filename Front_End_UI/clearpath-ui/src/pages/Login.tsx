@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
-import { Sparkles } from 'lucide-react'
+import { Sparkles, FlaskConical } from 'lucide-react'
 import { authApi } from '../services/authApi'
+import { saasApi } from '../services/saasApi'
 import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 
 export const Login = () => {
@@ -13,6 +14,7 @@ export const Login = () => {
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [isDemoLoading, setIsDemoLoading] = useState(false)
   const [showSplash, setShowSplash] = useState(false)
   const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
@@ -27,7 +29,36 @@ export const Login = () => {
     localStorage.removeItem('saas_refresh_token')
     localStorage.removeItem('saas_user')
     localStorage.removeItem('is_saas_user')
+    localStorage.removeItem('is_demo_user')
   }, [])
+
+  const handleDemoLogin = async () => {
+    setIsDemoLoading(true)
+    setErrors({})
+    try {
+      const result = await saasApi.demoLogin()
+
+      // Store SaaS auth data for SaaSProtectedRoute bridging
+      localStorage.setItem('saas_token', result.access_token)
+      localStorage.setItem('saas_user', JSON.stringify({
+        user_id: result.user_id,
+        email: 'demo@clarionlabs.ai',
+        first_name: 'Demo',
+        last_name: 'User',
+        company_name: 'Serenity Springs Recovery',
+        subscription_tier: 'professional',
+        subscription_status: 'active',
+      }))
+      localStorage.setItem('is_saas_user', 'true')
+      localStorage.setItem('is_demo_user', 'true')
+
+      setShowSplash(true)
+      setTimeout(() => navigate('/saas/dashboard'), 2500)
+    } catch (error) {
+      setErrors({ password: error instanceof Error ? error.message : 'Demo unavailable' })
+      setIsDemoLoading(false)
+    }
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -216,6 +247,20 @@ export const Login = () => {
           >
             Sign Up for ClarionLabs
           </Button>
+
+          {/* Demo Access */}
+          <div className="mt-3">
+            <button
+              type="button"
+              onClick={handleDemoLogin}
+              disabled={isDemoLoading}
+              className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg border border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/10 hover:border-cyan-500/50 transition-all duration-200 text-sm font-medium disabled:opacity-50"
+            >
+              <FlaskConical className="w-4 h-4" />
+              {isDemoLoading ? 'Loading Demo...' : 'Try Interactive Demo'}
+            </button>
+            <p className="text-center text-xs text-gray-500 mt-1.5">No sign up required</p>
+          </div>
         </Card>
 
         {/* Footer */}

@@ -659,7 +659,15 @@ class AutoDialerService:
     # =========================================================================
 
     def get_state(self) -> DialerState:
-        """Get current dialer state."""
+        """Get current dialer state.
+
+        If this instance is a remote proxy (dialing loop is on another instance),
+        returns the Redis state snapshot instead of blank local state.
+        """
+        if getattr(self, '_is_remote_proxy', False):
+            redis_state = self._store.get_state(self._rep_id)
+            if redis_state:
+                return redis_state
         self._state.queued_leads = len(self._lead_queue)
         self._state.active_calls = len(self._active_calls)
         return self._state
@@ -1587,6 +1595,15 @@ class AutoDialerService:
 
     async def start(self, config: Optional[DialerConfig] = None) -> DialerState:
         """Start the auto-dialer."""
+        # Remote proxy — cannot start a dialing loop here, forward via pub/sub
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "start",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded start command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         if config:
             self._config = config
 
@@ -1657,6 +1674,15 @@ class AutoDialerService:
 
     async def stop(self) -> DialerState:
         """Stop the auto-dialer completely."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "stop",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded stop command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
 
@@ -1683,6 +1709,15 @@ class AutoDialerService:
 
     async def pause(self) -> DialerState:
         """Pause the dialer (stop making new calls)."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "pause",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded pause command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.is_paused = True
         self._state.status = DialerStatus.PAUSED
         self._state.paused_at = datetime.utcnow()
@@ -1697,6 +1732,15 @@ class AutoDialerService:
 
     async def resume(self) -> DialerState:
         """Resume the dialer."""
+        # Remote proxy — forward via pub/sub to the owning instance
+        if getattr(self, '_is_remote_proxy', False):
+            self._store.publish_event("dialer_command", {
+                "command": "resume",
+                "rep_id": self._rep_id,
+            }, source_instance=self._instance_id)
+            logger.info(f"[PROXY] Forwarded resume command for rep {self._rep_id} via pub/sub")
+            return self.get_state()
+
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
@@ -2061,30 +2105,30 @@ class AutoDialerService:
                 # answered webhook fires after AMD completes (with short 2.5s timeout)
                 "url": f"{webhook_base}/auto-dialer/webhook/answered",
                 "method": "POST",
-                # Timeout: Twilio fallback at 20 seconds (our app cancels at 15s for retry logic)
+                # Timeout: Twilio fallback at 20 seconds (our app also cancels at 20s for retry logic)
                 "timeout": 20,
                 # Status callback so we know when call is answered/completed/no-answer
                 "status_callback": f"{webhook_base}/auto-dialer/webhook/status",
                 "status_callback_event": ["initiated", "ringing", "answered", "completed", "no-answer", "busy", "failed"],
                 "status_callback_method": "POST",
-                # SYNC AMD with SHORT timeout - detects machines quickly, transfers humans fast
+                # SYNC AMD - balanced timeout for accurate voicemail detection without losing humans
                 "machine_detection": "Enable",
-                "machine_detection_timeout": 2500,  # 2.5 seconds max (default is 5s)
-                "machine_detection_speech_threshold": 1500,  # 1.5s of speech = human
-                "machine_detection_speech_end_threshold": 500,  # 0.5s silence after speech = done
-                "machine_detection_silence_timeout": 2500,  # 2.5s silence = machine/voicemail
+                "machine_detection_timeout": 3500,  # 3.5 seconds (was 2.5s - too aggressive, voicemails slipping through as 'unknown')
+                "machine_detection_speech_threshold": 2200,  # 2.2s of speech = voicemail greeting (was 1.5s)
+                "machine_detection_speech_end_threshold": 800,  # 0.8s silence after speech = determination done (was 0.5s)
+                "machine_detection_silence_timeout": 3500,  # 3.5s silence = machine/voicemail (was 2.5s)
             }
 
             import sys
-            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):\n")
+            sys.stderr.write(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):\n")
             sys.stderr.write(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)\n")
             sys.stderr.write(f"  - status: {webhook_base}/auto-dialer/webhook/status\n")
             sys.stderr.flush()
-            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 2.5s):")
+            logger.info(f"[PLACE_CALL] Webhook URLs configured (SYNC AMD 3.5s):")
             logger.info(f"  - answered: {webhook_base}/auto-dialer/webhook/answered (after AMD)")
             logger.info(f"  - status: {webhook_base}/auto-dialer/webhook/status")
-            logger.info(f"  - AMD timeout: 2.5 seconds (fast detection)")
-            logger.info(f"  - call timeout: 20 seconds (app cancels at 15s for retry)")
+            logger.info(f"  - AMD timeout: 3.5 seconds (balanced detection)")
+            logger.info(f"  - call timeout: 20 seconds (app cancels at 20s for retry)")
 
             sys.stderr.write(f"[PLACE_CALL] Creating Twilio call with params: {call_params}\n")
             sys.stderr.flush()
@@ -2147,19 +2191,19 @@ class AutoDialerService:
 
             self._state.last_call_at = datetime.utcnow()
 
-            # Schedule automatic cancellation after 15 seconds if not answered
-            # (15 seconds to allow ringing, then hang up before voicemail)
+            # Schedule automatic cancellation after 20 seconds if not answered
+            # (20 seconds to allow ringing - matches Twilio timeout; was 15s which canceled 49+ calls/session)
             import sys
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Creating timeout task for {call.sid} to {lead.phone_number}\n")
             sys.stderr.flush()
             # Pass the ENTIRE lead object so retry can reuse it (fixes tracking issues)
-            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 15, lead))
+            task = asyncio.create_task(self._cancel_call_if_not_answered(call.sid, 20, lead))
             # IMPORTANT: Store reference to prevent garbage collection and ensure proper cleanup
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
             sys.stderr.write(f"[TIMEOUT-SCHEDULE] Task created and tracked: {task}\n")
             sys.stderr.flush()
-            logger.info(f"[TIMEOUT] Scheduled 15-second timeout for call {call.sid}")
+            logger.info(f"[TIMEOUT] Scheduled 20-second timeout for call {call.sid}")
 
             logger.info(f"Placed call {call.sid} to {lead.phone_number} (attempt #{lead.attempts})")
             return call_record
@@ -2187,6 +2231,13 @@ class AutoDialerService:
                 )
                 # Add to blocked numbers to prevent re-selection this session
                 self._blocked_numbers[lead.phone_number] = 'invalid_number'
+
+                # Sync to all duplicates — no point calling an invalid number from other facilities
+                from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                sync_lead_status_to_duplicates_standalone(
+                    lead_id=int(lead.id), phone_number=lead.phone_number,
+                    new_status='invalid', reason='invalid_number',
+                )
             else:
                 # Transient failure: mark as failed, can retry later
                 self._update_lead_in_db(
@@ -2201,7 +2252,7 @@ class AutoDialerService:
         """
         Cancel a call after timeout_seconds if it's still ringing (not answered).
 
-        This prevents calls from going to voicemail. If the call rings for 15+ seconds,
+        This prevents calls from going to voicemail. If the call rings for 20+ seconds,
         we cancel it and trigger retry logic for immediate callback.
 
         Args:
@@ -3118,12 +3169,16 @@ class AutoDialerService:
                     lead.status = LeadStatus.CONTACTED
                     lead.blocked_at = datetime.utcnow()
                     lead.blocked_reason = "contacted"
-                    # Note: Do NOT add to _blocked_numbers by phone - other lead records
-                    # with the same phone number should still be callable. The SQL query
-                    # filters by dialer_status per-lead, so this lead won't be returned again.
 
                     # Update database: contacted
                     self._update_lead_status_in_db(lead.id, 'contacted')
+
+                    # Sync to all duplicates of this phone across all facilities
+                    from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+                    sync_lead_status_to_duplicates_standalone(
+                        lead_id=int(lead.id), phone_number=lead.phone_number,
+                        new_status='contacted', reason='contacted',
+                    )
 
                     logger.info(
                         f"DNC: Lead {lead.phone_number} marked as CONTACTED after {duration}s transferred call "
@@ -3181,7 +3236,7 @@ class AutoDialerService:
             sys.stderr.flush()
 
         elif status in ["no-answer", "canceled"]:
-            # Treat canceled (timeout after 15s app cancel or 20s Twilio fallback) same as no-answer
+            # Treat canceled (timeout after 20s app cancel or Twilio fallback) same as no-answer
             # This also handles iPhone spam screening rejections
 
             # LAYER 3: Detect iPhone screening (call answered but hung up quickly)
@@ -3708,12 +3763,15 @@ class AutoDialerService:
             # Remove from scheduled retries
             self._scheduled_leads = [l for l in self._scheduled_leads if l.id != lead_id]
 
-        # Note: Do NOT add to _blocked_numbers by phone - blocking is per-lead, not per-phone.
-        # Other lead records with the same phone number should still be callable.
-        # The SQL query filters by dialer_status per-lead, so this lead won't be returned again.
-
         # Update database status to 'do_not_call'
         self._update_lead_status_in_db(lead_id, 'do_not_call')
+
+        # Sync to all duplicates of this phone across all facilities
+        from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates_standalone
+        sync_lead_status_to_duplicates_standalone(
+            lead_id=int(lead_id), phone_number=phone_number,
+            new_status='do_not_call', reason=reason,
+        )
 
         logger.info(f"Blocked lead {phone_number} (ID: {lead_id}, reason: {reason})")
         return True
@@ -4099,6 +4157,10 @@ class RepDialerSessionManager:
         """
         Get or create a dialer session for a specific rep.
 
+        If this rep has an active session on ANOTHER instance (checked via Redis),
+        creates a remote proxy that reads state from Redis and forwards commands
+        via pub/sub instead of executing locally.
+
         Args:
             rep_id: The rep's user ID
             rep_name: The rep's display name (optional, for new sessions)
@@ -4109,7 +4171,23 @@ class RepDialerSessionManager:
         """
         async with self._sessions_lock:
             if rep_id not in self._sessions:
-                # Create new session for this rep
+                # Check if this rep has an active session on another instance
+                try:
+                    store = get_dialer_store()
+                    owner = store.get_session_owner(rep_id)
+                    if owner and owner != INSTANCE_ID:
+                        service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
+                        service._is_remote_proxy = True
+                        redis_state = store.get_state(rep_id)
+                        if redis_state:
+                            service._state = redis_state
+                        self._sessions[rep_id] = service
+                        logger.info(f"Created remote proxy session for rep {rep_id} (owner: {owner[:8]})")
+                        return service
+                except Exception as e:
+                    logger.warning(f"[REDIS] Failed to check session owner for rep {rep_id}: {e}")
+
+                # No active session anywhere — create fresh
                 service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
                 self._sessions[rep_id] = service
                 logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")
@@ -4124,8 +4202,31 @@ class RepDialerSessionManager:
         Get or create a dialer session for a specific rep (synchronous version).
 
         For use in non-async contexts like dependency injection.
+
+        If this rep has an active session on ANOTHER instance (checked via Redis),
+        creates a remote proxy that reads state from Redis and forwards commands
+        via pub/sub instead of executing locally.
         """
         if rep_id not in self._sessions:
+            # Check if this rep has an active session on another instance
+            try:
+                store = get_dialer_store()
+                owner = store.get_session_owner(rep_id)
+                if owner and owner != INSTANCE_ID:
+                    # Session is running on another instance — create a proxy
+                    service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
+                    service._is_remote_proxy = True
+                    # Hydrate state from Redis snapshot
+                    redis_state = store.get_state(rep_id)
+                    if redis_state:
+                        service._state = redis_state
+                    self._sessions[rep_id] = service
+                    logger.info(f"Created remote proxy session for rep {rep_id} (owner: {owner[:8]})")
+                    return service
+            except Exception as e:
+                logger.warning(f"[REDIS] Failed to check session owner for rep {rep_id}: {e}")
+
+            # No active session anywhere — create fresh (existing behavior)
             service = AutoDialerService(rep_id=rep_id, rep_name=rep_name, organization_id=organization_id)
             self._sessions[rep_id] = service
             logger.info(f"Created new dialer session for rep {rep_id} ({rep_name})")

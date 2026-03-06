@@ -5,6 +5,7 @@ Extracts implicit context from conversation history to support follow-up queries
 like "what about last month?" or "how about Flagler?"
 """
 
+import functools
 import re
 from typing import Dict, List, Optional, Any, TYPE_CHECKING, Pattern
 from dataclasses import dataclass, field
@@ -21,8 +22,12 @@ if TYPE_CHECKING:
 # These functions prevent false positives from substring matching.
 # E.g., "it" should not match "Twitter", "high" should not match "highlight"
 
-# Cache for compiled regex patterns (performance optimization)
-_WORD_BOUNDARY_CACHE: Dict[str, Pattern] = {}
+@functools.lru_cache(maxsize=512)
+def _compile_word_boundary_pattern(keyword: str) -> Pattern:
+    """Compile and cache a word-boundary regex for the given keyword (LRU, max 512 entries)."""
+    if ' ' in keyword:
+        return re.compile(re.escape(keyword), re.IGNORECASE)
+    return re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
 
 
 def _word_boundary_match(keyword: str, text: str) -> bool:
@@ -31,23 +36,8 @@ def _word_boundary_match(keyword: str, text: str) -> bool:
 
     Uses word boundaries (\\b) to avoid substring false positives.
     E.g., "it" won't match "Twitter", "high" won't match "highlight"
-
-    Args:
-        keyword: The keyword to search for
-        text: The text to search in
-
-    Returns:
-        True if keyword found as whole word, False otherwise
     """
-    if keyword not in _WORD_BOUNDARY_CACHE:
-        # Multi-word phrases can use exact match, single words need boundaries
-        if ' ' in keyword:
-            pattern = re.compile(re.escape(keyword), re.IGNORECASE)
-        else:
-            pattern = re.compile(r'\b' + re.escape(keyword) + r'\b', re.IGNORECASE)
-        _WORD_BOUNDARY_CACHE[keyword] = pattern
-
-    return bool(_WORD_BOUNDARY_CACHE[keyword].search(text))
+    return bool(_compile_word_boundary_pattern(keyword).search(text))
 
 
 def _any_word_boundary_match(keywords: List[str], text: str) -> bool:

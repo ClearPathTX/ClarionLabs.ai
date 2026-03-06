@@ -15,8 +15,8 @@ RUN apt-get update && apt-get install -y \
 # Install Poetry
 RUN pip install --no-cache-dir poetry==1.8.3
 
-# Copy dependency files
-COPY pyproject.toml ./
+# Copy dependency files (lock file ensures deterministic installs + better Docker cache)
+COPY pyproject.toml poetry.lock ./
 
 # Configure poetry to not create virtual env
 RUN poetry config virtualenvs.create false
@@ -59,12 +59,12 @@ RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app \
     && mkdir -p /home/appuser/.ssh && chown appuser:appuser /home/appuser/.ssh
 USER appuser
 
-# Expose port
-EXPOSE 8000
+# Expose ports (8000=API, 8001=LLM worker)
+EXPOSE 8000 8001
 
-# Health check
+# Health check (verifies both API worker on 8000 and LLM worker on 8001)
 HEALTHCHECK --interval=30s --timeout=30s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/health && curl -f http://localhost:8001/llm-worker/health || exit 1
 
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run API worker (port 8000) + LLM worker (port 8001)
+CMD ["bash", "scripts/start-backend.sh"]

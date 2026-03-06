@@ -28,6 +28,39 @@ from app.llm.schemas import (
 )
 from app.llm.insights_generator import InsightsGenerator
 from app.llm.llm_service import ClaudeService
+from app.services.circuit_breaker import CircuitBreakerOpen
+import anthropic
+
+# Maximum tokens reserved for conversation history in each Claude API call.
+# Mirrors the budget documented in data_budget.py (system ~10K, history ~20K,
+# data ~50K, response ~20K). Stays well under the 200K context window.
+HISTORY_TOKEN_BUDGET = 20_000
+
+
+def _trim_history_by_tokens(
+    messages: list, budget: int = HISTORY_TOKEN_BUDGET
+) -> list:
+    """
+    Return the most-recent messages that fit within *budget* tokens.
+
+    Walks newest→oldest, accumulates estimated tokens (len // 4), stops
+    when the budget is exhausted, then returns the surviving messages in
+    chronological order.
+    """
+    kept = []
+    used = 0
+    for msg in reversed(messages):
+        cost = len(msg.get("content") or "") // 4
+        if used + cost > budget:
+            break
+        kept.append(msg)
+        used += cost
+    kept.reverse()
+    logger.debug(
+        f"[chat history] kept {len(kept)}/{len(messages)} messages "
+        f"(~{used:,} / {budget:,} tokens)"
+    )
+    return kept
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
@@ -115,7 +148,7 @@ async def generate_insight(
         _bypass_rls_for_internal_user(db, current_user)
 
         # Initialize insights generator
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         # Convert conversation history if provided
         conversation_history = None
@@ -137,6 +170,16 @@ async def generate_insight(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except ValueError as e:
         logger.error(f"Validation error: {str(e)}")
         raise HTTPException(
@@ -198,7 +241,7 @@ async def generate_smart_google_insights(
         # Internal users (ClearPath employees) bypass RLS to see all clients' Google Ads data.
         _bypass_rls_for_internal_user(db, current_user)
 
-        generator = InsightsGenerator(db)
+        generator = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await generator.generate_google_insight_smart(
             user_message=request.message,
@@ -211,13 +254,24 @@ async def generate_smart_google_insights(
             conversation_history=request.conversation_history,
             clarification_response=request.clarification_response,
             user_id=current_user.id,
-            organization_id=ctx.org_id
+            organization_id=ctx.org_id,
+            user_tz=getattr(current_user, "timezone", "America/New_York"),
         )
 
         logger.info(f"Smart Google insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
 
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -247,7 +301,16 @@ async def stream_insight(
         try:
             logger.info("Starting streaming insight generation")
 
-            insights_gen = InsightsGenerator(db)
+            # Check circuit breaker before starting stream
+            try:
+                from app.services.circuit_breaker import CircuitBreaker
+                cb = CircuitBreaker()
+                cb.check()
+            except CircuitBreakerOpen:
+                yield "\n\nAI service temporarily unavailable. Please try again in a moment."
+                return
+
+            insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
             claude_service = insights_gen.claude_service
 
             # Fetch data
@@ -318,7 +381,7 @@ async def analyze_campaign(
         logger.info(f"Analyzing campaign {request.campaign_id}")
 
         _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await insights_gen.generate_campaign_insight(
             user_message=request.question,
@@ -329,6 +392,16 @@ async def analyze_campaign(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except Exception as e:
         logger.error(f"Error analyzing campaign: {str(e)}")
         raise HTTPException(
@@ -359,7 +432,7 @@ async def analyze_keywords(
         logger.info("Analyzing keyword performance")
 
         _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         result = await insights_gen.generate_keyword_insight(
             user_message=request.question,
@@ -372,6 +445,16 @@ async def analyze_keywords(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except Exception as e:
         logger.error(f"Error analyzing keywords: {str(e)}")
         raise HTTPException(
@@ -399,7 +482,7 @@ async def compare_performance(
     try:
         logger.info(f"Performing {request.comparison_type} comparison")
 
-        insights_gen = InsightsGenerator(db)
+        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         if request.comparison_type == "time_period":
             # Fetch data for both periods
@@ -458,6 +541,16 @@ async def compare_performance(
 
         return InsightResponse(**result)
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -513,16 +606,18 @@ async def chat_with_assistant(
                     detail="Conversation not found or access denied"
                 )
 
-            # Load last 100 messages for LLM context window
+            # Load recent messages and trim to token budget.
+            # Load more than we need so the trimmer has room to find the right
+            # cutoff; 200 messages is a practical ceiling for any conversation.
             messages = app_db.query(Message).filter(
                 Message.conversation_id == conversation_id
-            ).order_by(Message.created_at.desc()).limit(100).all()
+            ).order_by(Message.created_at.desc()).limit(200).all()
             messages.reverse()
 
-            conversation_history = [
+            conversation_history = _trim_history_by_tokens([
                 {"role": msg.role, "content": msg.content}
                 for msg in messages
-            ]
+            ])
 
             # Extract context_memory from last assistant message for multi-turn memory
             last_context_memory = None
@@ -555,7 +650,7 @@ async def chat_with_assistant(
         app_db.add(user_message)
 
         # Generate AI insight (uses marketing_db for data queries)
-        insights_gen = InsightsGenerator(marketing_db)
+        insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
             conversation_history=conversation_history,
@@ -594,6 +689,16 @@ async def chat_with_assistant(
             "created_at": assistant_message.created_at
         }
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -643,13 +748,13 @@ async def stream_chat_with_assistant(
 
                 messages = app_db.query(Message).filter(
                     Message.conversation_id == conversation_id
-                ).order_by(Message.created_at.desc()).limit(100).all()
+                ).order_by(Message.created_at.desc()).limit(200).all()
                 messages.reverse()
 
-                conversation_history = [
+                conversation_history = _trim_history_by_tokens([
                     {"role": msg.role, "content": msg.content}
                     for msg in messages
-                ]
+                ])
             else:
                 title = message[:60] + "..." if len(message) > 60 else message
                 conversation = Conversation(
@@ -674,7 +779,7 @@ async def stream_chat_with_assistant(
             app_db.commit()
 
             # Stream AI response (uses marketing_db for data queries)
-            insights_gen = InsightsGenerator(marketing_db)
+            insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
             claude_service = insights_gen.claude_service
 
             # Fetch context data

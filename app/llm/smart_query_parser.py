@@ -10,19 +10,85 @@ No regex fallback: Returns clarification request on timeout/error instead of gue
 
 import json
 import asyncio
+import re as _re
 import time
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, field, asdict
+from datetime import datetime, timedelta, date as _date_type
+from zoneinfo import ZoneInfo
+from typing import Dict, List, Optional
+from dataclasses import dataclass, field
 from enum import Enum
 from uuid import uuid4
 import anthropic
 from loguru import logger
+from prometheus_client import Counter
 
 from app.core.config import settings
-from app.llm.prompt_security import sanitize_user_input, detect_injection
+from app.llm.prompt_security import sanitize_user_input
 from app.llm.cost_monitoring import track_usage
 # Note: MetaQueryParser and QueryParser imports removed - no longer using regex fallback
+
+# ---------------------------------------------------------------------------
+# Absolute date range regex extractor (fallback when Claude misses inline dates)
+# Handles patterns like "Feb 23 to Mar 2", "January 15 - February 28", etc.
+# ---------------------------------------------------------------------------
+_MONTH_MAP = {
+    'jan': 1, 'january': 1, 'feb': 2, 'february': 2,
+    'mar': 3, 'march': 3, 'apr': 4, 'april': 4,
+    'may': 5, 'jun': 6, 'june': 6, 'jul': 7, 'july': 7,
+    'aug': 8, 'august': 8, 'sep': 9, 'sept': 9, 'september': 9,
+    'oct': 10, 'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
+}
+_MONTH_PAT = (
+    r'(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|'
+    r'aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+)
+_ABS_DATE_RE = _re.compile(
+    _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?'
+    r'\s*(?:to|-|through|–)\s*'
+    + _MONTH_PAT + r'\s+(\d{1,2})(?:st|nd|rd|th)?',
+    _re.IGNORECASE,
+)
+
+
+def _extract_absolute_date_range(query: str) -> 'Optional[DateRange]':
+    """
+    Extract an explicit date range like 'Feb 23 to Mar 2' from query text.
+    Returns a DateRange with type='absolute' if found, else None.
+    Only called when Claude's parse didn't return start_date/end_date.
+    """
+    match = _ABS_DATE_RE.search(query)
+    if not match:
+        return None
+    m1_str, d1, m2_str, d2 = match.group(1), int(match.group(2)), match.group(3), int(match.group(4))
+    month1 = _MONTH_MAP.get(m1_str.lower())
+    month2 = _MONTH_MAP.get(m2_str.lower())
+    if not month1 or not month2:
+        return None
+    today = datetime.now().date()
+    year = today.year
+    try:
+        start = _date_type(year, month1, d1)
+        end = _date_type(year, month2, d2)
+        # Span crosses year boundary (e.g. Dec 28 to Jan 5)
+        if start > end:
+            end = _date_type(year + 1, month2, d2)
+        # Both dates are in the future — try previous year
+        if start > today and end > today:
+            start = _date_type(year - 1, month1, d1)
+            end = _date_type(year - 1, month2, d2)
+    except ValueError:
+        return None
+    # Forward import — DateRange is defined later in this module; we return a dict sentinel
+    # that _apply_absolute_date_override() converts after DateRange is available.
+    return {"type": "absolute", "start_date": start.strftime("%Y-%m-%d"), "end_date": end.strftime("%Y-%m-%d")}
+
+
+# Tracks JSON parse failures per platform — used to detect prompt regressions via monitoring
+PARSE_FAILURE_COUNTER = Counter(
+    "smart_query_parser_parse_failures_total",
+    "Total number of JSON parse failures in SmartQueryParser",
+    ["platform"],
+)
 
 
 class QueryIntent(Enum):
@@ -62,9 +128,12 @@ class DateRange:
     start_date: Optional[str] = None  # YYYY-MM-DD
     end_date: Optional[str] = None  # YYYY-MM-DD
 
-    def to_dates(self) -> tuple:
-        """Convert to actual date objects."""
-        today = datetime.now().date()
+    def to_dates(self, user_tz: str = "America/New_York") -> tuple:
+        """Convert to actual date objects using the user's local timezone."""
+        try:
+            today = datetime.now(ZoneInfo(user_tz)).date()
+        except Exception:
+            today = datetime.now(ZoneInfo("America/New_York")).date()
 
         if self.start_date and self.end_date:
             start = datetime.strptime(self.start_date, "%Y-%m-%d").date()
@@ -424,9 +493,9 @@ class SmartQueryParser:
 
     # Class-level shared state for adaptive timeout (persists across instances)
     _shared_response_times: List[float] = []
-    _timeout_base: float = 12.0
-    _timeout_min: float = 8.0
-    _timeout_max: float = 20.0
+    _timeout_base: float = 25.0
+    _timeout_min: float = 25.0
+    _timeout_max: float = 45.0
 
     def __init__(self, platform: str = "meta"):
         """
@@ -461,9 +530,12 @@ class SmartQueryParser:
         if len(SmartQueryParser._shared_response_times) > 20:
             SmartQueryParser._shared_response_times = SmartQueryParser._shared_response_times[-20:]
 
-    def _get_facility_aliases_text(self) -> str:
+    def _get_facility_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
         """
         Generate facility aliases text from FacilityRegistry.
+
+        Uses org-scoped registry when organization_id is provided so only
+        that org's facility aliases appear in the Claude system prompt.
 
         Returns formatted string like:
         - "spark", "s2r" → Spark to Recovery
@@ -471,7 +543,7 @@ class SmartQueryParser:
         """
         try:
             from app.llm.facility_registry import FacilityRegistry
-            registry = FacilityRegistry.get_instance()
+            registry = FacilityRegistry.get_instance(db=db, organization_id=organization_id)
 
             aliases_lines = []
             for facility in registry.get_all_facilities():
@@ -496,6 +568,8 @@ class SmartQueryParser:
         user_id: Optional[int] = None,
         organization_id: Optional[str] = None,
         campaign_map: Optional[List[Dict[str, str]]] = None,
+        db=None,
+        user_tz: str = "America/New_York",
     ) -> ParsedQuery:
         """
         Parse a query using Claude for high accuracy.
@@ -522,8 +596,8 @@ class SmartQueryParser:
                 for acc in available_accounts
             ])
 
-            # Get facility variations from registry for better matching
-            facility_aliases = self._get_facility_aliases_text()
+            # Get facility variations from org-scoped registry for better matching
+            facility_aliases = self._get_facility_aliases_text(organization_id=organization_id, db=db)
 
             context_summary = ""
             if conversation_context:
@@ -551,7 +625,10 @@ PREVIOUS CONTEXT:
                     )
 
             # SECURITY: Use sanitized query to prevent prompt injection
-            today_str = datetime.now().strftime("%Y-%m-%d")
+            try:
+                today_str = datetime.now(ZoneInfo(user_tz)).strftime("%Y-%m-%d")
+            except Exception:
+                today_str = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
             user_message = f"""TODAY'S DATE: {today_str} (use this year when inferring years for partial dates like "Feb 23 - March 2")
 
 AVAILABLE ACCOUNTS:
@@ -582,10 +659,30 @@ Parse this query and return ONLY the JSON:"""
             parsed_json = self._extract_json(response)
 
             if parsed_json:
-                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts)
+                parsed = self._json_to_parsed_query(query, parsed_json, available_accounts,
+                                                     organization_id=organization_id, db=db)
             else:
-                logger.warning(f"Failed to parse JSON from Claude response, requesting clarification")
+                logger.warning("Failed to parse JSON from Claude response, requesting clarification")
+                logger.debug(f"Raw Claude response (parse failure): {response!r}")
+                PARSE_FAILURE_COUNTER.labels(platform=self.platform).inc()
                 parsed = self._build_parse_error_response(query, "Could not understand the response format")
+
+            # Absolute date override: if Claude returned a relative/default date range
+            # but the query contains an explicit absolute date pattern (e.g. "Feb 23 to Mar 2"),
+            # override with regex-extracted dates. This is a pure safety net — Claude should
+            # handle this, but doesn't reliably when confidence is low or intent is uncertain.
+            if parsed.date_range and not parsed.date_range.start_date:
+                extracted = _extract_absolute_date_range(query)
+                if extracted:
+                    parsed.date_range = DateRange(
+                        type=extracted["type"],
+                        start_date=extracted["start_date"],
+                        end_date=extracted["end_date"],
+                    )
+                    logger.info(
+                        f"[date-override] Regex extracted absolute dates from query: "
+                        f"{extracted['start_date']} to {extracted['end_date']}"
+                    )
 
             return parsed
 
@@ -665,7 +762,9 @@ Parse this query and return ONLY the JSON:"""
         self,
         query: str,
         parsed: Dict,
-        available_accounts: List[Dict]
+        available_accounts: List[Dict],
+        organization_id: Optional[str] = None,
+        db=None,
     ) -> ParsedQuery:
         """Convert parsed JSON to ParsedQuery object."""
         from app.llm.facility_registry import FacilityRegistry, ABBREVIATION_PRIORITY, Platform
@@ -680,8 +779,8 @@ Parse this query and return ONLY the JSON:"""
             facilities = []
         facilities = [f for f in facilities if f and isinstance(f, str)]
 
-        # Get registry for smart lookups
-        registry = FacilityRegistry.get_instance()
+        # Get org-scoped registry for smart lookups (prevents cross-tenant data leakage)
+        registry = FacilityRegistry.get_instance(db=db, organization_id=organization_id)
         platform = Platform.META if self.platform == "meta" else Platform.GOOGLE
 
         for facility in facilities:

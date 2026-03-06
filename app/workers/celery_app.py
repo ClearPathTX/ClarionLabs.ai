@@ -33,6 +33,9 @@ celery_app = Celery(
         'app.workers.learning_quality_tasks',
         'app.workers.insight_digest_tasks',
         'app.workers.queue_depth_tasks',
+        'app.workers.trial_tasks',
+        'app.workers.org_data_backfill_tasks',
+        'app.workers.onboarding_email_tasks',
     ]
 )
 
@@ -286,5 +289,42 @@ celery_app.conf.beat_schedule = {
         'task': 'app.workers.queue_depth_tasks.publish_queue_depth',
         'schedule': 60.0,  # Every 60 seconds
         'options': {'expires': 55}
+    },
+    # =========================================================================
+    # TRIAL ENFORCEMENT
+    # =========================================================================
+    # Daily check for expired trials — marks them as trial_expired and sends email
+    'check-trial-expirations': {
+        'task': 'check_trial_expirations',
+        'schedule': crontab(hour=8, minute=0),  # Daily at 8 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Daily trial reminder emails (3 days left, 1 day left)
+    'send-trial-reminders': {
+        'task': 'send_trial_reminders',
+        'schedule': crontab(hour=8, minute=30),  # Daily at 8:30 AM UTC
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # ONBOARDING EMAIL DRIP SEQUENCE
+    # =========================================================================
+    # Daily onboarding emails for new orgs (Days 1, 3, 5, 7, 10)
+    'process-onboarding-drip-emails': {
+        'task': 'process_onboarding_drip_emails',
+        'schedule': crontab(hour=9, minute=0),  # Daily at 9 AM UTC
+        'options': {'expires': 3600}
+    },
+    # Demo data auto-reset (daily at 3:30 AM UTC)
+    'reset-demo-data-daily': {
+        'task': 'app.workers.demo_tasks.reset_demo_data_task',
+        'schedule': crontab(hour=3, minute=30),
+        'options': {'expires': 3600}
+    },
+    # Re-tag campaign_performance rows written by CPTS under the internal sentinel
+    # org_id so SaaS users can see them through RLS. Runs every 6 hours.
+    'retag-sentinel-campaign-performance': {
+        'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
+        'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
     },
 }

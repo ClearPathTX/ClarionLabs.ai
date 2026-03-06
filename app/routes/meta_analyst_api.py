@@ -21,7 +21,7 @@ from app.db.session import get_db
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.llm.insights_generator import InsightsGenerator
 from app.core.security import get_current_user
-from app.models.sqlalchemy_models import User, MetaAdsAccount, OrganizationOAuthConnection, OrganizationMember, OrganizationMetaAdsAccount
+from app.models.sqlalchemy_models import User, OrganizationOAuthConnection, OrganizationMember, OrganizationMetaAdsAccount
 from app.llm.facility_matcher import META_ACCOUNT_MAPPINGS
 from app.llm.creative_analyzer import CreativeAnalyzer
 from app.services.s3_meta_media import get_ad_media_urls
@@ -32,6 +32,8 @@ from app.llm.schemas import (
 )
 from app.llm.llm_service import ClaudeService
 from app.llm.rag_service import RAGService
+from app.services.circuit_breaker import CircuitBreakerOpen
+import anthropic
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 from sqlalchemy import text
 import httpx
@@ -189,7 +191,7 @@ async def generate_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -219,6 +221,16 @@ async def generate_meta_insights(
             timestamp=result["timestamp"]
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -311,7 +323,7 @@ async def generate_smart_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -332,7 +344,8 @@ async def generate_smart_meta_insights(
             conversation_history=conversation_history,
             clarification_response=request.clarification_response,
             user_id=current_user.id,
-            organization_id=ctx.org_id
+            organization_id=ctx.org_id,
+            user_tz=getattr(current_user, "timezone", "America/New_York"),
         )
 
         logger.info(f"Smart Meta insight generated for user {current_user.id}, needs_clarification={result.get('needs_clarification', False)}")
@@ -340,6 +353,16 @@ async def generate_smart_meta_insights(
         # Return the result directly - it matches SmartMetaInsightResponse schema
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -802,6 +825,16 @@ async def analyze_call_notes(
 
         return result
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -844,7 +877,7 @@ async def stream_meta_insights(
             current_user, app_db, request.account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None
@@ -879,6 +912,16 @@ async def stream_meta_insights(
             }
         )
 
+    except CircuitBreakerOpen:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service temporarily unavailable. Please try again in a moment."
+        )
+    except anthropic.APITimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="AI service timed out. Please try again."
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -911,16 +954,17 @@ async def list_meta_accounts(
                 return []
 
             # Fetch account details from database for connected accounts
-            accounts = marketing_db.query(MetaAdsAccount).filter(
-                MetaAdsAccount.organization_id == ctx.org_id,
-                MetaAdsAccount.account_id.in_(connected_accounts)
+            accounts = marketing_db.query(OrganizationMetaAdsAccount).filter(
+                OrganizationMetaAdsAccount.organization_id == ctx.org_id,
+                OrganizationMetaAdsAccount.account_id.in_(connected_accounts),
+                OrganizationMetaAdsAccount.is_active == True,
             ).all()
 
             result = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
-                    name=a.name,
-                    status=a.account_status
+                    name=a.account_name or f"Account {a.account_id}",
+                    status="active" if a.is_active else "inactive"
                 )
                 for a in accounts
             ]
@@ -932,12 +976,12 @@ async def list_meta_accounts(
         _bypass_rls_for_internal_user(marketing_db, current_user)
         db_accounts = []
         try:
-            accounts = marketing_db.query(MetaAdsAccount).order_by(MetaAdsAccount.name).limit(1000).all()
+            accounts = marketing_db.query(OrganizationMetaAdsAccount).order_by(OrganizationMetaAdsAccount.account_name).limit(1000).all()
             db_accounts = [
                 MetaAccountResponse(
                     account_id=str(a.account_id),
-                    name=a.name,
-                    status=a.account_status
+                    name=a.account_name or f"Account {a.account_id}",
+                    status="active" if a.is_active else "inactive"
                 )
                 for a in accounts
             ]
@@ -1468,7 +1512,7 @@ async def compare_platforms(
             current_user, app_db, request.meta_account_ids
         )
 
-        generator = InsightsGenerator(marketing_db)
+        generator = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
 
         # Convert conversation history to expected format
         conversation_history = None

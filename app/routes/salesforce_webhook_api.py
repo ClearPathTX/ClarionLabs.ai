@@ -51,6 +51,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import PowerDialerLead, LeadMessage
 from app.services.salesforce_service import meta_lead_id_variants
 from app.services.org_resolver import CLEARPATH_ORG_ID
+from app.services.lead_duplicate_sync import sync_lead_status_to_duplicates
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 logger = logging.getLogger(__name__)
@@ -354,6 +355,12 @@ async def salesforce_dnc_webhook(
                     )
                     if lead.phone_number:
                         all_blocked_phones.append(lead.phone_number)
+                    # Sync to all duplicates across facilities
+                    sync_lead_status_to_duplicates(
+                        db=db, lead_id=lead.id, phone_number=lead.phone_number,
+                        new_status='do_not_call', reason=reason,
+                        source_facility=lead.facility_name,
+                    )
 
                 continue
 
@@ -385,6 +392,12 @@ async def salesforce_dnc_webhook(
                 )
                 if lead.phone_number:
                     all_blocked_phones.append(lead.phone_number)
+                # Sync to all duplicates across facilities
+                sync_lead_status_to_duplicates(
+                    db=db, lead_id=lead.id, phone_number=lead.phone_number,
+                    new_status='contacted', reason=reason,
+                    source_facility=lead.facility_name,
+                )
 
         db.commit()
 

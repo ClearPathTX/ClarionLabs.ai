@@ -8,9 +8,11 @@ marketing insights, campaign analysis, and AI-powered recommendations.
 import time
 from datetime import datetime
 from typing import Optional, List, Dict, Any
+import httpx
 import anthropic
 from loguru import logger
 from app.core.config import settings
+from app.services.circuit_breaker import CircuitBreaker, CircuitBreakerOpen
 from app.services.token_usage_service import TokenUsageTracker
 from app.services.llm_quota_service import LLMQuotaService
 from app.llm.prompt_security import (
@@ -67,7 +69,14 @@ class ClaudeService:
                 logger.warning("ANTHROPIC_API_KEY not found in environment variables")
                 raise ValueError("ANTHROPIC_API_KEY must be set in environment")
 
-            self.client = anthropic.Anthropic(api_key=self.api_key)
+            self.client = anthropic.Anthropic(
+                api_key=self.api_key,
+                timeout=httpx.Timeout(
+                    settings.LLM_TIMEOUT_SECONDS,
+                    connect=settings.LLM_CONNECT_TIMEOUT_SECONDS,
+                ),
+                max_retries=0,  # Don't retry on timeout — retries multiply wait time (25s × 3 = 75s)
+            )
             self.model = model or settings.ANTHROPIC_MODEL
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
 
@@ -114,6 +123,12 @@ class ClaudeService:
             Claude's response as a string
         """
         start_time = time.time()
+        cb = CircuitBreaker(
+            failure_threshold=settings.LLM_CB_FAILURE_THRESHOLD,
+            failure_window=settings.LLM_CB_FAILURE_WINDOW,
+            recovery_timeout=settings.LLM_CB_RECOVERY_TIMEOUT,
+        )
+        cb.check()  # Raises CircuitBreakerOpen if circuit is open
 
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
@@ -178,6 +193,9 @@ class ClaudeService:
             # SECURITY: Filter output for potential system prompt leakage
             filtered_response = filter_output(response_text)
 
+            # Circuit breaker: record success
+            cb.record_success()
+
             # Track token usage
             TokenUsageTracker.track_usage(
                 input_tokens=response.usage.input_tokens,
@@ -204,6 +222,8 @@ class ClaudeService:
             return filtered_response
 
         except anthropic.APIError as e:
+            # Circuit breaker: record failure
+            cb.record_failure()
             # Track failed API call
             TokenUsageTracker.track_usage(
                 input_tokens=0,
@@ -261,6 +281,12 @@ class ClaudeService:
             Chunks of Claude's response as they arrive
         """
         start_time = time.time()
+        cb = CircuitBreaker(
+            failure_threshold=settings.LLM_CB_FAILURE_THRESHOLD,
+            failure_window=settings.LLM_CB_FAILURE_WINDOW,
+            recovery_timeout=settings.LLM_CB_RECOVERY_TIMEOUT,
+        )
+        cb.check()  # Raises CircuitBreakerOpen if circuit is open
 
         try:
             # SECURITY: Sanitize user input to detect/log prompt injection attempts
@@ -345,9 +371,13 @@ class ClaudeService:
                         LLMQuotaService.increment_query(user_id)
                         LLMQuotaService.increment_tokens(user_id, total_tokens)
 
+            # Circuit breaker: record success
+            cb.record_success()
             logger.info("Streaming response completed")
 
         except anthropic.APIError as e:
+            # Circuit breaker: record failure
+            cb.record_failure()
             # Track failed API call
             TokenUsageTracker.track_usage(
                 input_tokens=0,
@@ -393,6 +423,16 @@ class ClaudeService:
         import json
 
         context_parts = [message, "\n\n"]
+
+        # ========================================================================
+        # ACCOUNT INFORMATION (always inject — prevents customer ID hallucination)
+        # ========================================================================
+        if "account_info" in context_data and context_data["account_info"]:
+            context_parts.append("**ACCOUNT INFORMATION (use these exact values):**\n")
+            for acc in context_data["account_info"]:
+                context_parts.append(f"- Account Name: {acc.get('name')}\n")
+                context_parts.append(f"- Google Ads Customer ID: {acc.get('customer_id')}\n")
+            context_parts.append("\n")
 
         # ========================================================================
         # CRITICAL: SUMMARY METRICS AT THE TOP (Most Important!)
@@ -505,52 +545,97 @@ class ClaudeService:
             context_parts.append("📊 GOOGLE ADS METRICS - USE THESE EXACT VALUES\n")
             context_parts.append("=" * 80 + "\n\n")
 
-            context_parts.append("**OVERALL GOOGLE ADS PERFORMANCE:**\n")
-            context_parts.append(f"- Total Spend: ${summary.get('total_cost', 0):,.2f}\n")
-            context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0):,.1f}\n")
-            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
-            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
-            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
-            context_parts.append(f"- Cost Per Conversion (CPA): ${summary.get('overall_cpa', 0):,.2f}\n")
-            context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
-            context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
+            if not campaigns:
+                context_parts.append("⚠️ NO DATA AVAILABLE: No campaign performance records found for this date range.\n")
+                context_parts.append("Do NOT report $0 spend. Tell the user data is not yet available for this period.\n\n")
+            else:
+                context_parts.append("**OVERALL GOOGLE ADS PERFORMANCE:**\n")
+                context_parts.append(f"- Total Spend: ${summary.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0):,.1f}\n")
+                context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Cost Per Conversion (CPA): ${summary.get('overall_cpa', 0):,.2f}\n")
+                context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
+                context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
+                context_parts.append(f"- Campaigns: {len(campaigns)}\n\n")
 
-            # Add campaign breakdown
-            if campaigns:
                 context_parts.append("**GOOGLE ADS CAMPAIGN BREAKDOWN:**\n")
+                outlier_notes = []
                 for c in campaigns[:10]:
                     # SECURITY: Sanitize campaign name to prevent indirect prompt injection
                     safe_name = sanitize_context_data(c.get('campaign_name', 'Unknown'), 'campaign_name')
+                    cpa_flag = " ⚠️[CPA OUTLIER — EXCLUDED FROM AVERAGES]" if c.get('cpa_is_outlier') else ""
+                    ctr_flag = " ⚠️[CTR OUTLIER — BAD DATA, CAPPED AT 100%]" if c.get('ctr_is_outlier') else ""
                     context_parts.append(f"- {safe_name}: ")
                     context_parts.append(f"${c.get('cost', 0):,.2f} spend, ")
                     context_parts.append(f"{c.get('conversions', 0):.1f} conv, ")
-                    context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}\n")
+                    context_parts.append(f"CPA: ${c.get('cpa', 0) or 0:,.2f}{cpa_flag}{ctr_flag}\n")
+                    if c.get('cpa_is_outlier') or c.get('ctr_is_outlier'):
+                        outlier_notes.append(safe_name)
+                if outlier_notes:
+                    context_parts.append(
+                        f"\n⚠️ DATA QUALITY: {', '.join(outlier_notes)} flagged as statistical outliers. "
+                        f"Do NOT include their CPA in overall averages. Mention the data quality issue to the user.\n"
+                    )
                 context_parts.append("\n")
 
-            context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
+                context_parts.append("⚠️ IMPORTANT: Use these EXACT Google Ads values in your response.\n")
             context_parts.append("=" * 80 + "\n\n")
 
         # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
         elif "summary" in context_data and "meta_data" not in context_data:
             summary = context_data["summary"]
+            campaign_perf = context_data.get("campaign_performance") or context_data.get("google_ads_data") or []
+
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 KEY METRICS - USE THESE EXACT VALUES IN YOUR RESPONSE\n")
             context_parts.append("=" * 80 + "\n\n")
 
-            context_parts.append("**CAMPAIGN PERFORMANCE:**\n")
-            context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
-            context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
-            context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
-            context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0)}\n")
-            context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
-            context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
-            context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
-            context_parts.append(f"- Cost per Conversion: ${summary.get('overall_cpa', summary.get('cost_per_conversion', 0)):,.2f}\n")
-            context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n\n")
+            if not campaign_perf:
+                context_parts.append("⚠️ NO DATA AVAILABLE: No campaign performance records found for this date range.\n")
+                context_parts.append("Do NOT report $0 spend. Tell the user data is not yet available for this period.\n")
+                context_parts.append("Google Ads data typically syncs within a few hours after the day ends.\n\n")
+            else:
+                context_parts.append("**CAMPAIGN PERFORMANCE:**\n")
+                context_parts.append(f"- Total Impressions: {summary.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {summary.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- Click-Through Rate (CTR): {summary.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Total Conversions: {summary.get('total_conversions', 0)}\n")
+                context_parts.append(f"- Total Cost: ${summary.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- Conversion Value: ${summary.get('total_conversion_value', 0):,.2f}\n")
+                context_parts.append(f"- Return on Ad Spend (ROAS): {summary.get('overall_roas', 0):.2f}x\n")
+                context_parts.append(f"- Cost per Conversion: ${(summary.get('overall_cpa') or summary.get('cost_per_conversion') or 0):,.2f}\n")
+                context_parts.append(f"- Average Cost per Click (CPC): ${summary.get('average_cpc', 0):.2f}\n")
 
-            context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
-            context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
+                if summary.get('total_calls') is not None:
+                    context_parts.append(f"\n**CALL TRACKING TOTALS:**\n")
+                    context_parts.append(f"- Qualified Calls (inbound, >30s): {summary.get('total_calls', 0)}\n")
+                    context_parts.append(f"- Average Call Duration: {summary.get('avg_call_duration', 0):.1f} seconds\n")
+                context_parts.append("\n")
+
+                # Warn Claude about any outlier campaigns so it doesn't silently average them in
+                outlier_campaigns = [
+                    c for c in campaign_perf
+                    if c.get('cpa_is_outlier') or c.get('ctr_is_outlier')
+                ]
+                if outlier_campaigns:
+                    context_parts.append("\n⚠️ DATA QUALITY WARNING:\n")
+                    for oc in outlier_campaigns:
+                        safe_oc_name = sanitize_context_data(oc.get('campaign_name', 'Unknown'), 'campaign_name')
+                        if oc.get('cpa_is_outlier'):
+                            context_parts.append(
+                                f"  - {safe_oc_name}: CPA=${oc.get('cpa', 0):,.2f} is a statistical outlier (>${5000:,}). "
+                                f"EXCLUDE from average CPA calculations. Flag this to the user.\n"
+                            )
+                        if oc.get('ctr_is_outlier'):
+                            context_parts.append(
+                                f"  - {safe_oc_name}: CTR was >100% (mathematically impossible, bad synced data). Capped at 100%.\n"
+                            )
+                    context_parts.append("\n")
+
+                context_parts.append("⚠️ IMPORTANT: These are the ONLY metrics you should reference.\n")
+                context_parts.append("⚠️ Do NOT generate or estimate any other numbers.\n\n")
             context_parts.append("=" * 80 + "\n\n")
 
         # ========================================================================
@@ -766,9 +851,15 @@ class ClaudeService:
         # Add call data if present
         if "call_data" in context_data:
             calls = context_data["call_data"]
+            qualified_calls = calls.get('total_calls', 0)
+            raw_calls = calls.get('raw_total_calls', 0)
+            threshold = calls.get('qualified_call_threshold_seconds', 30)
             context_parts.append("**CALL TRACKING DATA:**\n")
-            context_parts.append(f"- Total Calls: {calls.get('total_calls', 0)}\n")
-            context_parts.append(f"- Average Call Duration: {calls.get('average_duration_seconds', calls.get('avg_duration_seconds', 0)):.1f} seconds\n")
+            context_parts.append(f"- Qualified Calls (inbound, >{threshold}s): {qualified_calls}\n")
+            if raw_calls and raw_calls != qualified_calls:
+                context_parts.append(f"- Raw Call Events (all types incl. outbound, forms, SMS): {raw_calls}\n")
+                context_parts.append(f"  (When reporting call volume, always use the Qualified Calls number)\n")
+            context_parts.append(f"- Average Call Duration: {(calls.get('average_duration_seconds') or calls.get('avg_duration_seconds') or 0):.1f} seconds\n")
 
             # State-level call metrics (sorted by avg duration)
             if "state_metrics" in calls and calls["state_metrics"]:
@@ -776,7 +867,7 @@ class ClaudeService:
                 for state_data in calls["state_metrics"][:10]:  # Top 10 states
                     state = state_data.get('state', 'Unknown')
                     call_count = state_data.get('call_count', 0)
-                    avg_duration = state_data.get('avg_duration_seconds', 0)
+                    avg_duration = state_data.get('avg_duration_seconds') or 0
                     context_parts.append(
                         f"  • {state}: {call_count} calls, "
                         f"avg duration {avg_duration:.1f} seconds\n"
@@ -790,7 +881,7 @@ class ClaudeService:
                     city = city_data.get('city', 'Unknown')
                     state = city_data.get('state', '')
                     call_count = city_data.get('call_count', 0)
-                    avg_duration = city_data.get('avg_duration_seconds', 0)
+                    avg_duration = city_data.get('avg_duration_seconds') or 0
                     context_parts.append(
                         f"  • {city}, {state}: {call_count} calls, "
                         f"avg duration {avg_duration:.1f} seconds\n"
@@ -876,17 +967,103 @@ class ClaudeService:
                 context_parts.append("=" * 80 + "\n")
                 context_parts.append("⚠️ KEYWORD PERFORMANCE DATA — USE THESE EXACT SPEND VALUES (authoritative, overrides any prior values)\n")
                 context_parts.append("=" * 80 + "\n")
-                context_parts.append(f"- Total Keywords Analyzed: {len(keywords)}\n\n")
+                # Pre-compute all per-campaign aggregates including zero-impression counts
+                from collections import Counter
+                campaign_kw_counts = Counter(kw.get('campaign_name', 'Unknown') for kw in keywords)
+                campaign_kw_spend = {}
+                campaign_kw_zero_imp = {}
+                for kw in keywords:
+                    cn = kw.get('campaign_name', 'Unknown')
+                    campaign_kw_spend[cn] = campaign_kw_spend.get(cn, 0) + kw.get('cost', 0)
+                    if kw.get('impressions', 0) == 0:
+                        campaign_kw_zero_imp[cn] = campaign_kw_zero_imp.get(cn, 0) + 1
+                total_zero_imp = sum(campaign_kw_zero_imp.values())
+                total_kws = len(keywords)
+
+                # Lead with account-level totals so Claude anchors on the full picture
+                context_parts.append(f"- Total Keywords in Account: {total_kws}\n")
+                if total_zero_imp > 0:
+                    context_parts.append(
+                        f"- Keywords with Zero Impressions (ACCOUNT TOTAL, ALL campaigns): {total_zero_imp}\n"
+                    )
+                context_parts.append("- Per-campaign breakdown:\n")
+                for cn, cnt in campaign_kw_counts.most_common():
+                    safe_cn = sanitize_context_data(cn, 'campaign_name')
+                    zero_imp_cnt = campaign_kw_zero_imp.get(cn, 0)
+                    context_parts.append(
+                        f"  • {safe_cn}: {cnt} keywords, ${campaign_kw_spend.get(cn, 0):.2f} spend, "
+                        f"{zero_imp_cnt} with zero impressions\n"
+                    )
+                context_parts.append("\n")
+
+                # Pre-compute QS-bucketed totals — prevents Claude arithmetic errors on QS filtering
+                qs_buckets: dict = {}
+                for kw in keywords:
+                    qs = kw.get('quality_score')
+                    if qs is not None:
+                        bucket = int(round(float(qs)))
+                        if bucket not in qs_buckets:
+                            qs_buckets[bucket] = {'count': 0, 'spend': 0.0, 'conv': 0.0, 'clicks': 0}
+                        qs_buckets[bucket]['count'] += 1
+                        qs_buckets[bucket]['spend'] += kw.get('cost', 0)
+                        qs_buckets[bucket]['conv'] += kw.get('conversions', 0)
+                        qs_buckets[bucket]['clicks'] += kw.get('clicks', 0)
+                if qs_buckets:
+                    total_kw_count = len(keywords)
+                    context_parts.append(
+                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — computed from ALL {total_kw_count} keywords.\n"
+                        f"⚠️ USE THESE EXACT NUMBERS. Do NOT re-count or re-sum from the sample tables below.\n"
+                        f"⚠️ The keyword tables below are TOP-N SAMPLES only and do NOT represent the full set.\n"
+                    )
+                    for qs_val in sorted(qs_buckets.keys()):
+                        b = qs_buckets[qs_val]
+                        context_parts.append(
+                            f"  QS {qs_val}: {b['count']} keywords, ${b['spend']:.2f} spend, "
+                            f"{b['conv']:.1f} conv, {b['clicks']} clicks\n"
+                        )
+                    context_parts.append("\n")
+
+                # Zero-impression block already computed above (campaign_kw_zero_imp / total_zero_imp)
+                # Re-emit a bolded standalone reminder so Claude sees the total twice
+                if total_zero_imp > 0:
+                    context_parts.append(
+                        f"⚠️ REMINDER — ACCOUNT-WIDE ZERO-IMPRESSION TOTAL: {total_zero_imp} keywords "
+                        f"across ALL campaigns have zero impressions in this period. "
+                        f"When asked 'how many keywords have zero impressions', the answer is {total_zero_imp}.\n\n"
+                    )
+
+                # Warn Claude about keyword-level outliers before the spend table
+                kw_outliers = [
+                    kw for kw in keywords
+                    if kw.get('cpa_is_outlier') or kw.get('ctr_is_outlier') or kw.get('cpc_is_outlier')
+                ]
+                if kw_outliers:
+                    context_parts.append("⚠️ KEYWORD DATA QUALITY FLAGS:\n")
+                    for kw in kw_outliers[:10]:
+                        safe_kw = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
+                        flags = []
+                        if kw.get('cpa_is_outlier'):
+                            flags.append(f"CPA=${kw.get('cost_per_conversion', 0):,.2f} (outlier >${5000:,})")
+                        if kw.get('cpc_is_outlier'):
+                            flags.append(f"CPC=${kw.get('average_cpc', 0):.2f} (outlier >${500})")
+                        if kw.get('ctr_is_outlier'):
+                            flags.append("CTR was >100% (bad data, capped)")
+                        context_parts.append(
+                            f"  ⚠️ [{safe_kw} {kw.get('match_type', '')}]: {', '.join(flags)} — EXCLUDE from averages\n"
+                        )
+                    context_parts.append("\n")
 
                 # Show top 50 keywords by SPEND (includes all fields Claude needs for cost analysis)
                 top_keywords_spend = sorted(keywords, key=lambda k: k.get('cost', 0), reverse=True)[:50]
                 if top_keywords_spend:
-                    context_parts.append("**Top 50 Keywords by Spend:**\n")
+                    context_parts.append(f"**Top {len(top_keywords_spend)} Keywords by Spend (SAMPLE — use pre-computed totals above for aggregate statistics):**\n")
                     for kw in top_keywords_spend:
                         cpa = kw.get('cost_per_conversion')
                         if not cpa and kw.get('conversions', 0) > 0 and kw.get('cost', 0) > 0:
                             cpa = kw.get('cost') / kw.get('conversions')
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
+                        if kw.get('cpa_is_outlier'):
+                            cpa_str += " ⚠️[OUTLIER]"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
@@ -966,8 +1143,23 @@ class ClaudeService:
                 ]
                 if wasteful_keywords:
                     wasteful_keywords.sort(key=lambda k: k.get('cost', 0), reverse=True)
+                    shown = wasteful_keywords[:20]
+                    # Pre-compute all totals in Python — never let Claude sum these
+                    total_waste = sum(kw.get('cost', 0) for kw in shown)
+                    top10_waste = sum(kw.get('cost', 0) for kw in shown[:10])
+                    secondary_waste = sum(kw.get('cost', 0) for kw in shown[10:])
                     context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend (potential waste):**\n")
-                    for kw in wasteful_keywords[:20]:
+                    context_parts.append(f"  PRE-COMPUTED TOTALS — use these exact figures, do NOT recalculate:\n")
+                    context_parts.append(f"    • Top-10 subtotal:  ${top10_waste:.2f}\n")
+                    if len(shown) > 10:
+                        context_parts.append(f"    • Keywords 11–{len(shown)} subtotal: ${secondary_waste:.2f}\n")
+                    context_parts.append(f"    • TOTAL WASTE ({len(shown)} keywords shown): ${total_waste:.2f}\n")
+                    context_parts.append(
+                        f"  ⚠️ ARITHMETIC RULE: Do NOT compute a new subtotal for any subset of the keywords below.\n"
+                        f"  When recommending keywords to pause, state individual spend amounts only.\n"
+                        f"  If you must cite a total savings figure, use ONLY the pre-computed values above.\n\n"
+                    )
+                    for kw in shown:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
@@ -1202,6 +1394,27 @@ class ClaudeService:
                                 )
 
                     context_parts.append("\n")
+
+        # Add conversion actions if present
+        # IMPORTANT: conversion_actions is ACCOUNT-LEVEL — no campaign_id exists in this table.
+        # Always label it clearly so Claude never attributes these totals to a single campaign.
+        if "conversion_actions" in context_data and context_data["conversion_actions"]:
+            actions = context_data["conversion_actions"]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 CONVERSION ACTION BREAKDOWN\n")
+            context_parts.append("⚠️  ACCOUNT-LEVEL TOTALS — These numbers span the ENTIRE Google Ads account\n")
+            context_parts.append("    across ALL campaigns. DO NOT attribute them to any individual campaign.\n")
+            context_parts.append("=" * 80 + "\n\n")
+            for action in actions[:20]:
+                safe_name = sanitize_context_data(
+                    action.get('conversion_action_name', 'Unknown'), 'conversion_action_name'
+                )
+                context_parts.append(
+                    f"- {safe_name} ({action.get('conversion_action_category', 'N/A')}): "
+                    f"{action.get('all_conversions', 0):.1f} conversions, "
+                    f"${action.get('all_conversions_value', 0):,.0f} value\n"
+                )
+            context_parts.append("\n")
 
         # Add query understanding if present
         if "query_understanding" in context_data:

@@ -47,6 +47,9 @@ class User(Base):
     is_email_verified = Column(Boolean, default=True)  # True for internal users by default
     email_verification_token = Column(String(64), nullable=True, index=True)
     email_verification_token_expires = Column(DateTime, nullable=True)
+    # Timezone preference for date range calculations in AI Analyst
+    timezone = Column(String(50), default="America/New_York", nullable=False)
+
     # Facility/Provider info for insurance eligibility checks (B.E.N.)
     facility_name = Column(String(255), nullable=True)  # Legal business name
     facility_npi = Column(String(10), nullable=True)  # 10-digit NPI
@@ -472,6 +475,7 @@ class CallLevelData(Base):
     # DB column is 'searchterm' (no underscore) - map explicitly
     search_term = Column('searchterm', String, index=True)
     ctm_call_id = Column(String, index=True)
+    direction = Column(String)  # 'inbound', 'outbound', 'msg_inbound', 'msg_outbound', 'form', etc.
     utm_source = Column(String)
     utm_medium = Column(String)
     utm_campaign = Column(String)
@@ -557,6 +561,7 @@ class CampaignPerformance(Base):
         Index('ix_campaign_perf_customer_date', 'customer_id', 'date'),
         Index('ix_campaign_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_campaign_perf_type_date', 'campaign_type', 'date'),
+        Index('ix_camp_perf_org_date', 'organization_id', 'date'),
     )
 
 
@@ -603,6 +608,7 @@ class KeywordPerformance(Base):
         Index('ix_keyword_perf_campaign_date', 'campaign_id', 'date'),
         Index('ix_keyword_perf_quality', 'quality_score', 'date'),
         Index('ix_keyword_perf_text_customer', 'keyword_text', 'customer_id'),
+        Index('ix_keyword_perf_org_date', 'organization_id', 'date'),
     )
 
 
@@ -1716,22 +1722,6 @@ class GeneratedMedia(Base):
 # META (FACEBOOK/INSTAGRAM) ADS MODELS
 # Matches existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily, etc.
 # =============================================================================
-
-class MetaAdsAccount(Base):
-    """Meta Ads accounts"""
-    __tablename__ = "meta_ads_accounts"
-
-    account_id = Column(String(50), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    name = Column(String(500), nullable=True)
-    currency = Column(String(10), nullable=True)
-    timezone_name = Column(String(100), nullable=True)
-    timezone_offset_hours = Column(Integer, nullable=True)
-    account_status = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
-    last_synced_at = Column(DateTime, nullable=True)
-
 
 class MetaAdsCampaign(Base):
     """Meta Ads campaigns from Facebook/Instagram"""
@@ -3357,6 +3347,9 @@ class Organization(Base):
     # Settings
     settings = Column(JSONB, default=dict)
 
+    # Add-on modules (e.g. {"ben": True, "media_generator": True})
+    add_ons = Column(JSONB, default=dict)
+
     # Stripe billing (for SaaS customers)
     stripe_customer_id = Column(String(255), nullable=True, unique=True, index=True)
     stripe_subscription_id = Column(String(255), nullable=True, unique=True, index=True)
@@ -3381,6 +3374,7 @@ class Organization(Base):
     oauth_connections = relationship("OrganizationOAuthConnection", back_populates="organization", cascade="all, delete-orphan")
     billing_events = relationship("OrganizationBillingEvent", back_populates="organization", cascade="all, delete-orphan")
     data_sync_jobs = relationship("DataSyncJob", back_populates="organization", cascade="all, delete-orphan")
+    invitations = relationship("OrganizationInvitation", back_populates="organization", cascade="all, delete-orphan")
 
     __table_args__ = (
         Index('ix_organization_status', 'status'),
@@ -3853,6 +3847,7 @@ class OrganizationSalesforceLead(Base):
 
     # Lead status and source
     status = Column(String(100))
+    stage_status = Column(String(100))
     lead_source = Column(String(255))
     rating = Column(String(50))
 
@@ -3904,6 +3899,7 @@ class OrganizationSalesforceLead(Base):
         Index('ix_user_sf_leads_created', 'organization_id', 'created_date'),
         Index('ix_user_sf_leads_status', 'organization_id', 'status'),
         Index('ix_user_sf_leads_source', 'organization_id', 'lead_source'),
+        Index('ix_user_sf_leads_stage_status', 'organization_id', 'stage_status'),
     )
 
 
@@ -4291,4 +4287,93 @@ class OrganizationSalesforceCampaignMember(Base):
         Index('ix_user_sf_cm_campaign', 'organization_id', 'campaign_id'),
         Index('ix_user_sf_cm_lead', 'organization_id', 'lead_id'),
         Index('ix_user_sf_cm_contact', 'organization_id', 'contact_id'),
+    )
+
+
+# =============================================================================
+# SaaS Onboarding Models
+# =============================================================================
+
+class BAAAcceptance(Base):
+    """
+    HIPAA Business Associate Agreement acceptance records.
+
+    Tracks when an organization accepted each version of the BAA,
+    including IP address and user agent for audit purposes.
+    """
+    __tablename__ = "baa_acceptances"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    accepted_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    baa_version = Column(String(20), nullable=False)
+    accepted_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    ip_address = Column(String(45), nullable=True)
+    user_agent = Column(String(500), nullable=True)
+
+    # Relationships
+    organization = relationship("Organization")
+    accepted_by = relationship("User")
+
+    __table_args__ = (
+        Index('ix_baa_org_version', 'organization_id', 'baa_version'),
+    )
+
+    def __repr__(self):
+        return f"<BAAAcceptance(org={self.organization_id}, version='{self.baa_version}')>"
+
+
+class OrganizationInvitation(Base):
+    """
+    Team member invitations for organizations.
+
+    Tracks pending, accepted, expired, and revoked invitations.
+    Tokens are secure random strings used in invitation links.
+    """
+    __tablename__ = "organization_invitations"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    invited_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    email = Column(String(255), nullable=False)
+    role = Column(String(50), nullable=False, default='member')  # admin, member, viewer
+    token = Column(String(64), nullable=False, unique=True, index=True)
+    status = Column(String(20), nullable=False, default='pending')  # pending, accepted, expired, revoked
+    expires_at = Column(DateTime, nullable=False)
+    accepted_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="invitations")
+    invited_by = relationship("User")
+
+    __table_args__ = (
+        Index('ix_invitation_org_status', 'organization_id', 'status'),
+    )
+
+    def __repr__(self):
+        return f"<OrganizationInvitation(org={self.organization_id}, email='{self.email}', status='{self.status}')>"
+
+
+class OrganizationUsageMetric(Base):
+    """
+    Usage metering for organizations.
+
+    Tracks daily/monthly counts of various metrics (AI queries, leads created, etc.)
+    for billing visibility and analytics. Uses PostgreSQL upsert for efficient counting.
+    """
+    __tablename__ = "organization_usage_metrics"
+
+    id = Column(String(36), primary_key=True, default=_generate_uuid)
+    organization_id = Column(String(36), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    metric_type = Column(String(50), nullable=False)  # ai_queries, leads_created, api_calls
+    period = Column(String(10), nullable=False)  # daily, monthly
+    period_start = Column(Date, nullable=False)
+    count = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        UniqueConstraint('organization_id', 'metric_type', 'period', 'period_start',
+                         name='uq_usage_metric_org_type_period'),
+        Index('ix_usage_org_type_period', 'organization_id', 'metric_type', 'period_start'),
     )

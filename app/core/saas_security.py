@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import bcrypt
-from fastapi import HTTPException, Security, Depends
+from fastapi import HTTPException, Security, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from loguru import logger
@@ -31,7 +31,7 @@ saas_security_optional = HTTPBearer(auto_error=False)
 # JWT Configuration (SaaS-specific)
 SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30  # 30 minutes per spec
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days (refresh token handles rotation)
 REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 
 
@@ -64,13 +64,15 @@ def get_password_hash(password: str) -> str:
 def create_saas_access_token(
     user_id,
     email: str,
-    expires_delta: Optional[timedelta] = None
+    expires_delta: Optional[timedelta] = None,
+    extra_claims: Optional[dict] = None,
 ) -> str:
     """
     Create a JWT access token for SaaS user.
     Default expiry: 30 minutes.
 
     user_id: Integer ID from the unified users table.
+    extra_claims: Optional dict merged into the JWT payload (e.g. {"is_demo": True}).
     """
     if expires_delta is None:
         expires_delta = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -84,6 +86,9 @@ def create_saas_access_token(
         "exp": expire,
         "iat": datetime.utcnow()
     }
+
+    if extra_claims:
+        to_encode.update(extra_claims)
 
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -211,6 +216,7 @@ def revoke_all_user_tokens(db: Session, user_id: int) -> int:
 # =============================================================================
 
 async def get_current_saas_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(saas_security),
     db: Session = Depends(get_db)
 ) -> "User":
@@ -222,7 +228,7 @@ async def get_current_saas_user(
     """
     from app.core.security import get_current_user as _get_unified_user
 
-    user = await _get_unified_user(credentials=credentials, db=db)
+    user = await _get_unified_user(request=request, credentials=credentials, db=db)
 
     if getattr(user, 'user_type', 'internal') != 'saas':
         logger.warning(f"Non-SaaS user {user.id} attempted SaaS-only endpoint")
@@ -235,6 +241,7 @@ async def get_current_saas_user(
 
 
 async def get_current_saas_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(saas_security_optional),
     db: Session = Depends(get_db)
 ) -> Optional["User"]:
@@ -247,7 +254,7 @@ async def get_current_saas_user_optional(
 
     try:
         from app.core.security import get_current_user as _get_unified_user
-        user = await _get_unified_user(credentials=credentials, db=db)
+        user = await _get_unified_user(request=request, credentials=credentials, db=db)
         if getattr(user, 'user_type', 'internal') != 'saas':
             return None
         return user

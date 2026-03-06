@@ -116,6 +116,13 @@ class Settings(BaseSettings):
     ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
+    # LLM Timeout & Circuit Breaker settings
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90.0"))
+    LLM_CONNECT_TIMEOUT_SECONDS: float = float(os.getenv("LLM_CONNECT_TIMEOUT_SECONDS", "5.0"))
+    LLM_CB_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CB_FAILURE_THRESHOLD", "5"))
+    LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
+    LLM_CB_RECOVERY_TIMEOUT: int = int(os.getenv("LLM_CB_RECOVERY_TIMEOUT", "30"))
+
     # Anthropic API Pricing (cents per million tokens)
     # Updated: 2026-02-03
     # Source: https://www.anthropic.com/pricing
@@ -138,8 +145,47 @@ class Settings(BaseSettings):
     # None = unlimited. daily_queries = max API calls per day, monthly_tokens = max tokens per month.
     LLM_QUOTA_LIMITS: Dict[str, Dict] = {
         "internal":     {"daily_queries": None,      "monthly_tokens": None},
-        "professional": {"daily_queries": 1000,      "monthly_tokens": 5_000_000},
+        "standard":     {"daily_queries": 1000,      "monthly_tokens": 5_000_000},
         "free":         {"daily_queries": 100,        "monthly_tokens": 500_000},
+    }
+
+    # BAA (Business Associate Agreement) version
+    BAA_CURRENT_VERSION: str = "1.0"
+
+    # Subscription tiers — Free Trial → Standard ($500/mo). Internal = unlimited.
+    SUBSCRIPTION_TIERS: Dict[str, Dict] = {
+        "free": {
+            "display_name": "Free Trial",
+            "price_monthly_cents": 0,
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "standard": {
+            "display_name": "Standard",
+            "price_monthly_cents": 50000,
+            "stripe_price_id_env": "STRIPE_PRICE_ID_STANDARD",
+            "features": ["dashboard", "connections", "analyst", "crm", "auto_dialer",
+                          "meta_dashboard", "google_ads_dashboard"],
+        },
+        "internal": {
+            "display_name": "Internal",
+            "price_monthly_cents": 0,
+            "features": ["all"],
+        },
+    }
+
+    # Add-on modules — flat monthly fee on top of Standard subscription
+    ADD_ON_MODULES: Dict[str, Dict] = {
+        "ben": {
+            "display_name": "B.E.N. (Benefits Eligibility Navigator)",
+            "feature": "ben",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_BEN",
+        },
+        "media_generator": {
+            "display_name": "Media Generator",
+            "feature": "media_generator",
+            "stripe_price_id_env": "STRIPE_PRICE_ID_MEDIA_GENERATOR",
+        },
     }
 
     # Google Places API settings (for Lead Prospector)

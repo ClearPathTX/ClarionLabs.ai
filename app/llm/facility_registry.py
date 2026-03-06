@@ -246,47 +246,71 @@ ABBREVIATION_PRIORITY: Dict[str, str] = {
 
 class FacilityRegistry:
     """
-    Singleton registry for all facility mappings.
+    Per-org registry for facility/account mappings.
+
+    For SaaS organizations: builds mappings dynamically from
+    organization_google_ads_accounts + organization_meta_ads_accounts.
+    For internal/admin org: uses hardcoded FACILITY_REGISTRY_DATA fallback.
 
     Provides:
     - Facility lookup with fuzzy matching
     - Platform-specific ID retrieval
-    - Account list generation for query parsers
+    - Account list generation for query parsers (org-scoped, no data leakage)
     """
 
-    _instance: Optional['FacilityRegistry'] = None
-    _lock: threading.Lock = threading.Lock()  # Thread safety for singleton
+    # Per-org cache: org_id (or "_global") -> FacilityRegistry instance
+    _instances: Dict[str, 'FacilityRegistry'] = {}
+    _lock: threading.Lock = threading.Lock()
+
+    # Internal org sentinel — facilities under this org use hardcoded mappings
+    _INTERNAL_ORG: str = "00000000-0000-4000-a000-000000000001"
 
     @classmethod
-    def get_instance(cls, db: Optional[Session] = None) -> 'FacilityRegistry':
-        """Get singleton instance of FacilityRegistry (thread-safe).
+    def get_instance(cls, db: Optional[Session] = None, organization_id: Optional[str] = None) -> 'FacilityRegistry':
+        """Get per-org instance of FacilityRegistry (thread-safe).
 
-        Automatically refreshes registry data from DB if TTL has expired.
+        Args:
+            db: SQLAlchemy session for DB-backed loading.
+            organization_id: SaaS org UUID. When provided, returns a registry
+                scoped exclusively to that org's linked accounts. Pass None
+                to get the global/admin registry (hardcoded data only).
         """
-        # Double-checked locking pattern for thread safety
-        if cls._instance is None:
-            with cls._lock:
-                # Check again inside lock to prevent race condition
-                if cls._instance is None:
-                    cls._instance = cls(db)
-        elif db is not None:
-            # Update db session if provided
-            cls._instance.db = db
-        # Auto-refresh from DB if data is stale
-        if cls._instance is not None:
-            cls._instance.refresh_if_stale()
-        return cls._instance
+        cache_key = str(organization_id) if organization_id else "_global"
+
+        with cls._lock:
+            instance = cls._instances.get(cache_key)
+            if instance is None:
+                instance = cls(db, organization_id=organization_id)
+                cls._instances[cache_key] = instance
+            elif db is not None:
+                instance.db = db  # update session while holding the lock
+
+        instance.refresh_if_stale()
+        return instance
 
     @classmethod
-    def reset_instance(cls) -> None:
-        """Reset singleton instance (useful for testing)."""
+    def reset_instance(cls, organization_id: Optional[str] = None) -> None:
+        """Reset cached instance(s).
+
+        Args:
+            organization_id: If provided, reset only that org's instance.
+                             If None, reset all instances (e.g., for testing).
+        """
         with cls._lock:
-            cls._instance = None
+            if organization_id is None:
+                cls._instances.clear()
+            else:
+                cls._instances.pop(str(organization_id), None)
 
-    # TTL for registry data reload from DB (15 minutes)
-    _REGISTRY_TTL_SECONDS = 900
+    # TTL for registry data reload from DB (10 minutes)
+    _REGISTRY_TTL_SECONDS = 600
 
-    def __init__(self, db: Optional[Session] = None, registry_data: Optional[List['FacilityMapping']] = None):
+    def __init__(
+        self,
+        db: Optional[Session] = None,
+        registry_data: Optional[List['FacilityMapping']] = None,
+        organization_id: Optional[str] = None,
+    ):
         """
         Initialize the FacilityRegistry.
 
@@ -294,14 +318,17 @@ class FacilityRegistry:
             db: Optional SQLAlchemy database session for loading dynamic data
             registry_data: Optional list of FacilityMapping to use instead of
                            hardcoded FACILITY_REGISTRY_DATA (for testing/DI).
+            organization_id: SaaS org UUID for per-org scoping. None = global.
         """
         self.db = db
+        self.organization_id = str(organization_id) if organization_id else None
         self._registry_data_override = registry_data
         self._facilities: Dict[str, FacilityMapping] = {}
         self._variation_index: Dict[str, str] = {}  # variation -> canonical_name
         self._loaded_at: float = 0  # epoch timestamp of last load
         self._load_facilities()
-        logger.info(f"FacilityRegistry initialized with {len(self._facilities)} facilities")
+        logger.info(f"FacilityRegistry initialized with {len(self._facilities)} facilities "
+                    f"(org={self.organization_id or 'global'})")
 
     def _is_stale(self) -> bool:
         """Check if the registry data is older than TTL and should be reloaded."""
@@ -320,30 +347,41 @@ class FacilityRegistry:
         Load facilities: DB first, hardcoded fallback.
 
         Strategy:
-        1. Try to load from DB (facilities + org google/meta accounts)
-        2. Always merge hardcoded FACILITY_REGISTRY_DATA to fill gaps
-           (variations, campaign IDs not stored in DB)
-        3. Record load timestamp for TTL
+        - SaaS org (organization_id set, not internal sentinel):
+          Load exclusively from DB (org's linked Google/Meta accounts).
+          Hardcoded data is NOT merged — avoids data leakage between orgs.
+          Falls back to hardcoded only if DB returns nothing.
+        - Global/internal org (organization_id=None or sentinel):
+          Load from DB then merge hardcoded FACILITY_REGISTRY_DATA on top
+          (fills variations, campaign IDs not stored in DB).
         """
+        _is_saas_org = (
+            self.organization_id is not None
+            and self.organization_id != self._INTERNAL_ORG
+        )
+
         db_loaded = False
         if self.db:
             db_loaded = self._load_from_database()
 
-        # Always layer hardcoded data on top (fills variations, campaign IDs, etc.)
-        self._merge_hardcoded_data()
+        if _is_saas_org and db_loaded:
+            # Pure DB-driven: no hardcoded data mixed in for SaaS orgs
+            source = "DB (org-scoped)"
+        else:
+            # Global / internal org: merge hardcoded data to fill gaps
+            self._merge_hardcoded_data()
+            source = "DB + hardcoded" if db_loaded else "hardcoded only"
 
         self._loaded_at = time.time()
-        source = "DB + hardcoded" if db_loaded else "hardcoded only"
         logger.info(f"[FacilityRegistry] Loaded {len(self._facilities)} facilities ({source})")
 
     def _load_from_database(self) -> bool:
         """
         Load facility-to-account mappings from the database.
 
-        Queries:
-        - facilities table for facility names
-        - organization_google_ads_accounts for Google customer IDs
-        - organization_meta_ads_accounts for Meta account IDs
+        Routes to the appropriate loader based on org context:
+        - SaaS org: _load_saas_org_from_database() — org-scoped, no cross-tenant data
+        - Global/internal: loads all facilities + maps by organization_id
 
         Returns True if DB data was successfully loaded.
         """
@@ -354,7 +392,17 @@ class FacilityRegistry:
                 OrganizationMetaAdsAccount,
             )
 
-            # Load all active facilities
+            # SaaS org path: build registry from org's linked accounts only
+            _is_saas_org = (
+                self.organization_id is not None
+                and self.organization_id != self._INTERNAL_ORG
+            )
+            if _is_saas_org:
+                return self._load_saas_org_from_database(
+                    OrganizationGoogleAdsAccount, OrganizationMetaAdsAccount
+                )
+
+            # Global/internal org path: load all facilities + map by org
             db_facilities = self.db.query(FacilityModel).filter(
                 FacilityModel.is_active == True
             ).all()
@@ -363,27 +411,29 @@ class FacilityRegistry:
                 logger.info("[FacilityRegistry] No facilities in DB, using hardcoded only")
                 return False
 
-            # Build org_id -> google customer IDs map
+            # Build org_id → google customer IDs map, excluding internal org
             google_rows = self.db.query(OrganizationGoogleAdsAccount).filter(
-                OrganizationGoogleAdsAccount.is_active == True
+                OrganizationGoogleAdsAccount.is_active == True,
+                OrganizationGoogleAdsAccount.organization_id != self._INTERNAL_ORG,
             ).all()
             org_google: Dict[str, List[str]] = {}
             for row in google_rows:
-                org_google.setdefault(row.organization_id, []).append(str(row.customer_id))
+                org_google.setdefault(str(row.organization_id), []).append(str(row.customer_id))
 
-            # Build org_id -> meta account IDs map
+            # Build org_id → meta account IDs map (same internal-org exclusion)
             meta_rows = self.db.query(OrganizationMetaAdsAccount).filter(
-                OrganizationMetaAdsAccount.is_active == True
+                OrganizationMetaAdsAccount.is_active == True,
+                OrganizationMetaAdsAccount.organization_id != self._INTERNAL_ORG,
             ).all()
             org_meta: Dict[str, List[str]] = {}
             for row in meta_rows:
-                org_meta.setdefault(row.organization_id, []).append(row.account_id)
+                org_meta.setdefault(str(row.organization_id), []).append(str(row.account_id))
 
             # Create FacilityMapping for each DB facility
             for fac in db_facilities:
                 canonical_lower = fac.name.lower()
-                google_ids = org_google.get(fac.organization_id, [])
-                meta_ids = org_meta.get(fac.organization_id, [])
+                google_ids = org_google.get(str(fac.organization_id), [])
+                meta_ids = org_meta.get(str(fac.organization_id), [])
 
                 mapping = FacilityMapping(
                     canonical_name=fac.name,
@@ -404,6 +454,121 @@ class FacilityRegistry:
         except Exception as e:
             logger.warning(f"[FacilityRegistry] DB load failed, falling back to hardcoded: {e}")
             return False
+
+    def _load_saas_org_from_database(
+        self,
+        GoogleAdsAccount,
+        MetaAdsAccountModel,
+    ) -> bool:
+        """
+        Build per-org registry using organizations.name as the canonical
+        facility name, with all linked Google + Meta accounts grouped under it.
+
+        Uses organizations.name (not ad-platform display names) as the
+        authoritative canonical name — it is managed through the SaaS admin UI
+        and is independent of whatever labels the ad APIs happen to return.
+
+        One org = one FacilityMapping. No fuzzy grouping between account names.
+
+        Returns True if the org exists and has at least one linked account.
+        """
+        from app.models.sqlalchemy_models import Organization
+
+        org = self.db.query(Organization).filter(
+            Organization.id == self.organization_id
+        ).first()
+
+        if not org:
+            logger.warning(
+                f"[FacilityRegistry] Org {self.organization_id} not found in organizations table"
+            )
+            return False
+
+        google_rows = self.db.query(GoogleAdsAccount).filter(
+            GoogleAdsAccount.organization_id == self.organization_id,
+            GoogleAdsAccount.is_active == True,
+        ).all()
+
+        meta_rows = self.db.query(MetaAdsAccountModel).filter(
+            MetaAdsAccountModel.organization_id == self.organization_id,
+            MetaAdsAccountModel.is_active == True,
+        ).all()
+
+        if not google_rows and not meta_rows:
+            logger.info(
+                f"[FacilityRegistry] No active accounts for org {self.organization_id} ({org.name})"
+            )
+            return False
+
+        canonical_name = org.name
+        canonical_lower = canonical_name.lower().strip()
+        google_ids = [str(row.customer_id) for row in google_rows]
+        meta_ids = [str(row.account_id) for row in meta_rows]
+
+        variations = self._derive_name_variations(canonical_name, org.slug or "")
+
+        mapping = FacilityMapping(
+            canonical_name=canonical_name,
+            variations=variations,
+            google_customer_ids=google_ids,
+            google_campaign_ids=[],  # campaign IDs resolved at query time from campaign_performance
+            meta_account_ids=meta_ids,
+        )
+
+        self._facilities[canonical_lower] = mapping
+        for v in variations:
+            vl = v.lower().strip()
+            self._variation_index[vl] = canonical_lower
+            normalized = vl.replace(" ", "").replace("-", "").replace("_", "")
+            self._variation_index[normalized] = canonical_lower
+
+        logger.info(
+            f"[FacilityRegistry] Org {self.organization_id} → '{canonical_name}': "
+            f"{len(google_ids)} Google account(s), {len(meta_ids)} Meta account(s)"
+        )
+        return True
+
+    @staticmethod
+    def _derive_name_variations(name: str, slug: str = "") -> List[str]:
+        """
+        Generate search variations from an organization name + URL slug.
+
+        Produces:
+        - Lowercase name                  ("wellness haven")
+        - No-space concatenation          ("wellnesshaven")
+        - Hyphenated form                 ("wellness-haven")
+        - Slug-derived forms              (from organizations.slug)
+        - Initials for multi-word names   ("wh" for "Wellness Haven")
+
+        Deliberately minimal — avoids aggressive word-stripping that could
+        create false collisions across tenants (e.g. "recovery" alone).
+        """
+        name_lower = name.lower().strip()
+        words = name_lower.split()
+
+        seen: set = set()
+        result: List[str] = []
+
+        def add(v: str) -> None:
+            v = v.strip()
+            if v and v not in seen:
+                seen.add(v)
+                result.append(v)
+
+        add(name_lower)                         # "wellness haven"
+        add(name_lower.replace(" ", ""))        # "wellnesshaven"
+        add(name_lower.replace(" ", "-"))       # "wellness-haven"
+
+        if slug:
+            slug_lower = slug.lower().strip()
+            add(slug_lower)                     # from organizations.slug
+            add(slug_lower.replace("-", " "))   # slug with spaces restored
+
+        # Initials — only for 2+ word names (1-letter initials are too ambiguous)
+        if len(words) >= 2:
+            add("".join(w[0] for w in words if w))  # "wh"
+
+        return result
 
     def _merge_hardcoded_data(self) -> None:
         """

@@ -84,7 +84,7 @@ const parseAndSaveRecommendations = async (
   userQuestion: string,
   dataSummary?: InsightResponse['data_summary']
 ): Promise<{ count: number; recommendations: Recommendation[]; savedIds: number[] }> => {
-  const token = localStorage.getItem('auth_token')
+  const token = authApi.getToken()
   if (!token) return { count: 0, recommendations: [], savedIds: [] }
 
   let savedCount = 0
@@ -96,20 +96,12 @@ const parseAndSaveRecommendations = async (
   let campaignId = dataSummary?.matched_campaigns?.[0]?.campaign_id || null
   let campaignName = dataSummary?.matched_campaigns?.[0]?.campaign_name || null
 
-  // Only extract facility from text if a single specific facility was requested
-  // For multi-facility / all-facility queries, leave campaignName null to avoid
-  // incorrectly stamping the first mentioned facility onto every recommendation
+  // If no campaign from dataSummary, use the facility name for display only (no ID lookup)
   const facilitiesRequested = dataSummary?.facilities_requested
   const isSingleFacilityQuery = facilitiesRequested && facilitiesRequested.length === 1
   if (!campaignName && isSingleFacilityQuery) {
-    const facilityName = facilitiesRequested[0]
-    const knownCampaigns: Record<string, number> = {
-      'ForwardRecovery': 23027192055,
-      'Forward Recovery': 23027192055,
-      'Golden Road Recovery': 20941867162,
-    }
-    campaignName = facilityName
-    campaignId = knownCampaigns[facilityName] || campaignId
+    campaignName = facilitiesRequested[0]
+    // campaignId remains null — we only save recommendations when we have a real campaign_id
   }
 
   // Priority 1: Find numbered recommendations (1., 2., 3., etc.)
@@ -245,10 +237,21 @@ const parseAndSaveRecommendations = async (
 
   // Save each recommendation
   for (const rec of finalRecs) {
+    // Skip DB save if we don't have the user's own campaign_id — never use another org's ID
+    if (!campaignId) {
+      parsedRecommendations.push({
+        text: rec.text,
+        type: rec.type,
+        campaignId: undefined,
+        campaignName: campaignName || undefined,
+        status: 'pending'
+      })
+      continue
+    }
     try {
       const payload = {
-        campaign_id: campaignId || 23027192055, // Default to ForwardRecovery (actual ID)
-        campaign_name: campaignName || 'ForwardRecovery|CPTS | Search Campaign',
+        campaign_id: campaignId,
+        campaign_name: campaignName || undefined,
         source_question: userQuestion,
         recommendation_type: rec.type,
         recommendation_text: rec.text,
@@ -618,7 +621,11 @@ export const Analyst = () => {
 
       // Detect if this is a call-related question (ML call prediction)
       const callKeywords = ['call', 'phone', 'wasting money', 'waste', 'wasted', 'increase calls', 'generate calls', 'call generation', 'call performance', 'underperform', 'money-wasting']
-      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion
+      // Keyword analysis queries must go to Google Ads endpoint even if they contain "waste" etc.
+      const hasKeywordIntent = /\bkeywords?\b/i.test(messageText)
+      // Call count/volume queries ("how many calls", "total calls") belong to Google Ads endpoint (call_level_data in context)
+      const isCallCountQuestion = /how many calls|total calls|call (count|volume|number|total)|calls (did|have|received|got|were|i get)/i.test(messageText)
+      const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent && !isCallCountQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
       const platform = detectPlatform(messageText)
@@ -1085,7 +1092,7 @@ export const Analyst = () => {
         />
 
         {/* Chat Area */}
-        <main className="flex-1 flex flex-col overflow-hidden">
+        <main className="flex-1 flex flex-col overflow-hidden" data-tour="analyst-chat-area">
           {/* Messages */}
           <div className="flex-1 overflow-y-auto px-6 py-6">
             <div className="max-w-4xl mx-auto space-y-6">
@@ -1483,7 +1490,7 @@ export const Analyst = () => {
 
               {/* Suggested Query Chips — visible only on a fresh conversation */}
               {messages.length === 1 && !isTyping && (
-                <div className="mb-3 flex flex-wrap gap-2">
+                <div className="mb-3 flex flex-wrap gap-2" data-tour="analyst-suggestions">
                   {(isMediaGenerator ? MEDIA_GENERATOR_SUGGESTED_QUERIES : SUGGESTED_QUERIES).map((suggestion) => (
                     <button
                       key={suggestion}
@@ -1498,7 +1505,7 @@ export const Analyst = () => {
               )}
 
               {/* Input Pill */}
-              <div className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
+              <div data-tour="analyst-input" className="relative flex items-center gap-3 bg-navy-800/80 border border-navy-700/60 rounded-full px-6 py-4 shadow-xl shadow-cyan-500/10 hover:shadow-2xl hover:shadow-cyan-500/20 hover:border-cyan-500/40 transition-all duration-300 focus-within:border-cyan-500/50 focus-within:ring-2 focus-within:ring-cyan-500/30">
                 {/* Hidden file input */}
                 <input
                   ref={fileInputRef}

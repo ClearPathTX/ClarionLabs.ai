@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ security = HTTPBearer(auto_error=False)
 
 
 async def get_user_or_api_key(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_db)
 ) -> Optional[User]:
@@ -26,7 +27,7 @@ async def get_user_or_api_key(
     if credentials:
         try:
             # Try JWT authentication - use app_db for user lookup
-            user = await get_current_user(credentials, app_db)
+            user = await get_current_user(request=request, credentials=credentials, db=app_db)
             return user
         except:
             # If JWT fails, try API key
