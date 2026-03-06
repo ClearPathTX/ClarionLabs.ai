@@ -1,5 +1,6 @@
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 export interface TableInfo {
   name: string
@@ -53,7 +54,7 @@ class DatabaseApiService {
    */
   async getTables(): Promise<TableInfo[]> {
     try {
-      const response = await fetch(`${this.baseUrl}/database/tables`, {
+      const response = await apiFetch(`${this.baseUrl}/database/tables`, {
         method: 'GET',
         headers: this.getAuthHeaders(),
       })
@@ -113,7 +114,7 @@ class DatabaseApiService {
 
       const url = `${this.baseUrl}/database/tables/${tableName}${params.toString() ? '?' + params.toString() : ''}`
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'GET',
         headers: this.getAuthHeaders(),
       })
@@ -137,7 +138,7 @@ class DatabaseApiService {
     rowId: number
   ): Promise<Record<string, any>> {
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${this.baseUrl}/database/tables/${tableName}/row/${rowId}`,
         {
           method: 'GET',
@@ -161,7 +162,7 @@ class DatabaseApiService {
    */
   async checkHealth(): Promise<{ status: string; database: string }> {
     try {
-      const response = await fetch(`${this.baseUrl}/database/health`, {
+      const response = await apiFetch(`${this.baseUrl}/database/health`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -259,7 +260,7 @@ class DatabaseApiService {
         throw new Error('Not authenticated')
       }
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${token}`,

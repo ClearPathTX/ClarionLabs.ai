@@ -2,6 +2,7 @@
  * Authentication API service
  */
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -51,7 +52,7 @@ class AuthApiService {
    * Handles both internal and SaaS users
    */
   async login(email: string, password: string): Promise<LoginResponse> {
-    const response = await fetch(`${this.baseUrl}/login`, {
+    const response = await apiFetch(`${this.baseUrl}/login`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -97,7 +98,7 @@ class AuthApiService {
    * Register new user
    */
   async register(email: string, password: string, fullName: string): Promise<LoginResponse> {
-    const response = await fetch(`${this.baseUrl}/register`, {
+    const response = await apiFetch(`${this.baseUrl}/register`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -234,7 +235,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/me`, {
+    const response = await apiFetch(`${this.baseUrl}/me`, {
       headers: {
         'Authorization': `Bearer ${token}`,
       },
@@ -256,7 +257,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/change-password`, {
+    const response = await apiFetch(`${this.baseUrl}/change-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -283,7 +284,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/me`, {
+    const response = await apiFetch(`${this.baseUrl}/me`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -312,7 +313,7 @@ class AuthApiService {
    * Request password reset email
    */
   async forgotPassword(email: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseUrl}/forgot-password`, {
+    const response = await apiFetch(`${this.baseUrl}/forgot-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -327,7 +328,7 @@ class AuthApiService {
    * Validate a password reset token
    */
   async validateResetToken(token: string): Promise<{ valid: boolean; email?: string }> {
-    const response = await fetch(`${this.baseUrl}/validate-reset-token`, {
+    const response = await apiFetch(`${this.baseUrl}/validate-reset-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -342,7 +343,7 @@ class AuthApiService {
    * Reset password using token
    */
   async resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
-    const response = await fetch(`${this.baseUrl}/reset-password`, {
+    const response = await apiFetch(`${this.baseUrl}/reset-password`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -371,7 +372,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps`, {
+    const response = await apiFetch(`${this.baseUrl}/reps`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -401,7 +402,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps`, {
+    const response = await apiFetch(`${this.baseUrl}/reps`, {
       headers: {
         'Authorization': `Bearer ${token}`,
       },
@@ -424,7 +425,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+    const response = await apiFetch(`${this.baseUrl}/reps/${repId}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -450,7 +451,7 @@ class AuthApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(`${this.baseUrl}/reps/${repId}`, {
+    const response = await apiFetch(`${this.baseUrl}/reps/${repId}`, {
       method: 'DELETE',
       headers: {
         'Authorization': `Bearer ${token}`,
