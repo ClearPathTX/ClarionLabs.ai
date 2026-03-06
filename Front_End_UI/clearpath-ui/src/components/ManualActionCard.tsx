@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
+import { Pause, Plus, DollarSign, Edit2, Globe, Settings, BarChart3, CheckCircle2, XCircle, Clock, RefreshCw } from 'lucide-react';
 import { API_URL } from '../config';
 
 interface ManualAction {
@@ -35,17 +36,17 @@ const ManualActionCard: React.FC<ManualActionCardProps> = ({ action, onUpdate })
   const [showNotes, setShowNotes] = useState(false);
   const [outcomeNotes, setOutcomeNotes] = useState(action.outcome_notes || '');
 
-  const getActionIcon = (type: string) => {
-    const icons: Record<string, string> = {
-      keyword_pause: '⏸️',
-      keyword_insert: '➕',
-      bid_adjustment: '💰',
-      budget_change: '💸',
-      ad_copy_change: '✍️',
-      landing_page_update: '🌐',
-      other: '🔧',
+  const getActionIcon = (type: string): React.ElementType => {
+    const icons: Record<string, React.ElementType> = {
+      keyword_pause: Pause,
+      keyword_insert: Plus,
+      bid_adjustment: DollarSign,
+      budget_change: DollarSign,
+      ad_copy_change: Edit2,
+      landing_page_update: Globe,
+      other: Settings,
     };
-    return icons[type] || '📊';
+    return icons[type] || BarChart3;
   };
 
   const getStatusBadge = (status: string) => {
@@ -142,7 +143,9 @@ const ManualActionCard: React.FC<ManualActionCardProps> = ({ action, onUpdate })
       {/* Header */}
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-start gap-3 flex-1">
-          <div className="text-3xl">{getActionIcon(action.action_type)}</div>
+          <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400">
+            {React.createElement(getActionIcon(action.action_type), { className: 'w-5 h-5' })}
+          </div>
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-1">
               <span className="text-xs text-purple-400 font-medium">MANUAL ACTION</span>
@@ -179,7 +182,12 @@ const ManualActionCard: React.FC<ManualActionCardProps> = ({ action, onUpdate })
               <span className={`px-3 py-1 rounded-full text-sm font-medium ${
                 action.success ? 'bg-green-500/20 text-green-300 border border-green-500/30' : 'bg-red-500/20 text-red-300 border border-red-500/30'
               }`}>
-                {action.success ? '✅ Success' : '❌ Did Not Improve'}
+                <span className="flex items-center gap-1">
+                  {action.success
+                    ? <><CheckCircle2 className="w-3.5 h-3.5" /> Success</>
+                    : <><XCircle className="w-3.5 h-3.5" /> Did Not Improve</>
+                  }
+                </span>
               </span>
             )}
           </div>
@@ -233,7 +241,7 @@ const ManualActionCard: React.FC<ManualActionCardProps> = ({ action, onUpdate })
       {action.feedback_status === 'measuring' && action.implementation_date && (
         <div className="bg-purple-500/10 border border-purple-500/30 rounded-lg p-4 mb-4">
           <div className="flex items-center gap-2">
-            <div className="animate-pulse">⏱️</div>
+            <Clock className="w-4 h-4 text-purple-400 animate-pulse flex-shrink-0" />
             <div className="flex-1">
               <p className="text-sm font-medium text-purple-300">Measuring outcomes...</p>
               <p className="text-xs text-cyan-500/70">
@@ -260,7 +268,10 @@ const ManualActionCard: React.FC<ManualActionCardProps> = ({ action, onUpdate })
             disabled={loading}
             className="flex-1 bg-gradient-to-r from-cyan-500 to-cyan-600 hover:from-cyan-400 hover:to-cyan-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition-all duration-300 shadow-lg shadow-cyan-500/40 disabled:opacity-50"
           >
-            {loading ? 'Re-measuring...' : '🔄 Re-measure Impact'}
+            <span className="flex items-center justify-center gap-1.5">
+              <RefreshCw className="w-4 h-4" />
+              {loading ? 'Re-measuring...' : 'Re-measure Impact'}
+            </span>
           </button>
         </div>
       )}
