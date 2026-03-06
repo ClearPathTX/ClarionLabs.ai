@@ -3847,6 +3847,7 @@ class OrganizationSalesforceLead(Base):
 
     # Lead status and source
     status = Column(String(100))
+    stage_status = Column(String(100))
     lead_source = Column(String(255))
     rating = Column(String(50))
 
@@ -3898,6 +3899,7 @@ class OrganizationSalesforceLead(Base):
         Index('ix_user_sf_leads_created', 'organization_id', 'created_date'),
         Index('ix_user_sf_leads_status', 'organization_id', 'status'),
         Index('ix_user_sf_leads_source', 'organization_id', 'lead_source'),
+        Index('ix_user_sf_leads_stage_status', 'organization_id', 'stage_status'),
     )
 
 
