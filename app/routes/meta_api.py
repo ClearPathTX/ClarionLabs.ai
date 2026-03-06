@@ -6,7 +6,7 @@ Uses existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily,
 from datetime import datetime, timedelta, date
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import func, distinct, case, and_, desc, cast, Date, Integer
@@ -175,13 +175,14 @@ def get_date_range(days: int = 30, start_date: Optional[str] = None, end_date: O
 
 
 async def get_user_or_none(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """Get current user if authenticated, or None for API key auth"""
     if credentials:
         try:
-            user = await get_current_user(credentials, app_db)
+            user = await get_current_user(request=request, credentials=credentials, db=app_db)
             return user
         except HTTPException:
             # Token invalid or expired - user not authenticated

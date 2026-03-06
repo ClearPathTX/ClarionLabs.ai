@@ -6,7 +6,7 @@ Shows when leads came in, how long until first call, and admission status.
 from datetime import datetime
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel, Field
 from sqlalchemy import text
@@ -141,13 +141,14 @@ class CTMFirstCallMetrics(BaseModel):
 # ==================== Endpoints ====================
 
 async def get_current_user_or_fail(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     app_db: Session = Depends(get_db),
 ) -> User:
     """Get current user from JWT token"""
     if not credentials:
         raise HTTPException(status_code=401, detail="Missing authentication")
-    user = await get_current_user(credentials, app_db)
+    user = await get_current_user(request=request, credentials=credentials, db=app_db)
     return user
 
 

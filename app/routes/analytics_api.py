@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, date
 from typing import List, Optional, Dict, Any
 from collections import defaultdict
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Path
+from fastapi import APIRouter, Depends, HTTPException, Query, Path, Request
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import func, distinct, Integer, case, cast, Date, extract
@@ -32,6 +32,7 @@ security = HTTPBearer(auto_error=False)
 
 # Helper function to get user from JWT or allow API key
 async def get_user_or_api_key(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_db)
 ) -> Optional[User]:
@@ -42,7 +43,7 @@ async def get_user_or_api_key(
     if credentials:
         try:
             # Try JWT authentication - use app_db for user lookup
-            user = await get_current_user(credentials, app_db)
+            user = await get_current_user(request=request, credentials=credentials, db=app_db)
             return user
         except Exception:
             # If JWT fails, try API key
