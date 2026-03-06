@@ -700,7 +700,7 @@ export const Analyst = () => {
           content: response.response,
           timestamp: new Date(),
           data: {
-            date_range: `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}`,
+            date_range: response.data_summary.date_range ? `${response.data_summary.date_range.start} to ${response.data_summary.date_range.end}` : '',
             days_analyzed: response.data_summary.time_period_days,
             campaigns_analyzed: (response.data_summary.platforms_compared.meta?.campaigns || 0) +
                                (response.data_summary.platforms_compared.google?.campaigns || 0),
@@ -752,7 +752,7 @@ export const Analyst = () => {
             content: response.response || 'No response generated.',
             timestamp: new Date(),
             data: ds ? {
-              date_range: `${ds.date_range.start} to ${ds.date_range.end}`,
+              date_range: ds.date_range ? `${ds.date_range.start} to ${ds.date_range.end}` : '',
               days_analyzed: ds.time_period_days,
               campaigns_analyzed: ds.campaigns_analyzed,
               total_leads: ds.total_leads,
