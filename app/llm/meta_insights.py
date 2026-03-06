@@ -20,7 +20,10 @@ from app.llm.prompts import (
 )
 from app.llm.meta_query_parser import MetaQueryParser, Platform
 from app.llm.smart_query_parser import SmartQueryParser, ParsedQuery, DateRange
-from app.llm.conversation_context import ConversationContext
+from app.llm.conversation_context import (
+    ConversationContext, ConversationContextExtractor,
+    detect_response_style, is_conversational_query,
+)
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.tracer import llm_tracer, StatusCode, Status
@@ -790,6 +793,31 @@ class MetaInsightsMixin:
                 parsed.intent == "creative_analysis"
             )
 
+            # --- CONVERSATIONAL GATE ---
+            response_style = detect_response_style(user_message)
+            if is_conversational_query(user_message, parsed, conv_context):
+                logger.info("Conversational query detected (meta) — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                conv_response = await self.claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/meta-analyst/insights/smart",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="meta_insight_conversational",
+                )
+                return {
+                    "response": conv_response,
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": None,
+                    "parsed_query": parsed.to_dict(),
+                    "timestamp": datetime.utcnow().isoformat()
+                }
+            # --- END CONVERSATIONAL GATE ---
+
             # 10. Fetch Meta data
             with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
                 fetch_span.set_attribute("llm.platform", "meta")
@@ -908,6 +936,14 @@ class MetaInsightsMixin:
                 if anomaly_section:
                     system_prompt += anomaly_section
                     logger.info("Injected anomaly context into Meta Ads prompt")
+
+            # Inject response style hints
+            if response_style["length"] == "brief":
+                system_prompt += "\n\n## RESPONSE STYLE\nBe concise. Answer in 3-5 sentences or less."
+            if response_style["format"] == "bullets":
+                system_prompt += "\n\n## RESPONSE STYLE\nRespond using bullet points only. No prose paragraphs."
+            if response_style["tone"] == "simple":
+                system_prompt += "\n\n## RESPONSE STYLE\nExplain in plain English. Avoid jargon."
 
             # 14. Generate insight using Claude
             response = await self.claude_service.generate_insight(

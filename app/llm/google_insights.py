@@ -77,7 +77,10 @@ from app.llm.prompts import (
     SEARCH_TERM_OPPORTUNITY_ANALYSIS_PROMPT,
 )
 from app.llm.smart_query_parser import ParsedQuery, DateRange
-from app.llm.conversation_context import ConversationContextExtractor, ConversationContext
+from app.llm.conversation_context import (
+    ConversationContextExtractor, ConversationContext,
+    detect_response_style, is_conversational_query,
+)
 from app.llm.proven_patterns import fetch_proven_patterns, format_patterns_for_prompt
 from app.llm.facility_registry import FacilityRegistry
 from app.llm.meta_query_parser import Platform
@@ -1077,6 +1080,33 @@ search_term_analysis
                 metrics_focus.append('keywords')
                 logger.info(f"  Added 'keywords' to metrics_focus (detected in query but not parsed)")
 
+            # --- CONVERSATIONAL GATE ---
+            # Detect response style for ALL queries (brief/bullets/simple hints)
+            response_style = detect_response_style(user_message)
+            # If this is a follow-up refinement/clarification, skip the DB fetch entirely
+            if is_conversational_query(user_message, parsed, conv_context):
+                logger.info("Conversational query detected — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                conv_response = await self.claude_service.generate_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/llm/insights/google/smart",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="google_insight_conversational",
+                )
+                return {
+                    "response": conv_response,
+                    "needs_clarification": False,
+                    "clarification": None,
+                    "data_summary": None,
+                    "parsed_query": parsed.to_dict(),
+                    "timestamp": datetime.utcnow().isoformat()
+                }
+            # --- END CONVERSATIONAL GATE ---
+
             # 11. Fetch comprehensive Google data
             with llm_tracer.start_as_current_span("llm.fetch_data") as fetch_span:
                 fetch_span.set_attribute("llm.platform", "google")
@@ -1256,6 +1286,14 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 if prev_context:
                     smart_system_prompt += "\n" + prev_context + "\n"
                     logger.info("Injected previous turn data context for follow-up")
+
+            # Inject response style hints (brevity, format, tone) for all non-conversational queries
+            if response_style["length"] == "brief":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nBe concise. Answer in 3-5 sentences or less."
+            if response_style["format"] == "bullets":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nRespond using bullet points only. No prose paragraphs."
+            if response_style["tone"] == "simple":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nExplain in plain English. Avoid jargon."
 
             response = await self.claude_service.generate_insight(
                 user_message=user_message,
@@ -1550,6 +1588,27 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
             if re.search(r'\bkeywords?\b', user_message.lower()) and 'keywords' not in metrics_focus:
                 metrics_focus.append('keywords')
 
+            # --- CONVERSATIONAL GATE (streaming) ---
+            response_style = detect_response_style(user_message)
+            if is_conversational_query(user_message, parsed, conv_context):
+                logger.info("[stream] Conversational query detected — skipping data fetch")
+                conv_prompt = self._build_conversational_system_prompt(conv_context, response_style)
+                yield json.dumps({"type": "data_summary", "data": None})
+                async for chunk in self.claude_service.stream_insight(
+                    user_message=user_message,
+                    system_prompt=conv_prompt,
+                    context_data=None,
+                    conversation_history=conversation_history,
+                    endpoint="/llm/insights/google/smart/stream",
+                    user_id=user_id,
+                    organization_id=organization_id,
+                    request_type="google_insight_conversational_stream",
+                ):
+                    yield json.dumps({"type": "content", "text": chunk})
+                yield json.dumps({"type": "done"})
+                return
+            # --- END CONVERSATIONAL GATE ---
+
             # Fetch data
             comprehensive_data = await self.data_fetcher.fetch_comprehensive_data(
                 campaign_ids=effective_campaign_ids if effective_campaign_ids else None,
@@ -1692,6 +1751,14 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 if prev_context:
                     smart_system_prompt += "\n" + prev_context + "\n"
 
+            # Inject response style hints for all non-conversational streaming queries
+            if response_style["length"] == "brief":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nBe concise. Answer in 3-5 sentences or less."
+            if response_style["format"] == "bullets":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nRespond using bullet points only. No prose paragraphs."
+            if response_style["tone"] == "simple":
+                smart_system_prompt += "\n\n## RESPONSE STYLE\nExplain in plain English. Avoid jargon."
+
             # Pre-build data_summary (before Claude runs — needed for first SSE event)
             _smart_campaigns = comprehensive_data.get("campaign_performance", [])
             _smart_metrics = comprehensive_data.get("summary", {})
@@ -1743,6 +1810,39 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         except Exception as e:
             logger.error(f"[stream] Error in stream_google_insight_smart: {e}")
             yield json.dumps({"type": "error", "message": "Failed to generate insight. Please try again."})
+
+    def _build_conversational_system_prompt(
+        self,
+        conv_context: "ConversationContext",
+        response_style: dict,
+    ) -> str:
+        """
+        Lightweight system prompt for conversational responses.
+
+        Used when the query is a follow-up refinement (e.g. "make that shorter",
+        "what does CPA mean?", "give me just the top 3") that can be answered
+        from conversation history without fetching new data.
+        """
+        from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
+        prompt = MARKETING_ANALYST_SYSTEM_PROMPT
+
+        # Inject the previous turn's data summary so Claude can reference it
+        if conv_context.last_data_summary:
+            prev_context = ConversationContextExtractor.format_data_summary_for_prompt(
+                conv_context.last_data_summary
+            )
+            if prev_context:
+                prompt += "\n" + prev_context + "\n"
+
+        # Apply style hints
+        if response_style.get("length") == "brief":
+            prompt += "\n\n## RESPONSE STYLE\nBe concise. Answer in 3-5 sentences or less."
+        if response_style.get("format") == "bullets":
+            prompt += "\n\n## RESPONSE STYLE\nRespond using bullet points only. No prose paragraphs."
+        if response_style.get("tone") == "simple":
+            prompt += "\n\n## RESPONSE STYLE\nExplain in plain English. Avoid jargon."
+
+        return prompt
 
     def _build_google_clarification_response(
         self,
