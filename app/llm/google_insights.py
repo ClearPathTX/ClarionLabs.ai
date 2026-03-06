@@ -9,6 +9,7 @@ import asyncio
 import re
 from typing import Optional, Dict, Any, List
 from datetime import datetime, date as date_type, timedelta
+from zoneinfo import ZoneInfo
 from loguru import logger
 
 def _to_dt(d):
@@ -341,6 +342,7 @@ class GoogleInsightsMixin:
         user_id: Optional[int] = None,
         organization_id: Optional[str] = None,
         last_data_summary: Optional[Dict[str, Any]] = None,
+        user_tz: str = "America/New_York",
     ) -> Dict[str, Any]:
         """
         Thin wrapper — delegates to generate_google_insight_smart (the canonical implementation).
@@ -362,6 +364,7 @@ class GoogleInsightsMixin:
             user_id=user_id,
             organization_id=organization_id or self.organization_id,
             last_data_summary=last_data_summary,
+            user_tz=user_tz,
         )
         # Normalize return shape: legacy callers expect {response, data_summary, timestamp}
         # and do not know how to handle needs_clarification/clarification/parsed_query.
@@ -377,7 +380,8 @@ class GoogleInsightsMixin:
         campaign_ids: Optional[List[int]] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
         user_id: Optional[int] = None,
-        organization_id: Optional[str] = None
+        organization_id: Optional[str] = None,
+        user_tz: str = "America/New_York",
     ) -> Dict[str, Any]:
         """
         Generate insights about search term keyword recommendations.
@@ -429,7 +433,10 @@ class GoogleInsightsMixin:
             )
 
             # Fetch search term performance for context
-            end_date = datetime.utcnow().date()
+            try:
+                end_date = datetime.now(ZoneInfo(user_tz)).date()
+            except Exception:
+                end_date = datetime.now(ZoneInfo("America/New_York")).date()
             start_date = end_date - timedelta(days=30)
 
             search_term_perf = await self.data_fetcher.fetch_search_term_performance(
@@ -923,7 +930,10 @@ search_term_analysis
             if parsed.date_range:
                 start_date_dt, end_date_dt = parsed.date_range.to_dates(user_tz=user_tz)
             else:
-                end_date_dt = datetime.utcnow().date()
+                try:
+                    end_date_dt = datetime.now(ZoneInfo(user_tz)).date()
+                except Exception:
+                    end_date_dt = datetime.now(ZoneInfo("America/New_York")).date()
                 start_date_dt = end_date_dt - timedelta(days=days)
 
             # 9. Determine what data to include based on parsed intent

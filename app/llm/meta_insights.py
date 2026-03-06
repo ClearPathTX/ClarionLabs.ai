@@ -10,6 +10,7 @@ import json
 from loguru import logger
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from app.llm.prompts import (
     META_ANALYST_SYSTEM_PROMPT,
@@ -670,8 +671,12 @@ class MetaInsightsMixin:
                 start_date = datetime.combine(start_date_dt, datetime.min.time())
                 end_date = datetime.combine(end_date_dt, datetime.max.time())
             else:
-                end_date = datetime.now(timezone.utc)
-                start_date = end_date - timedelta(days=days)
+                try:
+                    today = datetime.now(ZoneInfo(user_tz)).date()
+                except Exception:
+                    today = datetime.now(ZoneInfo("America/New_York")).date()
+                end_date = datetime.combine(today, datetime.max.time())
+                start_date = datetime.combine(today - timedelta(days=days), datetime.min.time())
 
             # 9. Determine what data to include
             should_include_demographics = (
