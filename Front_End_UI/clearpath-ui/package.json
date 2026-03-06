@@ -32,6 +32,7 @@
     "recharts": "^3.3.0",
     "rehype-raw": "^7.0.0",
     "remark-gfm": "^4.0.1",
+    "@sentry/react": "^8.0.0",
     "topojson-client": "^3.1.0"
   },
   "devDependencies": {
