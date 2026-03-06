@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 import bcrypt
-from fastapi import HTTPException, Security, Depends
+from fastapi import HTTPException, Security, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from loguru import logger
@@ -216,6 +216,7 @@ def revoke_all_user_tokens(db: Session, user_id: int) -> int:
 # =============================================================================
 
 async def get_current_saas_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(saas_security),
     db: Session = Depends(get_db)
 ) -> "User":
@@ -227,7 +228,7 @@ async def get_current_saas_user(
     """
     from app.core.security import get_current_user as _get_unified_user
 
-    user = await _get_unified_user(credentials=credentials, db=db)
+    user = await _get_unified_user(request=request, credentials=credentials, db=db)
 
     if getattr(user, 'user_type', 'internal') != 'saas':
         logger.warning(f"Non-SaaS user {user.id} attempted SaaS-only endpoint")
@@ -240,6 +241,7 @@ async def get_current_saas_user(
 
 
 async def get_current_saas_user_optional(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(saas_security_optional),
     db: Session = Depends(get_db)
 ) -> Optional["User"]:
@@ -252,7 +254,7 @@ async def get_current_saas_user_optional(
 
     try:
         from app.core.security import get_current_user as _get_unified_user
-        user = await _get_unified_user(credentials=credentials, db=db)
+        user = await _get_unified_user(request=request, credentials=credentials, db=db)
         if getattr(user, 'user_type', 'internal') != 'saas':
             return None
         return user

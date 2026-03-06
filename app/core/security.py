@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 import uuid
-from fastapi import HTTPException, Security, Depends, Query
+from fastapi import HTTPException, Security, Depends, Query, Request
 from fastapi.security import APIKeyHeader, HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 import bcrypt
@@ -194,6 +194,7 @@ def decode_password_reset_token(token: str) -> Optional[dict]:
 
 # Authentication dependencies
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Security(security),
     db: Session = Depends(get_db)
 ) -> User:
