@@ -138,9 +138,13 @@ class SaaSRegisterRequest(BaseModel):
         return html.escape(v)
 ```
 
+For more robust HTML sanitization (e.g., allowing safe markup), use `nh3` (the Rust-based successor to the archived `bleach` library) or `markupsafe.escape()`. Do **not** use `bleach` — it was archived in January 2023.
+
 *Option B: Output escaping in response serialization:*
 
 HTML-escape values when constructing `SaaSProfileResponse`. This preserves raw storage but ensures the API never serves executable HTML.
+
+> **Note on frontend defense:** React's default JSX escaping (`{value}` in JSX) prevents XSS for values rendered as text content. The primary frontend risk is any use of `dangerouslySetInnerHTML` or unescaped attribute injection. A separate frontend audit should verify that no component renders user-supplied data via `dangerouslySetInnerHTML`.
 
 ---
 
@@ -611,6 +615,35 @@ pytest tests/test_raw_sql_security.py -v
 
 No environment variables, Docker, or database setup required. Tests use SQLite in-memory with PostgreSQL type shims (input validation/upload) and static source analysis (raw SQL).
 
+> **SQLite limitation:** These tests run against SQLite, not PostgreSQL. SQL injection payloads exploiting Postgres-specific operators (`->`, `->>`, `@>`, `::cast`) will not trigger on SQLite. See the comment block at the top of `test_input_validation.py` for details.
+
+---
+
+## VULN-ID → Test Mapping
+
+| VULN-ID | Vulnerability | Test File | Test Name(s) | Result |
+|---|---|---|---|---|
+| VULN-1 | XSS output sanitization | test_input_validation.py | `test_xss_script_in_company`, `test_xss_event_handler_first_name`, `test_xss_js_uri_last_name`, `test_xss_svg_in_company`, `test_xss_nested_tags_company` | FAIL (5) |
+| VULN-2 | No password max_length | test_input_validation.py | `test_password_max_length`, `test_password_1mb_rejected` | FAIL (2) |
+| VULN-3 | bcrypt 72-byte truncation | test_input_validation.py | `test_bcrypt_72byte_truncation` | FAIL (1) |
+| VULN-4 | No common password check | test_input_validation.py | `test_common_password_rejected` | FAIL (1) |
+| VULN-5 | Null bytes in passwords | test_input_validation.py | `test_password_null_bytes` | FAIL (1) |
+| VULN-6 | Email >254 chars | test_input_validation.py | `test_email_over_254_chars` | FAIL (1) |
+| VULN-7 | Extension from filename | test_file_upload_security.py | `test_ext_from_content_type_not_filename`, `test_double_ext_uses_safe_ext`, `test_executable_ext_blocked` | FAIL (3) |
+| VULN-8 | No magic byte validation | test_file_upload_security.py | `test_php_content_spoofed_as_image`, `test_html_content_spoofed_as_image`, `test_js_content_spoofed_as_image` | FAIL (3) |
+| VULN-9 | Server path in response | test_file_upload_security.py | `test_response_no_server_path` | FAIL (1) |
+| VULN-10 | XSS in alt_text | test_file_upload_security.py | `test_alt_text_no_raw_xss` | FAIL (1) |
+| VULN-11 | Null byte in filename | test_file_upload_security.py | `test_null_byte_in_filename` | FAIL (1) |
+| VULN-12 | F-string SQL assembly | test_raw_sql_security.py | `test_messenger_api_no_unsafe_sql`, `test_fb_messenger_api_no_unsafe_sql`, `test_change_history_api_no_unsafe_sql`, `test_admission_fetcher_no_format_sql`, `test_call_fetcher_no_format_sql`, `test_no_user_input_in_fstring_sql` | FAIL (6) |
+
+---
+
+## Infrastructure-Level Security Notes
+
+### Security Headers (not application-scoped)
+
+Standard security headers (`X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection`, `Strict-Transport-Security`, `Content-Security-Policy`) are configured at the **nginx/CloudFront** infrastructure layer for this project, not in FastAPI middleware. These are set in `nginx/nginx-ecs.conf` (ECS) and CloudFront response headers policies. Any audit of security headers should target the infrastructure configuration, not the application code.
+
 ---
 
 ## Appendix: Test Inventory
@@ -619,28 +652,28 @@ No environment variables, Docker, or database setup required. Tests use SQLite i
 
 | Class | Test | Result |
 |---|---|---|
-| **TestSQLInjection** | `test_sql_injection_in_register_email` | PASS |
-| | `test_sql_injection_in_login_email` | PASS |
-| | `test_sql_union_injection_in_email` | PASS |
-| | `test_sql_injection_in_company_name` | PASS |
-| | `test_sql_injection_in_first_name` | PASS |
-| | `test_sql_injection_in_password` | PASS |
-| | `test_sql_injection_login_bypass_attempt` | PASS |
-| **TestXSSPayloads** | `test_xss_script_tag_in_company_name` | **FAIL** — VULN-1 |
-| | `test_xss_event_handler_in_first_name` | **FAIL** — VULN-1 |
-| | `test_xss_javascript_uri_in_last_name` | **FAIL** — VULN-1 |
-| | `test_xss_svg_payload_in_company_name` | **FAIL** — VULN-1 |
-| | `test_xss_encoded_payload_in_first_name` | PASS |
-| | `test_xss_nested_tags_in_company_name` | **FAIL** — VULN-1 |
+| **TestSQLInjection** | `test_sqli_register_email` | PASS |
+| | `test_sqli_login_email` | PASS |
+| | `test_sqli_union_in_email` | PASS |
+| | `test_sqli_company_name` | PASS |
+| | `test_sqli_first_name` | PASS |
+| | `test_sqli_password` | PASS |
+| | `test_sqli_login_bypass` | PASS |
+| **TestXSSPayloads** | `test_xss_script_in_company` | **FAIL** — VULN-1 |
+| | `test_xss_event_handler_first_name` | **FAIL** — VULN-1 |
+| | `test_xss_js_uri_last_name` | **FAIL** — VULN-1 |
+| | `test_xss_svg_in_company` | **FAIL** — VULN-1 |
+| | `test_xss_encoded_first_name` | PASS |
+| | `test_xss_nested_tags_company` | **FAIL** — VULN-1 |
 | **TestPasswordValidation** | `test_password_too_short` | PASS |
-| | `test_password_exactly_min_length` | PASS |
+| | `test_password_min_length_accepted` | PASS |
 | | `test_password_empty` | PASS |
-| | `test_password_max_length_enforced` | **FAIL** — VULN-2 |
-| | `test_extremely_long_password_rejected` | **FAIL** — VULN-2 |
-| | `test_bcrypt_72_byte_truncation_prevented` | **FAIL** — VULN-3 |
+| | `test_password_max_length` | **FAIL** — VULN-2 |
+| | `test_password_1mb_rejected` | **FAIL** — VULN-2 |
+| | `test_bcrypt_72byte_truncation` | **FAIL** — VULN-3 |
 | | `test_common_password_rejected` | **FAIL** — VULN-4 |
 | | `test_unicode_password` | PASS |
-| | `test_password_with_null_bytes_rejected` | **FAIL** — VULN-5 |
+| | `test_password_null_bytes` | **FAIL** — VULN-5 |
 | **TestEmailValidation** | `test_valid_email_formats[user@example.com]` | PASS |
 | | `test_valid_email_formats[user+tag@example.com]` | PASS |
 | | `test_valid_email_formats[user@sub.domain.com]` | PASS |
@@ -648,52 +681,52 @@ No environment variables, Docker, or database setup required. Tests use SQLite i
 | | `test_invalid_email_no_domain` | PASS |
 | | `test_invalid_email_no_local` | PASS |
 | | `test_invalid_email_spaces` | PASS |
-| | `test_email_over_254_chars_rejected` | **FAIL** — VULN-6 |
+| | `test_email_over_254_chars` | **FAIL** — VULN-6 |
 | | `test_extremely_long_email` | PASS |
-| | `test_email_error_no_internal_leak` | PASS |
-| **TestInformationLeakage** | `test_wrong_password_generic_message` | PASS |
-| | `test_nonexistent_email_generic_message` | PASS |
+| | `test_email_error_no_leak` | PASS |
+| **TestInformationLeakage** | `test_wrong_password_generic_msg` | PASS |
+| | `test_nonexistent_email_generic_msg` | PASS |
 | | `test_error_messages_identical` | PASS |
-| | `test_duplicate_register_no_sensitive_data` | PASS |
-| | `test_validation_error_no_stack_trace` | PASS |
+| | `test_duplicate_register_no_leak` | PASS |
+| | `test_validation_error_no_trace` | PASS |
 
 ### tests/test_file_upload_security.py (33 tests)
 
 | Class | Test | Result |
 |---|---|---|
-| **TestPathTraversalFilename** | `test_directory_traversal_etc_passwd` | PASS |
-| | `test_directory_traversal_backslash` | PASS |
-| | `test_directory_traversal_with_extension` | PASS |
+| **TestPathTraversalFilename** | `test_traversal_etc_passwd` | PASS |
+| | `test_traversal_backslash` | PASS |
+| | `test_traversal_with_extension` | PASS |
 | | `test_null_byte_in_filename` | **FAIL** — VULN-11 |
-| | `test_url_encoded_traversal` | PASS |
+| | `test_traversal_url_encoded` | PASS |
 | | `test_filename_stored_as_uuid` | PASS |
-| | `test_file_written_inside_upload_dir` | PASS |
-| **TestExtensionSafety** | `test_extension_derived_from_content_type_not_filename` | **FAIL** — VULN-7 |
-| | `test_double_extension_uses_safe_ext` | **FAIL** — VULN-7 |
-| | `test_executable_extension_blocked` | **FAIL** — VULN-7 |
+| | `test_file_inside_upload_dir` | PASS |
+| **TestExtensionSafety** | `test_ext_from_content_type_not_filename` | **FAIL** — VULN-7 |
+| | `test_double_ext_uses_safe_ext` | **FAIL** — VULN-7 |
+| | `test_executable_ext_blocked` | **FAIL** — VULN-7 |
 | | `test_no_extension_fallback` | PASS |
 | | `test_empty_filename` | PASS |
 | | `test_dotfile_filename` | PASS |
-| **TestContentTypeSpoofing** | `test_php_content_with_image_content_type` | **FAIL** — VULN-8 |
-| | `test_html_content_with_image_content_type` | **FAIL** — VULN-8 |
-| | `test_javascript_content_with_image_content_type` | **FAIL** — VULN-8 |
+| **TestContentTypeSpoofing** | `test_php_content_spoofed_as_image` | **FAIL** — VULN-8 |
+| | `test_html_content_spoofed_as_image` | **FAIL** — VULN-8 |
+| | `test_js_content_spoofed_as_image` | **FAIL** — VULN-8 |
 | **TestFileTypeValidation** | `test_rejected_content_type_html` | PASS |
-| | `test_rejected_content_type_javascript` | PASS |
+| | `test_rejected_content_type_js` | PASS |
 | | `test_rejected_content_type_php` | PASS |
 | | `test_rejected_content_type_svg` | PASS |
 | | `test_accepted_content_type_jpeg` | PASS |
 | | `test_accepted_content_type_gif` | PASS |
 | | `test_accepted_content_type_webp` | PASS |
-| **TestUploadInfoLeakage** | `test_response_does_not_leak_server_path` | **FAIL** — VULN-9 |
-| | `test_alt_text_does_not_store_raw_xss_filename` | **FAIL** — VULN-10 |
-| | `test_upload_error_no_stack_trace` | PASS |
+| **TestUploadInfoLeakage** | `test_response_no_server_path` | **FAIL** — VULN-9 |
+| | `test_alt_text_no_raw_xss` | **FAIL** — VULN-10 |
+| | `test_upload_error_no_trace` | PASS |
 | **TestFileServingSecurity** | `test_serve_nonexistent_asset` | PASS |
 | | `test_serve_wrong_website_id` | PASS |
 | | `test_serve_negative_ids` | PASS |
 | | `test_serve_string_asset_id` | PASS |
 | **TestUploadLimits** | `test_file_too_large` | PASS |
 | | `test_file_exactly_10mb` | PASS |
-| **TestUploadAuthorization** | `test_upload_to_nonexistent_website` | PASS |
+| **TestUploadAuthorization** | `test_upload_nonexistent_website` | PASS |
 
 ### tests/test_raw_sql_security.py (30 tests)
 
@@ -714,7 +747,7 @@ No environment variables, Docker, or database setup required. Tests use SQLite i
 | **TestCampaignSearchSQLi** | `test_validate_campaign_uses_parameterized_query` | PASS |
 | | `test_campaign_filter_like_pattern_parameterized` | PASS |
 | | `test_campaign_name_sqli_payloads_safe` | PASS |
-| | `test_verify_aggregation_table_name_not_in_fstring_directly` | PASS |
+| | `test_verify_aggregation_table_not_in_fstring` | PASS |
 | **TestMessengerSQLConstruction** | `test_search_param_is_parameterized` | PASS |
 | | `test_facility_name_is_parameterized` | PASS |
 | | `test_org_id_is_parameterized` | PASS |

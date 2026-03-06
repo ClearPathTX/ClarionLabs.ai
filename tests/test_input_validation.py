@@ -6,6 +6,18 @@ properly validate inputs, sanitize outputs, and enforce security requirements.
 
 Tests that FAIL indicate real security gaps that need code fixes.
 No env vars, Docker, or database setup needed — runs fully self-contained.
+
+SQLite vs PostgreSQL Limitation
+-------------------------------
+These tests run against SQLite in-memory, not PostgreSQL. SQLite does not
+support PostgreSQL-specific types (JSONB, ARRAY) or operators (->, ->>,
+@>, ::cast). SQL injection payloads that exploit those Postgres-specific
+features will not trigger on SQLite and may pass here while being
+exploitable in production. Tests marked with '# PostgreSQL-only' in their
+docstring can only catch real issues when run against a Postgres instance.
+
+The type shims below (JSONB→TEXT, ARRAY→TEXT, BigInteger→INTEGER) allow
+the ORM models to load, but do not replicate Postgres query semantics.
 """
 import os
 
@@ -74,6 +86,13 @@ app.include_router(saas_router)
 
 # ---------------------------------------------------------------------------
 # Fixtures
+# ---------------------------------------------------------------------------
+# NOTE: These fixtures are intentionally independent from tests/conftest.py.
+# conftest.py creates fixtures for tenant isolation tests (conversation, notification,
+# activity routes). This file creates its own minimal FastAPI app with only the SaaS
+# router and its own DB session/auth fixtures. The Organization model fields, User
+# model fields, and token generation are compatible with conftest.py — both use the
+# same SQLAlchemy models and create_access_token from app.core.security.
 # ---------------------------------------------------------------------------
 @pytest.fixture(scope="session")
 def test_engine():
@@ -160,13 +179,13 @@ class TestSQLInjection:
     """Verify SQL injection payloads are blocked by Pydantic EmailStr
     or safely handled by SQLAlchemy ORM parameterized queries."""
 
-    def test_sql_injection_in_register_email(self, client):
+    def test_sqli_register_email(self, client):
         """EmailStr rejects classic DROP TABLE payload."""
         payload = _register_payload(email="'; DROP TABLE users; --")
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_sql_injection_in_login_email(self, client):
+    def test_sqli_login_email(self, client):
         """EmailStr rejects OR 1=1 bypass payload."""
         resp = client.post("/saas/login", json={
             "email": "' OR 1=1 --@evil.com",
@@ -174,13 +193,13 @@ class TestSQLInjection:
         })
         assert resp.status_code == 422
 
-    def test_sql_union_injection_in_email(self, client):
+    def test_sqli_union_in_email(self, client):
         """EmailStr rejects UNION SELECT payload."""
         payload = _register_payload(email="' UNION SELECT * FROM users --")
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_sql_injection_in_company_name(self, client, db_session):
+    def test_sqli_company_name(self, client, db_session):
         """SQLi in free-text company_name is safely parameterized by ORM."""
         sqli = "'; DROP TABLE users; --"
         payload = _register_payload(company_name=sqli)
@@ -192,7 +211,7 @@ class TestSQLInjection:
         assert user is not None
         assert user.company_name == sqli
 
-    def test_sql_injection_in_first_name(self, client, db_session):
+    def test_sqli_first_name(self, client, db_session):
         """Bobby Tables in first_name is safely parameterized by ORM."""
         sqli = "Robert'); DROP TABLE users;--"
         payload = _register_payload(first_name=sqli)
@@ -210,7 +229,7 @@ class TestSQLInjection:
         })
         assert login_resp.status_code == 200
 
-    def test_sql_injection_in_password(self, client):
+    def test_sqli_password(self, client):
         """SQLi as password is hashed by bcrypt, not executed."""
         sqli_pw = "' OR '1'='1'; DROP TABLE users; --"
         payload = _register_payload(password=sqli_pw)
@@ -223,7 +242,7 @@ class TestSQLInjection:
         })
         assert login_resp.status_code == 200
 
-    def test_sql_injection_login_bypass_attempt(self, client, registered_user):
+    def test_sqli_login_bypass(self, client, registered_user):
         """SQLi as password on a real user returns 401, not bypass."""
         resp = client.post("/saas/login", json={
             "email": "user@example.com",
@@ -260,7 +279,7 @@ class TestXSSPayloads:
         assert profile_resp.status_code == 200
         return 201, profile_resp.json()
 
-    def test_xss_script_tag_in_company_name(self, client):
+    def test_xss_script_in_company(self, client):
         """<script> tag in company_name must be rejected or escaped."""
         xss = "<script>alert('xss')</script>"
         status, profile = self._register_and_get_profile(client, company_name=xss)
@@ -269,7 +288,7 @@ class TestXSSPayloads:
         assert "<" not in profile["company_name"], \
             f"Raw HTML returned in company_name: {profile['company_name']}"
 
-    def test_xss_event_handler_in_first_name(self, client):
+    def test_xss_event_handler_first_name(self, client):
         """Event handler payload in first_name must be rejected or escaped."""
         xss = '<img onerror=alert(1) src=x>'
         status, profile = self._register_and_get_profile(client, first_name=xss)
@@ -278,7 +297,7 @@ class TestXSSPayloads:
         assert "<" not in profile["first_name"], \
             f"Raw HTML returned in first_name: {profile['first_name']}"
 
-    def test_xss_javascript_uri_in_last_name(self, client):
+    def test_xss_js_uri_last_name(self, client):
         """javascript: URI in last_name must be rejected or sanitized."""
         xss = "javascript:alert(document.cookie)"
         status, profile = self._register_and_get_profile(client, last_name=xss)
@@ -287,7 +306,7 @@ class TestXSSPayloads:
         assert not profile["last_name"].startswith("javascript:"), \
             f"javascript: URI returned in last_name: {profile['last_name']}"
 
-    def test_xss_svg_payload_in_company_name(self, client):
+    def test_xss_svg_in_company(self, client):
         """SVG onload payload must be rejected or escaped."""
         xss = "<svg onload=alert(1)>"
         status, profile = self._register_and_get_profile(client, company_name=xss)
@@ -296,7 +315,7 @@ class TestXSSPayloads:
         assert "<" not in profile["company_name"], \
             f"Raw HTML returned in company_name: {profile['company_name']}"
 
-    def test_xss_encoded_payload_in_first_name(self, client):
+    def test_xss_encoded_first_name(self, client):
         """HTML entities should not be decoded back to executable HTML."""
         encoded = "&lt;script&gt;alert(1)&lt;/script&gt;"
         status, profile = self._register_and_get_profile(client, first_name=encoded)
@@ -306,7 +325,7 @@ class TestXSSPayloads:
         assert "<script>" not in profile["first_name"], \
             "HTML entities decoded to raw HTML on output"
 
-    def test_xss_nested_tags_in_company_name(self, client):
+    def test_xss_nested_tags_company(self, client):
         """Nested script evasion must be rejected or escaped."""
         xss = "<scr<script>ipt>alert(1)</scr</script>ipt>"
         status, profile = self._register_and_get_profile(client, company_name=xss)
@@ -329,7 +348,7 @@ class TestPasswordValidation:
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_password_exactly_min_length(self, client):
+    def test_password_min_length_accepted(self, client):
         """8-char password is accepted."""
         payload = _register_payload(password="Exact8!!")
         resp = client.post("/saas/register", json=payload)
@@ -341,7 +360,7 @@ class TestPasswordValidation:
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_password_max_length_enforced(self, client):
+    def test_password_max_length(self, client):
         """Passwords over 128 chars should be rejected to prevent bcrypt DoS."""
         long_pw = "A" * 129
         payload = _register_payload(password=long_pw, email="longpw@example.com")
@@ -349,7 +368,7 @@ class TestPasswordValidation:
         assert resp.status_code == 422, \
             "Password over 128 chars accepted — no max_length validation"
 
-    def test_extremely_long_password_rejected(self, client):
+    def test_password_1mb_rejected(self, client):
         """1MB password should be rejected, not silently truncated by bcrypt."""
         long_pw = "A" * (1024 * 1024)
         payload = _register_payload(password=long_pw, email="megapw@example.com")
@@ -360,7 +379,7 @@ class TestPasswordValidation:
         assert resp.status_code == 422, \
             "1MB password accepted — no max_length validation"
 
-    def test_bcrypt_72_byte_truncation_prevented(self, client):
+    def test_bcrypt_72byte_truncation(self, client):
         """Passwords differing only after byte 72 must not both authenticate.
         bcrypt silently truncates at 72 bytes — the app should pre-hash
         or enforce max_length to prevent this."""
@@ -399,7 +418,7 @@ class TestPasswordValidation:
         })
         assert login_resp.status_code == 200
 
-    def test_password_with_null_bytes_rejected(self, client):
+    def test_password_null_bytes(self, client):
         """Null bytes in passwords should be rejected — they cause
         bcrypt truncation at the null byte position."""
         null_pw = "Pass\x00word123!"
@@ -450,7 +469,7 @@ class TestEmailValidation:
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_email_over_254_chars_rejected(self, client):
+    def test_email_over_254_chars(self, client):
         """RFC 5321 limits emails to 254 chars. Longer must be rejected."""
         # Build an email just over 254 chars
         long_local = "a" * 245
@@ -467,7 +486,7 @@ class TestEmailValidation:
         resp = client.post("/saas/register", json=payload)
         assert resp.status_code == 422
 
-    def test_email_error_no_internal_leak(self, client):
+    def test_email_error_no_leak(self, client):
         """Invalid email error contains no stack traces or file paths."""
         payload = _register_payload(email="notanemail")
         resp = client.post("/saas/register", json=payload)
@@ -484,7 +503,7 @@ class TestInformationLeakage:
     """Verify error responses don't leak internal details or enable
     user enumeration."""
 
-    def test_wrong_password_generic_message(self, client, registered_user):
+    def test_wrong_password_generic_msg(self, client, registered_user):
         """Wrong password returns generic error, not 'wrong password'."""
         resp = client.post("/saas/login", json={
             "email": "user@example.com",
@@ -493,7 +512,7 @@ class TestInformationLeakage:
         assert resp.status_code == 401
         assert resp.json()["detail"] == "Invalid email or password"
 
-    def test_nonexistent_email_generic_message(self, client):
+    def test_nonexistent_email_generic_msg(self, client):
         """Nonexistent email returns same generic error."""
         resp = client.post("/saas/login", json={
             "email": "nobody@example.com",
@@ -518,7 +537,7 @@ class TestInformationLeakage:
         assert wrong_pw.json().keys() == no_user.json().keys()
         assert wrong_pw.json()["detail"] == no_user.json()["detail"]
 
-    def test_duplicate_register_no_sensitive_data(self, client, registered_user):
+    def test_duplicate_register_no_leak(self, client, registered_user):
         """Duplicate registration error doesn't leak password hash, token, or user ID."""
         payload = _register_payload()
         resp = client.post("/saas/register", json=payload)
@@ -531,7 +550,7 @@ class TestInformationLeakage:
         original_user_id = registered_user[1].json()["user_id"]
         assert original_user_id not in resp.text
 
-    def test_validation_error_no_stack_trace(self, client):
+    def test_validation_error_no_trace(self, client):
         """Malformed JSON returns 422 without Python traceback or module paths."""
         resp = client.post(
             "/saas/register",
