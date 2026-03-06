@@ -454,9 +454,20 @@ class SaaSMetaAdsApiService {
     }
   }
 
-  async getImagePerformance(_accountId: string, _imageHash: string, _days: number = 30): Promise<ImagePerformance> {
-    // Not yet implemented for SaaS
-    throw new Error('Image performance not yet available for SaaS users')
+  async getImagePerformance(accountId: string, imageHash: string, days: number = 30): Promise<ImagePerformance> {
+    const url = `${API_URL}/meta/image/performance/${accountId}/${imageHash}?days=${days}`
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'Authorization': this.getAuthHeader(),
+        'Content-Type': 'application/json',
+      },
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: `Failed to fetch image performance` }))
+      throw new Error(error.detail || `Failed to fetch image performance: ${response.statusText}`)
+    }
+    return response.json()
   }
 
   async getRadiusBandPerformance(_options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
