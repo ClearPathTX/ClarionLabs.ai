@@ -241,6 +241,10 @@ async def create_conversation(
             db.add(message)
             messages.append(message)
 
+        # Flush messages so DB assigns id/created_at before we read them
+        if messages:
+            db.flush()
+
         log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "Conversation",
                   resource_id=str(conversation.id), ip_address=get_client_ip(request))
 
