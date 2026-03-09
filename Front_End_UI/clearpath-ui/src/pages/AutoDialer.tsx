@@ -523,6 +523,7 @@ export const AutoDialer = () => {
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null) // Which call is expanded
   const [callTimer, setCallTimer] = useState(0)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const statusIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Live Activity Feed
   interface ActivityItem {
@@ -862,10 +863,16 @@ export const AutoDialer = () => {
 
   useEffect(() => {
     fetchStatus()
-    // Poll every 5 seconds — WebSocket handles real-time call events anyway.
-    // 2 seconds was too aggressive and exhausted the backend connection pool.
-    const interval = setInterval(fetchStatus, 5000)
-    return () => clearInterval(interval)
+    // Poll every 30 seconds as fallback — WebSocket handles real-time call events.
+    // Previously 5s which was unnecessarily aggressive (720 req/hr per user).
+    // Delay polling start by 3s so initial page load can reach networkidle.
+    const startPollingTimeout = setTimeout(() => {
+      statusIntervalRef.current = setInterval(fetchStatus, 30000)
+    }, 3000)
+    return () => {
+      clearTimeout(startPollingTimeout)
+      if (statusIntervalRef.current) clearInterval(statusIntervalRef.current)
+    }
   }, [fetchStatus])
 
   // Slow poll: leads from database (every 15 seconds - leads don't change often)
@@ -886,8 +893,8 @@ export const AutoDialer = () => {
         const dbLeads = await queueRes.json()
 
         // Convert database leads to dialer format
-        const leads = dbLeads.map((lead: any) => ({
-          id: lead.id.toString(),
+        const leads = (Array.isArray(dbLeads) ? dbLeads : []).map((lead: any) => ({
+          id: lead.id?.toString() || 'unknown',
           phone_number: lead.phone_number,
           name: lead.full_name || undefined,
           state: lead.state || undefined,

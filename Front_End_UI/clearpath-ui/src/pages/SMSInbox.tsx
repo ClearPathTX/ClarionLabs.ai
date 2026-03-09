@@ -365,8 +365,8 @@ export const SMSInbox = () => {
     <div className="min-h-screen bg-gradient-to-br from-navy-950 via-navy-900 to-navy-950">
       {/* Header */}
       <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur-xl border-b border-cyan-500/20">
-        <div className="max-w-[1800px] mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
+        <div className="max-w-[1800px] mx-auto px-3 sm:px-6 py-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-4">
               <button
                 onClick={() => navigate('/home')}
@@ -387,7 +387,7 @@ export const SMSInbox = () => {
 
             {/* Stats Bar */}
             {stats && (
-              <div className="flex items-center gap-6">
+              <div className="hidden sm:flex items-center gap-6">
                 <div className="text-center">
                   <p className="text-2xl font-bold text-emerald-400">{stats.messages_sent_today}</p>
                   <p className="text-xs text-gray-400">Sent Today</p>
@@ -418,11 +418,11 @@ export const SMSInbox = () => {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-[1800px] mx-auto px-6 py-6">
-        <div className="grid grid-cols-12 gap-6 h-[calc(100vh-180px)]">
+      <main className="max-w-[1800px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6 h-[calc(100vh-180px)]">
 
           {/* Left Panel - Leads Table */}
-          <div className={`${selectedLead ? 'col-span-5' : 'col-span-12'} bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex flex-col overflow-hidden transition-all duration-300`}>
+          <div className={`${selectedLead ? 'hidden md:flex md:col-span-5' : 'col-span-1 md:col-span-12'} bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex-col overflow-hidden transition-all duration-300`}>
             {/* Search & Filters */}
             <div className="p-4 border-b border-cyan-500/10">
               <div className="relative mb-3">
@@ -629,7 +629,7 @@ export const SMSInbox = () => {
 
           {/* Right Panel - Conversation View (only shown when lead selected) */}
           {selectedLead && (
-            <div className="col-span-7 bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex flex-col overflow-hidden">
+            <div className="col-span-1 md:col-span-7 bg-navy-900/50 rounded-2xl border border-cyan-500/20 flex flex-col overflow-hidden">
               {/* Conversation Header */}
               <div className="p-4 border-b border-cyan-500/10 bg-navy-800/30">
                 <div className="flex items-center justify-between">
