@@ -59,6 +59,7 @@ vi.mock('../../services/llmApi', () => ({
   llmApi: {
     generateSmartInsight: vi.fn(),
     generateInsight: vi.fn(),
+    streamSmartInsight: vi.fn(),
   },
 }))
 
@@ -217,12 +218,28 @@ const INSIGHT_RESPONSE = {
 }
 
 describe('Analyst — clarification flow', () => {
-  const mockGenerateSmartInsight = vi.mocked(llmApi.generateSmartInsight)
+  const mockStreamSmartInsight = vi.mocked(llmApi.streamSmartInsight)
 
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
   })
+
+  /** Helper: mock streamSmartInsight to fire onEarlyReturn (clarification) */
+  function mockStreamClarification(response: typeof FACILITY_CLARIFICATION_RESPONSE) {
+    mockStreamSmartInsight.mockImplementationOnce(async (_req, callbacks) => {
+      callbacks.onEarlyReturn(response as any)
+      callbacks.onDone()
+    })
+  }
+
+  /** Helper: mock streamSmartInsight to stream a normal text response */
+  function mockStreamInsight(response: typeof INSIGHT_RESPONSE) {
+    mockStreamSmartInsight.mockImplementationOnce(async (_req, callbacks) => {
+      callbacks.onChunk(response.response!)
+      callbacks.onDone()
+    })
+  }
 
   async function sendMessage(user: ReturnType<typeof userEvent.setup>, text: string) {
     const input = screen.getByPlaceholderText('Ask about campaigns, leads, calls, keywords...')
@@ -231,7 +248,7 @@ describe('Analyst — clarification flow', () => {
   }
 
   it('renders clickable option buttons when AI needs clarification', async () => {
-    mockGenerateSmartInsight.mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
+    mockStreamClarification(FACILITY_CLARIFICATION_RESPONSE)
     const user = userEvent.setup()
     renderAnalyst()
 
@@ -248,9 +265,8 @@ describe('Analyst — clarification flow', () => {
   })
 
   it('shows the human-readable label in the user bubble, not the raw account ID', async () => {
-    mockGenerateSmartInsight
-      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
-      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+    mockStreamClarification(FACILITY_CLARIFICATION_RESPONSE)
+    mockStreamInsight(INSIGHT_RESPONSE)
 
     const user = userEvent.setup()
     renderAnalyst()
@@ -272,9 +288,8 @@ describe('Analyst — clarification flow', () => {
   })
 
   it('marks the selected button and disables the rest', async () => {
-    mockGenerateSmartInsight
-      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
-      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+    mockStreamClarification(FACILITY_CLARIFICATION_RESPONSE)
+    mockStreamInsight(INSIGHT_RESPONSE)
 
     const user = userEvent.setup()
     renderAnalyst()
@@ -298,9 +313,8 @@ describe('Analyst — clarification flow', () => {
   })
 
   it('sends clarification_response with the raw option value, not the label', async () => {
-    mockGenerateSmartInsight
-      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
-      .mockResolvedValueOnce(INSIGHT_RESPONSE as any)
+    mockStreamClarification(FACILITY_CLARIFICATION_RESPONSE)
+    mockStreamInsight(INSIGHT_RESPONSE)
 
     const user = userEvent.setup()
     renderAnalyst()
@@ -310,9 +324,9 @@ describe('Analyst — clarification flow', () => {
 
     await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
 
-    await waitFor(() => expect(mockGenerateSmartInsight).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(mockStreamSmartInsight).toHaveBeenCalledTimes(2))
 
-    const secondCall = mockGenerateSmartInsight.mock.calls[1][0]
+    const secondCall = mockStreamSmartInsight.mock.calls[1][0]
     expect(secondCall.clarification_response).toEqual({
       type: 'facility',
       selected: '1364220978822205', // raw value, not the label
@@ -320,9 +334,8 @@ describe('Analyst — clarification flow', () => {
   })
 
   it('re-enables buttons when the clarification request fails', async () => {
-    mockGenerateSmartInsight
-      .mockResolvedValueOnce(FACILITY_CLARIFICATION_RESPONSE as any)
-      .mockRejectedValueOnce(new Error('Network error'))
+    mockStreamClarification(FACILITY_CLARIFICATION_RESPONSE)
+    mockStreamSmartInsight.mockRejectedValueOnce(new Error('Network error'))
 
     const user = userEvent.setup()
     renderAnalyst()
