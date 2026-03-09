@@ -149,10 +149,13 @@ if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
   for svc in "${SERVICES_TO_UPDATE[@]}"; do
     echo "--- Deploying: $svc ---"
     # Preserve current desired count so deploy doesn't reset scaling
-    CURRENT_COUNT=$(aws ecs describe-services --cluster $CLUSTER --services "$svc" --region $REGION --query 'services[0].desiredCount' --output text 2>/dev/null || echo "")
+    CURRENT_COUNT=$(aws ecs describe-services --cluster $CLUSTER --services "$svc" --region $REGION --query 'services[0].desiredCount' --output text 2>&1 || echo "")
+    echo "    Current desired count for $svc: $CURRENT_COUNT"
     DESIRED_COUNT_ARG=""
-    if [[ -n "$CURRENT_COUNT" && "$CURRENT_COUNT" != "None" ]]; then
+    if [[ -n "$CURRENT_COUNT" && "$CURRENT_COUNT" != "None" && "$CURRENT_COUNT" =~ ^[0-9]+$ ]]; then
       DESIRED_COUNT_ARG="--desired-count $CURRENT_COUNT"
+    else
+      echo "    WARNING: Could not determine desired count, not passing --desired-count"
     fi
     TASK_DEF_ARG=""
     if [[ "$svc" == *"backend"* && -n "$BACKEND_TASK_DEF" ]]; then

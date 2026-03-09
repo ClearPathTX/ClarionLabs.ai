@@ -1600,9 +1600,15 @@ class AutoDialerService:
         if stuck_count > 0:
             logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
 
-        if self._state.status == DialerStatus.RUNNING:
+        # Only skip if dialer is truly running (status + live loop task)
+        loop_alive = self._dialing_task is not None and not self._dialing_task.done()
+        if self._state.status == DialerStatus.RUNNING and loop_alive:
             logger.warning("Dialer already running")
             return self._state
+        # If status says RUNNING but loop is dead, reset and allow restart
+        if self._state.status == DialerStatus.RUNNING and not loop_alive:
+            logger.warning(f"Dialer status was RUNNING but loop is dead — allowing restart")
+            self._state.status = DialerStatus.STOPPED
 
         # Reload facility assignments from database to get latest changes
         # This ensures that facilities assigned after the service was created are visible
@@ -1644,7 +1650,10 @@ class AutoDialerService:
                 self._rep_id, self._rep_name,
                 self._organization_id, self._session_db_id,
             )
-            self._store.try_claim_session(self._rep_id, self._instance_id)
+            # Force-release any stale lease from a previous instance before claiming
+            self._store.force_release_session(self._rep_id)
+            if not self._store.try_claim_session(self._rep_id, self._instance_id):
+                logger.error(f"[REDIS] Failed to claim session for rep {self._rep_id} even after force-release")
             self._store.set_config(self._rep_id, self._config)
             # Write initial state to Redis (source of truth)
             self._store.update_state_fields(
@@ -1675,6 +1684,7 @@ class AutoDialerService:
         """Stop the auto-dialer completely."""
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
+        self._state.rep_available = True
 
         # Cancel dialing task
         if self._dialing_task:
@@ -1685,15 +1695,15 @@ class AutoDialerService:
         self._last_called_lead_id = None
         self._last_call_time = None
 
-        # Write stopped state to Redis, then release and cleanup
+        # Write stopped state to Redis (keep state hash so polls see STOPPED)
         if self._rep_id:
             self._store.update_state_fields(
                 self._rep_id,
                 status=DialerStatus.STOPPED,
                 is_paused=False,
+                rep_available=True,
             )
-            self._store.release_session(self._rep_id, self._instance_id)
-            self._store.cleanup_session(self._rep_id)
+            self._store.force_release_session(self._rep_id)
         # Sync to database and broadcast status
         self._sync_session_to_db()
         await self._broadcast_status_update("rep_dialer_stopped")
@@ -1724,7 +1734,12 @@ class AutoDialerService:
         return self._state
 
     async def resume(self) -> DialerState:
-        """Resume the dialer."""
+        """Resume the dialer from PAUSED state. If stopped, use start() instead."""
+        # If dialer is stopped (no active dialing loop), reject resume
+        if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
+            logger.warning(f"Cannot resume: dialer is stopped (use start instead)")
+            return self._state
+
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
@@ -1820,6 +1835,12 @@ class AutoDialerService:
                     r_state = loop_data["state"]
                     r_meta = loop_data["meta"]
                     active_count = loop_data["active_count"]
+                    # Check if another task set status to STOPPED via Redis
+                    redis_status = r_state.get("status", "")
+                    if redis_status.lower() == "stopped":
+                        logger.info(f"[DIALER] Redis status is STOPPED for rep {self._rep_id} — exiting loop")
+                        self._state.status = DialerStatus.STOPPED
+                        break
                     is_paused = r_state.get("is_paused") == "1"
                     rep_available = r_state.get("rep_available", "1") == "1"
                     awaiting = r_meta.get("awaiting_decision") in ("1", "True")
@@ -2155,8 +2176,8 @@ class AutoDialerService:
                     RepAnalyticsService.create_call_attempt(
                         call_sid=call.sid,
                         lead_id=int(lead.id) if str(lead.id).isdigit() else None,
-                        rep_id=self.rep_id,
-                        session_id=self.session_id,
+                        rep_id=self._rep_id,
+                        session_id=self._session_db_id,
                         from_number=from_number,
                         to_number=lead.phone_number,
                         lead_name=lead.name if hasattr(lead, 'name') else None,
@@ -2853,7 +2874,7 @@ class AutoDialerService:
             logger.error(f"[CTM] Failed to store pending transfer: {e}")
 
         # Say transfer message to lead, then dial CTM directly
-        response.say("Hello, transferring.", voice="Polly.Joanna")
+        response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
 
         # Dial CTM with the lead's phone number as caller ID
         from twilio.twiml.voice_response import Dial

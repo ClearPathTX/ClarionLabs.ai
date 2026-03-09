@@ -15,6 +15,7 @@ export const SaaSRegister = () => {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const canceled = searchParams.get('canceled') === 'true'
+  const invitationToken = searchParams.get('invitation_token')
 
   const [step, setStep] = useState<Step>('account')
 
@@ -63,7 +64,7 @@ export const SaaSRegister = () => {
       newErrors.confirmPassword = 'Passwords do not match'
     }
 
-    if (!formData.companyName) {
+    if (!invitationToken && !formData.companyName) {
       newErrors.companyName = 'Company name is required'
     }
 
@@ -91,8 +92,16 @@ export const SaaSRegister = () => {
         password: formData.password,
         company_name: formData.companyName,
         first_name: formData.firstName,
-        last_name: formData.lastName
+        last_name: formData.lastName,
+        ...(invitationToken ? { invitation_token: invitationToken } : {})
       })
+
+      if (invitationToken) {
+        // Invitation users skip pricing — they join an existing org
+        setShowSplash(true)
+        setTimeout(() => navigate('/saas/dashboard'), 2500)
+        return
+      }
 
       setStep('pricing')
     } catch (error) {
@@ -190,7 +199,7 @@ export const SaaSRegister = () => {
               />
             </div>
             <h1 className="text-3xl font-bold mb-2 gradient-text">
-              {step === 'account' && 'Create Your Account'}
+              {step === 'account' && (invitationToken ? 'Join Your Team' : 'Create Your Account')}
               {step === 'pricing' && 'Choose Your Plan'}
             </h1>
             <p className="text-gray-400 text-sm flex items-center justify-center gap-2">
@@ -200,8 +209,8 @@ export const SaaSRegister = () => {
             </p>
           </div>
 
-          {/* Step Indicator */}
-          <div className="flex justify-center mb-8">
+          {/* Step Indicator — hidden for invitation flow */}
+          {!invitationToken && <div className="flex justify-center mb-8">
             <div className="flex items-center gap-2">
               <div className={`flex items-center justify-center w-10 h-10 rounded-full border-2 transition-all ${
                 step === 'account'
@@ -219,7 +228,7 @@ export const SaaSRegister = () => {
                 <CreditCard className="w-5 h-5" />
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Canceled notification */}
           {canceled && step === 'account' && (
@@ -259,20 +268,22 @@ export const SaaSRegister = () => {
                   />
                 </div>
 
-                {/* Company */}
-                <div className="relative">
-                  <Building2 className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
-                  <Input
-                    label="Company Name"
-                    type="text"
-                    name="companyName"
-                    placeholder="Acme Marketing Inc"
-                    value={formData.companyName}
-                    onChange={handleChange}
-                    error={errors.companyName}
-                    className="pl-9"
-                  />
-                </div>
+                {/* Company — hidden when joining via invitation */}
+                {!invitationToken && (
+                  <div className="relative">
+                    <Building2 className="absolute left-3 top-9 h-4 w-4 text-gray-500" />
+                    <Input
+                      label="Company Name"
+                      type="text"
+                      name="companyName"
+                      placeholder="Acme Marketing Inc"
+                      value={formData.companyName}
+                      onChange={handleChange}
+                      error={errors.companyName}
+                      className="pl-9"
+                    />
+                  </div>
+                )}
 
                 {/* Email */}
                 <div className="relative">
@@ -325,7 +336,7 @@ export const SaaSRegister = () => {
                 <Button type="submit" variant="glow" className="w-full !mt-6" isLoading={isLoading}>
                   {isLoading ? 'Creating Account...' : (
                     <span className="flex items-center justify-center gap-2">
-                      Continue <ArrowRight className="w-4 h-4" />
+                      {invitationToken ? 'Join Team' : 'Continue'} <ArrowRight className="w-4 h-4" />
                     </span>
                   )}
                 </Button>

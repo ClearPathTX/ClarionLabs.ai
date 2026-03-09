@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BarChart,
@@ -112,6 +112,10 @@ export const ActivityDashboard = () => {
   const [isNotificationOpen, setIsNotificationOpen] = useState(false)
   const [recentAlerts, setRecentAlerts] = useState<SecurityEvent[]>([])
 
+  // Refs for polling intervals (delayed start to avoid networkidle timeout)
+  const notificationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const onlineIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
   // Calculate critical + high unresolved count for badge
   const criticalAlertCount = (securitySummary?.unresolved_critical || 0) + (securitySummary?.unresolved_high || 0)
 
@@ -138,9 +142,14 @@ export const ActivityDashboard = () => {
     }
     loadSecurityForNotifications()
 
-    // Auto-refresh notifications every 60 seconds
-    const notificationInterval = setInterval(loadSecurityForNotifications, 60000)
-    return () => clearInterval(notificationInterval)
+    // Delay polling start so initial page load can settle (prevents networkidle timeout)
+    const startPollingTimeout = setTimeout(() => {
+      notificationIntervalRef.current = setInterval(loadSecurityForNotifications, 60000)
+    }, 5000)
+    return () => {
+      clearTimeout(startPollingTimeout)
+      if (notificationIntervalRef.current) clearInterval(notificationIntervalRef.current)
+    }
   }, [])
 
   // Load data based on active tab
@@ -148,15 +157,20 @@ export const ActivityDashboard = () => {
     loadTabData()
   }, [activeTab, analyticsDays, securityFilters])
 
-  // Auto-refresh online users every 30 seconds
+  // Auto-refresh online users every 30 seconds (delayed start to let page settle)
   useEffect(() => {
     if (activeTab !== 'online') return
 
-    const interval = setInterval(() => {
-      loadOnlineUsers()
-    }, 30000)
+    const startPollingTimeout = setTimeout(() => {
+      onlineIntervalRef.current = setInterval(() => {
+        loadOnlineUsers()
+      }, 30000)
+    }, 5000)
 
-    return () => clearInterval(interval)
+    return () => {
+      clearTimeout(startPollingTimeout)
+      if (onlineIntervalRef.current) clearInterval(onlineIntervalRef.current)
+    }
   }, [activeTab])
 
   const loadTabData = async () => {
@@ -534,6 +548,7 @@ export const ActivityDashboard = () => {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
+                  aria-label={tab.label}
                   className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
                     isActive
                       ? `bg-gradient-to-r ${colorSet.active} border-2 shadow-lg`

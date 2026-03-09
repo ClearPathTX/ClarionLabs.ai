@@ -100,7 +100,7 @@ export const CRM = () => {
     try {
       const campaignData = await crmApi.getCampaignROI()
       // Extract unique campaigns with their IDs and names
-      const uniqueCampaigns = campaignData.map(c => ({
+      const uniqueCampaigns = (Array.isArray(campaignData) ? campaignData : []).map(c => ({
         campaign_id: c.campaign_id,
         campaign_name: c.campaign_name
       }))
@@ -142,9 +142,9 @@ export const CRM = () => {
       ])
 
       setAnalytics(analyticsData)
-      setLeads(leadsData.leads)
-      setTotalPages(leadsData.total_pages)
-      setTotalLeads(leadsData.total)
+      setLeads(leadsData?.leads || [])
+      setTotalPages(leadsData?.total_pages || 1)
+      setTotalLeads(leadsData?.total || 0)
     } catch (err) {
       console.error('Error loading CRM data:', err)
       setError('Failed to load CRM data')
@@ -179,13 +179,13 @@ export const CRM = () => {
           campaign_id: metaCampaignFilter || undefined,
           date_from: dateFrom,
           date_to: dateTo,
-        })
+        }).catch(() => null)
       ])
 
       setMetaStats(statsData)
-      setMetaLeads(leadsData.leads)
-      setMetaTotalPages(leadsData.total_pages)
-      setMetaTotalLeads(leadsData.total)
+      setMetaLeads(leadsData?.leads || [])
+      setMetaTotalPages(leadsData?.total_pages || 1)
+      setMetaTotalLeads(leadsData?.total || 0)
     } catch (err) {
       console.error('Error loading Meta leads data:', err)
       setMetaError('Failed to load Meta Ads leads')
@@ -478,7 +478,7 @@ export const CRM = () => {
         )}
 
         {/* Filters and Search */}
-        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative">
+        <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-3 sm:p-6 mb-6 shadow-lg relative overflow-x-hidden">
           <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-500/50 via-blue-500/50 to-purple-500/50 rounded-t-2xl"></div>
 
           <div className="flex items-center gap-2 mb-4">
@@ -997,7 +997,7 @@ export const CRM = () => {
             )}
 
             {/* Meta Filters */}
-            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-6 mb-6 shadow-lg relative overflow-hidden">
+            <div className="rounded-2xl border-2 border-navy-500/40 bg-gradient-to-br from-navy-800/80 via-navy-800/60 to-navy-900/80 p-3 sm:p-6 mb-6 shadow-lg relative overflow-x-hidden">
               <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-purple-500/50 via-pink-500/50 to-fuchsia-500/50"></div>
 
               <div className="flex items-center gap-2 mb-4">

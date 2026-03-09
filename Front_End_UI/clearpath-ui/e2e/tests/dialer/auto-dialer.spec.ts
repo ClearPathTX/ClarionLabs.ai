@@ -3,7 +3,8 @@ import { test, expect } from '../../fixtures/auth.fixture';
 test.describe('Auto Dialer', () => {
   test('renders dialer page with lead status filters', async ({ authedPage }) => {
     await authedPage.goto('/auto-dialer');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     // Status filter options should be present
     await expect(authedPage.getByText('All Leads').first()).toBeVisible({ timeout: 5000 });
@@ -11,7 +12,8 @@ test.describe('Auto Dialer', () => {
 
   test('dialer controls are present', async ({ authedPage }) => {
     await authedPage.goto('/auto-dialer');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     // The auto dialer page should render interactive controls for managing calls
     // Check for Start/Play button, or tab navigation (Calls, History, Leads, etc.)
@@ -34,7 +36,8 @@ test.describe('Auto Dialer', () => {
 
   test('lead list renders with data from API', async ({ authedPage }) => {
     await authedPage.goto('/auto-dialer');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     // Meta lead names from mock data
     const alexText = authedPage.getByText('Alex Turner');
@@ -50,7 +53,8 @@ test.describe('Auto Dialer', () => {
     test.skip(!isMobile, 'Mobile-only test');
 
     await authedPage.goto('/auto-dialer');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     const buttons = await authedPage.locator('button:visible').all();
     const undersizedButtons: string[] = [];
