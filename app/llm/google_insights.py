@@ -1160,6 +1160,16 @@ search_term_analysis
                     f"Explain that Google Ads data typically syncs within a few hours after the day ends.\n"
                     f"Suggest they check back later or ask about a confirmed past date range."
                 )
+            # Keyword status behavioral rule — always inject so Claude never acts on PAUSED/REMOVED keywords
+            smart_system_prompt += (
+                "\n\n## ⚠️ KEYWORD STATUS RULES — MANDATORY\n"
+                "Each keyword in the data includes a [STATUS] tag: ENABLED, PAUSED, or REMOVED.\n"
+                "- ENABLED: actively running. Only recommend pausing, bidding changes, or optimization for these.\n"
+                "- PAUSED: already stopped by the advertiser. Do NOT recommend pausing, enabling, or modifying these.\n"
+                "- REMOVED: deleted. Do NOT reference these in recommendations.\n"
+                "- Quality score analysis references ENABLED keywords only (Google stops updating QS when paused).\n"
+                "- When asked 'which keywords are wasting money' or similar, report ENABLED zero-conversion keywords only."
+            )
             if campaign_perf:
                 enabled = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "ENABLED"]
                 paused = [c["campaign_name"] for c in campaign_perf if c.get("campaign_status") == "PAUSED"]
