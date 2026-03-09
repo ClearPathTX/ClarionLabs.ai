@@ -1148,12 +1148,13 @@ search_term_analysis
                 }
             }
 
-            # 12a. Wire DataBudget truncation warnings into context so llm_service injects them for Claude
-            data_budget = comprehensive_data.get('_data_budget')
-            if data_budget:
-                truncation_notes = data_budget.get_truncation_warnings()
-                if truncation_notes:
-                    context['data_truncation_notes'] = truncation_notes
+            # Wire DataBudget truncation warnings into Claude's context so it knows
+            # it's seeing a sample of the full dataset, not all available data.
+            _budget = comprehensive_data.get('_data_budget')
+            _truncation_warnings = _budget.get_truncation_warnings() if _budget else []
+            if _truncation_warnings:
+                context['data_truncation_notes'] = _truncation_warnings
+                logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into context")
 
             # 12b. Build campaign status note for the system prompt
             campaign_perf = comprehensive_data.get("campaign_performance", [])
@@ -1345,6 +1346,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 "context_memory": ConversationContextExtractor.build_data_summary(comprehensive_data),
                 "data_freshness": data_freshness,
+                "truncation_warnings": _truncation_warnings,
             }
 
             return {
@@ -1644,12 +1646,12 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 }
             }
 
-            # Wire DataBudget truncation warnings into context so llm_service injects them for Claude
-            data_budget = comprehensive_data.get('_data_budget')
-            if data_budget:
-                truncation_notes = data_budget.get_truncation_warnings()
-                if truncation_notes:
-                    context['data_truncation_notes'] = truncation_notes
+            # Wire DataBudget truncation warnings into Claude's context
+            _budget = comprehensive_data.get('_data_budget')
+            _truncation_warnings = _budget.get_truncation_warnings() if _budget else []
+            if _truncation_warnings:
+                context['data_truncation_notes'] = _truncation_warnings
+                logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into stream context")
 
             # Build system prompt additions
             campaign_perf = comprehensive_data.get("campaign_performance", [])
@@ -1800,6 +1802,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 "context_memory": ConversationContextExtractor.build_data_summary(comprehensive_data),
                 "data_freshness": data_freshness,
+                "truncation_warnings": _truncation_warnings,
             }
 
             # Yield data_summary first so the frontend can render metadata immediately

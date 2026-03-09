@@ -283,12 +283,23 @@ class EnhancedDataFetcher(
                 limit=50
             )
 
-        # Record actual data sizes for budget tracking
+        # Record actual data sizes for budget tracking.
+        # search_term_performance is already recorded above with total_available — skip it.
+        _already_recorded = {'search_term_performance'}
         for source_name, source_data in result.items():
-            if source_name == 'summary':
+            if source_name in ('summary', *_already_recorded):
                 continue
             if isinstance(source_data, list):
-                data_budget.record_actual(source_name, len(source_data))
+                row_count = len(source_data)
+                # If this source was explicitly budgeted and we hit the row limit exactly,
+                # it's almost certainly truncated — flag it so Claude gets a scope warning.
+                # Use sentinel -1 (exact total unknown) rather than row_count+1, which
+                # would generate a misleading "Showing X of X+1" message.
+                sb = data_budget.sources.get(source_name)
+                if sb and row_count >= sb.row_limit:
+                    data_budget.record_actual(source_name, row_count, -1)
+                else:
+                    data_budget.record_actual(source_name, row_count)
             elif isinstance(source_data, dict):
                 # call_data, crm_data return dicts — estimate row count from inner lists
                 inner_rows = source_data.get('total_calls', len(source_data))

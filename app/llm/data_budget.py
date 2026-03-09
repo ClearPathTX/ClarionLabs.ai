@@ -229,7 +229,9 @@ class DataBudget:
         Args:
             source_name: Name of the data source
             row_count: Number of rows actually returned
-            total_available: Total rows that matched before limiting (for truncation warning)
+            total_available: Total rows that matched before limiting (for truncation warning).
+                Pass -1 when the row limit was hit but the exact DB total is unknown —
+                generates an "at limit" warning without fabricating a count.
         """
         sb = self.sources.get(source_name)
         if not sb:
@@ -242,7 +244,16 @@ class DataBudget:
         if total_available > 0:
             self._original_counts[source_name] = total_available
 
-        if total_available > row_count:
+        if total_available == -1:
+            # Hit the row limit but exact DB total is unknown (no COUNT query performed).
+            # Flag as truncated with an honest message rather than fabricating a count.
+            sb.truncated = True
+            sb.truncation_message = (
+                f"Showing top {row_count:,} {_source_display_name(source_name)} by cost "
+                f"(row limit reached — more may exist). "
+                f"Ask for more detail on specific items."
+            )
+        elif total_available > row_count:
             sb.truncated = True
             sb.truncation_message = (
                 f"Showing top {row_count:,} of {total_available:,} "
