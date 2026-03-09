@@ -55,11 +55,11 @@ const visualPages = [
 
 for (const { name, path } of visualPages) {
   test(`visual regression: ${name}`, async ({ stablePage }) => {
-    await stablePage.goto(path);
-    await stablePage.waitForLoadState('networkidle');
+    // Use domcontentloaded for goto — 'load' can hang when API proxy is unreachable
+    await stablePage.goto(path, { waitUntil: 'domcontentloaded' });
 
-    // Extra wait for any rendering to settle
-    await stablePage.waitForTimeout(500);
+    // Wait for rendering to settle (networkidle is unreliable with polling pages)
+    await stablePage.waitForTimeout(1500);
 
     await expect(stablePage).toHaveScreenshot(`${name}.png`, {
       maxDiffPixelRatio: 0.02,

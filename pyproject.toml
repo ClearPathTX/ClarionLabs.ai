@@ -59,6 +59,7 @@ stripe = ">=7.0.0"
 paramiko = ">=3.0.0"
 locust = "^2.43.3"
 prometheus-client = ">=0.21.0,<1.0.0"
+sentry-sdk = {extras = ["fastapi", "celery", "sqlalchemy", "loguru"], version = ">=2.0.0"}
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

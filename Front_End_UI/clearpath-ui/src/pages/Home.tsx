@@ -315,6 +315,8 @@ export const Home = () => {
         onClick={() => navigate(module.path)}
         role="button"
         tabIndex={0}
+        aria-label={module.title}
+        data-module-id={module.id}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             navigate(module.path)
@@ -322,7 +324,7 @@ export const Home = () => {
         }}
       >
         {/* Hexagon container */}
-        <div className="relative w-44 h-48 transition-transform duration-300 group-hover:scale-105">
+        <div className="relative w-36 sm:w-44 h-40 sm:h-48 transition-transform duration-300 group-hover:scale-105">
           {/* Outer glow on hover */}
           <div
             className={`absolute inset-0 bg-gradient-to-br ${module.gradient} opacity-0 group-hover:opacity-30 blur-xl transition-opacity duration-300`}
@@ -377,6 +379,8 @@ export const Home = () => {
         onClick={() => navigate(module.path)}
         role="button"
         tabIndex={0}
+        aria-label={module.title}
+        data-module-id={module.id}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             navigate(module.path)
@@ -539,7 +543,7 @@ export const Home = () => {
               </div>
 
               {/* Honeycomb row */}
-              <div className="flex flex-wrap justify-center gap-4 md:gap-2">
+              <div className="flex flex-wrap justify-center gap-2 sm:gap-4 md:gap-2">
                 {category.modules.map((module) => (
                   <HexCard
                     key={module.id}

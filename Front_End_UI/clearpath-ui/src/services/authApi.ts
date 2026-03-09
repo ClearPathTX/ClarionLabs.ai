@@ -191,7 +191,7 @@ class AuthApiService {
    */
   isAdmin(): boolean {
     const user = this.getUser()
-    return user?.role === 'admin'
+    return user?.role === 'admin' || user?.role === 'owner'
   }
 
   /**

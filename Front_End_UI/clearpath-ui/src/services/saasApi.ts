@@ -20,6 +20,7 @@ export interface SaaSUser {
   first_name?: string
   last_name?: string
   full_name?: string
+  role?: 'owner' | 'admin' | 'member' | 'viewer'
   subscription_tier: 'free' | 'standard' | 'internal'
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
@@ -79,6 +80,7 @@ export interface SaaSRegisterRequest {
   company_name: string
   first_name: string
   last_name: string
+  invitation_token?: string
 }
 
 export interface CTMConnectionRequest {
@@ -347,6 +349,9 @@ class SaaSApiService {
       this.setRefreshToken(result.refresh_token)
     }
 
+    // Fetch and cache user profile (including role) immediately after registration
+    await this.getProfile().catch(() => {})
+
     return result
   }
 
@@ -371,6 +376,9 @@ class SaaSApiService {
       this.setRefreshToken(result.refresh_token)
     }
 
+    // Fetch and cache user profile (including role) immediately after login
+    await this.getProfile().catch(() => {})
+
     return result
   }
 
@@ -387,6 +395,24 @@ class SaaSApiService {
     const user = await response.json()
     this.setUser(user)
     return user
+  }
+
+  /**
+   * Verify email address using token from verification email.
+   */
+  async verifyEmail(token: string): Promise<{ message: string; verified: boolean }> {
+    const response = await apiFetch(`${SAAS_BASE_URL}/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Verification failed' }))
+      throw new Error(error.detail || 'Verification failed')
+    }
+
+    return response.json()
   }
 
   /**
@@ -1207,11 +1233,21 @@ class SaaSApiService {
     const userStr = localStorage.getItem(this.userKey)
     if (!userStr) return null
     try {
-      return JSON.parse(userStr)
+      const user = JSON.parse(userStr)
+      // Auto-refresh profile if role is missing (stale cache from pre-role deploy)
+      if (user && !user.role && this.getToken() && !this._refreshingProfile) {
+        this._refreshingProfile = true
+        this.getProfile()
+          .then(() => { this._refreshingProfile = false })
+          .catch(() => { this._refreshingProfile = false })
+      }
+      return user
     } catch {
       return null
     }
   }
+
+  private _refreshingProfile = false
 
   setUser(user: SaaSUser): void {
     localStorage.setItem(this.userKey, JSON.stringify(user))
