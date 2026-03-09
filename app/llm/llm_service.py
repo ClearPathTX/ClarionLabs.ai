@@ -998,6 +998,10 @@ class ClaudeService:
 
                 # Pre-compute QS-bucketed totals — prevents Claude arithmetic errors on QS filtering
                 qs_buckets: dict = {}
+                null_qs_count = 0
+                null_qs_spend = 0.0
+                null_qs_conv = 0.0
+                null_qs_clicks = 0
                 for kw in keywords:
                     qs = kw.get('quality_score')
                     if qs is not None:
@@ -1008,10 +1012,19 @@ class ClaudeService:
                         qs_buckets[bucket]['spend'] += kw.get('cost', 0)
                         qs_buckets[bucket]['conv'] += kw.get('conversions', 0)
                         qs_buckets[bucket]['clicks'] += kw.get('clicks', 0)
-                if qs_buckets:
+                    else:
+                        null_qs_count += 1
+                        null_qs_spend += kw.get('cost', 0)
+                        null_qs_conv += kw.get('conversions', 0)
+                        null_qs_clicks += kw.get('clicks', 0)
+                if qs_buckets or null_qs_count > 0:
                     total_kw_count = len(keywords)
+                    scored_count = sum(b['count'] for b in qs_buckets.values())
+                    null_pct = (null_qs_count / total_kw_count * 100) if total_kw_count > 0 else 0
                     context_parts.append(
-                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — computed from ALL {total_kw_count} keywords.\n"
+                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — {scored_count} of {total_kw_count} keywords "
+                        f"have a quality score ({100 - null_pct:.0f}%). {null_qs_count} keywords ({null_pct:.0f}%) "
+                        f"have no quality score (paused, low impressions, or non-search network).\n"
                         f"⚠️ USE THESE EXACT NUMBERS. Do NOT re-count or re-sum from the sample tables below.\n"
                         f"⚠️ The keyword tables below are TOP-N SAMPLES only and do NOT represent the full set.\n"
                     )
@@ -1020,6 +1033,11 @@ class ClaudeService:
                         context_parts.append(
                             f"  QS {qs_val}: {b['count']} keywords, ${b['spend']:.2f} spend, "
                             f"{b['conv']:.1f} conv, {b['clicks']} clicks\n"
+                        )
+                    if null_qs_count > 0:
+                        context_parts.append(
+                            f"  NO QS: {null_qs_count} keywords (paused/no impressions), "
+                            f"${null_qs_spend:.2f} spend, {null_qs_conv:.1f} conv, {null_qs_clicks} clicks\n"
                         )
                     context_parts.append("\n")
 

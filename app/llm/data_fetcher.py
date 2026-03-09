@@ -437,5 +437,8 @@ class EnhancedDataFetcher(
             quality_scores = [k['quality_score'] for k in keywords if k['quality_score']]
             if quality_scores:
                 summary['avg_quality_score'] = round(sum(quality_scores) / len(quality_scores), 1)
+            missing_qs = len(keywords) - len(quality_scores)
+            if missing_qs > 0:
+                summary['keywords_missing_quality_score'] = missing_qs
 
         return summary
