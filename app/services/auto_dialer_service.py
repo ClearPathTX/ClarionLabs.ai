@@ -3538,12 +3538,23 @@ class AutoDialerService:
     # =========================================================================
 
     def get_recent_calls(self, limit: int = 50) -> List[DialerCall]:
-        """Get recent call history from Redis."""
-        if self._rep_id:
-            try:
-                return self._store.get_call_history(self._rep_id, limit=limit)
-            except Exception as e:
-                logger.warning(f"[REDIS] Failed to get call history for rep {self._rep_id}: {e}")
+        """Get active calls + recent call history from Redis."""
+        if not self._rep_id:
+            return []
+        try:
+            # Active calls first (dialing/in-progress), then completed history
+            active = self._store.get_all_active_calls(self._rep_id)
+            history = self._store.get_call_history(self._rep_id, limit=limit)
+            # Deduplicate by call_sid (active calls take precedence)
+            seen = {c.call_sid for c in active}
+            combined = list(active)
+            for c in history:
+                if c.call_sid not in seen:
+                    combined.append(c)
+                    seen.add(c.call_sid)
+            return combined[:limit]
+        except Exception as e:
+            logger.warning(f"[REDIS] Failed to get calls for rep {self._rep_id}: {e}")
         return []
 
     def get_stats(self) -> Dict[str, Any]:

@@ -408,6 +408,26 @@ class DialerRedisStore:
             return self._safe("get_active_calls_count", 0)
         return self.client.scard(_session_key(rep_id, "active_calls")) or 0
 
+    def get_all_active_calls(self, rep_id: int) -> List[DialerCall]:
+        """Get all active DialerCall objects for a rep (for /my/calls endpoint)."""
+        if not self.client:
+            return self._safe("get_all_active_calls", [])
+        sids = self.client.smembers(_session_key(rep_id, "active_calls"))
+        if not sids:
+            return []
+        pipe = self.client.pipeline()
+        for sid in sids:
+            pipe.hget(_call_key(sid), "call_json")
+        results = pipe.execute()
+        calls = []
+        for raw in results:
+            if raw:
+                try:
+                    calls.append(DialerCall.model_validate_json(raw))
+                except Exception:
+                    continue
+        return calls
+
     def get_lead_for_call(self, rep_id: int, lead_id: str) -> Optional[DialerLead]:
         """Get the DialerLead associated with an active call."""
         if not self.client:

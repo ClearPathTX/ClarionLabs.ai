@@ -158,7 +158,7 @@ class DialerCall(BaseModel):
 class DialerConfig(BaseModel):
     """Configuration for the auto-dialer."""
     # Message to play when call is answered
-    transfer_message: str = "This is Forward Recovery. Please hold while I transfer you to a live representative."
+    transfer_message: str = "This is a substance abuse and Mental health program connecting you to an agent now."
 
     # Rep phone number - where to transfer answered calls
     rep_phone_number: str = "+18447079193"  # Required: Rep's phone to receive transfers
