@@ -586,7 +586,7 @@ class ClaudeService:
         # Check for Google Ads summary (existing behavior - for non-cross-platform queries)
         elif "summary" in context_data and "meta_data" not in context_data:
             summary = context_data["summary"]
-            campaign_perf = context_data.get("campaign_performance") or context_data.get("google_ads_data") or []
+            campaign_perf = context_data.get("campaign_performance") or context_data.get("ad_group_performance") or []
 
             context_parts.append("=" * 80 + "\n")
             context_parts.append("📊 KEY METRICS - USE THESE EXACT VALUES IN YOUR RESPONSE\n")
@@ -1171,17 +1171,15 @@ class ClaudeService:
                     context_parts.append("\n")
 
         # Add campaign/ad group details if present
-        # IMPORTANT: Prioritize google_ads_data if it contains ad group data (has ad_group_id)
+        # Prioritize ad_group_performance for drill-downs; fall back to campaign_performance
         campaign_data = None
-        google_ads_data = context_data.get("google_ads_data")
+        ad_group_data = context_data.get("ad_group_performance")
         campaign_performance_data = context_data.get("campaign_performance")
 
-        # Check if google_ads_data contains ad group level data
-        if google_ads_data and len(google_ads_data) > 0 and 'ad_group_id' in google_ads_data[0]:
-            campaign_data = google_ads_data  # Use ad group data
+        if ad_group_data and len(ad_group_data) > 0:
+            campaign_data = ad_group_data  # Ad group drill-down
         else:
-            # Otherwise use campaign performance or google_ads_data (campaign level)
-            campaign_data = campaign_performance_data or google_ads_data
+            campaign_data = campaign_performance_data
 
         if campaign_data:
             # Check if this is ad group data (has ad_group_id) or campaign data

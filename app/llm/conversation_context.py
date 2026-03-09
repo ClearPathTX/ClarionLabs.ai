@@ -549,7 +549,7 @@ class ConversationContextExtractor:
         summary: Dict[str, Any] = {}
 
         # Campaign names shown
-        for key in ("campaign_performance", "google_ads_data"):
+        for key in ("campaign_performance", "ad_group_performance"):
             if key in comprehensive_data and comprehensive_data[key]:
                 campaigns = comprehensive_data[key]
                 if isinstance(campaigns, list):

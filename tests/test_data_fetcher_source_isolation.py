@@ -1,15 +1,14 @@
 """
-Test Suite: EnhancedDataFetcher — Source Isolation Fix (task 86e03kmbz)
+Test Suite: EnhancedDataFetcher — Source Isolation (google_ads_data → ad_group_performance)
 
 Validates that:
-  1. _determine_tables_needed() never returns google_ads_data for
-     performance/cost/roas/ctr/clicks/impressions metrics.
-  2. google_ads_data IS returned only for 'ad_groups' (drill-down use case).
-  3. fetch_comprehensive_data() does NOT call fetch_google_ads_data when
-     campaign_performance returns data (no dual-fetch, no conflicting costs).
-  4. The fallback still fires correctly when campaign_performance is empty.
+  1. _determine_tables_needed() never returns google_ads_data for any metrics.
+  2. ad_group_performance IS returned for 'ad_groups' (drill-down use case).
+  3. fetch_comprehensive_data() uses only cost_micros-exact sources
+     (campaign_performance + ad_group_performance); google_ads_data has been removed.
+  4. The fallback to ad_group_performance fires when campaign_performance is empty.
   5. _calculate_comprehensive_summary() uses campaign_performance cost
-     (cost_micros-exact) and not google_ads_data cost (avg_cpc×clicks-approx).
+     (cost_micros-exact) and falls back to ad_group_performance (also cost_micros-exact).
 """
 
 import pytest
@@ -43,17 +42,6 @@ _CAMPAIGN_PERF_ROW = {
     "optimization_score": 0.85,
 }
 
-_GOOGLE_ADS_ROW = {
-    "campaign_id": 1,
-    "campaign_name": "Forward Recovery | Search",
-    "impressions": 10_000,
-    "clicks": 500,
-    "cost": 2_300.00,          # approximate — avg_cpc × clicks (intentionally differs)
-    "conversions": 25.0,
-    "conversion_value": 5_000.0,
-    "ctr": 5.0,
-}
-
 _AD_GROUP_ROW = {
     "ad_group_id": 99,
     "ad_group_name": "Search | Rehab Services",
@@ -61,7 +49,7 @@ _AD_GROUP_ROW = {
     "campaign_name": "Forward Recovery | Search",
     "impressions": 5_000,
     "clicks": 250,
-    "cost": 1_250.00,
+    "cost": 1_250.00,          # exact — from cost_micros / 1_000_000
     "conversions": 12.0,
     "conversion_value": 2_400.0,
     "ctr": 5.0,
@@ -83,7 +71,7 @@ class TestDetermineTablesNeeded:
     def setup_method(self):
         self.fetcher = _make_fetcher()
 
-    # --- google_ads_data must NOT appear for spend/performance metrics ------
+    # --- google_ads_data must NOT appear for ANY metrics -------------------
 
     @pytest.mark.parametrize("metrics", [
         ["performance"],
@@ -130,26 +118,28 @@ class TestDetermineTablesNeeded:
                 f"Expected '{expected}' in default tables; got {tables}"
             )
 
-    # --- google_ads_data ONLY for ad_groups ---------------------------------
+    # --- ad_group_performance for ad_groups (not google_ads_data) -----------
 
-    def test_google_ads_data_included_for_ad_groups(self):
+    def test_ad_group_performance_included_for_ad_groups(self):
         tables = self.fetcher._determine_tables_needed(["ad_groups"])
-        assert "google_ads_data" in tables, (
-            f"google_ads_data must be fetched for ad_groups drill-down; got {tables}"
+        assert "ad_group_performance" in tables, (
+            f"ad_group_performance must be fetched for ad_groups drill-down; got {tables}"
         )
-        assert "ad_group_performance" in tables
+        assert "google_ads_data" not in tables, (
+            f"google_ads_data must NOT be in tables (removed); got {tables}"
+        )
 
     def test_google_ads_data_not_included_when_ad_groups_absent(self):
-        # Even a mixed query without 'ad_groups' should not pull google_ads_data
+        # Mixed query without 'ad_groups' must not include google_ads_data
         tables = self.fetcher._determine_tables_needed(["performance", "keywords", "calls"])
         assert "google_ads_data" not in tables, (
             f"google_ads_data should not appear without 'ad_groups'; got {tables}"
         )
 
-    def test_mixed_query_with_ad_groups_includes_google_ads_data(self):
-        # When 'ad_groups' is in the mix, google_ads_data is legitimately needed
+    def test_mixed_query_with_ad_groups_uses_ad_group_performance_not_google_ads_data(self):
         tables = self.fetcher._determine_tables_needed(["performance", "ad_groups"])
-        assert "google_ads_data" in tables
+        assert "ad_group_performance" in tables
+        assert "google_ads_data" not in tables
         assert "campaign_performance" in tables  # for exact summary costs
 
     # --- narrow intents skip base tables ------------------------------------
@@ -166,30 +156,28 @@ class TestDetermineTablesNeeded:
 
 
 # ===========================================================================
-# Section 2 — fetch_comprehensive_data() dual-fetch prevention
+# Section 2 — fetch_comprehensive_data() correct source usage
 # ===========================================================================
 
 class TestFetchComprehensiveDataNoDualFetch:
     """
-    Verifies fetch_comprehensive_data() never calls fetch_google_ads_data
-    when campaign_performance returns data (the core bug fix).
+    Verifies fetch_comprehensive_data() uses only cost_micros-exact sources.
+    google_ads_data has been removed from the pipeline.
     """
 
     def setup_method(self):
         self.fetcher = _make_fetcher()
 
     @pytest.mark.asyncio
-    async def test_no_google_ads_fetch_when_campaign_performance_has_data(self):
+    async def test_only_campaign_performance_returned_for_performance_query(self):
         """
-        Core regression test for task 86e03kmbz.
-        When campaign_performance returns data, fetch_google_ads_data must
-        NOT be called — eliminating the conflicting cost figures.
+        Core regression test.
+        When campaign_performance returns data, result must contain it and
+        must NOT include google_ads_data (removed from pipeline).
         """
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[_CAMPAIGN_PERF_ROW])),
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_GOOGLE_ADS_ROW])) as mock_gads,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch.object(self.fetcher, "fetch_crm_data",
@@ -203,58 +191,50 @@ class TestFetchComprehensiveDataNoDualFetch:
                 metrics_focus=["performance"],
             )
 
-        mock_gads.assert_not_called()
         assert "campaign_performance" in result
         assert result["campaign_performance"] == [_CAMPAIGN_PERF_ROW]
-        # google_ads_data must not be present — no contradictory cost figures
         assert "google_ads_data" not in result
 
     @pytest.mark.asyncio
-    async def test_no_google_ads_fetch_for_cost_query(self):
+    async def test_no_google_ads_data_for_cost_query(self):
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[_CAMPAIGN_PERF_ROW])),
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_GOOGLE_ADS_ROW])) as mock_gads,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch("app.llm.data_fetcher.cache_get", return_value=None),
             patch("app.llm.data_fetcher.cache_set"),
         ):
-            await self.fetcher.fetch_comprehensive_data(
+            result = await self.fetcher.fetch_comprehensive_data(
                 start_date=START, end_date=END, metrics_focus=["cost"]
             )
 
-        mock_gads.assert_not_called()
+        assert "google_ads_data" not in result
 
     @pytest.mark.asyncio
-    async def test_no_google_ads_fetch_for_roas_query(self):
+    async def test_no_google_ads_data_for_roas_query(self):
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[_CAMPAIGN_PERF_ROW])),
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_GOOGLE_ADS_ROW])) as mock_gads,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch("app.llm.data_fetcher.cache_get", return_value=None),
             patch("app.llm.data_fetcher.cache_set"),
         ):
-            await self.fetcher.fetch_comprehensive_data(
+            result = await self.fetcher.fetch_comprehensive_data(
                 start_date=START, end_date=END, metrics_focus=["roas"]
             )
 
-        mock_gads.assert_not_called()
+        assert "google_ads_data" not in result
 
     @pytest.mark.asyncio
-    async def test_google_ads_fetch_used_for_ad_groups(self):
-        """Ad-groups is the one legitimate use of google_ads_data."""
+    async def test_ad_group_performance_fetched_for_ad_groups_metric(self):
+        """ad_groups metric uses ad_group_performance (not the removed google_ads_data)."""
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[_CAMPAIGN_PERF_ROW])),
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_AD_GROUP_ROW])) as mock_gads,
             patch.object(self.fetcher, "fetch_ad_group_performance",
-                         new=AsyncMock(return_value=[])),
+                         new=AsyncMock(return_value=[_AD_GROUP_ROW])) as mock_ag,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch("app.llm.data_fetcher.cache_get", return_value=None),
@@ -264,20 +244,20 @@ class TestFetchComprehensiveDataNoDualFetch:
                 start_date=START, end_date=END, metrics_focus=["ad_groups"]
             )
 
-        mock_gads.assert_called_once()
-        assert "google_ads_data" in result
-        assert result["google_ads_data"] == [_AD_GROUP_ROW]
+        mock_ag.assert_called_once()
+        assert "ad_group_performance" in result
+        assert result["ad_group_performance"] == [_AD_GROUP_ROW]
+        assert "google_ads_data" not in result
 
 
 # ===========================================================================
-# Section 3 — Fallback still fires when campaign_performance is empty
+# Section 3 — Fallback fires when campaign_performance is empty
 # ===========================================================================
 
 class TestFetchComprehensiveDataFallback:
     """
-    Verifies the existing fallback path still works correctly:
-    when campaign_performance returns empty for a specific campaign_id filter,
-    google_ads_data is fetched as a fallback (not as a dual-source).
+    Verifies the fallback path: when campaign_performance returns empty for a
+    specific campaign_id filter, ad_group_performance is fetched as fallback.
     """
 
     def setup_method(self):
@@ -288,8 +268,8 @@ class TestFetchComprehensiveDataFallback:
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[])),        # empty — triggers fallback
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_GOOGLE_ADS_ROW])) as mock_gads,
+            patch.object(self.fetcher, "fetch_ad_group_performance",
+                         new=AsyncMock(return_value=[_AD_GROUP_ROW])) as mock_ag,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch.object(self.fetcher, "fetch_crm_data",
@@ -305,9 +285,10 @@ class TestFetchComprehensiveDataFallback:
             )
 
         # Fallback must have been called exactly once
-        mock_gads.assert_called_once()
-        assert "google_ads_data" in result
-        assert result["google_ads_data"] == [_GOOGLE_ADS_ROW]
+        mock_ag.assert_called_once()
+        assert "ad_group_performance" in result
+        assert result["ad_group_performance"] == [_AD_GROUP_ROW]
+        assert "google_ads_data" not in result
 
     @pytest.mark.asyncio
     async def test_fallback_not_triggered_without_campaign_ids_filter(self):
@@ -318,8 +299,8 @@ class TestFetchComprehensiveDataFallback:
         with (
             patch.object(self.fetcher, "fetch_campaign_performance",
                          new=AsyncMock(return_value=[])),
-            patch.object(self.fetcher, "fetch_google_ads_data",
-                         new=AsyncMock(return_value=[_GOOGLE_ADS_ROW])) as mock_gads,
+            patch.object(self.fetcher, "fetch_ad_group_performance",
+                         new=AsyncMock(return_value=[_AD_GROUP_ROW])) as mock_ag,
             patch.object(self.fetcher, "fetch_call_data",
                          new=AsyncMock(return_value={})),
             patch.object(self.fetcher, "fetch_crm_data",
@@ -334,7 +315,8 @@ class TestFetchComprehensiveDataFallback:
                 metrics_focus=["performance"],
             )
 
-        mock_gads.assert_not_called()
+        # Fallback must NOT fire when no campaign_ids filter is set
+        mock_ag.assert_not_called()
 
 
 # ===========================================================================
@@ -344,7 +326,7 @@ class TestFetchComprehensiveDataFallback:
 class TestCalculateComprehensiveSummaryCostSource:
     """
     Verifies the summary always takes cost from campaign_performance (exact)
-    and never silently uses google_ads_data (approximate) when both are present.
+    and falls back to ad_group_performance (also exact, cost_micros) when empty.
     """
 
     def setup_method(self):
@@ -352,13 +334,13 @@ class TestCalculateComprehensiveSummaryCostSource:
 
     def test_summary_uses_campaign_performance_cost_when_both_present(self):
         """
-        The core inconsistency: if both keys exist, summary must use
-        campaign_performance (cost_micros-exact = $2,500) not
-        google_ads_data (avg_cpc×clicks-approx = $2,300).
+        When both campaign_performance and ad_group_performance are present,
+        summary must use campaign_performance ($2,500 total) not
+        ad_group_performance ($1,250 — partial, one ad group only).
         """
         data = {
-            "campaign_performance": [_CAMPAIGN_PERF_ROW],   # cost = 2500.00 (exact)
-            "google_ads_data":      [_GOOGLE_ADS_ROW],       # cost = 2300.00 (approx)
+            "campaign_performance": [_CAMPAIGN_PERF_ROW],  # cost = 2500.00 (exact)
+            "ad_group_performance": [_AD_GROUP_ROW],        # cost = 1250.00 (partial)
         }
         summary = self.fetcher._calculate_comprehensive_summary(data)
 
@@ -367,21 +349,21 @@ class TestCalculateComprehensiveSummaryCostSource:
             f"got ${summary['total_cost']}"
         )
 
-    def test_summary_falls_back_to_google_ads_data_when_campaign_perf_empty(self):
-        """Fallback path: empty campaign_performance → use google_ads_data."""
+    def test_summary_falls_back_to_ad_group_performance_when_campaign_perf_empty(self):
+        """Fallback path: empty campaign_performance → use ad_group_performance."""
         data = {
             "campaign_performance": [],
-            "google_ads_data":      [_GOOGLE_ADS_ROW],   # cost = 2300.00
+            "ad_group_performance": [_AD_GROUP_ROW],   # cost = 1250.00
         }
         summary = self.fetcher._calculate_comprehensive_summary(data)
 
-        assert summary["total_cost"] == 2_300.00, (
-            f"Fallback must use google_ads_data cost ($2,300), "
+        assert summary["total_cost"] == 1_250.00, (
+            f"Fallback must use ad_group_performance cost ($1,250), "
             f"got ${summary['total_cost']}"
         )
 
     def test_summary_correct_with_only_campaign_performance(self):
-        """Normal post-fix path: only campaign_performance, no google_ads_data."""
+        """Normal path: only campaign_performance, no ad_group_performance."""
         data = {"campaign_performance": [_CAMPAIGN_PERF_ROW]}
         summary = self.fetcher._calculate_comprehensive_summary(data)
 
