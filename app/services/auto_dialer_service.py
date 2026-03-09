@@ -1675,6 +1675,7 @@ class AutoDialerService:
         """Stop the auto-dialer completely."""
         self._state.status = DialerStatus.STOPPED
         self._state.is_paused = False
+        self._state.rep_available = True
 
         # Cancel dialing task
         if self._dialing_task:
@@ -1685,15 +1686,15 @@ class AutoDialerService:
         self._last_called_lead_id = None
         self._last_call_time = None
 
-        # Write stopped state to Redis, then release and cleanup
+        # Write stopped state to Redis (keep state hash so polls see STOPPED)
         if self._rep_id:
             self._store.update_state_fields(
                 self._rep_id,
                 status=DialerStatus.STOPPED,
                 is_paused=False,
+                rep_available=True,
             )
             self._store.release_session(self._rep_id, self._instance_id)
-            self._store.cleanup_session(self._rep_id)
         # Sync to database and broadcast status
         self._sync_session_to_db()
         await self._broadcast_status_update("rep_dialer_stopped")
@@ -1724,7 +1725,12 @@ class AutoDialerService:
         return self._state
 
     async def resume(self) -> DialerState:
-        """Resume the dialer."""
+        """Resume the dialer from PAUSED state. If stopped, use start() instead."""
+        # If dialer is stopped (no active dialing loop), reject resume
+        if self._state.status == DialerStatus.STOPPED or not self._dialing_task:
+            logger.warning(f"Cannot resume: dialer is stopped (use start instead)")
+            return self._state
+
         self._state.is_paused = False
         self._state.status = DialerStatus.RUNNING
         self._state.paused_at = None
