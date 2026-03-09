@@ -130,22 +130,30 @@ export async function mockAllApiRoutes(page: Page) {
   );
 
   // ---- Power Dialer Leads ----
-  // BROAD pattern first (lower priority), NARROW pattern last (higher priority)
-  await page.route(`${API}/power-dialer-leads*`, (route) =>
-    route.fulfill({
-      json: {
-        leads: data.mockMetaLeads,
-        total: data.mockMetaLeads.length,
-        page: 1,
-        page_size: 50,
-        total_pages: 1,
-      },
-    })
-  );
-  // Stats is more specific — must be registered AFTER the broad pattern
+  // Stats is most specific — register first (Playwright matches last-registered first)
   await page.route(`${API}/power-dialer-leads/stats*`, (route) =>
     route.fulfill({ json: data.mockMetaLeadsStats })
   );
+  // Broad pattern: AutoDialer fetches with ?limit=1000 and expects a flat array;
+  // CRM's powerDialerLeadsApi.getLeads() uses ?page=...&page_size=... and expects paginated object.
+  await page.route(`${API}/power-dialer-leads*`, (route) => {
+    const url = route.request().url();
+    if (url.includes('limit=1000')) {
+      // AutoDialer: flat array (matches backend List[PowerDialerLeadResponse])
+      route.fulfill({ json: data.mockMetaLeads });
+    } else {
+      // CRM: paginated response
+      route.fulfill({
+        json: {
+          leads: data.mockMetaLeads,
+          total: data.mockMetaLeads.length,
+          page: 1,
+          page_size: 50,
+          total_pages: 1,
+        },
+      });
+    }
+  });
 
   // ---- Meta Dashboard ----
   await page.route(`${API}/meta/ads/**`, (route) =>

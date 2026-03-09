@@ -53,8 +53,9 @@ export const ChatHistorySidebar = ({
         include_archived: false,
         limit: 50
       })
-      console.log(`Loaded ${data.length} conversations:`, data)
-      setConversations(data)
+      const convList = Array.isArray(data) ? data : []
+      console.log(`Loaded ${convList.length} conversations:`, convList)
+      setConversations(convList)
     } catch (err) {
       console.error('Error loading conversations:', err)
       console.error('Error details:', err instanceof Error ? err.message : String(err))

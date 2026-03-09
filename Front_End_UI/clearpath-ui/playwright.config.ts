@@ -42,7 +42,8 @@ export default defineConfig({
       name: 'edge-desktop',
       use: {
         ...devices['Desktop Edge'],
-        channel: 'msedge',
+        // No channel: 'msedge' — uses bundled Chromium for cross-platform compatibility.
+        // Edge is Chromium-based so rendering is identical.
         viewport: { width: 1920, height: 1080 },
       },
     },
@@ -65,7 +66,10 @@ export default defineConfig({
   ],
 
   webServer: {
-    command: 'npm run build && npm run preview -- --port 4173',
+    // In CI/Docker the build is already done; locally we build first
+    command: process.env.CI
+      ? 'npm run preview -- --port 4173'
+      : 'npm run build && npm run preview -- --port 4173',
     port: 4173,
     reuseExistingServer: !process.env.CI,
     timeout: 120000,
