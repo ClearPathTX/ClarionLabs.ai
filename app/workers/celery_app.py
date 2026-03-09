@@ -40,6 +40,7 @@ celery_app = Celery(
         'app.workers.trial_tasks',
         'app.workers.org_data_backfill_tasks',
         'app.workers.onboarding_email_tasks',
+        'app.workers.data_validation_tasks',
         'app.workers.http_metrics_tasks',
         'app.workers.task_failure_tasks',
         'app.workers.db_pool_metrics_tasks',
@@ -332,6 +333,17 @@ celery_app.conf.beat_schedule = {
     'retag-sentinel-campaign-performance': {
         'task': 'app.workers.org_data_backfill_tasks.retag_sentinel_campaign_performance',
         'schedule': crontab(hour='*/6', minute=45),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # DATA QUALITY VALIDATION
+    # =========================================================================
+    # Daily check for duplicate (campaign_id, ad_group_id, date) rows in
+    # google_ads_data — alerts via email if any are found. Runs at 6 AM UTC,
+    # before the AI Analyst peak usage window.
+    'check-google-ads-data-duplicates': {
+        'task': 'app.workers.data_validation_tasks.check_google_ads_data_duplicates',
+        'schedule': crontab(hour=6, minute=0),
         'options': {'expires': 3600}
     },
     # =========================================================================
