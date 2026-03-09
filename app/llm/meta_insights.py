@@ -300,6 +300,11 @@ class MetaInsightsMixin:
             if google_data:
                 context["google_data"] = google_data
 
+            # Wire Meta data_warnings into Claude's context as data_truncation_notes
+            _meta_warnings_ns = meta_data.get("data_warnings") or []
+            if _meta_warnings_ns:
+                context["data_truncation_notes"] = _meta_warnings_ns
+
             # 7. Select appropriate system prompt
             if google_data:
                 system_prompt = CROSS_PLATFORM_SYSTEM_PROMPT
@@ -460,6 +465,12 @@ class MetaInsightsMixin:
 
             if google_data:
                 context["google_data"] = google_data
+
+            # Wire Meta data_warnings into Claude's context as data_truncation_notes
+            _meta_warnings = meta_data.get("data_warnings") or []
+            if _meta_warnings:
+                context["data_truncation_notes"] = _meta_warnings
+                logger.info(f"[DataBudget] {len(_meta_warnings)} Meta truncation warning(s) injected into stream context")
 
             # 7. Select appropriate system prompt
             if google_data:
@@ -913,6 +924,12 @@ class MetaInsightsMixin:
 
             if google_data:
                 context["google_data"] = google_data
+
+            # Wire Meta data_warnings into Claude's context as data_truncation_notes
+            _meta_warnings = meta_data.get("data_warnings") or []
+            if _meta_warnings:
+                context["data_truncation_notes"] = _meta_warnings
+                logger.info(f"[DataBudget] {len(_meta_warnings)} Meta truncation warning(s) injected into context")
 
             # 13. Select appropriate system prompt
             if google_data:
