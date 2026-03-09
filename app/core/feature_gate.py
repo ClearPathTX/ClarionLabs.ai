@@ -74,6 +74,25 @@ async def require_admin_role(ctx: TenantContext = Depends(get_tenant_context)):
     return ctx
 
 
+async def require_member_role(ctx: TenantContext = Depends(get_tenant_context)):
+    """
+    Require at least member-level access (blocks viewer-only users).
+
+    Viewers are read-only and cannot perform mutations (CRM edits, dialer
+    actions, AI queries, etc.).
+
+    Usage:
+        @router.post("/crm/leads", dependencies=[Depends(require_member_role)])
+        async def create_lead(...): ...
+    """
+    if ctx.membership.role == 'viewer':
+        raise HTTPException(
+            status_code=403,
+            detail="This action requires member access. Your account has view-only permissions."
+        )
+    return ctx
+
+
 def get_available_features(org) -> list:
     """
     Return all features available to an organization (tier + add-ons).

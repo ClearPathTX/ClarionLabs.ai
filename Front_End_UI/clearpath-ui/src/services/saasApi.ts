@@ -20,6 +20,7 @@ export interface SaaSUser {
   first_name?: string
   last_name?: string
   full_name?: string
+  role?: 'owner' | 'admin' | 'member' | 'viewer'
   subscription_tier: 'free' | 'standard' | 'internal'
   subscription_status: 'trialing' | 'active' | 'canceled' | 'past_due' | 'trial_expired'
   trial_ends_at?: string
@@ -79,6 +80,7 @@ export interface SaaSRegisterRequest {
   company_name: string
   first_name: string
   last_name: string
+  invitation_token?: string
 }
 
 export interface CTMConnectionRequest {

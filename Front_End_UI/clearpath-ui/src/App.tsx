@@ -53,6 +53,7 @@ import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
+import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
 // Allows rep_admin users to access admin pages
@@ -168,9 +169,9 @@ function App() {
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSTeamManagement /></SaaSProtectedRoute>} />
+        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminConsole /></SaaSProtectedRoute>} />
+        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
 
