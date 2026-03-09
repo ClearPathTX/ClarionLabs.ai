@@ -169,7 +169,7 @@ async def webhook_queue_wait(request: Request, facility: str = ""):
     response = VoiceResponse()
 
     # Quick transfer message - keep it SHORT for speed
-    response.say("Hello, transferring.", voice="Polly.Joanna")
+    response.say("This is a substance abuse and Mental health program connecting you to an agent now.", voice="Polly.Joanna")
 
     # Silence while waiting for bridge (rep to answer)
     # Using multiple pauses to keep connection alive for up to 2 minutes

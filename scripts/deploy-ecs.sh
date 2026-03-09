@@ -148,6 +148,12 @@ fi
 if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
   for svc in "${SERVICES_TO_UPDATE[@]}"; do
     echo "--- Deploying: $svc ---"
+    # Preserve current desired count so deploy doesn't reset scaling
+    CURRENT_COUNT=$(aws ecs describe-services --cluster $CLUSTER --services "$svc" --region $REGION --query 'services[0].desiredCount' --output text 2>/dev/null || echo "")
+    DESIRED_COUNT_ARG=""
+    if [[ -n "$CURRENT_COUNT" && "$CURRENT_COUNT" != "None" ]]; then
+      DESIRED_COUNT_ARG="--desired-count $CURRENT_COUNT"
+    fi
     TASK_DEF_ARG=""
     if [[ "$svc" == *"backend"* && -n "$BACKEND_TASK_DEF" ]]; then
       TASK_DEF_ARG="--task-definition $BACKEND_TASK_DEF"
@@ -156,7 +162,7 @@ if [[ ${#SERVICES_TO_UPDATE[@]} -gt 0 ]]; then
     elif [[ "$svc" == "clearpath-celery"* && -n "$CELERY_TASK_DEF" ]]; then
       TASK_DEF_ARG="--task-definition $CELERY_TASK_DEF"
     fi
-    aws ecs update-service --cluster $CLUSTER --service $svc $TASK_DEF_ARG --force-new-deployment --region $REGION --no-cli-pager
+    aws ecs update-service --cluster $CLUSTER --service $svc $TASK_DEF_ARG $DESIRED_COUNT_ARG --force-new-deployment --region $REGION --no-cli-pager
   done
 
   if [[ "$WAIT" == "true" ]]; then
