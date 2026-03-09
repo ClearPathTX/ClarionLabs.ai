@@ -386,7 +386,8 @@ async def list_recommendations(
         logger.info(f"Listing recommendations for user {current_user.id} with filters: campaign_id={campaign_id}, status={status}, limit={limit}, offset={offset}")
 
         query = db.query(RecommendationFeedback).filter(
-            RecommendationFeedback.user_id == current_user.id
+            RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
         )
 
         if campaign_id:
@@ -456,6 +457,7 @@ async def get_outcomes_summary(
 
         query = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
             RecommendationFeedback.created_at >= start_date
         )
 
@@ -526,6 +528,7 @@ async def get_top_performing_recommendations(
     try:
         query = db.query(RecommendationFeedback).filter(
             RecommendationFeedback.user_id == current_user.id,
+            RecommendationFeedback.organization_id == ctx.org_id,
             RecommendationFeedback.success == True,
             RecommendationFeedback.impact_score.isnot(None)
         )

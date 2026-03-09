@@ -184,6 +184,25 @@ async def get_tenant_context(
             except Exception:
                 pass
 
+    # --- Viewer read-only enforcement ---
+    if (
+        membership.role == 'viewer'
+        and request
+        and request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
+    ):
+        path = request.url.path
+        # Allow viewers to perform harmless actions (profile, logout, onboarding, invite acceptance)
+        viewer_writable = (
+            "/profile", "/logout", "/refresh",
+            "/onboarding/dismiss", "/onboarding/dismiss-dashboard",
+            "/onboarding/tour-completed", "/invitations/accept",
+        )
+        if not any(path.endswith(p) for p in viewer_writable):
+            raise HTTPException(
+                status_code=403,
+                detail="Your account has view-only permissions. Contact your admin for write access.",
+            )
+
     return TenantContext(
         organization=org,
         membership=membership,

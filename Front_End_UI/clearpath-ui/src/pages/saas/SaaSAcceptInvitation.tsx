@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
-import { CheckCircle, XCircle, Loader2 } from 'lucide-react'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { CheckCircle, XCircle, Loader2, UserPlus, LogIn } from 'lucide-react'
 import { saasApi } from '../../services/saasApi'
 
 export const SaaSAcceptInvitation = () => {
@@ -8,7 +8,7 @@ export const SaaSAcceptInvitation = () => {
   const [searchParams] = useSearchParams()
   const token = searchParams.get('token')
 
-  const [status, setStatus] = useState<'loading' | 'success' | 'error' | 'no-token'>('loading')
+  const [status, setStatus] = useState<'loading' | 'success' | 'error' | 'no-token' | 'needs-auth'>('loading')
   const [message, setMessage] = useState('')
   const [_orgName, setOrgName] = useState('')
 
@@ -17,6 +17,14 @@ export const SaaSAcceptInvitation = () => {
       setStatus('no-token')
       return
     }
+
+    // Check if user is authenticated
+    const saasToken = localStorage.getItem('saas_token')
+    if (!saasToken) {
+      setStatus('needs-auth')
+      return
+    }
+
     acceptInvitation(token)
   }, [token])
 
@@ -45,6 +53,36 @@ export const SaaSAcceptInvitation = () => {
           >
             Go to Login
           </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (status === 'needs-auth') {
+    return (
+      <div className="min-h-screen hexagon-bg flex items-center justify-center p-4">
+        <div className="text-center max-w-md">
+          <UserPlus className="w-16 h-16 text-cyan-400 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-white mb-2">You've Been Invited!</h1>
+          <p className="text-gray-400 mb-8">
+            Create an account or sign in to accept your team invitation.
+          </p>
+          <div className="space-y-3">
+            <Link
+              to={`/saas/register?invitation_token=${token}`}
+              className="flex items-center justify-center gap-2 w-full px-6 py-3 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold rounded-lg transition-all"
+            >
+              <UserPlus className="w-4 h-4" />
+              Create Account
+            </Link>
+            <Link
+              to={`/login?redirect=${encodeURIComponent(`/saas/invite/accept?token=${token}`)}`}
+              className="flex items-center justify-center gap-2 w-full px-6 py-3 border border-navy-500 hover:border-cyan-500/50 text-gray-300 hover:text-white font-semibold rounded-lg transition-all"
+            >
+              <LogIn className="w-4 h-4" />
+              Already have an account? Sign in
+            </Link>
+          </div>
         </div>
       </div>
     )
