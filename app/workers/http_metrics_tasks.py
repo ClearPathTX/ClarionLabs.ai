@@ -1,9 +1,13 @@
 """
 Celery task to publish HTTP latency percentiles and error rate to CloudWatch.
 
-Runs every 60 seconds via Beat. Reads Prometheus histogram/counter data
-from the in-process prometheus_client registry and computes p50, p95, p99
-latency plus 5xx error rate.
+Runs every 60 seconds via Beat. Scrapes the Prometheus metrics endpoint on the
+FastAPI backend (localhost) to read histogram/counter data, then computes
+p50, p95, p99 latency plus 5xx error rate.
+
+NOTE: The Prometheus registry is process-local, so a Celery worker cannot read
+metrics collected by the FastAPI process directly. Instead, this task makes an
+HTTP request to the backend's metrics endpoint.
 
 CloudWatch metric:
   Namespace: ClarionLabs/HTTP
@@ -12,10 +16,11 @@ CloudWatch metric:
 """
 
 import os
+import re
 
 import boto3
+import requests
 from loguru import logger
-from prometheus_client import REGISTRY
 
 from app.workers.celery_app import celery_app
 
@@ -25,6 +30,9 @@ from app.workers.celery_app import celery_app
 AWS_REGION = os.getenv("AWS_REGION", "us-east-2")
 CLUSTER_NAME = os.getenv("ECS_CLUSTER", "clearpath-prod")
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development")
+# In ECS, the backend sidecar is on 127.0.0.1:8000. The /metrics endpoint
+# is served by prometheus_metrics_api when ENABLE_INTERNAL_METRICS is true.
+METRICS_URL = os.getenv("PROMETHEUS_METRICS_URL", "http://127.0.0.1:8000/metrics")
 
 
 # ---------------------------------------------------------------------------
@@ -71,33 +79,49 @@ def _percentile_from_histogram(buckets, counts, target):
     return 0.0
 
 
+# Regex patterns for parsing Prometheus text exposition format
+_BUCKET_RE = re.compile(
+    r'^http_request_duration_seconds_bucket\{.*le="([^"]+)".*\}\s+([\d.eE+\-]+)'
+)
+_COUNTER_RE = re.compile(
+    r'^http_requests_total\{.*status_code="(\d+)".*\}\s+([\d.eE+\-]+)'
+)
+
+
 def _collect_http_metrics():
     """
-    Read Prometheus histogram and counter data from the registry.
+    Scrape the FastAPI /metrics endpoint and parse Prometheus text format.
 
     Returns (p50, p95, p99, error_rate_pct) or None on failure.
     """
     try:
-        # Collect all metrics from registry
+        resp = requests.get(METRICS_URL, timeout=5)
+        if resp.status_code != 200:
+            logger.debug(f"http_metrics: /metrics returned {resp.status_code}")
+            return None
+
         duration_buckets = []  # (upper_bound, cumulative_count)
         total_requests = 0.0
         error_requests = 0.0
 
-        for metric in REGISTRY.collect():
-            if metric.name == "http_request_duration_seconds":
-                for sample in metric.samples:
-                    if sample.name == "http_request_duration_seconds_bucket":
-                        le = float(sample.labels.get("le", "inf"))
-                        duration_buckets.append((le, sample.value))
+        for line in resp.text.splitlines():
+            if line.startswith("#"):
+                continue
 
-            elif metric.name == "http_requests_total":
-                for sample in metric.samples:
-                    if sample.name == "http_requests_total_total" or sample.name == "http_requests_total":
-                        value = sample.value
-                        total_requests += value
-                        status = sample.labels.get("status_code", "")
-                        if status.startswith("5"):
-                            error_requests += value
+            bucket_match = _BUCKET_RE.match(line)
+            if bucket_match:
+                le_str, count_str = bucket_match.groups()
+                le = float("inf") if le_str == "+Inf" else float(le_str)
+                duration_buckets.append((le, float(count_str)))
+                continue
+
+            counter_match = _COUNTER_RE.match(line)
+            if counter_match:
+                status, count_str = counter_match.groups()
+                value = float(count_str)
+                total_requests += value
+                if status.startswith("5"):
+                    error_requests += value
 
         if not duration_buckets:
             return None
@@ -118,8 +142,11 @@ def _collect_http_metrics():
 
         return p50, p95, p99, error_rate
 
+    except requests.exceptions.ConnectionError:
+        logger.debug("http_metrics: Could not connect to /metrics endpoint")
+        return None
     except Exception as e:
-        logger.warning(f"http_metrics: Failed to collect Prometheus data: {e}")
+        logger.warning(f"http_metrics: Failed to collect metrics: {e}")
         return None
 
 

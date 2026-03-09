@@ -212,6 +212,20 @@ async def root():
     }
 
 
+_redis_health_client = None
+
+
+def _health_redis_client():
+    """Return a cached Redis client for health checks (avoids per-request connection churn)."""
+    global _redis_health_client
+    if _redis_health_client is None:
+        import redis as _redis
+        _redis_health_client = _redis.from_url(
+            settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2
+        )
+    return _redis_health_client
+
+
 @app.get("/health")
 async def health_check():
     """
@@ -242,11 +256,9 @@ async def health_check():
     except Exception:
         health_status["checks"]["database"] = "degraded"
 
-    # Redis check
+    # Redis check (reuses cached client to avoid connection churn from ALB)
     try:
-        import redis as _redis
-        r = _redis.from_url(settings.REDIS_URL, socket_connect_timeout=2)
-        r.ping()
+        _health_redis_client().ping()
         health_status["checks"]["redis"] = "healthy"
     except Exception:
         health_status["checks"]["redis"] = "degraded"

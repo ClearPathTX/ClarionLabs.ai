@@ -43,7 +43,7 @@ def _get_pool_stats():
         checked_out = pool.checkedout()
         size = pool.size()
         overflow = pool.overflow()
-        max_total = size + pool._max_overflow
+        max_total = size + pool._max_overflow  # type: ignore[attr-defined]
         exhaustion_pct = (checked_out / max_total * 100) if max_total > 0 else 0.0
         return checked_out, exhaustion_pct
     except Exception as e:

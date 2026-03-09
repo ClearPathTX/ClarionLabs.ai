@@ -34,12 +34,23 @@ COUNTER_TTL = 7200  # 2 hours
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+_redis_client = None
+
+
 def _get_redis():
+    """Return a lazy-initialized Redis client (avoids new connection per failure)."""
+    global _redis_client
+    if _redis_client is None:
+        try:
+            _redis_client = redis.from_url(REDIS_URL, decode_responses=True)
+        except Exception:
+            return None
     try:
-        client = redis.from_url(REDIS_URL, decode_responses=True)
-        client.ping()
-        return client
+        _redis_client.ping()
+        return _redis_client
     except Exception:
+        # Connection lost — reset and retry next time
+        _redis_client = None
         return None
 
 

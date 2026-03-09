@@ -166,6 +166,46 @@ class TestHttpMetrics:
             metric_names = [m["MetricName"] for m in call_kwargs["MetricData"]]
             assert set(metric_names) == {"ResponseTimeP50", "ResponseTimeP95", "ResponseTimeP99", "ErrorRate"}
 
+    def test_collect_http_metrics_parses_prometheus_text(self):
+        """_collect_http_metrics should parse Prometheus text exposition format."""
+        from app.workers.http_metrics_tasks import _collect_http_metrics
+
+        prometheus_text = """# HELP http_request_duration_seconds HTTP request latency in seconds
+# TYPE http_request_duration_seconds histogram
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="0.005"} 10.0
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="0.01"} 20.0
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="0.025"} 50.0
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="0.05"} 80.0
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="0.1"} 100.0
+http_request_duration_seconds_bucket{method="GET",endpoint="/health",status_code="200",le="+Inf"} 100.0
+# HELP http_requests_total Total HTTP requests
+# TYPE http_requests_total counter
+http_requests_total{method="GET",endpoint="/health",status_code="200"} 95.0
+http_requests_total{method="GET",endpoint="/health",status_code="500"} 5.0
+"""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.text = prometheus_text
+
+        with patch("app.workers.http_metrics_tasks.requests.get", return_value=mock_resp):
+            result = _collect_http_metrics()
+            assert result is not None
+            p50, p95, p99, error_rate = result
+            assert 0.0 < p50 <= 0.1
+            assert 0.0 < p95 <= 0.1
+            assert 0.0 < p99 <= 0.1
+            assert error_rate == pytest.approx(5.0, abs=0.1)
+
+    def test_collect_http_metrics_handles_connection_error(self):
+        """_collect_http_metrics should return None on connection error."""
+        import requests as _requests
+        from app.workers.http_metrics_tasks import _collect_http_metrics
+
+        with patch("app.workers.http_metrics_tasks.requests.get",
+                   side_effect=_requests.exceptions.ConnectionError("refused")):
+            result = _collect_http_metrics()
+            assert result is None
+
 
 # =========================================================================
 # Phase 4: Celery task failure tracking
@@ -176,11 +216,14 @@ class TestTaskFailureTracking:
     def test_on_task_failure_increments_redis(self):
         """Signal handler should increment Redis counter."""
         mock_redis = MagicMock()
+        import app.workers.task_failure_tasks as tf_module
+        original = tf_module._redis_client
         with patch("app.workers.task_failure_tasks._get_redis", return_value=mock_redis):
             from app.workers.task_failure_tasks import _on_task_failure
             _on_task_failure(sender=None, task_id="test-123", exception=Exception("boom"))
             mock_redis.incr.assert_called_once()
             mock_redis.expire.assert_called_once()
+        tf_module._redis_client = original
 
     def test_on_task_failure_survives_redis_failure(self):
         """Signal handler should not raise on Redis failure."""
@@ -288,6 +331,9 @@ class TestHealthEndpoint:
 
         mock_redis_instance = MagicMock()
 
+        import app.main as main_module
+        main_module._redis_health_client = None  # Reset cached client
+
         with patch("app.main.SessionLocal", return_value=mock_db), \
              patch("redis.from_url", return_value=mock_redis_instance):
             from app.main import app
@@ -301,12 +347,17 @@ class TestHealthEndpoint:
             assert "database" in data["checks"]
             assert "redis" in data["checks"]
 
+        main_module._redis_health_client = None  # Cleanup
+
     def test_health_returns_degraded_on_redis_failure(self):
         """Health should return 200 with degraded status when Redis is down."""
         mock_db = MagicMock()
         mock_result = MagicMock()
         mock_result.fetchone.return_value = (1,)
         mock_db.execute.return_value = mock_result
+
+        import app.main as main_module
+        main_module._redis_health_client = None  # Reset cached client
 
         with patch("app.main.SessionLocal", return_value=mock_db), \
              patch("redis.from_url", side_effect=Exception("Connection refused")):
@@ -319,6 +370,8 @@ class TestHealthEndpoint:
             data = resp.json()
             assert data["checks"]["redis"] == "degraded"
             assert data["status"] == "degraded"
+
+        main_module._redis_health_client = None  # Cleanup
 
 
 # =========================================================================
