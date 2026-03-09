@@ -1,6 +1,7 @@
 import type { CampaignDetailResponse } from '../types/campaign'
 import { authApi } from './authApi'
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_KEY = import.meta.env.VITE_API_KEY || 'clearpath-ml-dev-key-2024'
 
@@ -184,7 +185,7 @@ class AnalyticsApiService {
    * Fetch with automatic 401 handling — clears auth and redirects to login on expired/invalid token.
    */
   private async fetchWithAuth(url: string): Promise<Response> {
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -366,7 +367,7 @@ class AnalyticsApiService {
   // ===========================================================================
 
   async getSyncMonitorOverview(): Promise<SyncMonitorOverviewResponse> {
-    const response = await fetch(`${this.baseUrl}/admin/sync-monitor/overview`, {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/overview`, {
       headers: {
         'Authorization': this.getAuthHeader(),
         'Content-Type': 'application/json',
@@ -379,7 +380,7 @@ class AnalyticsApiService {
   }
 
   async getSyncMonitorOrgStatus(orgId: string): Promise<AdminOrgStatusResponse> {
-    const response = await fetch(`${this.baseUrl}/admin/sync-monitor/orgs/${orgId}/status`, {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/orgs/${orgId}/status`, {
       headers: {
         'Authorization': this.getAuthHeader(),
         'Content-Type': 'application/json',
@@ -402,7 +403,7 @@ class AnalyticsApiService {
     if (platform) params.set('platform', platform)
     if (status) params.set('status_filter', status)
     params.set('limit', String(limit))
-    const response = await fetch(`${this.baseUrl}/admin/sync-monitor/jobs?${params}`, {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/jobs?${params}`, {
       headers: {
         'Authorization': this.getAuthHeader(),
         'Content-Type': 'application/json',
@@ -417,7 +418,7 @@ class AnalyticsApiService {
   async getSyncMonitorMetrics(orgId?: string): Promise<AdminSyncMetrics> {
     const params = new URLSearchParams()
     if (orgId) params.set('org_id', orgId)
-    const response = await fetch(`${this.baseUrl}/admin/sync-monitor/metrics?${params}`, {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/metrics?${params}`, {
       headers: {
         'Authorization': this.getAuthHeader(),
         'Content-Type': 'application/json',
@@ -434,7 +435,7 @@ class AnalyticsApiService {
     accountId: string,
     limit: number = 20
   ): Promise<AdminSyncJobSummary[]> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${this.baseUrl}/admin/sync-monitor/orgs/${orgId}/accounts/${accountId}/history?limit=${limit}`,
       {
         headers: {
@@ -450,7 +451,7 @@ class AnalyticsApiService {
   }
 
   async getConnectionHealth(): Promise<ConnectionHealthResponse> {
-    const response = await fetch(`${this.baseUrl}/admin/sync-monitor/health`, {
+    const response = await apiFetch(`${this.baseUrl}/admin/sync-monitor/health`, {
       headers: {
         'Authorization': this.getAuthHeader(),
         'Content-Type': 'application/json',

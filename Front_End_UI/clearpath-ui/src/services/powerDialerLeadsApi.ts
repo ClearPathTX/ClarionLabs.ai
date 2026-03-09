@@ -4,6 +4,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -209,7 +210,7 @@ class PowerDialerLeadsApiService {
     if (filters.date_from) params.append('date_from', filters.date_from)
     if (filters.date_to) params.append('date_to', filters.date_to)
 
-    const response = await fetch(`${this.baseUrl}/?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -237,7 +238,7 @@ class PowerDialerLeadsApiService {
    * Get Meta lead by ID
    */
   async getLeadById(leadId: number): Promise<MetaLead> {
-    const response = await fetch(`${this.baseUrl}/${leadId}`, {
+    const response = await apiFetch(`${this.baseUrl}/${leadId}`, {
       headers: this.getHeaders(),
     })
 
@@ -252,7 +253,7 @@ class PowerDialerLeadsApiService {
    * Update Meta lead dialer status
    */
   async updateLeadStatus(leadId: number, dialerStatus: string): Promise<MetaLead> {
-    const response = await fetch(`${this.baseUrl}/${leadId}/status`, {
+    const response = await apiFetch(`${this.baseUrl}/${leadId}/status`, {
       method: 'PATCH',
       headers: this.getHeaders(),
       body: JSON.stringify({ status: dialerStatus }),
@@ -270,7 +271,7 @@ class PowerDialerLeadsApiService {
    * Only provided fields will be updated
    */
   async updateLead(leadId: number, updates: MetaLeadUpdate): Promise<MetaLead> {
-    const response = await fetch(`${this.baseUrl}/${leadId}`, {
+    const response = await apiFetch(`${this.baseUrl}/${leadId}`, {
       method: 'PATCH',
       headers: this.getHeaders(),
       body: JSON.stringify(updates),
@@ -287,7 +288,7 @@ class PowerDialerLeadsApiService {
    * Get Meta leads statistics
    */
   async getStats(): Promise<MetaLeadsStats> {
-    const response = await fetch(`${this.baseUrl}/stats`, {
+    const response = await apiFetch(`${this.baseUrl}/stats`, {
       headers: this.getHeaders(),
     })
 

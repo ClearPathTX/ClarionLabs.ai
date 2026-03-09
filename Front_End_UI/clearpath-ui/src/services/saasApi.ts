@@ -5,6 +5,7 @@
  * Uses separate token storage from main app auth.
  */
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const SAAS_BASE_URL = `${API_URL}/saas`
 
@@ -329,7 +330,7 @@ class SaaSApiService {
    * Register a new SaaS user account
    */
   async register(data: SaaSRegisterRequest): Promise<SaaSTokenResponse> {
-    const response = await fetch(`${SAAS_BASE_URL}/register`, {
+    const response = await apiFetch(`${SAAS_BASE_URL}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
@@ -353,7 +354,7 @@ class SaaSApiService {
    * Login with email and password
    */
   async login(email: string, password: string): Promise<SaaSTokenResponse> {
-    const response = await fetch(`${SAAS_BASE_URL}/login`, {
+    const response = await apiFetch(`${SAAS_BASE_URL}/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password })
@@ -426,7 +427,7 @@ class SaaSApiService {
     }
 
     try {
-      const response = await fetch(`${SAAS_BASE_URL}/refresh`, {
+      const response = await apiFetch(`${SAAS_BASE_URL}/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh_token: refreshToken })
@@ -1109,7 +1110,7 @@ class SaaSApiService {
    * Returns a read-only JWT scoped to the demo organization.
    */
   async demoLogin(): Promise<SaaSTokenResponse & { is_demo: boolean }> {
-    const response = await fetch(`${SAAS_BASE_URL}/demo-login`, {
+    const response = await apiFetch(`${SAAS_BASE_URL}/demo-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     })
@@ -1233,7 +1234,7 @@ class SaaSApiService {
       throw new Error('Not authenticated')
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       ...options,
       headers: {
         ...options.headers,
@@ -1248,7 +1249,7 @@ class SaaSApiService {
       const refreshed = await this.refreshToken()
       if (refreshed) {
         // Retry the request with new token
-        return fetch(url, {
+        return apiFetch(url, {
           ...options,
           headers: {
             ...options.headers,

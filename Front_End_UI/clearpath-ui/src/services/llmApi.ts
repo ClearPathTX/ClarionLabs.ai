@@ -5,6 +5,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -166,7 +167,7 @@ class LLMApiService {
    * Check if the LLM service is healthy and connected
    */
   async checkHealth(): Promise<HealthCheckResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/health`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/health`, {
       method: 'GET',
       headers: this.getAuthHeaders(),
     })
@@ -183,7 +184,7 @@ class LLMApiService {
    * @deprecated Use generateSmartInsight for better accuracy and clarification support
    */
   async generateInsight(request: InsightRequest, signal?: AbortSignal): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/insights`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -212,7 +213,7 @@ class LLMApiService {
    * 2. needs_clarification=true → clarification contains question to ask user
    */
   async generateSmartInsight(request: SmartInsightRequest, signal?: AbortSignal): Promise<SmartInsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/insights/smart`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/smart`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -247,7 +248,7 @@ class LLMApiService {
     },
     signal?: AbortSignal
   ): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/llm/insights/smart/stream`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/smart/stream`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -308,7 +309,7 @@ class LLMApiService {
     request: InsightRequest,
     onChunk: (text: string) => void
   ): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/llm/insights/stream`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/stream`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -342,7 +343,7 @@ class LLMApiService {
     question: string = 'Analyze this campaign\'s performance',
     days: number = 30
   ): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/analyze/campaign`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/analyze/campaign`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify({
@@ -368,7 +369,7 @@ class LLMApiService {
     days: number = 30,
     limit: number = 100
   ): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/analyze/keywords`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/analyze/keywords`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify({

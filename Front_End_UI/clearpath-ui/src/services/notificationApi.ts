@@ -2,6 +2,7 @@
  * API service for notifications and email management
  */
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 const API_BASE = API_URL;
 
@@ -89,7 +90,7 @@ const getAuthHeaders = () => {
 const notificationApi = {
   // Email Preferences
   async getEmailPreferences(): Promise<EmailPreference[]> {
-    const response = await fetch(`${API_BASE}/notifications/emails`, {
+    const response = await apiFetch(`${API_BASE}/notifications/emails`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch email preferences');
@@ -97,7 +98,7 @@ const notificationApi = {
   },
 
   async addEmailPreference(email: string, isPrimary: boolean = false): Promise<EmailPreference> {
-    const response = await fetch(`${API_BASE}/notifications/emails`, {
+    const response = await apiFetch(`${API_BASE}/notifications/emails`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({ email, is_primary: isPrimary })
@@ -117,7 +118,7 @@ const notificationApi = {
       weekly_digest_enabled?: boolean;
     }
   ): Promise<EmailPreference> {
-    const response = await fetch(`${API_BASE}/notifications/emails/${emailId}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/emails/${emailId}`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify(updates)
@@ -127,7 +128,7 @@ const notificationApi = {
   },
 
   async deleteEmailPreference(emailId: number): Promise<void> {
-    const response = await fetch(`${API_BASE}/notifications/emails/${emailId}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/emails/${emailId}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });
@@ -135,7 +136,7 @@ const notificationApi = {
   },
 
   async verifyEmail(token: string): Promise<{ message: string }> {
-    const response = await fetch(`${API_BASE}/notifications/emails/verify/${token}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/emails/verify/${token}`, {
       method: 'POST',
       headers: getAuthHeaders()
     });
@@ -145,7 +146,7 @@ const notificationApi = {
 
   // Campaigns
   async getAvailableCampaigns(): Promise<CampaignOption[]> {
-    const response = await fetch(`${API_BASE}/notifications/campaigns`, {
+    const response = await apiFetch(`${API_BASE}/notifications/campaigns`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch campaigns');
@@ -153,7 +154,7 @@ const notificationApi = {
   },
 
   async getCampaignsWithDetails(): Promise<CampaignDetail[]> {
-    const response = await fetch(`${API_BASE}/notifications/campaigns/details`, {
+    const response = await apiFetch(`${API_BASE}/notifications/campaigns/details`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch campaign details');
@@ -161,7 +162,7 @@ const notificationApi = {
   },
 
   async getCampaignDetails(campaignId: number): Promise<CampaignDetail> {
-    const response = await fetch(`${API_BASE}/notifications/campaigns/${campaignId}/details`, {
+    const response = await apiFetch(`${API_BASE}/notifications/campaigns/${campaignId}/details`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch campaign details');
@@ -174,7 +175,7 @@ const notificationApi = {
       ? `${API_BASE}/notifications/alerts?active_only=true`
       : `${API_BASE}/notifications/alerts`;
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch campaign alerts');
@@ -189,7 +190,7 @@ const notificationApi = {
     comparison_operator: string;
     notification_method?: string;
   }): Promise<CampaignAlert> {
-    const response = await fetch(`${API_BASE}/notifications/alerts`, {
+    const response = await apiFetch(`${API_BASE}/notifications/alerts`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify(alert)
@@ -209,7 +210,7 @@ const notificationApi = {
       notification_method?: string;
     }
   ): Promise<CampaignAlert> {
-    const response = await fetch(`${API_BASE}/notifications/alerts/${alertId}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/alerts/${alertId}`, {
       method: 'PATCH',
       headers: getAuthHeaders(),
       body: JSON.stringify(updates)
@@ -219,7 +220,7 @@ const notificationApi = {
   },
 
   async deleteCampaignAlert(alertId: number): Promise<void> {
-    const response = await fetch(`${API_BASE}/notifications/alerts/${alertId}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/alerts/${alertId}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });
@@ -238,7 +239,7 @@ const notificationApi = {
       ...(notificationType && { notification_type: notificationType })
     });
 
-    const response = await fetch(`${API_BASE}/notifications/?${params}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/?${params}`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch notifications');
@@ -246,7 +247,7 @@ const notificationApi = {
   },
 
   async getNotificationStats(): Promise<NotificationStats> {
-    const response = await fetch(`${API_BASE}/notifications/stats`, {
+    const response = await apiFetch(`${API_BASE}/notifications/stats`, {
       headers: getAuthHeaders()
     });
     if (!response.ok) throw new Error('Failed to fetch notification stats');
@@ -254,7 +255,7 @@ const notificationApi = {
   },
 
   async markNotificationRead(notificationId: number): Promise<Notification> {
-    const response = await fetch(`${API_BASE}/notifications/${notificationId}/read`, {
+    const response = await apiFetch(`${API_BASE}/notifications/${notificationId}/read`, {
       method: 'PATCH',
       headers: getAuthHeaders()
     });
@@ -263,7 +264,7 @@ const notificationApi = {
   },
 
   async markAllNotificationsRead(): Promise<{ message: string }> {
-    const response = await fetch(`${API_BASE}/notifications/mark-all-read`, {
+    const response = await apiFetch(`${API_BASE}/notifications/mark-all-read`, {
       method: 'POST',
       headers: getAuthHeaders()
     });
@@ -272,7 +273,7 @@ const notificationApi = {
   },
 
   async deleteNotification(notificationId: number): Promise<void> {
-    const response = await fetch(`${API_BASE}/notifications/${notificationId}`, {
+    const response = await apiFetch(`${API_BASE}/notifications/${notificationId}`, {
       method: 'DELETE',
       headers: getAuthHeaders()
     });

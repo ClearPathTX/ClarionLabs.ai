@@ -28,6 +28,7 @@ import type {
   RadiusBandPerformance,
   DMAPerformance
 } from './metaAdsApi'
+import { apiFetch } from './apiFetch'
 
 // Re-export types from metaAdsApi for compatibility
 export type {
@@ -136,7 +137,7 @@ class SaaSMetaAdsApiService {
       }
     }
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -456,7 +457,7 @@ class SaaSMetaAdsApiService {
 
   async getImagePerformance(accountId: string, imageHash: string, days: number = 30): Promise<ImagePerformance> {
     const url = `${API_URL}/meta/image/performance/${accountId}/${imageHash}?days=${days}`
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),

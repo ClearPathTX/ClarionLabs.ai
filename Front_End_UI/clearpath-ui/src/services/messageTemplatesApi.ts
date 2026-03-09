@@ -1,5 +1,6 @@
 import { authApi } from './authApi'
 import { API_URL } from '../config'
+import { apiFetch } from './apiFetch'
 
 export interface MessageTemplate {
   id: number
@@ -84,7 +85,7 @@ class MessageTemplatesApiService {
     if (params?.limit) searchParams.set('limit', String(params.limit))
 
     const query = searchParams.toString()
-    const response = await fetch(`${this.baseUrl}/message-templates${query ? `?${query}` : ''}`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates${query ? `?${query}` : ''}`, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -100,7 +101,7 @@ class MessageTemplatesApiService {
   }
 
   async getTemplate(id: number): Promise<MessageTemplate> {
-    const response = await fetch(`${this.baseUrl}/message-templates/${id}`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates/${id}`, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -116,7 +117,7 @@ class MessageTemplatesApiService {
   }
 
   async createTemplate(template: MessageTemplateCreate): Promise<MessageTemplate> {
-    const response = await fetch(`${this.baseUrl}/message-templates`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates`, {
       method: 'POST',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -133,7 +134,7 @@ class MessageTemplatesApiService {
   }
 
   async updateTemplate(id: number, updates: MessageTemplateUpdate): Promise<MessageTemplate> {
-    const response = await fetch(`${this.baseUrl}/message-templates/${id}`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates/${id}`, {
       method: 'PUT',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -150,7 +151,7 @@ class MessageTemplatesApiService {
   }
 
   async deleteTemplate(id: number): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/message-templates/${id}`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates/${id}`, {
       method: 'DELETE',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -164,7 +165,7 @@ class MessageTemplatesApiService {
   }
 
   async sendTestMessage(request: SendTestMessageRequest): Promise<SendTestMessageResponse> {
-    const response = await fetch(`${this.baseUrl}/message-templates/test`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates/test`, {
       method: 'POST',
       headers: {
         'Authorization': this.getAuthHeader(),
@@ -181,7 +182,7 @@ class MessageTemplatesApiService {
   }
 
   async getFacilities(): Promise<string[]> {
-    const response = await fetch(`${this.baseUrl}/message-templates/facilities/list`, {
+    const response = await apiFetch(`${this.baseUrl}/message-templates/facilities/list`, {
       method: 'GET',
       headers: {
         'Authorization': this.getAuthHeader(),

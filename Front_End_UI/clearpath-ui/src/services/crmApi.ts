@@ -3,6 +3,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -765,7 +766,7 @@ class CRMApiService {
     if (filters.assigned_to) params.append('assigned_to', filters.assigned_to.toString())
     if (filters.include_deleted) params.append('include_deleted', filters.include_deleted.toString())
 
-    const response = await fetch(`${this.baseUrl}/leads?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/leads?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -780,7 +781,7 @@ class CRMApiService {
    * Create a new lead manually (Feature 1.1)
    */
   async createLead(data: LeadCreateRequest): Promise<LeadDetail> {
-    const response = await fetch(`${this.baseUrl}/leads`, {
+    const response = await apiFetch(`${this.baseUrl}/leads`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -798,7 +799,7 @@ class CRMApiService {
    * Bulk update multiple leads (Feature 1.2)
    */
   async bulkUpdate(data: BulkUpdateRequest): Promise<BulkUpdateResponse> {
-    const response = await fetch(`${this.baseUrl}/leads/bulk-update`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/bulk-update`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(data),
@@ -816,7 +817,7 @@ class CRMApiService {
    * Soft delete a lead (Feature 1.3)
    */
   async deleteLead(leadId: number): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -830,7 +831,7 @@ class CRMApiService {
    * Bulk delete multiple leads (Feature 1.3)
    */
   async bulkDelete(leadIds: number[]): Promise<BulkUpdateResponse> {
-    const response = await fetch(`${this.baseUrl}/leads/bulk`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/bulk`, {
       method: 'DELETE',
       headers: this.getHeaders(),
       body: JSON.stringify({ lead_ids: leadIds }),
@@ -847,7 +848,7 @@ class CRMApiService {
    * Restore a soft-deleted lead (Feature 1.3)
    */
   async restoreLead(leadId: number): Promise<LeadDetail> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}/restore`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/restore`, {
       method: 'POST',
       headers: this.getHeaders(),
     })
@@ -863,7 +864,7 @@ class CRMApiService {
    * Get lead by ID
    */
   async getLeadById(leadId: number): Promise<LeadDetail> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}`, {
       headers: this.getHeaders(),
     })
 
@@ -878,7 +879,7 @@ class CRMApiService {
    * Update lead status and details
    */
   async updateLeadStatus(leadId: number, updateData: LeadUpdateRequest): Promise<LeadDetail> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}/status`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/status`, {
       method: 'PATCH',
       headers: this.getHeaders(),
       body: JSON.stringify(updateData),
@@ -895,7 +896,7 @@ class CRMApiService {
    * Get call history for a specific lead
    */
   async getLeadCalls(leadId: number): Promise<CallRecord[]> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}/calls`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/calls`, {
       headers: this.getHeaders(),
     })
 
@@ -919,7 +920,7 @@ class CRMApiService {
     if (filters.sort_by) params.append('sort_by', filters.sort_by)
     if (filters.sort_order) params.append('sort_order', filters.sort_order)
 
-    const response = await fetch(`${this.baseUrl}/calls?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/calls?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -934,7 +935,7 @@ class CRMApiService {
    * Get call by ID with transcript
    */
   async getCallById(callId: number): Promise<CallRecord> {
-    const response = await fetch(`${this.baseUrl}/calls/${callId}`, {
+    const response = await apiFetch(`${this.baseUrl}/calls/${callId}`, {
       headers: this.getHeaders(),
     })
 
@@ -953,7 +954,7 @@ class CRMApiService {
     if (dateFrom) params.append('date_from', dateFrom)
     if (dateTo) params.append('date_to', dateTo)
 
-    const response = await fetch(`${this.baseUrl}/analytics/overview?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/analytics/overview?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -972,7 +973,7 @@ class CRMApiService {
     if (dateFrom) params.append('date_from', dateFrom)
     if (dateTo) params.append('date_to', dateTo)
 
-    const response = await fetch(`${this.baseUrl}/analytics/funnel?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/analytics/funnel?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -991,7 +992,7 @@ class CRMApiService {
     if (dateFrom) params.append('date_from', dateFrom)
     if (dateTo) params.append('date_to', dateTo)
 
-    const response = await fetch(`${this.baseUrl}/analytics/campaigns?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/analytics/campaigns?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -1006,7 +1007,7 @@ class CRMApiService {
    * Get available lead statuses for filtering
    */
   async getLeadStatuses(): Promise<string[]> {
-    const response = await fetch(`${this.baseUrl}/filters/statuses`, {
+    const response = await apiFetch(`${this.baseUrl}/filters/statuses`, {
       headers: this.getHeaders(),
     })
 
@@ -1021,7 +1022,7 @@ class CRMApiService {
    * Get available lead sources for filtering
    */
   async getLeadSources(): Promise<string[]> {
-    const response = await fetch(`${this.baseUrl}/filters/sources`, {
+    const response = await apiFetch(`${this.baseUrl}/filters/sources`, {
       headers: this.getHeaders(),
     })
 
@@ -1036,7 +1037,7 @@ class CRMApiService {
    * Get available call outcomes for filtering
    */
   async getCallOutcomes(): Promise<string[]> {
-    const response = await fetch(`${this.baseUrl}/filters/call-outcomes`, {
+    const response = await apiFetch(`${this.baseUrl}/filters/call-outcomes`, {
       headers: this.getHeaders(),
     })
 
@@ -1055,7 +1056,7 @@ class CRMApiService {
     if (dateFrom) params.append('date_from', dateFrom)
     if (dateTo) params.append('date_to', dateTo)
 
-    const response = await fetch(`${this.baseUrl}/analytics/call-analytics?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/analytics/call-analytics?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -1074,7 +1075,7 @@ class CRMApiService {
     if (dateFrom) params.append('date_from', dateFrom)
     if (dateTo) params.append('date_to', dateTo)
 
-    const response = await fetch(`${this.baseUrl}/analytics/geographic?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/analytics/geographic?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 
@@ -1089,7 +1090,7 @@ class CRMApiService {
    * Get B.E.N. eligibility data for a lead
    */
   async getLeadBenEligibility(leadId: number): Promise<BenEligibilityData> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}/ben-eligibility`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/ben-eligibility`, {
       headers: this.getHeaders(),
     })
 
@@ -1104,7 +1105,7 @@ class CRMApiService {
    * Run VOB check directly from a CRM lead
    */
   async runVobCheck(leadId: number, request: RunVobCheckRequest): Promise<RunVobCheckResponse> {
-    const response = await fetch(`${this.baseUrl}/leads/${leadId}/run-vob-check`, {
+    const response = await apiFetch(`${this.baseUrl}/leads/${leadId}/run-vob-check`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(request),
@@ -1125,7 +1126,7 @@ class CRMApiService {
     const params = new URLSearchParams()
     params.append('days', days.toString())
 
-    const response = await fetch(`${this.baseUrl}/response-metrics/ctm-first-calls?${params.toString()}`, {
+    const response = await apiFetch(`${this.baseUrl}/response-metrics/ctm-first-calls?${params.toString()}`, {
       headers: this.getHeaders(),
     })
 

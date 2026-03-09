@@ -24,6 +24,14 @@ depends_on = None
 
 # Columns to add: (name, type, nullable, server_default)
 COLUMNS = [
+    ('timezone', sa.String(50), False, "'America/New_York'"),
+    ('facility_name', sa.String(200), True, None),
+    ('facility_npi', sa.String(20), True, None),
+    ('facility_taxonomy', sa.String(20), True, None),
+    ('facility_address', sa.Text(), True, None),
+    ('facility_phone', sa.String(20), True, None),
+    ('facility_tax_id', sa.String(20), True, None),
+    ('facility_service_codes', sa.Text(), True, None),
     ('internal_user', sa.Boolean(), False, 'false'),
     ('subscription_tier', sa.String(50), False, "'free'"),
     ('subscription_status', sa.String(20), False, "'trialing'"),
@@ -62,16 +70,25 @@ def upgrade() -> None:
         "WHERE user_type = 'internal' AND internal_user = false"
     ))
 
-    # Set default_organization_id for ClearPath internal users
-    conn.execute(text(
-        "UPDATE users SET default_organization_id = '00000000-0000-4000-a000-000000000001' "
-        "WHERE user_type = 'internal' AND default_organization_id IS NULL "
-        "AND id IN ("
-        "  SELECT user_id FROM organization_members "
-        "  WHERE organization_id = '00000000-0000-4000-a000-000000000001' "
-        "  AND status = 'active'"
-        ")"
+    # Set default_organization_id for ClearPath internal users (only if column + table exist)
+    col_check = conn.execute(text(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_name = 'users' AND column_name = 'default_organization_id'"
     ))
+    tbl_check = conn.execute(text(
+        "SELECT table_name FROM information_schema.tables "
+        "WHERE table_name = 'organization_members'"
+    ))
+    if col_check.fetchone() and tbl_check.fetchone():
+        conn.execute(text(
+            "UPDATE users SET default_organization_id = '00000000-0000-4000-a000-000000000001' "
+            "WHERE user_type = 'internal' AND default_organization_id IS NULL "
+            "AND id IN ("
+            "  SELECT user_id FROM organization_members "
+            "  WHERE organization_id = '00000000-0000-4000-a000-000000000001' "
+            "  AND status = 'active'"
+            ")"
+        ))
 
     # Set subscription fields for existing SaaS users
     conn.execute(text(

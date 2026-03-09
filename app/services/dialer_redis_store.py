@@ -467,6 +467,34 @@ class DialerRedisStore:
         return calls
 
     # =========================================================================
+    # Pipelined Batch Read (Dialing Loop)
+    # =========================================================================
+
+    def get_loop_state(self, rep_id: int) -> Optional[Dict[str, Any]]:
+        """
+        Single pipelined Redis call to fetch all state needed by the dialing loop.
+
+        Returns a dict with:
+          - state: dict of DialerState hash fields
+          - meta: dict of session meta hash fields
+          - active_count: int count of active calls (SCARD)
+
+        Returns None if Redis is unavailable.
+        """
+        if not self.client:
+            return self._safe("get_loop_state")
+        pipe = self.client.pipeline()
+        pipe.hgetall(_session_key(rep_id, "state"))
+        pipe.hgetall(_session_key(rep_id, "meta"))
+        pipe.scard(_session_key(rep_id, "active_calls"))
+        results = pipe.execute()
+        return {
+            "state": results[0] or {},
+            "meta": results[1] or {},
+            "active_count": results[2] or 0,
+        }
+
+    # =========================================================================
     # Session Snapshot (Admin Dashboard)
     # =========================================================================
 
