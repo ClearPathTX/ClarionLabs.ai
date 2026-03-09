@@ -21,6 +21,7 @@ import type {
   ImageSearchResult,
   ImageSearchResponse,
 } from '../types/websiteBuilder'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = `${API_URL}/websites`
 
@@ -41,7 +42,7 @@ class WebsiteBuilderApiService {
    * Get available website templates
    */
   async getTemplates(): Promise<Template[]> {
-    const response = await fetch(`${API_BASE_URL}/templates`, {
+    const response = await apiFetch(`${API_BASE_URL}/templates`, {
       headers: this.getHeaders(),
     })
 
@@ -56,7 +57,7 @@ class WebsiteBuilderApiService {
    * Get available section types for building pages
    */
   async getSectionTypes(): Promise<SectionTypeInfo[]> {
-    const response = await fetch(`${API_BASE_URL}/section-types`, {
+    const response = await apiFetch(`${API_BASE_URL}/section-types`, {
       headers: this.getHeaders(),
     })
 
@@ -75,7 +76,7 @@ class WebsiteBuilderApiService {
    * Create a new website project
    */
   async createWebsite(request: CreateWebsiteRequest): Promise<Website> {
-    const response = await fetch(API_BASE_URL, {
+    const response = await apiFetch(API_BASE_URL, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(request),
@@ -104,7 +105,7 @@ class WebsiteBuilderApiService {
 
     const url = params.toString() ? `${API_BASE_URL}?${params}` : API_BASE_URL
 
-    const response = await fetch(url, {
+    const response = await apiFetch(url, {
       headers: this.getHeaders(),
     })
 
@@ -119,7 +120,7 @@ class WebsiteBuilderApiService {
    * Get a website with all its pages, assets, and deployments
    */
   async getWebsite(websiteId: number): Promise<Website> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}`, {
       headers: this.getHeaders(),
     })
 
@@ -137,7 +138,7 @@ class WebsiteBuilderApiService {
    * Update a website's settings
    */
   async updateWebsite(websiteId: number, request: UpdateWebsiteRequest): Promise<Website> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}`, {
       method: 'PUT',
       headers: this.getHeaders(),
       body: JSON.stringify(request),
@@ -155,7 +156,7 @@ class WebsiteBuilderApiService {
    * Delete a website and all its pages, assets, and deployments
    */
   async deleteWebsite(websiteId: number): Promise<void> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -173,7 +174,7 @@ class WebsiteBuilderApiService {
    * Add a new page to a website
    */
   async createPage(websiteId: number, request: CreatePageRequest): Promise<WebsitePage> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/pages`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/pages`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(request),
@@ -195,7 +196,7 @@ class WebsiteBuilderApiService {
     pageId: number,
     request: UpdatePageRequest
   ): Promise<WebsitePage> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/pages/${pageId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/pages/${pageId}`, {
       method: 'PUT',
       headers: this.getHeaders(),
       body: JSON.stringify(request),
@@ -213,7 +214,7 @@ class WebsiteBuilderApiService {
    * Delete a page from a website
    */
   async deletePage(websiteId: number, pageId: number): Promise<void> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/pages/${pageId}`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/pages/${pageId}`, {
       method: 'DELETE',
       headers: this.getHeaders(),
     })
@@ -227,7 +228,7 @@ class WebsiteBuilderApiService {
    * Reorder pages by providing ordered list of page IDs
    */
   async reorderPages(websiteId: number, pageIds: number[]): Promise<void> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/pages/reorder`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/pages/reorder`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify(pageIds),
@@ -252,7 +253,7 @@ class WebsiteBuilderApiService {
     position?: number
   ): Promise<{ message: string; section_id: string }> {
     const params = position !== undefined ? `?position=${position}` : ''
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/${websiteId}/pages/${pageId}/sections${params}`,
       {
         method: 'POST',
@@ -272,7 +273,7 @@ class WebsiteBuilderApiService {
    * Remove a section from a page
    */
   async removeSection(websiteId: number, pageId: number, sectionId: string): Promise<void> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/${websiteId}/pages/${pageId}/sections/${sectionId}`,
       {
         method: 'DELETE',
@@ -293,7 +294,7 @@ class WebsiteBuilderApiService {
    * Get summary statistics for the user's websites
    */
   async getStats(): Promise<WebsiteStats> {
-    const response = await fetch(`${API_BASE_URL}/stats/summary`, {
+    const response = await apiFetch(`${API_BASE_URL}/stats/summary`, {
       headers: this.getHeaders(),
     })
 
@@ -324,7 +325,7 @@ class WebsiteBuilderApiService {
       per_page: perPage.toString(),
     })
 
-    const response = await fetch(`${API_BASE_URL}/images/search?${params}`, {
+    const response = await apiFetch(`${API_BASE_URL}/images/search?${params}`, {
       headers: this.getHeaders(),
     })
 
@@ -342,7 +343,7 @@ class WebsiteBuilderApiService {
     websiteId: number,
     imageResult: ImageSearchResult
   ): Promise<WebsiteAsset> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/assets/from-url`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/assets/from-url`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({
@@ -372,7 +373,7 @@ class WebsiteBuilderApiService {
     const formData = new FormData()
     formData.append('file', file)
 
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/assets/upload`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/assets/upload`, {
       method: 'POST',
       headers: {
         ...(token && { Authorization: `Bearer ${token}` }),
@@ -399,7 +400,7 @@ class WebsiteBuilderApiService {
     websiteId: number,
     options?: { repo_name?: string; private?: boolean }
   ): Promise<WebsiteDeployment> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/deploy`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/deploy`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: options ? JSON.stringify(options) : undefined,
@@ -417,7 +418,7 @@ class WebsiteBuilderApiService {
    * Get deployment status
    */
   async getDeploymentStatus(deploymentId: number): Promise<WebsiteDeployment> {
-    const response = await fetch(`${API_BASE_URL}/deployments/${deploymentId}/status`, {
+    const response = await apiFetch(`${API_BASE_URL}/deployments/${deploymentId}/status`, {
       headers: this.getHeaders(),
     })
 
@@ -432,7 +433,7 @@ class WebsiteBuilderApiService {
    * Get deployment history for a website
    */
   async getDeployments(websiteId: number): Promise<WebsiteDeployment[]> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/deployments`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/deployments`, {
       headers: this.getHeaders(),
     })
 
@@ -451,7 +452,7 @@ class WebsiteBuilderApiService {
    * Generate preview HTML for a page
    */
   async getPreviewHtml(websiteId: number, pageId: number): Promise<string> {
-    const response = await fetch(
+    const response = await apiFetch(
       `${API_BASE_URL}/${websiteId}/pages/${pageId}/preview`,
       {
         headers: this.getHeaders(),
@@ -478,7 +479,7 @@ class WebsiteBuilderApiService {
    * Generate full Next.js project (streaming)
    */
   async generateProject(websiteId: number): Promise<Response> {
-    const response = await fetch(`${API_BASE_URL}/${websiteId}/generate`, {
+    const response = await apiFetch(`${API_BASE_URL}/${websiteId}/generate`, {
       method: 'POST',
       headers: this.getHeaders(),
     })

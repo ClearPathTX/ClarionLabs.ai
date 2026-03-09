@@ -187,6 +187,15 @@ class DialerRedisStore:
         if current == instance_id:
             self.client.delete(key)
 
+    def force_release_session(self, rep_id: int) -> None:
+        """Force-release session ownership regardless of which instance owns it.
+        Used when stop() is called from a different ECS task than the one running the loop."""
+        if not self.client:
+            return self._safe("force_release_session")
+        key = _session_key(rep_id, "owner")
+        self.client.delete(key)
+        logger.info(f"[REDIS] Force-released session lease for rep {rep_id}")
+
     def get_session_owner(self, rep_id: int) -> Optional[str]:
         """Get the instance_id that owns this rep's session, or None if expired."""
         if not self.client:
@@ -408,6 +417,26 @@ class DialerRedisStore:
             return self._safe("get_active_calls_count", 0)
         return self.client.scard(_session_key(rep_id, "active_calls")) or 0
 
+    def get_all_active_calls(self, rep_id: int) -> List[DialerCall]:
+        """Get all active DialerCall objects for a rep (for /my/calls endpoint)."""
+        if not self.client:
+            return self._safe("get_all_active_calls", [])
+        sids = self.client.smembers(_session_key(rep_id, "active_calls"))
+        if not sids:
+            return []
+        pipe = self.client.pipeline()
+        for sid in sids:
+            pipe.hget(_call_key(sid), "call_json")
+        results = pipe.execute()
+        calls = []
+        for raw in results:
+            if raw:
+                try:
+                    calls.append(DialerCall.model_validate_json(raw))
+                except Exception:
+                    continue
+        return calls
+
     def get_lead_for_call(self, rep_id: int, lead_id: str) -> Optional[DialerLead]:
         """Get the DialerLead associated with an active call."""
         if not self.client:
@@ -465,6 +494,34 @@ class DialerRedisStore:
             except Exception:
                 continue
         return calls
+
+    # =========================================================================
+    # Pipelined Batch Read (Dialing Loop)
+    # =========================================================================
+
+    def get_loop_state(self, rep_id: int) -> Optional[Dict[str, Any]]:
+        """
+        Single pipelined Redis call to fetch all state needed by the dialing loop.
+
+        Returns a dict with:
+          - state: dict of DialerState hash fields
+          - meta: dict of session meta hash fields
+          - active_count: int count of active calls (SCARD)
+
+        Returns None if Redis is unavailable.
+        """
+        if not self.client:
+            return self._safe("get_loop_state")
+        pipe = self.client.pipeline()
+        pipe.hgetall(_session_key(rep_id, "state"))
+        pipe.hgetall(_session_key(rep_id, "meta"))
+        pipe.scard(_session_key(rep_id, "active_calls"))
+        results = pipe.execute()
+        return {
+            "state": results[0] or {},
+            "meta": results[1] or {},
+            "active_count": results[2] or 0,
+        }
 
     # =========================================================================
     # Session Snapshot (Admin Dashboard)

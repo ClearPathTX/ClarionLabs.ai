@@ -57,6 +57,7 @@ import { FacilityCheatSheet } from '../components/FacilityCheatSheet'
 import { FACILITY_NAMES } from '../data/facilityData'
 import { authApi } from '../services/authApi'
 import type { RepAccount } from '../services/authApi'
+import { apiFetch } from '../services/apiFetch'
 import { useToast } from '../components/ui/Toast'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '../components/ui/Select'
 
@@ -757,9 +758,9 @@ export const AutoDialer = () => {
       const authHeaders = getAuthHeaders()
       // Only fetch status, calls, and config - NOT leads (leads are slow)
       const [stateRes, callsRes, configRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/auto-dialer/my/status`, { headers: authHeaders }),
-        fetch(`${API_BASE_URL}/auto-dialer/my/calls?limit=30`, { headers: authHeaders }),
-        fetch(`${API_BASE_URL}/auto-dialer/my/config`, { headers: authHeaders }),
+        apiFetch(`${API_BASE_URL}/auto-dialer/my/status`, { headers: authHeaders }),
+        apiFetch(`${API_BASE_URL}/auto-dialer/my/calls?limit=30`, { headers: authHeaders }),
+        apiFetch(`${API_BASE_URL}/auto-dialer/my/config`, { headers: authHeaders }),
       ])
 
       if (stateRes.ok) {
@@ -887,7 +888,7 @@ export const AutoDialer = () => {
       // Pass age_group to get leads specifically for the selected group
       // This ensures we don't miss leads when filtering by age group
       const ageGroupParam = selectedAgeGroup !== 'all' ? `&age_group=${selectedAgeGroup}` : ''
-      const queueRes = await fetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
+      const queueRes = await apiFetch(`${API_BASE_URL}/power-dialer-leads/?limit=1000${ageGroupParam}`, { headers: authHeaders })
 
       if (queueRes.ok) {
         const dbLeads = await queueRes.json()
@@ -977,7 +978,7 @@ export const AutoDialer = () => {
 
   const handleStart = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/start`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/start`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ config: settingsForm }),
@@ -1006,7 +1007,7 @@ export const AutoDialer = () => {
 
   const handleStop = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/stop`, {
         method: 'POST',
         headers: getAuthHeaders()
       })
@@ -1018,7 +1019,7 @@ export const AutoDialer = () => {
 
   const handlePauseToggle = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ paused: !dialerState?.is_paused }),
@@ -1031,7 +1032,7 @@ export const AutoDialer = () => {
 
   const handleRepAvailabilityToggle = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/available`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/available`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ available: !dialerState?.rep_available }),
@@ -1067,7 +1068,7 @@ export const AutoDialer = () => {
     if (leads.length === 0) return
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
@@ -1091,7 +1092,7 @@ export const AutoDialer = () => {
       const match = sheetsUrl.match(/\/d\/([a-zA-Z0-9-_]+)/)
       const sheetId = match ? match[1] : sheetsUrl
 
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/import/sheets`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/import/sheets`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ sheet_id: sheetId }),
@@ -1122,7 +1123,7 @@ export const AutoDialer = () => {
       if (crmFilter !== 'all') params.append('status', crmFilter)
       params.append('limit', '100')
 
-      const res = await fetch(`${API_BASE_URL}/crm/leads?${params}`, {
+      const res = await apiFetch(`${API_BASE_URL}/crm/leads?${params}`, {
         headers: getAuthHeaders()
       })
       if (res.ok) {
@@ -1161,7 +1162,7 @@ export const AutoDialer = () => {
     if (leads.length === 0) return
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/queue`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ leads }),
@@ -1179,7 +1180,7 @@ export const AutoDialer = () => {
   // Fetch Salesforce lead statuses (for claim modal dropdown)
   const fetchSalesforceStatuses = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/salesforce-lead-statuses`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/salesforce-lead-statuses`, {
         headers: getAuthHeaders()
       })
 
@@ -1205,7 +1206,7 @@ export const AutoDialer = () => {
   // Fetch reps from database
   const fetchReps = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/reps`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/reps`, {
         headers: getAuthHeaders()
       })
       if (res.ok) {
@@ -1224,7 +1225,7 @@ export const AutoDialer = () => {
   const fetchAgeGroupStats = async (force = false) => {
     if (!force && !isTabVisibleRef.current) return
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
+      const response = await apiFetch(`${API_BASE_URL}/auto-dialer/my/age-group-stats`, {
         headers: getAuthHeaders()
       })
       const data = await response.json()
@@ -1236,7 +1237,7 @@ export const AutoDialer = () => {
 
   const setAgeGroup = async (ageGroup: string) => {
     try {
-      await fetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/age-group`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ age_group: ageGroup })
@@ -1250,7 +1251,7 @@ export const AutoDialer = () => {
   const submitLeadDecision = async (decision: 'claim' | 'keep_in_dialer') => {
     if (!pendingDecisionLead) return
     try {
-      await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ lead_id: pendingDecisionLead.id, decision })
@@ -1286,7 +1287,7 @@ export const AutoDialer = () => {
         call_notes: callNotes || undefined,
         call_log_notes: callLogNotes || undefined
       })
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/lead-decision`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -1331,7 +1332,7 @@ export const AutoDialer = () => {
   // Fetch current user info to check if they're a rep_admin
   const fetchCurrentUser = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/me`, {
+      const res = await apiFetch(`${API_BASE_URL}/auth/me`, {
         headers: getAuthHeaders()
       })
       if (res.ok) {
@@ -1348,10 +1349,10 @@ export const AutoDialer = () => {
     setAdminLoading(true)
     try {
       const [statusRes, unassignedRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/auto-dialer/admin/reps/status`, {
+        apiFetch(`${API_BASE_URL}/auto-dialer/admin/reps/status`, {
           headers: getAuthHeaders()
         }),
-        fetch(`${API_BASE_URL}/auto-dialer/admin/leads/unassigned`, {
+        apiFetch(`${API_BASE_URL}/auto-dialer/admin/leads/unassigned`, {
           headers: getAuthHeaders()
         })
       ])
@@ -1381,7 +1382,7 @@ export const AutoDialer = () => {
 
     setAssignLoading(true)
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/admin/leads/assign`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/admin/leads/assign`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -1637,7 +1638,7 @@ export const AutoDialer = () => {
     setCtmSaving(true)
     try {
       const token = localStorage.getItem('token')
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/admin/reps/${repId}/ctm-number`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/admin/reps/${repId}/ctm-number`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ ctm_queue_number: ctmNumberInput || null }),
@@ -1839,7 +1840,7 @@ export const AutoDialer = () => {
   useEffect(() => {
     if (claimModalData && dialerState?.status === 'running' && !dialerState?.is_paused) {
       // Automatically pause the dialer when modal appears
-      fetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
+      apiFetch(`${API_BASE_URL}/auto-dialer/my/pause`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ paused: true })
@@ -1861,7 +1862,7 @@ export const AutoDialer = () => {
     setFacilitiesLoading(true)
     try {
       // Use the admin facilities endpoint which returns facilities with real UUIDs
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/all`, { headers: getAuthHeaders() })
       if (res.ok) {
         const data = await res.json()
         // Map FacilityResponse to FacilityDetail format
@@ -1901,7 +1902,7 @@ export const AutoDialer = () => {
     }
     setSavingTransferNumber(true)
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(facilityName)}/transfer-number`,
         {
           method: 'PATCH',
@@ -1947,7 +1948,7 @@ export const AutoDialer = () => {
       const params = new URLSearchParams({ limit: '200' })
       if (historyOutcomeFilter !== 'all') params.set('outcome', historyOutcomeFilter)
 
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/history?${params}`, { headers: authHeaders })
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/history?${params}`, { headers: authHeaders })
       if (res.ok) {
         const data = await res.json()
         setHistoryData(data.leads || [])
@@ -2015,7 +2016,7 @@ export const AutoDialer = () => {
         offset: String(offset),
       })
 
-      const res = await fetch(`${API_BASE_URL}/power-dialer-leads/search?${params}`, {
+      const res = await apiFetch(`${API_BASE_URL}/power-dialer-leads/search?${params}`, {
         headers: authHeaders,
       })
 
@@ -2120,7 +2121,7 @@ export const AutoDialer = () => {
 
     // POST only the new reps
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/assign-reps`, {
+      const response = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/assign-reps`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ rep_ids: newRepIds }),
@@ -2154,7 +2155,7 @@ export const AutoDialer = () => {
           : `+1${settingsForm.hipaa_compliant_number.replace(/\D/g, '')}`)
         : ''
 
-      await fetch(`${API_BASE_URL}/auto-dialer/my/config`, {
+      await apiFetch(`${API_BASE_URL}/auto-dialer/my/config`, {
         method: 'PUT',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -2179,7 +2180,7 @@ export const AutoDialer = () => {
     setTestLoading(true)
 
     try {
-      const res = await fetch(`${API_BASE_URL}/auto-dialer/my/test-call`, {
+      const res = await apiFetch(`${API_BASE_URL}/auto-dialer/my/test-call`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({
@@ -2209,7 +2210,7 @@ export const AutoDialer = () => {
 
   const handleBlockLead = async (leadId: string, reason: 'manual' | 'opt-out') => {
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/block`, {
+      const response = await apiFetch(`${API_BASE_URL}/auto-dialer/my/block`, {
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ lead_id: leadId, reason })
@@ -2229,7 +2230,7 @@ export const AutoDialer = () => {
 
   const handleUnblockLead = async (phoneNumber: string) => {
     try {
-      const response = await fetch(`${API_BASE_URL}/auto-dialer/my/block/${encodeURIComponent(phoneNumber)}`, {
+      const response = await apiFetch(`${API_BASE_URL}/auto-dialer/my/block/${encodeURIComponent(phoneNumber)}`, {
         method: 'DELETE',
         headers: getAuthHeaders()
       })
@@ -5257,7 +5258,7 @@ export const AutoDialer = () => {
                             onClick={async () => {
                               try {
                                 // Call DELETE endpoint to actually remove the rep from the facility
-                                const res = await fetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/reps/${repId}`, {
+                                const res = await apiFetch(`${API_BASE_URL}/auto-dialer/facilities/${encodeURIComponent(selectedFacility.id)}/reps/${repId}`, {
                                   method: 'DELETE',
                                   headers: getAuthHeaders(),
                                 })

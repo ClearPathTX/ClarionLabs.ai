@@ -6,6 +6,7 @@
 import { API_URL } from '../config'
 import { authApi } from './authApi'
 import type { ClarificationRequest } from './llmApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -314,7 +315,7 @@ class MetaAnalystApiService {
     request: MetaInsightRequest,
     signal?: AbortSignal
   ): Promise<MetaInsightResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/insights`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -337,7 +338,7 @@ class MetaAnalystApiService {
     request: MetaInsightRequest,
     signal?: AbortSignal
   ): Promise<SmartMetaInsightResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights/smart`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -356,7 +357,7 @@ class MetaAnalystApiService {
    * List available Meta ad accounts
    */
   async listAccounts(): Promise<MetaAccount[]> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/accounts`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/accounts`, {
       method: 'GET',
       headers: this.getAuthHeaders(),
     })
@@ -380,7 +381,7 @@ class MetaAnalystApiService {
     request: CrossPlatformCompareRequest,
     signal?: AbortSignal
   ): Promise<CrossPlatformCompareResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/compare`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/compare`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -406,7 +407,7 @@ class MetaAnalystApiService {
     if (facilityName) params.append('facility_name', facilityName)
     params.append('days', days.toString())
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${this.baseUrl}/meta-analyst/compare/summary?${params.toString()}`,
       {
         method: 'GET',
@@ -438,7 +439,7 @@ class MetaAnalystApiService {
     if (accountId) params.append('account_id', accountId)
     params.append('include_performance', includePerformance.toString())
 
-    const response = await fetch(
+    const response = await apiFetch(
       `${this.baseUrl}/meta-analyst/creatives/${adId}?${params.toString()}`,
       {
         method: 'GET',
@@ -460,7 +461,7 @@ class MetaAnalystApiService {
   async analyzeCreative(
     request: CreativeAnalyzeRequest
   ): Promise<CreativeAnalysisResponse> {
-    const response = await fetch(`${this.baseUrl}/meta-analyst/creatives/analyze`, {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/creatives/analyze`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
