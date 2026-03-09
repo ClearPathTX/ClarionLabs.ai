@@ -185,6 +185,10 @@ class CRMEnhancement(Base):
     ben_is_active = Column(Boolean)  # Is coverage currently active
     ben_deductible_remaining = Column(Numeric(12, 2))  # Individual deductible remaining
     ben_oop_remaining = Column(Numeric(12, 2))  # Individual OOP remaining
+
+    # Attribution tracking
+    match_method = Column(String(50), index=True)  # gclid, phone, none
+    attribution_channel = Column(String(50), index=True)  # google_ads, meta, microsoft_ads, organic, direct, paid_other, referral, email, other
     ben_copay_amount = Column(Numeric(12, 2))  # Copay amount
     ben_coinsurance_percent = Column(Numeric(5, 2))  # Coinsurance percentage
     ben_prior_auth_required = Column(Boolean)  # Is prior auth required
