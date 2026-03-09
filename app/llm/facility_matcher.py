@@ -208,21 +208,22 @@ class FacilityMatcher:
         ]
 
         try:
-            # Always fetch from google_ads_data to capture customer_id per campaign
+            # Primary source: campaign_performance (fresher, has customer_id)
             campaigns = self.db.query(
-                GoogleAdsData.campaign_id,
-                GoogleAdsData.campaign_name,
-                GoogleAdsData.customer_id,
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name,
+                CampaignPerformance.customer_id,
             ).distinct().all()
 
-            # Also try campaign_performance for any campaigns not in google_ads_data
+            # Supplement with google_ads_data for any campaigns not yet in campaign_performance
             try:
-                cp_campaigns = self.db.query(
-                    CampaignPerformance.campaign_id,
-                    CampaignPerformance.campaign_name,
+                gad_campaigns = self.db.query(
+                    GoogleAdsData.campaign_id,
+                    GoogleAdsData.campaign_name,
+                    GoogleAdsData.customer_id,
                 ).distinct().all()
                 cp_ids = {c.campaign_id for c in campaigns}
-                extra = [c for c in cp_campaigns if c.campaign_id not in cp_ids]
+                extra = [c for c in gad_campaigns if c.campaign_id not in cp_ids]
                 campaigns = list(campaigns) + extra
             except Exception:
                 pass

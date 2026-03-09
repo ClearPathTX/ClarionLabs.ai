@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key
 from app.db.session import get_db
-from app.models.sqlalchemy_models import GoogleAdsData, KeywordPerformance, CallLevelData, CRMEnhancement
+from app.models.sqlalchemy_models import CampaignPerformance, KeywordPerformance, CallLevelData, CRMEnhancement
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/data", tags=["Data Access"])
@@ -46,27 +46,27 @@ async def get_campaigns(
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days)
 
-        # Query campaign performance from GoogleAdsData
+        # Query campaign performance from CampaignPerformance
         base_q = apply_org_filter(
             db.query(
-                GoogleAdsData.campaign_id,
-                GoogleAdsData.campaign_name,
-                func.sum(GoogleAdsData.clicks).label('total_clicks'),
-                func.sum(GoogleAdsData.impressions).label('total_impressions'),
-                func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-                func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-                func.sum(GoogleAdsData.conversions).label('conversions'),
-                func.avg(GoogleAdsData.conversion_value).label('avg_conversion_value')
+                CampaignPerformance.campaign_id,
+                CampaignPerformance.campaign_name,
+                func.sum(CampaignPerformance.clicks).label('total_clicks'),
+                func.sum(CampaignPerformance.impressions).label('total_impressions'),
+                func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
+                func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
+                func.sum(CampaignPerformance.conversions).label('conversions'),
+                func.avg(CampaignPerformance.conversion_value).label('avg_conversion_value')
             ),
-            GoogleAdsData,
+            CampaignPerformance,
             ctx.org_id,
         )
         campaigns = base_q.filter(
-            GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date
+            CampaignPerformance.date >= start_date,
+            CampaignPerformance.date <= end_date
         ).group_by(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name
+            CampaignPerformance.campaign_id,
+            CampaignPerformance.campaign_name
         ).all()
 
         results = []

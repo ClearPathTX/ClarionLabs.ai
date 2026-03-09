@@ -156,20 +156,6 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
-            # FALLBACK: If campaign_performance is empty, try google_ads_data
-            if not result['campaign_performance'] and campaign_ids:
-                logger.warning(
-                    f"campaign_performance returned no data for campaign_ids={campaign_ids}, "
-                    f"falling back to google_ads_data"
-                )
-                # Always fetch google_ads_data as fallback when campaign_performance is empty
-                return_ad_groups = 'ad_groups' in (metrics_focus or [])
-                google_ads_result = await self.fetch_google_ads_data(
-                    campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
-                )
-                if google_ads_result:
-                    logger.info(f"✅ Fallback successful: retrieved {len(google_ads_result)} records from google_ads_data")
-                    result['google_ads_data'] = google_ads_result
 
         if 'google_ads_data' in tables_needed:
             # Check if ad_groups metric is requested

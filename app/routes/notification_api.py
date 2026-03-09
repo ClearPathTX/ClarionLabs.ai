@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData
+    User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData, CampaignPerformance
 )
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -263,14 +263,14 @@ def get_available_campaigns(
     from sqlalchemy import func
 
     campaigns = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records')
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name,
+        func.count(CampaignPerformance.id).label('total_records')
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name
     ).order_by(
-        GoogleAdsData.campaign_name
+        CampaignPerformance.campaign_name
     ).all()
 
     return [
@@ -299,22 +299,22 @@ def get_campaigns_with_details(
 
     # Get all campaigns with metrics
     campaigns = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records'),
-        func.sum(GoogleAdsData.impressions).label('total_impressions'),
-        func.sum(GoogleAdsData.clicks).label('total_clicks'),
-        func.sum(GoogleAdsData.conversions).label('total_conversions'),
-        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
-        func.min(GoogleAdsData.date).label('first_date'),
-        func.max(GoogleAdsData.date).label('last_date')
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name,
+        func.count(CampaignPerformance.id).label('total_records'),
+        func.sum(CampaignPerformance.impressions).label('total_impressions'),
+        func.sum(CampaignPerformance.clicks).label('total_clicks'),
+        func.sum(CampaignPerformance.conversions).label('total_conversions'),
+        func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
+        func.avg(CampaignPerformance.roas).label('avg_roas'),
+        func.min(CampaignPerformance.date).label('first_date'),
+        func.max(CampaignPerformance.date).label('last_date')
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name
     ).order_by(
-        GoogleAdsData.campaign_name
+        CampaignPerformance.campaign_name
     ).all()
 
     result = []
@@ -382,22 +382,22 @@ def get_campaign_details(
 
     # Get campaign with metrics
     campaign = marketing_db.query(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name,
-        func.count(GoogleAdsData.id).label('total_records'),
-        func.sum(GoogleAdsData.impressions).label('total_impressions'),
-        func.sum(GoogleAdsData.clicks).label('total_clicks'),
-        func.sum(GoogleAdsData.conversions).label('total_conversions'),
-        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-        func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-        func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
-        func.min(GoogleAdsData.date).label('first_date'),
-        func.max(GoogleAdsData.date).label('last_date')
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name,
+        func.count(CampaignPerformance.id).label('total_records'),
+        func.sum(CampaignPerformance.impressions).label('total_impressions'),
+        func.sum(CampaignPerformance.clicks).label('total_clicks'),
+        func.sum(CampaignPerformance.conversions).label('total_conversions'),
+        func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
+        func.avg(CampaignPerformance.roas).label('avg_roas'),
+        func.min(CampaignPerformance.date).label('first_date'),
+        func.max(CampaignPerformance.date).label('last_date')
     ).filter(
-        GoogleAdsData.campaign_id == campaign_id
+        CampaignPerformance.campaign_id == campaign_id
     ).group_by(
-        GoogleAdsData.campaign_id,
-        GoogleAdsData.campaign_name
+        CampaignPerformance.campaign_id,
+        CampaignPerformance.campaign_name
     ).first()
 
     if not campaign:
@@ -460,11 +460,11 @@ def create_campaign_alert(
     """
     Create a new campaign alert linked to real campaign data.
 
-    The campaign_id and campaign_name must match existing data in google_ads_data table.
+    The campaign_id and campaign_name must match existing data in campaign_performance table.
     """
     # Validate campaign exists in marketing database
-    campaign_exists = marketing_db.query(GoogleAdsData).filter(
-        GoogleAdsData.campaign_id == alert_data.campaign_id
+    campaign_exists = marketing_db.query(CampaignPerformance).filter(
+        CampaignPerformance.campaign_id == alert_data.campaign_id
     ).first()
 
     if not campaign_exists:
