@@ -117,7 +117,7 @@ class Settings(BaseSettings):
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
     # LLM Timeout & Circuit Breaker settings
-    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "25.0"))
+    LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90.0"))
     LLM_CONNECT_TIMEOUT_SECONDS: float = float(os.getenv("LLM_CONNECT_TIMEOUT_SECONDS", "5.0"))
     LLM_CB_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CB_FAILURE_THRESHOLD", "5"))
     LLM_CB_FAILURE_WINDOW: int = int(os.getenv("LLM_CB_FAILURE_WINDOW", "60"))
@@ -228,6 +228,11 @@ class Settings(BaseSettings):
     # App settings
     APP_VERSION: str = os.getenv("APP_VERSION", "0.1.0")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
+
+    # Sentry error tracking (no-ops when DSN is not set)
+    SENTRY_DSN: Optional[str] = os.getenv("SENTRY_DSN")
+    SENTRY_TRACES_SAMPLE_RATE: float = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1"))
+    SENTRY_PROFILES_SAMPLE_RATE: float = float(os.getenv("SENTRY_PROFILES_SAMPLE_RATE", "0.1"))
 
     # CORS settings - include all common local dev ports
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175,http://127.0.0.1:8000")

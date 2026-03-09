@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Clock, BarChart3, TrendingUp, CheckCircle } from 'lucide-react'
 import type { RepSessionStatus } from '../../services/dialerAdminApi'
 
 interface PerformanceTabProps {
@@ -152,7 +153,7 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
           <h3 className="text-lg font-semibold text-cyan-400 mb-4">Call Duration Statistics</h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">⏱️ Average Duration</p>
+              <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><Clock className="w-3.5 h-3.5" /> Average Duration</p>
               <p className="text-2xl font-bold text-amber-400">
                 {rep.call_duration_stats.avg ? `${rep.call_duration_stats.avg.toFixed(1)}s` : '—'}
               </p>
@@ -160,7 +161,7 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
             </div>
 
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">📊 Minimum Duration</p>
+              <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><BarChart3 className="w-3.5 h-3.5" /> Minimum Duration</p>
               <p className="text-2xl font-bold text-blue-400">
                 {rep.call_duration_stats.min ? `${rep.call_duration_stats.min.toFixed(1)}s` : '—'}
               </p>
@@ -168,7 +169,7 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
             </div>
 
             <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20">
-              <p className="text-gray-500 text-sm mb-2">📈 Maximum Duration</p>
+              <p className="text-gray-500 text-sm mb-2 flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5" /> Maximum Duration</p>
               <p className="text-2xl font-bold text-green-400">
                 {rep.call_duration_stats.max ? `${rep.call_duration_stats.max.toFixed(1)}s` : '—'}
               </p>
@@ -186,13 +187,13 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
             <p className="text-gray-500 text-sm mb-2">Dialer Status</p>
             <p className="text-xl font-semibold">
               {rep.dialer_status === 'running' && (
-                <span className="text-green-400">🟢 Active</span>
+                <span className="text-green-400 flex items-center gap-1.5"><CheckCircle className="w-4 h-4" /> Active</span>
               )}
               {rep.dialer_status === 'paused' && (
-                <span className="text-yellow-400">🟡 Paused</span>
+                <span className="text-yellow-400">Paused</span>
               )}
               {rep.dialer_status === 'stopped' && (
-                <span className="text-gray-400">⚫ Stopped</span>
+                <span className="text-gray-400">Stopped</span>
               )}
             </p>
           </div>
@@ -238,7 +239,7 @@ export const PerformanceTab = ({ rep }: PerformanceTabProps) => {
         <p className="text-gray-500 text-sm mb-3">Historical Performance Data</p>
         <div className="bg-navy-800/30 rounded p-4 border border-navy-600/20 border-dashed">
           <p className="text-gray-400 text-sm">
-            📊 Historical trends and detailed performance analytics will be available after Phase 1 database implementation.
+            Historical trends and detailed performance analytics will be available after Phase 1 database implementation.
             This includes daily aggregates, weekly trends, and performance comparisons.
           </p>
         </div>

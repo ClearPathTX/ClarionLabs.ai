@@ -5,6 +5,7 @@
  */
 import { API_URL } from '../config'
 import { authApi } from './authApi'
+import { apiFetch } from './apiFetch'
 
 const API_BASE_URL = API_URL
 
@@ -166,7 +167,7 @@ class LLMApiService {
    * Check if the LLM service is healthy and connected
    */
   async checkHealth(): Promise<HealthCheckResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/health`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/health`, {
       method: 'GET',
       headers: this.getAuthHeaders(),
     })
@@ -183,7 +184,7 @@ class LLMApiService {
    * @deprecated Use generateSmartInsight for better accuracy and clarification support
    */
   async generateInsight(request: InsightRequest, signal?: AbortSignal): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/insights`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -212,7 +213,7 @@ class LLMApiService {
    * 2. needs_clarification=true → clarification contains question to ask user
    */
   async generateSmartInsight(request: SmartInsightRequest, signal?: AbortSignal): Promise<SmartInsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/insights/smart`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/smart`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -228,13 +229,87 @@ class LLMApiService {
   }
 
   /**
+   * Stream smart Google Ads insights with SSE.
+   *
+   * Calls /llm/insights/smart/stream and invokes callbacks as events arrive:
+   *   onDataSummary  — fired once when metadata is ready (before text starts)
+   *   onChunk        — fired for each Claude text chunk
+   *   onDone         — fired when stream completes
+   *   onEarlyReturn  — fired for clarification / error / stale responses
+   */
+  async streamSmartInsight(
+    request: SmartInsightRequest,
+    callbacks: {
+      onDataSummary?: (data: SmartInsightResponse['data_summary']) => void
+      onChunk: (text: string) => void
+      onEarlyReturn: (data: SmartInsightResponse) => void
+      onDone: () => void
+      onError?: (message: string) => void
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/smart/stream`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(request),
+      signal,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to stream smart insight')
+    }
+
+    const reader = response.body?.getReader()
+    const decoder = new TextDecoder()
+    if (!reader) throw new Error('Response body is not readable')
+
+    let buffer = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      // SSE lines arrive as "data: {...}\n\n"
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''  // keep incomplete last line
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const jsonStr = trimmed.slice(5).trim()
+        if (!jsonStr) continue
+
+        let event: { type: string; [key: string]: unknown }
+        try {
+          event = JSON.parse(jsonStr)
+        } catch {
+          continue
+        }
+
+        if (event.type === 'data_summary') {
+          callbacks.onDataSummary?.(event.data as SmartInsightResponse['data_summary'])
+        } else if (event.type === 'content') {
+          callbacks.onChunk(event.text as string)
+        } else if (event.type === 'done') {
+          callbacks.onDone()
+        } else if (event.type === 'early_return') {
+          callbacks.onEarlyReturn(event.data as SmartInsightResponse)
+        } else if (event.type === 'error') {
+          callbacks.onError?.(event.message as string)
+        }
+      }
+    }
+  }
+
+  /**
    * Stream insights in real-time (for better UX with long responses)
    */
   async streamInsight(
     request: InsightRequest,
     onChunk: (text: string) => void
   ): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/llm/insights/stream`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/insights/stream`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify(request),
@@ -268,7 +343,7 @@ class LLMApiService {
     question: string = 'Analyze this campaign\'s performance',
     days: number = 30
   ): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/analyze/campaign`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/analyze/campaign`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify({
@@ -294,7 +369,7 @@ class LLMApiService {
     days: number = 30,
     limit: number = 100
   ): Promise<InsightResponse> {
-    const response = await fetch(`${this.baseUrl}/llm/analyze/keywords`, {
+    const response = await apiFetch(`${this.baseUrl}/llm/analyze/keywords`, {
       method: 'POST',
       headers: this.getAuthHeaders(),
       body: JSON.stringify({

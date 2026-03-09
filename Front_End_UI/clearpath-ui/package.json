@@ -10,7 +10,17 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "npx playwright test",
+    "test:e2e:ui": "npx playwright test --ui",
+    "test:e2e:headed": "npx playwright test --headed",
+    "test:e2e:chrome": "npx playwright test --project=chrome-desktop-1920",
+    "test:e2e:mobile": "npx playwright test --project=mobile-iphone --project=mobile-android",
+    "test:e2e:visual": "npx playwright test e2e/tests/visual/",
+    "test:e2e:update-snapshots": "npx playwright test e2e/tests/visual/ --update-snapshots",
+    "test:e2e:report": "npx playwright show-report",
+    "test:e2e:docker": "bash scripts/e2e-docker.sh",
+    "test:e2e:docker:update-snapshots": "bash scripts/e2e-docker.sh update-snapshots"
   },
   "dependencies": {
     "@radix-ui/react-select": "^2.2.6",
@@ -32,10 +42,12 @@
     "recharts": "^3.3.0",
     "rehype-raw": "^7.0.0",
     "remark-gfm": "^4.0.1",
+    "@sentry/react": "^8.0.0",
     "topojson-client": "^3.1.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.36.0",
+    "@playwright/test": "^1.58.2",
     "@tailwindcss/postcss": "^4.1.16",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

@@ -75,6 +75,7 @@ class ClaudeService:
                     settings.LLM_TIMEOUT_SECONDS,
                     connect=settings.LLM_CONNECT_TIMEOUT_SECONDS,
                 ),
+                max_retries=0,  # Don't retry on timeout — retries multiply wait time (25s × 3 = 75s)
             )
             self.model = model or settings.ANTHROPIC_MODEL
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
@@ -422,6 +423,16 @@ class ClaudeService:
         import json
 
         context_parts = [message, "\n\n"]
+
+        # ========================================================================
+        # ACCOUNT INFORMATION (always inject — prevents customer ID hallucination)
+        # ========================================================================
+        if "account_info" in context_data and context_data["account_info"]:
+            context_parts.append("**ACCOUNT INFORMATION (use these exact values):**\n")
+            for acc in context_data["account_info"]:
+                context_parts.append(f"- Account Name: {acc.get('name')}\n")
+                context_parts.append(f"- Google Ads Customer ID: {acc.get('customer_id')}\n")
+            context_parts.append("\n")
 
         # ========================================================================
         # CRITICAL: SUMMARY METRICS AT THE TOP (Most Important!)

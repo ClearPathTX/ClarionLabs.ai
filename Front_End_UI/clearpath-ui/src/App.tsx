@@ -52,7 +52,9 @@ import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
+import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
+import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
 // Route guard: Blocks reps from admin-only pages (used inside ProtectedRoute)
 // Allows rep_admin users to access admin pages
@@ -163,14 +165,17 @@ function App() {
         {/* SaaS App routes - same components but with SaaS auth */}
         <Route path="/saas/analyst" element={<SaaSProtectedRoute><Analyst /></SaaSProtectedRoute>} />
         <Route path="/saas/analytics" element={<SaaSProtectedRoute><Dashboard /></SaaSProtectedRoute>} />
+        <Route path="/saas/recommendations" element={<SaaSProtectedRoute><Recommendations /></SaaSProtectedRoute>} />
+        <Route path="/saas/outcomes" element={<SaaSProtectedRoute><OutcomesDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/campaign/:campaignId" element={<SaaSProtectedRoute><CampaignDetail /></SaaSProtectedRoute>} />
         <Route path="/saas/meta" element={<SaaSProtectedRoute><SaaSMetaDashboard /></SaaSProtectedRoute>} />
         <Route path="/saas/sync" element={<SaaSProtectedRoute><SaaSSyncDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSTeamManagement /></SaaSProtectedRoute>} />
+        <Route path="/saas/team" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSTeamManagement /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/usage" element={<SaaSProtectedRoute><SaaSUsageDashboard /></SaaSProtectedRoute>} />
-        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminConsole /></SaaSProtectedRoute>} />
+        <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
+        <Route path="/verify-email" element={<SaaSVerifyEmail />} />
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />

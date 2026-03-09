@@ -282,6 +282,66 @@ async def generate_smart_google_insights(
         )
 
 
+@router.post("/insights/smart/stream")
+async def stream_smart_google_insights(
+    request: GoogleSmartInsightRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
+    _quota: None = Depends(check_llm_quota)
+):
+    """
+    Streaming version of /insights/smart.
+
+    The parse + data-fetch phase is identical (non-streaming). Once data is
+    ready, Claude's response is streamed back as SSE-compatible JSON lines:
+
+      {"type": "data_summary", "data": {...}}   — first event (metadata)
+      {"type": "content",      "text": "..."}   — Claude text chunks
+      {"type": "done"}                          — stream complete
+      {"type": "early_return", "data": {...}}   — clarification / error / stale
+    """
+    if current_user.role == "media_generator":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account can only access Meta Ads data. Google Ads analysis is not available for your account type."
+        )
+    _bypass_rls_for_internal_user(db, current_user)
+
+    # Extract plain values from ORM objects NOW, before the async generator closure.
+    # current_user / ctx may become detached instances once the generator runs.
+    _user_id = current_user.id
+    _org_id = ctx.org_id
+    _user_tz = getattr(current_user, "timezone", "America/New_York") or "America/New_York"
+
+    generator = InsightsGenerator(db, organization_id=_org_id)
+
+    async def event_stream():
+        try:
+            async for line in generator.stream_google_insight_smart(
+                user_message=request.message,
+                customer_ids=request.customer_ids,
+                campaign_ids=request.campaign_ids,
+                days=request.days,
+                include_keywords=request.include_keywords,
+                include_search_terms=request.include_search_terms,
+                include_calls=request.include_calls,
+                conversation_history=request.conversation_history,
+                clarification_response=request.clarification_response,
+                user_id=_user_id,
+                organization_id=_org_id,
+                user_tz=_user_tz,
+            ):
+                yield f"data: {line}\n\n"
+        except Exception as e:
+            import json as _json
+            logger.error(f"Error in smart stream: {e}")
+            yield f"data: {_json.dumps({'type': 'error', 'message': 'Stream failed. Please try again.'})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
 @router.post("/insights/stream")
 async def stream_insight(
     request: InsightRequest,

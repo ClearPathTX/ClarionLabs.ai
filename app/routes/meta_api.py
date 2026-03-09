@@ -6,7 +6,7 @@ Uses existing tables: meta_ads_campaigns, meta_ads_ads, meta_ads_insights_daily,
 from datetime import datetime, timedelta, date
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy import func, distinct, case, and_, desc, cast, Date, Integer
@@ -175,13 +175,14 @@ def get_date_range(days: int = 30, start_date: Optional[str] = None, end_date: O
 
 
 async def get_user_or_none(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     app_db: Session = Depends(get_db)
 ) -> Optional[User]:
     """Get current user if authenticated, or None for API key auth"""
     if credentials:
         try:
-            user = await get_current_user(credentials, app_db)
+            user = await get_current_user(request=request, credentials=credentials, db=app_db)
             return user
         except HTTPException:
             # Token invalid or expired - user not authenticated
@@ -2410,21 +2411,43 @@ async def get_image_performance(
                 "link_url": c.link_url
             })
 
-        # Try to find ads by creative_id
+        # Path 1: find ads via creative_id bridge
         ads_by_creative = db.query(MetaAdsAd).filter(
             MetaAdsAd.organization_id == ctx.org_id,
             MetaAdsAd.creative_id.in_(creative_ids),
             MetaAdsAd.account_id == account_id
         ).all() if creative_ids else []
 
-        ad_ids = [a.ad_id for a in ads_by_creative]
+        ad_ids_from_creative = {a.ad_id for a in ads_by_creative}
+
+        # Path 2: fallback — ads that store image_hash directly on the ad row.
+        # Meta Pipeline populates MetaAdsAd.image_hash even when MetaAdsCreative.image_hash is null.
+        ads_by_direct_hash = db.query(MetaAdsAd).filter(
+            MetaAdsAd.organization_id == ctx.org_id,
+            MetaAdsAd.image_hash == image_hash,
+            MetaAdsAd.account_id == account_id
+        ).all()
+
+        ad_ids_from_direct = {a.ad_id for a in ads_by_direct_hash}
+
+        if ad_ids_from_creative and ad_ids_from_direct:
+            link_method = "both"
+        elif ad_ids_from_creative:
+            link_method = "creative"
+        elif ad_ids_from_direct:
+            link_method = "direct"
+        else:
+            link_method = "none"
+
+        ad_ids = list(ad_ids_from_creative | ad_ids_from_direct)
 
         # Get performance metrics for linked ads
         total_spend = 0.0
         total_impressions = 0
         total_clicks = 0
         total_leads = 0
-        has_direct_performance = False
+        # True when at least one ad references this image — paused/zero-spend is NOT "orphaned"
+        has_direct_performance = len(ad_ids) > 0
 
         if ad_ids:
             metrics = db.query(
@@ -2437,11 +2460,10 @@ async def get_image_performance(
                 MetaAdsInsightsDaily.date.between(start, end)
             ).first()
 
-            if metrics and metrics.spend:
+            if metrics:
                 total_spend = float(metrics.spend or 0)
                 total_impressions = int(metrics.impressions or 0)
                 total_clicks = int(metrics.clicks or 0)
-                has_direct_performance = True
 
             insights = db.query(MetaAdsInsightsDaily.actions).filter(
                 MetaAdsInsightsDaily.organization_id == ctx.org_id,
@@ -2512,9 +2534,10 @@ async def get_image_performance(
                 "ctr": round(ctr, 2)
             },
             "has_direct_performance": has_direct_performance,
+            "link_method": link_method,
             "account_context": account_context,
             "account_image_count": total_images,
-            "data_note": "Direct performance shown if ads are linked via creative_id. Otherwise, account context is provided for reference." if not has_direct_performance else None
+            "data_note": "No ads reference this image in the database. Account-level context is provided for reference." if not has_direct_performance else None
         }
 
     except HTTPException:

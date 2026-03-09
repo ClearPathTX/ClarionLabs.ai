@@ -241,12 +241,14 @@ async def create_conversation(
             db.add(message)
             messages.append(message)
 
+        # Flush messages so DB assigns id/created_at before we read them
+        if messages:
+            db.flush()
+
         log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "Conversation",
                   resource_id=str(conversation.id), ip_address=get_client_ip(request))
-        db.commit()
-        db.refresh(conversation)
 
-        # Format response
+        # Capture values before commit (db.refresh fails with RLS after commit)
         conv_dict = {
             "id": conversation.id,
             "title": conversation.title,
@@ -259,6 +261,7 @@ async def create_conversation(
             "message_count": len(messages),
             "messages": [MessageResponse.from_orm(msg) for msg in messages]
         }
+        db.commit()
 
         return ConversationDetailResponse(**conv_dict)
 
@@ -302,8 +305,18 @@ async def update_conversation(
 
         conversation.updated_at = datetime.utcnow()
 
+        # Capture values before commit (db.refresh fails with RLS after commit)
+        conv_snapshot = {
+            "id": conversation.id,
+            "title": conversation.title,
+            "user_id": conversation.user_id,
+            "is_pinned": conversation.is_pinned,
+            "is_archived": conversation.is_archived,
+            "tags": conversation.tags or [],
+            "updated_at": conversation.updated_at,
+            "created_at": conversation.created_at,
+        }
         db.commit()
-        db.refresh(conversation)
 
         # Get message count
         message_count = db.query(func.count(Message.id)).filter(
@@ -311,14 +324,7 @@ async def update_conversation(
         ).scalar()
 
         conv_dict = {
-            "id": conversation.id,
-            "title": conversation.title,
-            "user_id": conversation.user_id,
-            "is_pinned": conversation.is_pinned,
-            "is_archived": conversation.is_archived,
-            "tags": conversation.tags or [],
-            "created_at": conversation.created_at,
-            "updated_at": conversation.updated_at,
+            **conv_snapshot,
             "message_count": message_count or 0
         }
 
@@ -403,14 +409,16 @@ async def add_message(
             error=message_data.error
         )
         db.add(message)
+        db.flush()  # Get the ID without committing
 
         # Update conversation timestamp
         conversation.updated_at = datetime.utcnow()
 
+        # Capture values before commit (db.refresh fails with RLS after commit)
+        msg_response = MessageResponse.from_orm(message)
         db.commit()
-        db.refresh(message)
 
-        return MessageResponse.from_orm(message)
+        return msg_response
 
     except HTTPException:
         raise

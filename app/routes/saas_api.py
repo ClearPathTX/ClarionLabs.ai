@@ -30,6 +30,7 @@ from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
     OrganizationGoogleAdsAccount, OrganizationGA4Account,
     OrganizationMetaAdsAccount, DataSyncJob, BAAAcceptance,
+    OrganizationInvitation,
 )
 from app.services.organization_service import initialize_organization_settings, ensure_default_settings, deep_merge
 from app.services.oauth_state_service import create_oauth_state, consume_oauth_state
@@ -83,10 +84,11 @@ class SaaSRegisterRequest(BaseModel):
     """Registration request schema"""
     email: EmailStr
     password: str = Field(..., min_length=8, description="Minimum 8 characters")
-    company_name: str = Field(..., min_length=1, max_length=255)
+    company_name: str = Field(default="", max_length=255)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
+    invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
 
 
 class SaaSLoginRequest(BaseModel):
@@ -111,6 +113,7 @@ class SaaSProfileResponse(BaseModel):
     company_name: str
     first_name: Optional[str] = None
     last_name: Optional[str] = None
+    role: str = "member"
     subscription_tier: str
     subscription_status: str
     trial_ends_at: Optional[datetime] = None
@@ -197,11 +200,15 @@ async def register(
     """
     Register a new SaaS user account.
 
-    Creates User + Organization + OrganizationMember with 14-day free trial.
+    If invitation_token is provided, the user joins an existing organization
+    instead of creating a new one.
+
+    Otherwise creates User + Organization + OrganizationMember with 14-day free trial.
     Returns JWT access token and refresh token.
     """
     import re
     import uuid as uuid_mod
+    from app.services import invitation_service
 
     logger.info(f"SaaS registration attempt: {request.email}")
 
@@ -214,7 +221,26 @@ async def register(
             detail="Email already registered"
         )
 
-    trial_ends_at = datetime.utcnow() + timedelta(days=14)
+    # If registering via invitation, validate the token upfront
+    invitation = None
+    if request.invitation_token:
+        invitation = db.query(OrganizationInvitation).filter(
+            OrganizationInvitation.token == request.invitation_token,
+            OrganizationInvitation.status == 'pending',
+        ).first()
+        if not invitation:
+            raise HTTPException(status_code=400, detail="Invalid or expired invitation")
+        if invitation.email.lower() != request.email.lower():
+            raise HTTPException(status_code=400, detail="Email does not match invitation")
+        if invitation.expires_at < datetime.utcnow():
+            invitation.status = 'expired'
+            db.commit()
+            raise HTTPException(status_code=400, detail="Invitation has expired")
+
+    # Require company_name for non-invitation registrations
+    if not request.invitation_token and not request.company_name:
+        raise HTTPException(status_code=400, detail="Company name is required")
+
     full_name = f"{request.first_name} {request.last_name}".strip()
 
     # 1. Create unified User
@@ -224,7 +250,7 @@ async def register(
         full_name=full_name,
         first_name=request.first_name,
         last_name=request.last_name,
-        company_name=request.company_name,
+        company_name=request.company_name or "",
         user_type='saas',
         role='client',
         is_active=True,
@@ -233,54 +259,68 @@ async def register(
     db.add(user)
     db.flush()  # Get user.id
 
-    # 2. Create Organization
-    slug_base = re.sub(r'[^a-z0-9]+', '-', request.company_name.lower()).strip('-')
-    slug = slug_base
-    suffix = 1
-    while db.query(Organization).filter(Organization.slug == slug).first():
-        slug = f"{slug_base}-{suffix}"
-        suffix += 1
+    if invitation:
+        # Invitation flow: join existing org, skip org creation
+        member = invitation_service.accept_invitation(
+            db=db,
+            token=request.invitation_token,
+            user=user,
+        )
+        org_id = invitation.organization_id
+        logger.info(
+            f"SaaS user registered via invitation: {user.id} ({user.email}), "
+            f"joined org: {org_id} as {member.role}"
+        )
+    else:
+        # Standard flow: create new Organization + owner membership
+        trial_ends_at = datetime.utcnow() + timedelta(days=14)
 
-    org_id = str(uuid_mod.uuid4())
-    org = Organization(
-        id=org_id,
-        name=request.company_name,
-        slug=slug,
-        subscription_tier='free',
-        subscription_status='trialing',
-        trial_ends_at=trial_ends_at,
-        status='active'
-    )
-    initialize_organization_settings(org)
-    db.add(org)
+        slug_base = re.sub(r'[^a-z0-9]+', '-', request.company_name.lower()).strip('-')
+        slug = slug_base
+        suffix = 1
+        while db.query(Organization).filter(Organization.slug == slug).first():
+            slug = f"{slug_base}-{suffix}"
+            suffix += 1
 
-    # 3. Create OrganizationMember (owner)
-    member = OrganizationMember(
-        id=str(uuid_mod.uuid4()),
-        organization_id=org_id,
-        user_id=user.id,
-        role='owner',
-        status='active'
-    )
-    db.add(member)
+        org_id = str(uuid_mod.uuid4())
+        org = Organization(
+            id=org_id,
+            name=request.company_name,
+            slug=slug,
+            subscription_tier='free',
+            subscription_status='trialing',
+            trial_ends_at=trial_ends_at,
+            status='active'
+        )
+        initialize_organization_settings(org)
+        db.add(org)
 
-    # 4. Record BAA acceptance if accepted during registration
-    if request.baa_accepted:
-        from app.core.config import settings as app_settings
-        baa = BAAAcceptance(
+        member = OrganizationMember(
             id=str(uuid_mod.uuid4()),
             organization_id=org_id,
-            accepted_by_user_id=user.id,
-            baa_version=getattr(app_settings, 'BAA_CURRENT_VERSION', '1.0'),
-            ip_address=http_request.client.host if http_request.client else None,
-            user_agent=http_request.headers.get("User-Agent"),
+            user_id=user.id,
+            role='owner',
+            status='active'
         )
-        db.add(baa)
+        db.add(member)
+
+        # Record BAA acceptance if accepted during registration
+        if request.baa_accepted:
+            from app.core.config import settings as app_settings
+            baa = BAAAcceptance(
+                id=str(uuid_mod.uuid4()),
+                organization_id=org_id,
+                accepted_by_user_id=user.id,
+                baa_version=getattr(app_settings, 'BAA_CURRENT_VERSION', '1.0'),
+                ip_address=http_request.client.host if http_request.client else None,
+                user_agent=http_request.headers.get("User-Agent"),
+            )
+            db.add(baa)
+
+        logger.info(f"SaaS user registered: {user.id} ({user.email}), org: {org_id}")
 
     db.commit()
     db.refresh(user)
-
-    logger.info(f"SaaS user registered: {user.id} ({user.email}), org: {org_id}")
 
     # Generate email verification token
     verification_token = secrets.token_urlsafe(32)
@@ -298,25 +338,27 @@ async def register(
     except Exception as e:
         logger.error(f"Failed to send verification email to {user.email}: {e}")
 
-    # Send Day 0 welcome email
-    try:
-        email_service.send_welcome_email(
-            to_email=user.email,
-            user_name=request.first_name,
-            org_name=request.company_name,
-        )
-        # Mark Day 0 as sent in org settings
-        org_settings = org.settings or {}
-        onboarding = org_settings.get("onboarding", {})
-        emails_sent = onboarding.get("emails_sent", {})
-        emails_sent["day_0"] = datetime.utcnow().isoformat()
-        onboarding["emails_sent"] = emails_sent
-        org_settings["onboarding"] = onboarding
-        org.settings = org_settings
-        db.commit()
-        logger.info(f"Welcome email sent to: {user.email}")
-    except Exception as e:
-        logger.error(f"Failed to send welcome email to {user.email}: {e}")
+    # Send Day 0 welcome email only for new org registrations (not invitations)
+    if not invitation:
+        try:
+            email_service.send_welcome_email(
+                to_email=user.email,
+                user_name=request.first_name,
+                org_name=request.company_name,
+            )
+            org_obj = db.query(Organization).filter(Organization.id == org_id).first()
+            if org_obj:
+                org_settings_dict = org_obj.settings or {}
+                onboarding = org_settings_dict.get("onboarding", {})
+                emails_sent = onboarding.get("emails_sent", {})
+                emails_sent["day_0"] = datetime.utcnow().isoformat()
+                onboarding["emails_sent"] = emails_sent
+                org_settings_dict["onboarding"] = onboarding
+                org_obj.settings = org_settings_dict
+                db.commit()
+            logger.info(f"Welcome email sent to: {user.email}")
+        except Exception as e:
+            logger.error(f"Failed to send welcome email to {user.email}: {e}")
 
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)
@@ -546,6 +588,14 @@ async def get_profile(
     org_id = _get_user_org_id(current_user.id, db)
     org = db.query(Organization).filter(Organization.id == org_id).first()
 
+    # Get user's role in the organization
+    membership = db.query(OrganizationMember).filter(
+        OrganizationMember.user_id == current_user.id,
+        OrganizationMember.organization_id == org_id,
+        OrganizationMember.status == 'active',
+    ).first()
+    user_role = membership.role if membership else 'member'
+
     # Lazily ensure default settings for existing orgs
     if org and ensure_default_settings(org):
         db.commit()
@@ -565,6 +615,7 @@ async def get_profile(
         company_name=current_user.company_name or (org.name if org else ''),
         first_name=current_user.first_name,
         last_name=current_user.last_name,
+        role=user_role,
         subscription_tier=org.subscription_tier if org else 'free',
         subscription_status=org.subscription_status if org else 'active',
         trial_ends_at=org.trial_ends_at if org else None,

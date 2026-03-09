@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card } from '../components/ui/Card'
@@ -10,6 +10,8 @@ import { ForgotPasswordModal } from '../components/auth/ForgotPasswordModal'
 
 export const Login = () => {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const redirectPath = searchParams.get('redirect')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
@@ -82,8 +84,10 @@ export const Login = () => {
       // Show splash screen animation
       setShowSplash(true)
 
-      // Navigate based on user type
-      const destination = response.user_type === 'saas' ? '/saas/dashboard' : '/home'
+      // Navigate to redirect path if provided (only relative paths), otherwise by user type
+      const destination = (redirectPath && redirectPath.startsWith('/'))
+        ? redirectPath
+        : (response.user_type === 'saas' ? '/saas/dashboard' : '/home')
 
       // After animation completes, navigate to appropriate dashboard
       setTimeout(() => {

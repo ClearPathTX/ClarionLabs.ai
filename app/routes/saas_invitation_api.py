@@ -84,12 +84,14 @@ async def create_invitation(
 
         # Send invitation email
         try:
+            from app.core.config import settings
+            accept_url = f"{settings.FRONTEND_URL}/saas/invite/accept?token={invitation.token}"
             email_service.send_invitation_email(
                 to_email=invitation.email,
-                inviter_name=ctx.user.first_name or ctx.user.full_name or "A team member",
                 org_name=ctx.organization.name,
+                inviter_name=ctx.user.first_name or ctx.user.full_name or "A team member",
                 role=invitation.role,
-                token=invitation.token,
+                accept_url=accept_url,
             )
         except Exception as e:
             logger.error(f"Failed to send invitation email to {invitation.email}: {e}")
