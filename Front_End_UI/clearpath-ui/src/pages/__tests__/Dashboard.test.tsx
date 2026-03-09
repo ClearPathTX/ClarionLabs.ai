@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { Dashboard } from '../Dashboard'
 import { ThemeProvider } from '../../context/ThemeContext'
@@ -58,6 +59,48 @@ const mockCampaigns = [
     cost_per_conversion: 100,
     conversion_rate: 0.05,
     roas: 4.0,
+  },
+]
+
+const mockMultipleCampaigns = [
+  {
+    campaign_id: 1,
+    campaign_name: 'Alpha Campaign',
+    status: 'Active',
+    impressions: 5000,
+    clicks: 200,
+    ctr: 0.04,
+    cost: 1200,
+    conversions: 10,
+    cost_per_conversion: 120,
+    conversion_rate: 0.05,
+    roas: 3.0,
+  },
+  {
+    campaign_id: 2,
+    campaign_name: 'Beta Campaign',
+    status: 'Paused',
+    impressions: 15000,
+    clicks: 900,
+    ctr: 0.06,
+    cost: 4500,
+    conversions: 50,
+    cost_per_conversion: 90,
+    conversion_rate: 0.056,
+    roas: 6.0,
+  },
+  {
+    campaign_id: 3,
+    campaign_name: 'Gamma Campaign',
+    status: 'Active',
+    impressions: 8000,
+    clicks: 400,
+    ctr: 0.05,
+    cost: 2000,
+    conversions: 30,
+    cost_per_conversion: 66.67,
+    conversion_rate: 0.075,
+    roas: 5.0,
   },
 ]
 
@@ -192,6 +235,223 @@ describe('Dashboard page', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Export')).toBeInTheDocument()
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Campaign table sorting
+// ---------------------------------------------------------------------------
+describe('Dashboard — campaign table sorting', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockNavigate.mockReset()
+  })
+
+  it('renders clickable column headers inside table header cells', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockMultipleCampaigns)
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Alpha Campaign')).toBeInTheDocument()
+    })
+
+    // Column headers should be inside <th> elements (SortableHeader renders as <th>)
+    const headerRow = screen.getAllByRole('row')[0]
+    const headers = within(headerRow).getAllByRole('columnheader')
+    const headerTexts = headers.map(h => h.textContent)
+
+    expect(headerTexts).toEqual(
+      expect.arrayContaining(['Campaign Name', 'Impressions', 'Clicks', 'CTR', 'Cost', 'Conversions', 'ROAS'])
+    )
+  })
+
+  it('sorts campaigns descending on first column click', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockMultipleCampaigns)
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Alpha Campaign')).toBeInTheDocument()
+    })
+
+    // Click Clicks column header to sort descending
+    await user.click(screen.getByText('Clicks'))
+
+    // Get all campaign name cells — Beta (900) should be first since desc
+    const rows = screen.getAllByRole('row')
+    // First row is the header, data rows follow
+    const dataRows = rows.slice(1)
+    expect(dataRows.length).toBe(3)
+
+    // Beta has 900 clicks (highest), should be first after desc sort
+    expect(within(dataRows[0]).getByText('Beta Campaign')).toBeInTheDocument()
+  })
+
+  it('toggles sort direction on second click of same column', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockMultipleCampaigns)
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Alpha Campaign')).toBeInTheDocument()
+    })
+
+    // Click Cost header twice — first desc, then asc
+    await user.click(screen.getByText('Cost'))
+    await user.click(screen.getByText('Cost'))
+
+    // Now ascending: Alpha (1200) should be first
+    const rows = screen.getAllByRole('row')
+    const dataRows = rows.slice(1)
+    expect(within(dataRows[0]).getByText('Alpha Campaign')).toBeInTheDocument()
+  })
+
+  it('defaults to new descending order when switching columns', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockMultipleCampaigns)
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Alpha Campaign')).toBeInTheDocument()
+    })
+
+    // Sort by Cost ascending (click twice)
+    await user.click(screen.getByText('Cost'))
+    await user.click(screen.getByText('Cost'))
+
+    // Now switch to Impressions — should reset to descending
+    await user.click(screen.getByText('Impressions'))
+
+    // Beta has 15000 impressions (highest), should be first
+    const rows = screen.getAllByRole('row')
+    const dataRows = rows.slice(1)
+    expect(within(dataRows[0]).getByText('Beta Campaign')).toBeInTheDocument()
+  })
+
+  it('navigates to internal campaign detail for non-SaaS users', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockCampaigns)
+    localStorage.removeItem('is_saas_user')
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Campaign')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText('Test Campaign'))
+
+    // Non-SaaS users should navigate to /dashboard/campaign/:id
+    expect(mockNavigate).toHaveBeenCalledWith('/dashboard/campaign/1')
+  })
+
+  it('navigates to SaaS campaign detail for SaaS users', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockCampaigns)
+    localStorage.setItem('is_saas_user', 'true')
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Campaign')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText('Test Campaign'))
+
+    // SaaS users should navigate to /saas/campaign/:id
+    expect(mockNavigate).toHaveBeenCalledWith('/saas/campaign/1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// CSV Export
+// ---------------------------------------------------------------------------
+describe('Dashboard — CSV export', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockNavigate.mockReset()
+  })
+
+  it('calls exportCampaignsToCSV when export button is clicked', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockCampaigns)
+    const user = userEvent.setup()
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('Export')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByText('Export'))
+
+    expect(analyticsApi.exportCampaignsToCSV).toHaveBeenCalledWith(
+      mockCampaigns,
+      expect.stringContaining('campaigns')
+    )
+  })
+
+  it('does not show export button when there are no campaigns', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue([])
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(screen.getByText('No campaign data available')).toBeInTheDocument()
+    })
+
+    // Export button should not be present
+    expect(screen.queryByText('Export')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Date range / data loading
+// ---------------------------------------------------------------------------
+describe('Dashboard — date range and data loading', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockNavigate.mockReset()
+  })
+
+  it('loads data on initial render with default 30-day range', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue([])
+
+    renderDashboard()
+
+    await waitFor(() => {
+      expect(analyticsApi.getKPIs).toHaveBeenCalledWith(
+        expect.objectContaining({ days: 30 })
+      )
+      expect(analyticsApi.getCampaigns).toHaveBeenCalledWith(
+        expect.objectContaining({ days: 30 })
+      )
+    })
+  })
+
+  it('fetches both KPIs and campaigns in parallel', async () => {
+    vi.mocked(analyticsApi.getKPIs).mockResolvedValue(mockKpis)
+    vi.mocked(analyticsApi.getCampaigns).mockResolvedValue(mockCampaigns)
+
+    renderDashboard()
+
+    await waitFor(() => {
+      // Both endpoints should be called (Promise.all in loadDashboardData)
+      expect(analyticsApi.getKPIs).toHaveBeenCalledTimes(1)
+      expect(analyticsApi.getCampaigns).toHaveBeenCalledTimes(1)
     })
   })
 })

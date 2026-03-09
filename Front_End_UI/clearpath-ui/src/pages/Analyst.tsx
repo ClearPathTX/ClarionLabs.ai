@@ -939,10 +939,12 @@ export const Analyst = () => {
       const finalMessages = [...updatedMessages, assistantMessage]
 
       // For non-streaming paths, add the message to state now.
-      // For the streaming path it was already added incrementally above.
+      // For the streaming path it was already added incrementally above —
+      // merge to preserve clarification fields set by onEarlyReturn.
       setMessages(prev => {
-        if (prev.find(m => m.id === assistantMessage.id)) {
-          return prev.map(m => m.id === assistantMessage.id ? assistantMessage : m)
+        const existing = prev.find(m => m.id === assistantMessage.id)
+        if (existing) {
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
         }
         return finalMessages
       })
@@ -972,9 +974,10 @@ export const Analyst = () => {
       }
 
       // Update messages with recommendations + follow-up suggestions
+      // Merge to preserve clarification fields set by onEarlyReturn in the streaming path.
       setMessages(prev => {
         if (prev.find(m => m.id === assistantMessage.id)) {
-          return prev.map(m => m.id === assistantMessage.id ? assistantMessage : m)
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
         }
         return [...updatedMessages, assistantMessage]
       })
