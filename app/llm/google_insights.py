@@ -1148,6 +1148,13 @@ search_term_analysis
                 }
             }
 
+            # 12a. Wire DataBudget truncation warnings into context so llm_service injects them for Claude
+            data_budget = comprehensive_data.get('_data_budget')
+            if data_budget:
+                truncation_notes = data_budget.get_truncation_warnings()
+                if truncation_notes:
+                    context['data_truncation_notes'] = truncation_notes
+
             # 12b. Build campaign status note for the system prompt
             campaign_perf = comprehensive_data.get("campaign_performance", [])
             smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
@@ -1636,6 +1643,13 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     "parse_method": parsed.parse_method
                 }
             }
+
+            # Wire DataBudget truncation warnings into context so llm_service injects them for Claude
+            data_budget = comprehensive_data.get('_data_budget')
+            if data_budget:
+                truncation_notes = data_budget.get_truncation_warnings()
+                if truncation_notes:
+                    context['data_truncation_notes'] = truncation_notes
 
             # Build system prompt additions
             campaign_perf = comprehensive_data.get("campaign_performance", [])

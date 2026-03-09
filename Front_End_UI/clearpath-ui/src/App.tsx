@@ -52,6 +52,7 @@ import { SaaSAcceptInvitation } from './pages/saas/SaaSAcceptInvitation'
 import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
+import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
@@ -174,6 +175,7 @@ function App() {
         <Route path="/saas/admin" element={<SaaSProtectedRoute><SaaSAdminRoute><SaaSAdminConsole /></SaaSAdminRoute></SaaSProtectedRoute>} />
         <Route path="/saas/help" element={<SaaSProtectedRoute><SaaSHelpCenter /></SaaSProtectedRoute>} />
         <Route path="/saas/invite/accept" element={<SaaSAcceptInvitation />} />
+        <Route path="/verify-email" element={<SaaSVerifyEmail />} />
 
         {/* Fallback - redirect to login */}
         <Route path="*" element={<Navigate to="/login" replace />} />
