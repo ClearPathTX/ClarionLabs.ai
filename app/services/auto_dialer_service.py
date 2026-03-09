@@ -1600,9 +1600,15 @@ class AutoDialerService:
         if stuck_count > 0:
             logger.info(f"[STARTUP] Recovered {stuck_count} stuck leads")
 
-        if self._state.status == DialerStatus.RUNNING:
+        # Only skip if dialer is truly running (status + live loop task)
+        loop_alive = self._dialing_task is not None and not self._dialing_task.done()
+        if self._state.status == DialerStatus.RUNNING and loop_alive:
             logger.warning("Dialer already running")
             return self._state
+        # If status says RUNNING but loop is dead, reset and allow restart
+        if self._state.status == DialerStatus.RUNNING and not loop_alive:
+            logger.warning(f"Dialer status was RUNNING but loop is dead — allowing restart")
+            self._state.status = DialerStatus.STOPPED
 
         # Reload facility assignments from database to get latest changes
         # This ensures that facilities assigned after the service was created are visible
