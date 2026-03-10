@@ -1971,17 +1971,17 @@ class TestKeywordAnalysis:
 # SECTION 12 — Time Period & Campaign Comparison (Extended)
 # ============================================================================
 class TestComparisonExtended:
-    """TEST 12.1-12.2 — /llm/compare time_period and campaigns."""
+    """TEST 12.1-12.6 — /llm/compare time_period and campaigns."""
 
     @patch("app.routes.llm_api.InsightsGenerator")
     def test_12_1_time_period_comparison(self, MockGen, admin_client):
-        """TEST 12.1 — Time period comparison works."""
+        """TEST 12.1 — Time period comparison returns 200."""
         instance = MockGen.return_value
         instance._fetch_campaign_data = AsyncMock(return_value=[])
         instance._calculate_aggregate_metrics = MagicMock(return_value={})
-        instance.generate_general_insight = AsyncMock(return_value={
+        instance.generate_comparison_insight = AsyncMock(return_value={
             "response": "Current period outperformed previous by 15%.",
-            "data_summary": {},
+            "data_summary": {"comparison_type": "time_period", "time_period_days": 30},
             "timestamp": datetime.utcnow().isoformat(),
         })
         resp = admin_client.post("/api/v1/llm/compare", json={
@@ -1993,16 +1993,16 @@ class TestComparisonExtended:
 
     @patch("app.routes.llm_api.InsightsGenerator")
     def test_12_2_campaign_comparison(self, MockGen, admin_client):
-        """TEST 12.2 — Campaign comparison with 2+ IDs works."""
+        """TEST 12.2 — Campaign comparison with 2+ IDs returns 200."""
         instance = MockGen.return_value
         instance._fetch_campaign_data = AsyncMock(return_value=[
             {"campaign_id": 23027192055, "cost": 1500},
             {"campaign_id": 20941867162, "cost": 2000},
         ])
         instance._calculate_aggregate_metrics = MagicMock(return_value={})
-        instance.generate_general_insight = AsyncMock(return_value={
+        instance.generate_comparison_insight = AsyncMock(return_value={
             "response": "Campaign A outperformed Campaign B.",
-            "data_summary": {},
+            "data_summary": {"comparison_type": "campaigns", "time_period_days": 30},
             "timestamp": datetime.utcnow().isoformat(),
         })
         resp = admin_client.post("/api/v1/llm/compare", json={
@@ -2011,6 +2011,123 @@ class TestComparisonExtended:
             "period_1_days": 30
         })
         assert resp.status_code == 200
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_12_3_context_passed_to_comparison_insight(self, MockGen, admin_client):
+        """TEST 12.3 — Comparison context (period_1/period_2) is passed to generate_comparison_insight,
+        not discarded. Verifies the fix for bug 86e03k72g."""
+        instance = MockGen.return_value
+        metrics_p1 = {"clicks": 100, "cost": 500.0, "conversions": 5}
+        metrics_p2 = {"clicks": 80, "cost": 400.0, "conversions": 3}
+        instance._fetch_campaign_data = AsyncMock(side_effect=[[], []])
+        instance._calculate_aggregate_metrics = MagicMock(
+            side_effect=[metrics_p1, metrics_p2]
+        )
+        instance.generate_comparison_insight = AsyncMock(return_value={
+            "response": "Period 1 had more clicks.",
+            "data_summary": {"comparison_type": "time_period", "time_period_days": 30},
+            "timestamp": datetime.utcnow().isoformat(),
+        })
+
+        admin_client.post("/api/v1/llm/compare", json={
+            "comparison_type": "time_period",
+            "period_1_days": 30,
+            "period_2_days": 60,
+        })
+
+        # The critical assertion: generate_comparison_insight must have been called
+        # with the pre-built context containing both periods — not generate_general_insight
+        assert instance.generate_comparison_insight.called, \
+            "generate_comparison_insight was not called — context is being discarded"
+        assert not hasattr(instance, "generate_general_insight") or \
+            not instance.generate_general_insight.called, \
+            "generate_general_insight was called instead — bug 86e03k72g not fixed"
+
+        call_kwargs = instance.generate_comparison_insight.call_args
+        ctx = call_kwargs.kwargs.get("context") or (call_kwargs.args[1] if len(call_kwargs.args) > 1 else None)
+        assert ctx is not None, "context kwarg not passed to generate_comparison_insight"
+        assert "period_1" in ctx, "period_1 missing from context passed to Claude"
+        assert "period_2" in ctx, "period_2 missing from context passed to Claude"
+        assert ctx["period_1"] == metrics_p1
+        assert ctx["period_2"] == metrics_p2
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_12_4_comparison_insight_receives_org_id(self, MockGen, admin_client):
+        """TEST 12.4 — organization_id is forwarded to generate_comparison_insight for token tracking."""
+        instance = MockGen.return_value
+        instance._fetch_campaign_data = AsyncMock(return_value=[])
+        instance._calculate_aggregate_metrics = MagicMock(return_value={})
+        instance.generate_comparison_insight = AsyncMock(return_value={
+            "response": "ok",
+            "data_summary": {},
+            "timestamp": datetime.utcnow().isoformat(),
+        })
+
+        admin_client.post("/api/v1/llm/compare", json={
+            "comparison_type": "time_period",
+            "period_1_days": 7,
+            "period_2_days": 7,
+        })
+
+        call_kwargs = instance.generate_comparison_insight.call_args
+        org_id = call_kwargs.kwargs.get("organization_id")
+        assert org_id == ORG_ID, \
+            f"organization_id not forwarded (got {org_id!r}, expected {ORG_ID!r})"
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_12_5_campaigns_context_keyed_by_campaign(self, MockGen, admin_client):
+        """TEST 12.5 — Campaign comparison context is keyed as campaign_<id> for each campaign."""
+        cid_a, cid_b = 23027192055, 20941867162
+        metrics_a = {"clicks": 200, "cost": 1000.0}
+        metrics_b = {"clicks": 150, "cost": 800.0}
+        instance = MockGen.return_value
+        instance._fetch_campaign_data = AsyncMock(return_value=[
+            {"campaign_id": cid_a, "cost": 1000.0},
+            {"campaign_id": cid_b, "cost": 800.0},
+        ])
+        instance._calculate_aggregate_metrics = MagicMock(
+            side_effect=[metrics_a, metrics_b]
+        )
+        instance.generate_comparison_insight = AsyncMock(return_value={
+            "response": "Campaign A wins.",
+            "data_summary": {"comparison_type": "campaigns", "time_period_days": 30},
+            "timestamp": datetime.utcnow().isoformat(),
+        })
+
+        admin_client.post("/api/v1/llm/compare", json={
+            "comparison_type": "campaigns",
+            "campaign_ids": [cid_a, cid_b],
+            "period_1_days": 30,
+        })
+
+        call_kwargs = instance.generate_comparison_insight.call_args
+        ctx = call_kwargs.kwargs.get("context") or (call_kwargs.args[1] if len(call_kwargs.args) > 1 else None)
+        assert ctx is not None, "context not passed to generate_comparison_insight"
+        assert f"campaign_{cid_a}" in ctx, f"campaign_{cid_a} key missing from context"
+        assert f"campaign_{cid_b}" in ctx, f"campaign_{cid_b} key missing from context"
+
+    @patch("app.routes.llm_api.InsightsGenerator")
+    def test_12_6_rows_missing_campaign_id_skipped(self, MockGen, admin_client):
+        """TEST 12.6 — Rows without campaign_id are safely skipped (no KeyError)."""
+        instance = MockGen.return_value
+        instance._fetch_campaign_data = AsyncMock(return_value=[
+            {"campaign_id": 23027192055, "cost": 1000.0},
+            {"cost": 500.0},  # missing campaign_id — should be skipped, not crash
+            {"campaign_id": 20941867162, "cost": 800.0},
+        ])
+        instance._calculate_aggregate_metrics = MagicMock(return_value={})
+        instance.generate_comparison_insight = AsyncMock(return_value={
+            "response": "ok",
+            "data_summary": {},
+            "timestamp": datetime.utcnow().isoformat(),
+        })
+
+        resp = admin_client.post("/api/v1/llm/compare", json={
+            "comparison_type": "campaigns",
+            "campaign_ids": [23027192055, 20941867162],
+            "period_1_days": 30,
+        })
+        assert resp.status_code == 200, f"Expected 200, got {resp.status_code}: {resp.text}"
 
 
 # ============================================================================
