@@ -242,6 +242,127 @@ export async function mockAllApiRoutes(page: Page) {
     route.fulfill({ json: [] })
   );
 
+  // ---- Settings ----
+  await page.route(`${API}/auth/facility-settings*`, (route) =>
+    route.fulfill({ json: data.mockFacilitySettings })
+  );
+  await page.route(`${API}/auth/facility-services*`, (route) => {
+    if (route.request().method() === 'POST') {
+      route.fulfill({ json: { message: 'Defaults initialized' } });
+    } else {
+      route.fulfill({ json: data.mockFacilityServices });
+    }
+  });
+  await page.route(`${API}/notification/preferences*`, (route) => {
+    if (route.request().method() === 'POST') {
+      route.fulfill({ json: { message: 'Preferences updated' } });
+    } else {
+      route.fulfill({ json: data.mockNotificationPreferences });
+    }
+  });
+  await page.route(`${API}/notification/email-addresses*`, (route) =>
+    route.fulfill({ json: data.mockEmailAddresses })
+  );
+  await page.route(`${API}/notification/campaign-alerts*`, (route) =>
+    route.fulfill({ json: data.mockCampaignAlerts })
+  );
+  await page.route(`${API}/token-usage/summary*`, (route) =>
+    route.fulfill({ json: data.mockTokenUsageSummary })
+  );
+  await page.route(`${API}/token-usage/by-endpoint*`, (route) =>
+    route.fulfill({ json: data.mockTokenUsageByEndpoint })
+  );
+  await page.route(`${API}/token-usage/daily-trend*`, (route) =>
+    route.fulfill({ json: data.mockTokenUsageDailyTrend })
+  );
+
+  // ---- B.E.N. ----
+  // BROAD pattern first
+  await page.route(`${API}/ben/**`, (route) =>
+    route.fulfill({ json: {} })
+  );
+  // NARROW patterns last — BEN uses /ben/eligibility/ prefix for all API calls
+  await page.route(`${API}/ben/payers*`, (route) =>
+    route.fulfill({ json: data.mockBenPayers })
+  );
+  await page.route(`${API}/ben/eligibility/checks*`, (route) =>
+    route.fulfill({ json: { checks: data.mockBenChecks, total: data.mockBenChecks.length } })
+  );
+  await page.route(`${API}/ben/eligibility/filter-options*`, (route) =>
+    route.fulfill({ json: data.mockBenFilterOptions })
+  );
+  await page.route(`${API}/ben/dashboard*`, (route) =>
+    route.fulfill({ json: data.mockBenDashboard })
+  );
+  await page.route(`${API}/ben/eligibility/check`, (route) =>
+    route.fulfill({
+      json: {
+        id: 'chk_99',
+        patient_name: 'New Patient',
+        payer_name: 'Blue Cross Blue Shield',
+        coverage_status: 'active',
+        is_active: true,
+        plan_type: 'PPO',
+        facility_name: 'ClearPath TX',
+      },
+    })
+  );
+
+  // ---- SaaS ----
+  // BROAD pattern first
+  await page.route(`${API}/saas/**`, (route) =>
+    route.fulfill({ json: {} })
+  );
+  // NARROW patterns last
+  await page.route(`${API}/saas/register`, (route) =>
+    route.fulfill({ json: data.mockLoginResponse })
+  );
+  await page.route(`${API}/saas/profile*`, (route) =>
+    route.fulfill({ json: data.mockSaasProfile })
+  );
+  await page.route(`${API}/saas/features*`, (route) =>
+    route.fulfill({ json: data.mockSaasFeatures })
+  );
+  await page.route(`${API}/saas/onboarding/status*`, (route) =>
+    route.fulfill({ json: data.mockSaasOnboardingStatus })
+  );
+  await page.route(`${API}/saas/onboarding/dashboard-status*`, (route) =>
+    route.fulfill({ json: data.mockSaasDashboardStatus })
+  );
+  await page.route(`${API}/saas/connections/status*`, (route) =>
+    route.fulfill({ json: data.mockSaasConnectionsStatus })
+  );
+  await page.route(`${API}/saas/tours/status*`, (route) =>
+    route.fulfill({ json: data.mockSaasTourStatus })
+  );
+  await page.route(`${API}/saas/tours/mark-completed`, (route) =>
+    route.fulfill({ json: { message: 'Tour completed' } })
+  );
+  await page.route(`${API}/saas/members*`, (route) =>
+    route.fulfill({ json: data.mockSaasMembers })
+  );
+  await page.route(`${API}/saas/invitations*`, (route) =>
+    route.fulfill({ json: data.mockSaasInvitations })
+  );
+  await page.route(`${API}/saas/admin/overview*`, (route) =>
+    route.fulfill({ json: data.mockSaasAdminOverview })
+  );
+  await page.route(`${API}/saas/billing/history*`, (route) =>
+    route.fulfill({ json: data.mockSaasBillingHistory })
+  );
+  await page.route(`${API}/saas/admin/settings*`, (route) =>
+    route.fulfill({ json: data.mockSaasAdminSettings })
+  );
+  await page.route(`${API}/saas/billing/create-checkout-session`, (route) =>
+    route.fulfill({ json: { url: 'https://checkout.stripe.com/test' } })
+  );
+  await page.route(`${API}/saas/billing/create-customer`, (route) =>
+    route.fulfill({ json: { customer_id: 'cus_test123' } })
+  );
+  await page.route(`${API}/saas/billing/customer-portal`, (route) =>
+    route.fulfill({ json: { url: 'https://billing.stripe.com/test' } })
+  );
+
   // ---- Activity Dashboard ----
   // BROAD pattern first (lowest priority within section)
   await page.route(`${API}/activity*`, (route) =>
