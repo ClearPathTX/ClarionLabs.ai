@@ -49,6 +49,8 @@
         {"name": "WEBSOCKET_HOST", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:WEBSOCKET_HOST::"},
         {"name": "ELEVENLABS_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:ELEVENLABS_API_KEY::"},
         {"name": "FIREFLIES_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:FIREFLIES_API_KEY::"},
+        {"name": "GOOGLE_SAAS_CLIENT_ID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_SAAS_CLIENT_ID::"},
+        {"name": "GOOGLE_SAAS_CLIENT_SECRET", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_SAAS_CLIENT_SECRET::"},
         {"name": "GOOGLE_ADS_CLIENT_ID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CLIENT_ID::"},
         {"name": "GOOGLE_ADS_CLIENT_SECRET", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CLIENT_SECRET::"},
         {"name": "GOOGLE_ADS_CUSTOMER_ID", "valueFrom": "arn:aws:secretsmanager:us-east-2:101248947959:secret:clearpath/prod/env-Sw2Iqp:GOOGLE_ADS_CUSTOMER_ID::"},
