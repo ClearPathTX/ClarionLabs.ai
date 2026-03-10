@@ -791,6 +791,8 @@ async def stream_chat_with_assistant(
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
     async def generate_and_save_stream() -> AsyncGenerator[str, None]:
+        conversation = None
+        user_message_committed = False
         try:
             logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")
 
@@ -828,7 +830,8 @@ async def stream_chat_with_assistant(
                 app_db.flush()
                 conversation_history = None
 
-            # Save user message
+            # Save user message and commit before streaming starts so the
+            # conversation record exists for the client immediately.
             user_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
@@ -838,6 +841,7 @@ async def stream_chat_with_assistant(
             )
             app_db.add(user_message)
             app_db.commit()
+            user_message_committed = True  # flag: early commit done
 
             # Stream AI response (uses marketing_db for data queries)
             insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
@@ -882,7 +886,26 @@ async def stream_chat_with_assistant(
         except Exception as e:
             logger.error(f"Error in streaming chat: {str(e)}")
             yield "\n\nAn error occurred. Please try again."
-            app_db.rollback()
+            # If the user message was already committed we cannot roll it back.
+            # Save an error assistant message so the conversation is not left
+            # orphaned with no reply.
+            try:
+                if user_message_committed and conversation is not None:
+                    error_msg = Message(
+                        conversation_id=conversation.id,
+                        organization_id=ctx.org_id,
+                        role="assistant",
+                        content="An error occurred while generating a response. Please try again.",
+                        error=True
+                    )
+                    app_db.add(error_msg)
+                    conversation.updated_at = datetime.now(timezone.utc)
+                    app_db.commit()
+                else:
+                    app_db.rollback()
+            except Exception as save_err:
+                logger.error(f"Failed to save error message to conversation: {save_err}")
+                app_db.rollback()
 
     return StreamingResponse(
         generate_and_save_stream(),
