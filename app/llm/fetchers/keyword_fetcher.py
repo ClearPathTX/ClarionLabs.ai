@@ -4,7 +4,7 @@ Keyword performance data fetcher mixin.
 Handles: fetch_keyword_performance.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import date as date_type
 from loguru import logger
 
@@ -25,7 +25,7 @@ class KeywordFetcherMixin:
         start_date: date_type,
         end_date: date_type,
         limit: int = 10000
-    ) -> List[Dict]:
+    ) -> Tuple[List[Dict], int]:
         """Fetch keyword performance data aggregated by keyword text.
 
         IMPORTANT: This now aggregates metrics across all dates for each keyword,
@@ -143,21 +143,24 @@ class KeywordFetcherMixin:
             # Sort by cost DESC to show highest spend keywords first
             results.sort(key=lambda x: x['cost'], reverse=True)
 
+            # Capture true unique count BEFORE applying the row limit
+            total_unique = len(results)
+
             # Apply limit
             results = results[:limit]
 
             # Log top keywords for debugging
             if results:
                 total_cost = sum(r['cost'] for r in results)
-                logger.info(f"  📊 Aggregated to {len(results)} unique keywords")
+                logger.info(f"  📊 Aggregated to {total_unique} unique keywords (showing top {len(results)})")
                 logger.info(f"  💰 Total keyword cost: ${total_cost:,.2f}")
                 for kw in results[:5]:
                     logger.info(f"    - {kw['keyword_text']}: ${kw['cost']:,.2f} ({kw['conversions']} conv)")
 
             logger.info("=" * 80)
-            return results
+            return results, total_unique
 
         except Exception as e:
             logger.error(f"Error fetching keyword performance: {str(e)}")
             self.db.rollback()
-            return []
+            return [], 0

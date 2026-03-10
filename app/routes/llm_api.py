@@ -687,29 +687,13 @@ async def chat_with_assistant(
                     last_context_memory = ds.get("context_memory")
                     break
         else:
-            # Create new conversation
-            title = message[:60] + "..." if len(message) > 60 else message
-            conversation = Conversation(
-                title=title,
-                user_id=current_user.id,
-                organization_id=ctx.org_id,
-                tags=[]
-            )
-            app_db.add(conversation)
-            app_db.flush()  # Get the ID
+            # New conversation — no DB writes until Claude succeeds.
             conversation_history = None
+            last_context_memory = None
 
-        # Save user message
-        user_message = Message(
-            conversation_id=conversation.id,
-            organization_id=ctx.org_id,
-            role="user",
-            content=message,
-            error=False
-        )
-        app_db.add(user_message)
-
-        # Generate AI insight (uses marketing_db for data queries)
+        # Call Claude BEFORE any DB writes.  If Claude fails (timeout, API
+        # error, etc.) nothing has been flushed or committed, so there is
+        # nothing to roll back and no partial records are left behind.
         insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
@@ -718,7 +702,26 @@ async def chat_with_assistant(
             last_data_summary=last_context_memory if conversation_id else None,
         )
 
-        # Save assistant response
+        # Claude succeeded — write conversation, user message, and assistant
+        # message in one atomic commit so they either all land or none do.
+        if not conversation_id:
+            title = message[:60] + "..." if len(message) > 60 else message
+            conversation = Conversation(
+                title=title,
+                user_id=current_user.id,
+                organization_id=ctx.org_id,
+                tags=[]
+            )
+            app_db.add(conversation)
+            app_db.flush()  # Safe: Claude already succeeded, just need the ID
+
+        user_message = Message(
+            conversation_id=conversation.id,
+            organization_id=ctx.org_id,
+            role="user",
+            content=message,
+            error=False
+        )
         assistant_message = Message(
             conversation_id=conversation.id,
             organization_id=ctx.org_id,
@@ -727,11 +730,9 @@ async def chat_with_assistant(
             data_summary=result.get("data_summary"),
             error=False
         )
+        app_db.add(user_message)
         app_db.add(assistant_message)
-
-        # Update conversation timestamp
         conversation.updated_at = datetime.now(timezone.utc)
-
         app_db.commit()
         app_db.refresh(conversation)
         app_db.refresh(user_message)
