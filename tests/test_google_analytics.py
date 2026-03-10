@@ -50,7 +50,7 @@ from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember,
     KeywordPerformance, CallLevelData, CRMEnhancement,
-    GoogleAdsData, CampaignPerformance,
+    AdGroupPerformance, CampaignPerformance,
 )
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context
@@ -60,7 +60,7 @@ _TEST_TABLES = [
     Organization.__table__,
     User.__table__,
     OrganizationMember.__table__,
-    GoogleAdsData.__table__,
+    AdGroupPerformance.__table__,
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
     CallLevelData.__table__,
@@ -197,7 +197,7 @@ def make_campaign_performance(db: Session, org_id: str = ORG_ID, **kwargs):
     return row
 
 
-def make_google_ads_data(db: Session, org_id: str = ORG_ID, **kwargs):
+def make_ad_group_performance(db: Session, org_id: str = ORG_ID, **kwargs):
     defaults = dict(
         organization_id=org_id,
         campaign_id=CAMPAIGN_A,
@@ -206,11 +206,12 @@ def make_google_ads_data(db: Session, org_id: str = ORG_ID, **kwargs):
         impressions=2000,
         conversions=5.0,
         cost_per_conversion=50.0,
-        return_on_ad_spend=2.5,
+        roas=2.5,
+        cost_micros=int(50.0 * 100 * 1_000_000),  # cpc * clicks
         date=DATE_5D,
     )
     defaults.update(kwargs)
-    row = GoogleAdsData(**defaults)
+    row = AdGroupPerformance(**defaults)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -319,39 +320,40 @@ def seed(db):
             date=d,
         )
 
-    # --- GoogleAdsData (for facilities + KPIs) ---
+    # --- AdGroupPerformance (for facilities + KPIs) ---
+    # Note: cost_micros is set in make_ad_group_performance defaults
     # Current period for campaign A
     for d in [DATE_3D, DATE_5D, DATE_7D]:
-        make_google_ads_data(
+        make_ad_group_performance(
             db, campaign_id=CAMPAIGN_A,
             campaign_name="Wellness Haven | Search",
             clicks=100, impressions=2000, conversions=5.0,
-            cost_per_conversion=50.0, return_on_ad_spend=2.5,
+            cost_per_conversion=50.0, roas=2.5,
             date=d,
         )
     # Previous period for campaign A (for delta calculation)
     for d in [DATE_35D, DATE_40D]:
-        make_google_ads_data(
+        make_ad_group_performance(
             db, campaign_id=CAMPAIGN_A,
             campaign_name="Wellness Haven | Search",
             clicks=80, impressions=1600, conversions=3.0,
-            cost_per_conversion=60.0, return_on_ad_spend=1.8,
+            cost_per_conversion=60.0, roas=1.8,
             date=d,
         )
     # Facility grouping tests: same facility, different campaign
-    make_google_ads_data(
+    make_ad_group_performance(
         db, campaign_id=CAMPAIGN_A + 1,
         campaign_name="Wellness Haven | Display",
         clicks=30, impressions=500, date=DATE_5D,
     )
     # Dash-separated facility name
-    make_google_ads_data(
+    make_ad_group_performance(
         db, campaign_id=CAMPAIGN_B,
         campaign_name="ForwardRecovery-Search",
         clicks=50, impressions=1000, date=DATE_5D,
     )
     # Null campaign name (should be skipped)
-    make_google_ads_data(
+    make_ad_group_performance(
         db, campaign_id=99998,
         campaign_name=None,
         clicks=10, impressions=100, date=DATE_5D,
@@ -442,10 +444,10 @@ def seed(db):
         campaign_name="OrgB Campaign", clicks=200, impressions=4000,
         cost_micros=10_000_000, conversions=10.0, roas=3.0, date=DATE_5D,
     )
-    make_google_ads_data(
+    make_ad_group_performance(
         db, org_id=ORG_B_ID, campaign_id=CAMPAIGN_OTHER,
         campaign_name="OrgB Campaign", clicks=200, impressions=4000,
-        cost_per_conversion=30.0, return_on_ad_spend=3.0, date=DATE_5D,
+        cost_per_conversion=30.0, roas=3.0, date=DATE_5D,
     )
     make_crm_enhancement(
         db, org_id=ORG_B_ID, campaign_id=CAMPAIGN_OTHER,
@@ -685,13 +687,13 @@ class TestKPIsAPI:
         assert data["admissions"]["value"] >= 2
 
     def test_18_8_cost_per_conversion_from_ads(self, admin_client):
-        """TEST 18.8 — cost_per_conversion from AVG(GoogleAdsData.cost_per_conversion)."""
+        """TEST 18.8 — cost_per_conversion from AVG(AdGroupPerformance.cost_per_conversion) or cost_micros."""
         resp = admin_client.get("/api/v1/analytics/kpis?days=30")
         data = resp.json()
         assert data["cost_per_conversion"]["value"] >= 0
 
     def test_18_9_roas_from_ads(self, admin_client):
-        """TEST 18.9 — ROAS from AVG(GoogleAdsData.return_on_ad_spend)."""
+        """TEST 18.9 — ROAS from AdGroupPerformance."""
         resp = admin_client.get("/api/v1/analytics/kpis?days=30")
         data = resp.json()
         assert data["roas"]["value"] >= 0
@@ -941,7 +943,7 @@ class TestTimeseriesAPI:
             assert len(point["date"]) >= 10  # At least YYYY-MM-DD
 
     def test_20_5_aggregated_from_google_ads(self, admin_client):
-        """TEST 20.5 — Clicks/impressions/conversions from GoogleAdsData."""
+        """TEST 20.5 — Clicks/impressions/conversions from ad_group_performance."""
         resp = admin_client.get("/api/v1/analytics/timeseries?days=30")
         data = resp.json()
         total_clicks = sum(p["clicks"] for p in data)

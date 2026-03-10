@@ -46,15 +46,15 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 
 | # | Question | Can Answer? | Required Fields | Notes |
 |---|----------|-------------|-----------------|-------|
-| 1 | Which keyword has highest avg CPC? | ✅ YES | `keyword_text`, `average_cost_per_click` | Direct field available |
-| 2 | Which keyword has lowest avg CPC? | ✅ YES | `keyword_text`, `average_cost_per_click` | Filter `WHERE average_cost_per_click > 0` |
+| 1 | Which keyword has highest avg CPC? | ✅ YES | `keyword_text`, `average_cpc` | Direct field available |
+| 2 | Which keyword has lowest avg CPC? | ✅ YES | `keyword_text`, `average_cpc` | Filter `WHERE average_cpc > 0` |
 | 3 | For campaign Y, what is total cost? | ✅ YES | `campaign_id`, `cost_micros` | `SUM(cost_micros) / 1000000` |
 | 4 | Which keyword spending most but not converting? | ✅ YES | `keyword_text`, `cost_micros`, `conversions` | `WHERE conversions = 0 ORDER BY cost_micros DESC` |
 | 5 | Cost per conversion for each keyword? | ✅ YES | `keyword_text`, `cost_per_conversion` | Direct field available |
 | 6 | Which keyword has lowest cost per conversion? | ✅ YES | `keyword_text`, `cost_per_conversion` | `WHERE cost_per_conversion > 0 ORDER BY ASC` |
 | 7 | Which campaign has highest cost per conversion? | ✅ YES | `campaign_name`, `cost_per_conversion` | `AVG(cost_per_conversion) GROUP BY campaign_name` |
 | 8 | Show CPA for all keywords in ad group Z | ✅ YES | `ad_group_name`, `keyword_text`, `cost_per_conversion` | `WHERE ad_group_name = Z` |
-| 9 | Average CPC by match type? | ✅ YES | `match_type`, `average_cost_per_click` | `AVG(average_cost_per_click) GROUP BY match_type` |
+| 9 | Average CPC by match type? | ✅ YES | `match_type`, `average_cpc` | `AVG(average_cpc) GROUP BY match_type` |
 
 **Category 2 Status**: **9/9 ✅ (100%)**
 
@@ -84,7 +84,7 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | 1 | Which keyword has highest total conversion value? | ✅ YES | `keyword_text`, `conversion_value` | `SUM(conversion_value) ORDER BY DESC` |
 | 2 | Which keyword gives best return (ROAS)? | ⚠️ CALCULATED | `conversion_value`, `cost_micros` | `SUM(conversion_value) / (SUM(cost_micros)/1M)` - **Requires both fields populated** |
 | 3 | Which campaign has highest conversion value per click? | ⚠️ CALCULATED | `campaign_name`, `conversion_value`, `clicks` | `SUM(conversion_value) / SUM(clicks)` |
-| 4 | Which keyword has high CPC but low conversion value? | ✅ YES | `average_cost_per_click`, `conversion_value` | `WHERE average_cost_per_click > 5.0 AND conversion_value < 10` |
+| 4 | Which keyword has high CPC but low conversion value? | ✅ YES | `average_cpc`, `conversion_value` | `WHERE average_cpc > 5.0 AND conversion_value < 10` |
 | 5 | Which keyword delivers best value per conversion? | ⚠️ CALCULATED | `conversion_value`, `conversions` | `SUM(conversion_value) / SUM(conversions)` |
 | 6 | Which ad group is most profitable? | ⚠️ CALCULATED | `ad_group_name`, `conversion_value`, `cost_micros` | `SUM(conversion_value) - (SUM(cost_micros)/1M)` - **Requires profit tracking** |
 
@@ -166,7 +166,7 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | # | Question | Can Answer? | Required Fields | Notes |
 |---|----------|-------------|-----------------|-------|
 | 1 | For campaign Y, total clicks, impressions, cost, conversions? | ✅ YES | All aggregate fields | `SELECT SUM(clicks), SUM(impressions), SUM(cost_micros)/1M, SUM(conversions) WHERE campaign_id = Y` |
-| 2 | For ad group Z, avg CPC and CPA? | ✅ YES | `ad_group_name`, `average_cost_per_click`, `cost_per_conversion` | `SELECT AVG(...) WHERE ad_group_name = Z` |
+| 2 | For ad group Z, avg CPC and CPA? | ✅ YES | `ad_group_name`, `average_cpc`, `cost_per_conversion` | `SELECT AVG(...) WHERE ad_group_name = Z` |
 | 3 | Which campaign has best overall conversion rate? | ✅ YES | `campaign_name`, `conversions_from_interactions_rate` | `AVG(conversions_from_interactions_rate) GROUP BY campaign_name` |
 | 4 | Which campaign has worst CPA? | ✅ YES | `campaign_name`, `cost_per_conversion` | `AVG(cost_per_conversion) GROUP BY campaign_name ORDER BY DESC` |
 | 5 | Rank all campaigns by total conversion value | ✅ YES | `campaign_name`, `conversion_value` | `SUM(conversion_value) GROUP BY campaign_name ORDER BY DESC` |
@@ -186,8 +186,8 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | 2 | Top 10 keywords by impressions | ✅ YES | `keyword_text`, `impressions` | `SUM(impressions) ... LIMIT 10` |
 | 3 | Top 10 keywords by CTR | ✅ YES | `keyword_text`, `click_through_rate` | `AVG(click_through_rate) ... LIMIT 10` |
 | 4 | Top 10 keywords by CPA (worst first) | ✅ YES | `keyword_text`, `cost_per_conversion` | `AVG(cost_per_conversion) ORDER BY DESC LIMIT 10` |
-| 5 | 10 most expensive keywords by avg CPC | ✅ YES | `keyword_text`, `average_cost_per_click` | `AVG(average_cost_per_click) ORDER BY DESC LIMIT 10` |
-| 6 | 10 cheapest keywords by avg CPC | ✅ YES | `keyword_text`, `average_cost_per_click` | `AVG(average_cost_per_click) WHERE > 0 ORDER BY ASC LIMIT 10` |
+| 5 | 10 most expensive keywords by avg CPC | ✅ YES | `keyword_text`, `average_cpc` | `AVG(average_cpc) ORDER BY DESC LIMIT 10` |
+| 6 | 10 cheapest keywords by avg CPC | ✅ YES | `keyword_text`, `average_cpc` | `AVG(average_cpc) WHERE > 0 ORDER BY ASC LIMIT 10` |
 | 7 | 10 keywords with most conversion value | ✅ YES | `keyword_text`, `conversion_value` | `SUM(conversion_value) ORDER BY DESC LIMIT 10` |
 | 8 | 10 worst keywords (spend with zero conversions) | ✅ YES | `keyword_text`, `cost_micros`, `conversions` | `WHERE conversions = 0 ORDER BY cost_micros DESC LIMIT 10` |
 | 9 | Top ad groups ranked by conversion value | ✅ YES | `ad_group_name`, `conversion_value` | `SUM(conversion_value) GROUP BY ad_group_name LIMIT 10` |
@@ -219,7 +219,7 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | 2 | Which match type has best CTR? | ✅ YES | `match_type`, `click_through_rate` | `AVG(click_through_rate) GROUP BY match_type` |
 | 3 | Which match type has lowest CPA? | ✅ YES | `match_type`, `cost_per_conversion` | `AVG(cost_per_conversion) GROUP BY match_type WHERE > 0` |
 | 4 | Which match type delivers highest conversion value? | ✅ YES | `match_type`, `conversion_value` | `SUM(conversion_value) GROUP BY match_type` |
-| 5 | Which match type most expensive per click? | ✅ YES | `match_type`, `average_cost_per_click` | `AVG(average_cost_per_click) GROUP BY match_type` |
+| 5 | Which match type most expensive per click? | ✅ YES | `match_type`, `average_cpc` | `AVG(average_cpc) GROUP BY match_type` |
 
 **Category 12 Status**: **5/5 ✅ (100%)**
 
@@ -254,7 +254,7 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | 3 | Keyword with CPA higher than $500? | ✅ YES | `cost_per_conversion` | `WHERE cost_per_conversion > 500` |
 | 4 | Campaign dropped CTR compared to yesterday? | ⚠️ REQUIRES DAILY DATA | `campaign_name`, `date`, `click_through_rate` | Needs yesterday vs today comparison |
 | 5 | Keyword suddenly lost impression share? | ⚠️ REQUIRES DAILY DATA | `keyword_text`, `date`, `search_impression_share` | Needs historical comparison |
-| 6 | Keyword suddenly spiked in CPC? | ⚠️ REQUIRES DAILY DATA | `keyword_text`, `date`, `average_cost_per_click` | Needs historical comparison |
+| 6 | Keyword suddenly spiked in CPC? | ⚠️ REQUIRES DAILY DATA | `keyword_text`, `date`, `average_cpc` | Needs historical comparison |
 
 **Category 14 Status**: **3/6 ✅ + 3 requires daily snapshots (50%)**
 
@@ -283,7 +283,7 @@ Based on analysis of your `keyword_performance` table schema and the `EnhancedDa
 | 2 | Which ad group in campaign X has highest CTR? | ✅ YES | `campaign_id`, `ad_group_name`, `click_through_rate` | `WHERE campaign_id = X GROUP BY ad_group_name` |
 | 3 | Within campaign X, which match type performs best? | ✅ YES | `campaign_id`, `match_type`, all metrics | `WHERE campaign_id = X GROUP BY match_type` |
 | 4 | Within customer Y, which keywords have highest conversion value? | ✅ YES | `customer_id`, `keyword_text`, `conversion_value` | `WHERE customer_id = Y ORDER BY conversion_value DESC` |
-| 5 | For customer Y, which ad group has worst CPC? | ✅ YES | `customer_id`, `ad_group_name`, `average_cost_per_click` | `WHERE customer_id = Y GROUP BY ad_group_name ORDER BY DESC` |
+| 5 | For customer Y, which ad group has worst CPC? | ✅ YES | `customer_id`, `ad_group_name`, `average_cpc` | `WHERE customer_id = Y GROUP BY ad_group_name ORDER BY DESC` |
 | 6 | For campaign X, which ad group has lowest impression share? | ✅ YES | `campaign_id`, `ad_group_name`, `search_impression_share` | `WHERE campaign_id = X GROUP BY ad_group_name ORDER BY ASC` |
 | 7 | Which keywords for customer Y are active and have CTR above 5%? | ✅ YES | `customer_id`, `keyword_status`, `click_through_rate` | `WHERE customer_id = Y AND keyword_status = 'ENABLED' AND click_through_rate > 0.05` |
 | 8 | In campaign X, which keywords have QS below 5? | ✅ YES | `campaign_id`, `keyword_text`, `quality_score` | `WHERE campaign_id = X AND quality_score < 5` |
@@ -405,7 +405,7 @@ If `conversion_value` is mostly NULL, profitability questions won't work.
 ✅ Filter by campaign_id, date range
 ✅ Convert `cost_micros` to dollars automatically
 ✅ Group and aggregate data dynamically
-✅ Join with google_ads_data, call_level_data, crm_enhancement
+✅ Join with ad_group_performance, call_level_data, crm_enhancement
 
 ### Your Claude Integration Can:
 ✅ Receive formatted data with exact metrics

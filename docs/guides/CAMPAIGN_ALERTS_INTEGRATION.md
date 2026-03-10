@@ -52,7 +52,7 @@ Your Google Ads data contains **4 campaigns**:
 
 **GET** `/api/v1/notifications/campaigns`
 
-Returns list of campaigns from `clarion_postgres.google_ads_data` that can be used for alerts.
+Returns list of campaigns from `clarion_postgres.ad_group_performance` that can be used for alerts.
 
 **Response:**
 ```json
@@ -91,7 +91,7 @@ Returns list of campaigns from `clarion_postgres.google_ads_data` that can be us
 ```
 
 **Validation:**
-- ✅ Campaign ID must exist in `clarion_postgres.google_ads_data`
+- ✅ Campaign ID must exist in `clarion_postgres.ad_group_performance`
 - ✅ Campaign name is required
 - ✅ Alert type must be valid
 - ✅ Comparison operator must be valid
@@ -122,7 +122,7 @@ Returns list of campaigns from `clarion_postgres.google_ads_data` that can be us
 ┌─────────────────────────────────────────┐
 │  clarion_postgres (Marketing Data)      │
 │  ┌───────────────────────┐              │
-│  │  google_ads_data      │              │
+│  │  ad_group_performance      │              │
 │  │  ├─ campaign_id       │◄─────────┐   │
 │  │  ├─ campaign_name     │          │   │
 │  │  ├─ impressions       │          │   │
@@ -207,7 +207,7 @@ const createAlert = async (formData) => {
 ## Validation Rules
 
 ### Campaign Validation
-- Campaign ID must exist in `google_ads_data` table
+- Campaign ID must exist in `ad_group_performance` table
 - Prevents creating alerts for non-existent campaigns
 - Ensures alerts are always linked to real data
 
@@ -287,7 +287,7 @@ python scripts/test_linked_alerts.py
 ✅ Found 4 unique campaigns
 ✅ Created alert for real campaign
 ✅ Alert successfully linked to real campaign data!
-  - Campaign has 145 records in google_ads_data
+  - Campaign has 145 records in ad_group_performance
 ```
 
 ---

@@ -4,8 +4,8 @@ Unit tests for Google Ads outlier detection (task 86e03jx44).
 Tests that:
 1. _outlier_thresholds.py exports correct values
 2. fetch_campaign_performance correctly flags/caps CTR > 100% and CPA > $5k
-3. fetch_google_ads_data campaign path: CTR flag is set BEFORE capping (pre-cap bug fix)
-4. fetch_google_ads_data ad group path: same guards apply
+3. fetch_ad_group_performance campaign path: CTR flag is set BEFORE capping (pre-cap bug fix)
+4. fetch_ad_group_performance ad group path: same guards apply
 5. fetch_keyword_performance correctly flags CPA, CTR, and CPC outliers
 6. Normal (non-outlier) values produce no flags
 
@@ -209,10 +209,10 @@ class TestFetchCampaignPerformance:
 
 
 # ---------------------------------------------------------------------------
-# 3. fetch_google_ads_data — campaign path (CTR pre-cap flag bug regression)
+# 3. fetch_ad_group_performance — campaign path (CTR pre-cap flag bug regression)
 # ---------------------------------------------------------------------------
 
-class TestFetchGoogleAdsDataCampaignPath:
+class TestFetchAdGroupPerformanceCampaignPath:
     """
     Regression tests for the CTR pre-cap bug:
     ctr_is_outlier must be set BEFORE the cap is applied so legitimate
@@ -243,7 +243,7 @@ class TestFetchGoogleAdsDataCampaignPath:
 
         fetcher = _make_fetcher(db)
         return asyncio.run(
-            fetcher.fetch_google_ads_data(
+            fetcher.fetch_ad_group_performance(
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
@@ -263,7 +263,7 @@ class TestFetchGoogleAdsDataCampaignPath:
         row.engagements = 0
         row.click_through_rate = None   # we should NOT use stored CTR
         row.conversions_from_interactions_rate = None
-        row.return_on_ad_spend = None
+        row.roas = None
         row.engagement_rate = None
         row.search_impression_share = None
         row.date = date(2026, 2, 1)
@@ -314,7 +314,7 @@ class TestFetchGoogleAdsDataCampaignPath:
 
     def test_cpa_outlier_in_campaign_path(self):
         """$10,000 CPA campaign should be flagged.
-        Note: fetch_google_ads_data cost scalar is in DOLLARS (avg_cpc * clicks),
+        Note: fetch_ad_group_performance cost scalar is in DOLLARS (avg_cpc * clicks),
         NOT micros — unlike fetch_campaign_performance which divides cost_micros by 1e6.
         """
         row = self._make_ads_row(clicks=10, impressions=200, conversions=1.0)

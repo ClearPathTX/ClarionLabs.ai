@@ -12,7 +12,7 @@ from loguru import logger
 from sqlalchemy import func
 
 from app.models.sqlalchemy_models import (
-    GoogleAdsData,
+    AdGroupPerformance,
     CampaignPerformance,
     KeywordPerformance,
 )
@@ -186,7 +186,7 @@ class ContextBuilderMixin:
         Query the most recent sync timestamp across Google Ads tables and return
         a freshness descriptor matching the shape used by MetaDataFetcher.
 
-        Checks GoogleAdsData and CampaignPerformance via max(date), and
+        Checks AdGroupPerformance and CampaignPerformance via max(date), and
         KeywordPerformance via max(updated_at) which has an onupdate trigger.
 
         When customer_ids are provided, also returns a per_account breakdown so
@@ -203,9 +203,9 @@ class ContextBuilderMixin:
             """Compute freshness for a single account or campaign set."""
             candidates = []
 
-            gads_q = self.db.query(func.max(GoogleAdsData.date).label("latest"))
+            gads_q = self.db.query(func.max(AdGroupPerformance.date).label("latest"))
             if camp_ids:
-                gads_q = gads_q.filter(GoogleAdsData.campaign_id.in_(camp_ids))
+                gads_q = gads_q.filter(AdGroupPerformance.campaign_id.in_(camp_ids))
             row = gads_q.first()
             if row and row.latest:
                 candidates.append(row.latest)

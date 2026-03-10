@@ -244,6 +244,11 @@ async def create_conversation(
         # Flush messages so DB assigns id/created_at before we read them
         if messages:
             db.flush()
+            # db.refresh while still in the transaction reliably loads DB-assigned
+            # values (id via RETURNING, created_at via Python-side default).
+            # Must happen BEFORE commit — db.refresh fails with RLS after commit.
+            for msg in messages:
+                db.refresh(msg)
 
         log_audit(db, ctx.org_id, current_user.id, ACTION_CREATE, "Conversation",
                   resource_id=str(conversation.id), ip_address=get_client_ip(request))

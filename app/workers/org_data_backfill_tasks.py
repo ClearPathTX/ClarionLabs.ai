@@ -40,7 +40,6 @@ INTERNAL_ORG_ID = "00000000-0000-4000-a000-000000000001"
 # All Google Ads performance tables with serial integer PKs.
 # Order matters: copy broader tables first for logical consistency.
 GOOGLE_ADS_TABLES = [
-    "google_ads_data",
     "campaign_performance",
     "keyword_performance",
     "search_term_performance",

@@ -87,24 +87,23 @@ class TestCPAMetricRouting:
     def test_cpa_includes_crm_data(self):
         assert "crm_data" in self._tables_for(["cpa"])
 
-    def test_cpa_does_not_include_google_ads_data(self):
-        """google_ads_data uses approximate spend (avg_cpc × clicks) — excluded for CPA."""
-        assert "google_ads_data" not in self._tables_for(["cpa"])
+    def test_cpa_does_not_include_ad_group_performance(self):
+        """ad_group_performance excluded for CPA — use campaign_performance instead."""
+        assert "ad_group_performance" not in self._tables_for(["cpa"])
 
-    def test_ad_groups_still_includes_google_ads_data(self):
-        """google_ads_data is only allowed for the ad-group drill-down metric."""
-        assert "google_ads_data" in self._tables_for(["ad_groups"])
+    def test_ad_groups_includes_ad_group_performance(self):
+        """ad_group_performance is used for the ad-group drill-down metric."""
+        assert "ad_group_performance" in self._tables_for(["ad_groups"])
 
-    def test_default_empty_metrics_excludes_google_ads_data(self):
-        """Default (no metrics) must not include google_ads_data."""
+    def test_default_empty_metrics_excludes_ad_group_performance(self):
+        """Default (no metrics) must not include ad_group_performance."""
         tables = self._tables_for([])
-        assert "google_ads_data" not in tables
+        assert "ad_group_performance" not in tables
         assert "campaign_performance" in tables
 
     def test_cost_metric_uses_campaign_performance(self):
         tables = self._tables_for(["cost"])
         assert "campaign_performance" in tables
-        assert "google_ads_data" not in tables
 
     def test_roas_metric_uses_campaign_performance(self):
         assert "campaign_performance" in self._tables_for(["roas"])

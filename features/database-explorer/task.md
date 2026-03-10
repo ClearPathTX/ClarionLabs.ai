@@ -11,7 +11,7 @@
 This document outlines all planned improvements for the Database Explorer feature, including both backend API enhancements and frontend UI improvements.
 
 **Current State:**
-- 4 active tables (keyword_performance, call_level_data, crm_enhancement, google_ads_data)
+- 4 active tables (keyword_performance, call_level_data, crm_enhancement, ad_group_performance)
 - Basic CRUD operations with pagination, search, and date filtering
 - React frontend with table listing, data display, and row details
 
@@ -459,7 +459,7 @@ TABLE_METADATA = {
         "date_column": "lead_created_at",
         "date_type": "datetime"
     },
-    "google_ads_data": {
+    "ad_group_performance": {
         "display_name": "Ad Group Data",
         "description": "Ad group level performance metrics",
         "date_column": "date",
@@ -801,7 +801,7 @@ async def get_row_details(
 # app/config/database_tables.py
 from app.models.sqlalchemy_models import (
     CRMEnhancement,
-    GoogleAdsData,
+    AdGroupPerformance,
     CallLevelData,
     KeywordPerformance
 )
@@ -810,7 +810,7 @@ TABLE_MODELS = {
     "keyword_performance": KeywordPerformance,
     "call_level_data": CallLevelData,
     "crm_enhancement": CRMEnhancement,
-    "google_ads_data": GoogleAdsData,
+    "ad_group_performance": AdGroupPerformance,
 }
 
 TABLE_METADATA = {

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
@@ -418,41 +418,6 @@ class CRMEnhancement(Base):
         Index('ix_crm_embedding_generated', 'embedding_generated_at'),  # Track embedding freshness
         Index('ix_crm_org_lead_created', 'organization_id', 'lead_created_at'),  # KPI trend queries
         Index('ix_crm_org_campaign_lead_created', 'organization_id', 'campaign_id', 'lead_created_at'),  # Campaign-filtered KPIs
-    )
-
-
-class GoogleAdsData(Base):
-    __tablename__ = "google_ads_data"
-
-    id = Column(Integer, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(BigInteger, index=True)
-    campaign_name = Column(String)
-    ad_group_id = Column(BigInteger, index=True)
-    ad_group_name = Column(String)
-    clicks = Column(Integer)
-    impressions = Column(Integer)
-    click_through_rate = Column(Double)
-    average_cost_per_click = Column(Double)
-    conversions = Column(Double)
-    conversions_from_interactions_rate = Column(Double)
-    cost_per_conversion = Column(Double)
-    conversion_value = Column(Double)
-    return_on_ad_spend = Column(Double)
-    engagement_rate = Column(Double)
-    engagements = Column(Integer)
-    search_impression_share = Column(Double)
-    search_top_impression_share = Column(Double)
-    search_absolute_top_impression_share = Column(Double)
-    lost_impression_share_rank = Column(Double)
-    top_impression_percentage = Column(Double)
-    absolute_top_impression_percentage = Column(Double)
-    date = Column(DateTime)
-    customer_id = Column(BigInteger, nullable=True, index=True)
-
-    __table_args__ = (
-        Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
-        Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
     )
 
 
@@ -1790,13 +1755,26 @@ class MetaAdsCreative(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['organization_id', 'image_hash'],
+            ['meta_ads_images.organization_id', 'meta_ads_images.image_hash'],
+            name='meta_ads_creatives_image_hash_fkey',
+        ),
+        ForeignKeyConstraint(
+            ['organization_id', 'video_id'],
+            ['meta_ads_videos.organization_id', 'meta_ads_videos.video_id'],
+            name='meta_ads_creatives_video_id_fkey',
+        ),
+    )
+
 
 class MetaAdsImage(Base):
     """Meta Ads - images downloaded from Meta and stored in S3"""
     __tablename__ = "meta_ads_images"
 
+    organization_id = Column(String(36), ForeignKey('organizations.id'), primary_key=True, nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     image_hash = Column(String(64), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     s3_path = Column(Text, nullable=True)
     original_url = Column(Text, nullable=True)

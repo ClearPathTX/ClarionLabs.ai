@@ -76,7 +76,7 @@ ClearPath ML Analytics is a comprehensive, production-ready marketing analytics 
 │   (clarion_postgres)         │   (clearpath_app_db)             │
 │   PostgreSQL on AWS RDS      │   PostgreSQL on AWS RDS          │
 ├──────────────────────────────┼──────────────────────────────────┤
-│ • GoogleAdsData              │ • User                           │
+│ • AdGroupPerformance              │ • User                           │
 │ • KeywordPerformance         │ • Conversation                   │
 │ • CallLevelData (504 calls)  │ • Message                        │
 │ • CRMEnhancement (303 leads) │ • Notification                   │
@@ -186,7 +186,7 @@ clearpath-ml-analytics/
 │   ├── db/                       # Database layer
 │   │   └── session.py           # SQLAlchemy engines & sessions
 │   ├── models/                   # Database models
-│   │   └── sqlalchemy_models.py # 15 models (User, GoogleAdsData, etc.) (483 lines)
+│   │   └── sqlalchemy_models.py # 15 models (User, AdGroupPerformance, etc.) (483 lines)
 │   ├── routes/                   # API endpoints (13 files, 7,784 lines, 85 endpoints)
 │   │   ├── analytics_api.py     # Campaign analytics, KPIs (1,258 lines)
 │   │   ├── crm_api.py           # Lead/call CRM (838 lines)
@@ -509,7 +509,7 @@ clearpath-ml-analytics/
 **[app/llm/data_fetcher.py](app/llm/data_fetcher.py)** (1,381 lines)
 - **Intelligent Table Selection** based on query context
 - **Multi-table Queries** from 4 active tables:
-  1. GoogleAdsData - Campaign metrics, ROAS, conversions
+  1. AdGroupPerformance - Campaign metrics, ROAS, conversions
   2. KeywordPerformance - Quality scores, bids, CTR
   3. CallLevelData - Calls, transcripts, demographics
   4. CRMEnhancement - Leads, admissions, VOB status
@@ -628,7 +628,7 @@ clearpath-ml-analytics/
 
 ### Database: clarion_postgres (Marketing Data)
 
-**GoogleAdsData** - Campaign-level Google Ads metrics
+**AdGroupPerformance** - Campaign-level Google Ads metrics
 - date, campaign_name, facility
 - impressions, clicks, ctr, cost
 - conversions, cost_per_conversion, conversion_rate

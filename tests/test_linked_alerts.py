@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import func
 from app.db.session import MarketingSessionLocal, AppSessionLocal
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignAlert, User
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignAlert, User
 
 def main():
     print("="*80)
@@ -26,12 +26,12 @@ def main():
         # Step 1: Get real campaigns from marketing data
         print("\nStep 1: Fetching real campaigns from Google Ads data...")
         campaigns = marketing_db.query(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name,
-            func.count(GoogleAdsData.id).label('records')
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name,
+            func.count(AdGroupPerformance.id).label('records')
         ).group_by(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name
         ).all()
 
         print(f"✅ Found {len(campaigns)} unique campaigns:\n")
@@ -77,13 +77,13 @@ def main():
             print(f"\nStep 3: Verifying alert links to real campaign data...")
 
             # Check if this campaign exists in marketing database
-            campaign_data = marketing_db.query(GoogleAdsData).filter(
-                GoogleAdsData.campaign_id == alert.campaign_id
+            campaign_data = marketing_db.query(AdGroupPerformance).filter(
+                AdGroupPerformance.campaign_id == alert.campaign_id
             ).first()
 
             if campaign_data:
                 print(f"✅ Alert successfully linked to real campaign data!")
-                print(f"   - Campaign has {test_campaign.records} records in google_ads_data")
+                print(f"   - Campaign has {test_campaign.records} records in ad_group_performance")
                 print(f"   - Campaign ID: {campaign_data.campaign_id}")
                 print(f"   - Campaign Name: {campaign_data.campaign_name}")
             else:
@@ -96,8 +96,8 @@ def main():
 
             for alert in all_alerts:
                 # Get campaign data count
-                camp_records = marketing_db.query(func.count(GoogleAdsData.id)).filter(
-                    GoogleAdsData.campaign_id == alert.campaign_id
+                camp_records = marketing_db.query(func.count(AdGroupPerformance.id)).filter(
+                    AdGroupPerformance.campaign_id == alert.campaign_id
                 ).scalar()
 
                 status = "✅" if camp_records > 0 else "❌"

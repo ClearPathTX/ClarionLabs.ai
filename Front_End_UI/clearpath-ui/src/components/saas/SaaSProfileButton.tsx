@@ -17,9 +17,9 @@ export const SaaSProfileButton = ({ onStartTour, onShowChecklist }: { onStartTou
     const cached = saasApi.getUser()
     if (cached) {
       setUser(cached)
-    } else {
-      saasApi.getProfile().then(setUser).catch(() => {})
     }
+    // Always fetch fresh profile from server to ensure role is current
+    saasApi.getProfile().then(setUser).catch(() => {})
   }, [])
 
   useEffect(() => {

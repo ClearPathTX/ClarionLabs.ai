@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    User, Notification, CampaignAlert, UserEmailPreference, GoogleAdsData, CampaignPerformance
+    User, Notification, CampaignAlert, UserEmailPreference, AdGroupPerformance
 )
 from app.core.security import get_current_user
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
@@ -263,14 +263,14 @@ def get_available_campaigns(
     from sqlalchemy import func
 
     campaigns = marketing_db.query(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name,
-        func.count(CampaignPerformance.id).label('total_records')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records')
     ).group_by(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).order_by(
-        CampaignPerformance.campaign_name
+        AdGroupPerformance.campaign_name
     ).all()
 
     return [
@@ -299,22 +299,22 @@ def get_campaigns_with_details(
 
     # Get all campaigns with metrics
     campaigns = marketing_db.query(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name,
-        func.count(CampaignPerformance.id).label('total_records'),
-        func.sum(CampaignPerformance.impressions).label('total_impressions'),
-        func.sum(CampaignPerformance.clicks).label('total_clicks'),
-        func.sum(CampaignPerformance.conversions).label('total_conversions'),
-        func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
-        func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
-        func.avg(CampaignPerformance.roas).label('avg_roas'),
-        func.min(CampaignPerformance.date).label('first_date'),
-        func.max(CampaignPerformance.date).label('last_date')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records'),
+        func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+        func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+        func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+        func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+        func.avg(AdGroupPerformance.roas).label('avg_roas'),
+        func.min(AdGroupPerformance.date).label('first_date'),
+        func.max(AdGroupPerformance.date).label('last_date')
     ).group_by(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).order_by(
-        CampaignPerformance.campaign_name
+        AdGroupPerformance.campaign_name
     ).all()
 
     result = []
@@ -322,9 +322,9 @@ def get_campaigns_with_details(
     for camp in campaigns:
         # Get ad group count for this campaign
         ad_group_count = marketing_db.query(
-            func.count(distinct(GoogleAdsData.ad_group_id))
+            func.count(distinct(AdGroupPerformance.ad_group_id))
         ).filter(
-            GoogleAdsData.campaign_id == camp.campaign_id
+            AdGroupPerformance.campaign_id == camp.campaign_id
         ).scalar()
 
         # Get alerts for this campaign
@@ -382,22 +382,22 @@ def get_campaign_details(
 
     # Get campaign with metrics
     campaign = marketing_db.query(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name,
-        func.count(CampaignPerformance.id).label('total_records'),
-        func.sum(CampaignPerformance.impressions).label('total_impressions'),
-        func.sum(CampaignPerformance.clicks).label('total_clicks'),
-        func.sum(CampaignPerformance.conversions).label('total_conversions'),
-        func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
-        func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
-        func.avg(CampaignPerformance.roas).label('avg_roas'),
-        func.min(CampaignPerformance.date).label('first_date'),
-        func.max(CampaignPerformance.date).label('last_date')
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name,
+        func.count(AdGroupPerformance.id).label('total_records'),
+        func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+        func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+        func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+        func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+        func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+        func.avg(AdGroupPerformance.roas).label('avg_roas'),
+        func.min(AdGroupPerformance.date).label('first_date'),
+        func.max(AdGroupPerformance.date).label('last_date')
     ).filter(
-        CampaignPerformance.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id
     ).group_by(
-        CampaignPerformance.campaign_id,
-        CampaignPerformance.campaign_name
+        AdGroupPerformance.campaign_id,
+        AdGroupPerformance.campaign_name
     ).first()
 
     if not campaign:
@@ -408,9 +408,9 @@ def get_campaign_details(
 
     # Get ad group count
     ad_group_count = marketing_db.query(
-        func.count(distinct(GoogleAdsData.ad_group_id))
+        func.count(distinct(AdGroupPerformance.ad_group_id))
     ).filter(
-        GoogleAdsData.campaign_id == campaign_id
+        AdGroupPerformance.campaign_id == campaign_id
     ).scalar()
 
     # Get alerts for this campaign
@@ -460,11 +460,11 @@ def create_campaign_alert(
     """
     Create a new campaign alert linked to real campaign data.
 
-    The campaign_id and campaign_name must match existing data in campaign_performance table.
+    The campaign_id and campaign_name must match existing data in ad_group_performance table.
     """
     # Validate campaign exists in marketing database
-    campaign_exists = marketing_db.query(CampaignPerformance).filter(
-        CampaignPerformance.campaign_id == alert_data.campaign_id
+    campaign_exists = marketing_db.query(AdGroupPerformance).filter(
+        AdGroupPerformance.campaign_id == alert_data.campaign_id
     ).first()
 
     if not campaign_exists:

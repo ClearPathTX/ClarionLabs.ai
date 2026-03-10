@@ -21,15 +21,15 @@ def verify_campaign_data():
             print("\n📅 DATE RANGES IN DATABASE")
             print("-" * 80)
 
-            # Check google_ads_data dates
-            print("\n1. Google Ads Data:")
+            # Check ad_group_performance dates
+            print("\n1. Ad Group Performance:")
             result = conn.execute(text("""
                 SELECT
                     MIN(date) as earliest_date,
                     MAX(date) as latest_date,
                     COUNT(DISTINCT date) as unique_dates,
                     COUNT(*) as total_rows
-                FROM google_ads_data
+                FROM ad_group_performance
             """))
             row = result.fetchone()
             if row:
@@ -94,11 +94,11 @@ def verify_campaign_data():
             print("🔍 WELLNESS HAVEN CAMPAIGN SEARCH")
             print("=" * 80)
 
-            # Search in google_ads_data
-            print("\n1. Google Ads Data - Campaign Name Search:")
+            # Search in ad_group_performance
+            print("\n1. Ad Group Performance - Campaign Name Search:")
             result = conn.execute(text("""
                 SELECT DISTINCT campaign_name
-                FROM google_ads_data
+                FROM ad_group_performance
                 WHERE LOWER(campaign_name) LIKE '%wellness%'
                    OR LOWER(campaign_name) LIKE '%haven%'
                 ORDER BY campaign_name
@@ -159,7 +159,7 @@ def verify_campaign_data():
                     AVG(click_through_rate) as ctr,
                     SUM(conversions) as conversions,
                     SUM(cost_micros)/1000000.0 as cost
-                FROM google_ads_data
+                FROM ad_group_performance
                 WHERE (LOWER(campaign_name) LIKE '%wellness%' OR LOWER(campaign_name) LIKE '%haven%')
                   AND date >= '2024-10-14'
                   AND date <= '2024-10-21'
@@ -207,7 +207,7 @@ def verify_campaign_data():
                         MIN(date) as earliest,
                         MAX(date) as latest,
                         COUNT(*) as records
-                    FROM google_ads_data
+                    FROM ad_group_performance
                     WHERE (LOWER(campaign_name) LIKE '%wellness%' OR LOWER(campaign_name) LIKE '%haven%')
                     GROUP BY campaign_name
                 """))
@@ -226,7 +226,7 @@ def verify_campaign_data():
 
             result = conn.execute(text("""
                 SELECT DISTINCT campaign_name, COUNT(*) as records
-                FROM google_ads_data
+                FROM ad_group_performance
                 GROUP BY campaign_name
                 ORDER BY campaign_name
             """))

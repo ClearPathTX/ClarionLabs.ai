@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_api_key
 from app.db.session import get_db
-from app.models.sqlalchemy_models import CampaignPerformance, KeywordPerformance, CallLevelData, CRMEnhancement
+from app.models.sqlalchemy_models import AdGroupPerformance, KeywordPerformance, CallLevelData, CRMEnhancement
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/data", tags=["Data Access"])
@@ -46,27 +46,27 @@ async def get_campaigns(
         end_date = datetime.now()
         start_date = end_date - timedelta(days=days)
 
-        # Query campaign performance from CampaignPerformance
+        # Query campaign performance from AdGroupPerformance
         base_q = apply_org_filter(
             db.query(
-                CampaignPerformance.campaign_id,
-                CampaignPerformance.campaign_name,
-                func.sum(CampaignPerformance.clicks).label('total_clicks'),
-                func.sum(CampaignPerformance.impressions).label('total_impressions'),
-                func.avg(CampaignPerformance.average_cpc).label('avg_cpc'),
-                func.avg(CampaignPerformance.click_through_rate).label('avg_ctr'),
-                func.sum(CampaignPerformance.conversions).label('conversions'),
-                func.avg(CampaignPerformance.conversion_value).label('avg_conversion_value')
+                AdGroupPerformance.campaign_id,
+                AdGroupPerformance.campaign_name,
+                func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+                func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+                func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+                func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+                func.sum(AdGroupPerformance.conversions).label('conversions'),
+                func.avg(AdGroupPerformance.conversion_value).label('avg_conversion_value')
             ),
-            CampaignPerformance,
+            AdGroupPerformance,
             ctx.org_id,
         )
         campaigns = base_q.filter(
-            CampaignPerformance.date >= start_date,
-            CampaignPerformance.date <= end_date
+            AdGroupPerformance.date >= start_date,
+            AdGroupPerformance.date <= end_date
         ).group_by(
-            CampaignPerformance.campaign_id,
-            CampaignPerformance.campaign_name
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name
         ).all()
 
         results = []

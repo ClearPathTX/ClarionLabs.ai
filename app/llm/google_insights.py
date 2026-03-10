@@ -354,7 +354,7 @@ class GoogleInsightsMixin:
         """
         Build a campaign_name → facility_name mapping list for the smart parser.
 
-        Uses FacilityMatcher's cached campaign list (from GoogleAdsData) and
+        Uses FacilityMatcher's cached campaign list (from AdGroupPerformance) and
         resolves each campaign to a facility via FacilityRegistry lookups.
         This lets the parser resolve opaque campaign names like "Competitor Campaign"
         back to the correct facility (e.g. Wellness Haven).
@@ -1148,6 +1148,14 @@ search_term_analysis
                 }
             }
 
+            # Wire DataBudget truncation warnings into Claude's context so it knows
+            # it's seeing a sample of the full dataset, not all available data.
+            _budget = comprehensive_data.get('_data_budget')
+            _truncation_warnings = _budget.get_truncation_warnings() if _budget else []
+            if _truncation_warnings:
+                context['data_truncation_notes'] = _truncation_warnings
+                logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into context")
+
             # 12b. Build campaign status note for the system prompt
             campaign_perf = comprehensive_data.get("campaign_performance", [])
             smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
@@ -1338,6 +1346,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 "context_memory": ConversationContextExtractor.build_data_summary(comprehensive_data),
                 "data_freshness": data_freshness,
+                "truncation_warnings": _truncation_warnings,
             }
 
             return {
@@ -1637,6 +1646,13 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 }
             }
 
+            # Wire DataBudget truncation warnings into Claude's context
+            _budget = comprehensive_data.get('_data_budget')
+            _truncation_warnings = _budget.get_truncation_warnings() if _budget else []
+            if _truncation_warnings:
+                context['data_truncation_notes'] = _truncation_warnings
+                logger.info(f"[DataBudget] {len(_truncation_warnings)} truncation warning(s) injected into stream context")
+
             # Build system prompt additions
             campaign_perf = comprehensive_data.get("campaign_performance", [])
             smart_system_prompt = MARKETING_ANALYST_SYSTEM_PROMPT
@@ -1786,6 +1802,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                 "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
                 "context_memory": ConversationContextExtractor.build_data_summary(comprehensive_data),
                 "data_freshness": data_freshness,
+                "truncation_warnings": _truncation_warnings,
             }
 
             # Yield data_summary first so the frontend can render metadata immediately
