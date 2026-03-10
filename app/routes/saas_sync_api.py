@@ -709,3 +709,41 @@ def _evaluate_account_health_tenant(
         last_sync_error=last_sync_error,
         hours_since_sync=hours_since,
     )
+
+
+# =============================================================================
+# Discovery Status Polling
+# =============================================================================
+
+@router.get("/discovery-status")
+async def get_discovery_status(
+    platform: Optional[str] = None,
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Poll discovery status for background account discovery tasks.
+
+    After OAuth callback, Google Ads and GA4 run background discovery.
+    Frontend polls this endpoint to show progress.
+
+    Args:
+        platform: Optional filter — "google_ads", "ga4", or omit for all.
+
+    Returns:
+        Dict with per-platform discovery status (discovering/completed/failed).
+    """
+    org_id = _get_user_org_id(current_user.id, db)
+
+    from app.routes.saas_api import _get_discovery_status
+
+    platforms = [platform] if platform else ["google_ads", "ga4"]
+    result = {}
+    for p in platforms:
+        status_data = _get_discovery_status(org_id, p)
+        if status_data:
+            result[p] = status_data
+        else:
+            result[p] = {"status": "idle", "platform": p}
+
+    return {"discovery": result}

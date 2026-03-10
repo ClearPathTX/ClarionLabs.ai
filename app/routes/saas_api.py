@@ -55,6 +55,49 @@ from app.services.oauth_token_service import (
 )
 
 
+# ---------------------------------------------------------------------------
+# Discovery Status Tracking (Redis)
+# ---------------------------------------------------------------------------
+DISCOVERY_STATUS_PREFIX = "discovery_status:"
+DISCOVERY_STATUS_TTL = 300  # 5 minutes (discovery should finish well before this)
+
+
+def _set_discovery_status(
+    org_id: str, platform: str, status_val: str,
+    accounts_found: int = 0, error: str = None,
+):
+    """Write discovery progress to Redis for frontend polling."""
+    try:
+        from app.services.security_service import redis_client
+        if not redis_client:
+            return
+        import json
+        key = f"{DISCOVERY_STATUS_PREFIX}{org_id}:{platform}"
+        redis_client.setex(key, DISCOVERY_STATUS_TTL, json.dumps({
+            "status": status_val,
+            "platform": platform,
+            "accounts_found": accounts_found,
+            "error": error,
+            "updated_at": datetime.utcnow().isoformat(),
+        }))
+    except Exception as e:
+        logger.warning(f"Failed to set discovery status: {e}")
+
+
+def _get_discovery_status(org_id: str, platform: str) -> Optional[dict]:
+    """Read discovery status from Redis."""
+    try:
+        from app.services.security_service import redis_client
+        if not redis_client:
+            return None
+        import json
+        key = f"{DISCOVERY_STATUS_PREFIX}{org_id}:{platform}"
+        data = redis_client.get(key)
+        return json.loads(data) if data else None
+    except Exception:
+        return None
+
+
 def _get_user_org_id(user_id: int, db: Session) -> str:
     """Get the primary organization_id for a user via OrganizationMember.
 
@@ -2485,6 +2528,7 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
     from app.db.session import SessionLocal
 
     db = SessionLocal()
+    _set_discovery_status(organization_id, "google_ads", "discovering")
     try:
         if connection_id:
             oauth_conn = db.query(OrganizationOAuthConnection).filter(
@@ -2502,11 +2546,13 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         if not oauth_conn:
             logger.error(f"Google Ads discovery: no connection for org {organization_id}")
+            _set_discovery_status(organization_id, "google_ads", "failed", error="No OAuth connection found")
             return
 
         refresh_token = oauth_conn.get_refresh_token()
         if not refresh_token:
             logger.error(f"Google Ads discovery: no refresh token for org {organization_id}")
+            _set_discovery_status(organization_id, "google_ads", "failed", error="No refresh token")
             return
 
         from google.ads.googleads.client import GoogleAdsClient
@@ -2647,9 +2693,11 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
 
         db.commit()
         logger.info(f"Google Ads discovery complete for org {organization_id}: {len(regular_accounts)} accounts stored")
+        _set_discovery_status(organization_id, "google_ads", "completed", accounts_found=len(regular_accounts))
 
     except Exception as e:
         logger.error(f"Google Ads discovery failed for org {organization_id}: {e}", exc_info=True)
+        _set_discovery_status(organization_id, "google_ads", "failed", error=str(e)[:200])
         db.rollback()
     finally:
         db.close()
@@ -2670,6 +2718,7 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
     from app.db.session import SessionLocal
 
     db = SessionLocal()
+    _set_discovery_status(organization_id, "ga4", "discovering")
     try:
         if connection_id:
             oauth_conn = db.query(OrganizationOAuthConnection).filter(
@@ -2687,12 +2736,14 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
 
         if not oauth_conn:
             logger.error(f"GA4 discovery: no connection for org {organization_id}")
+            _set_discovery_status(organization_id, "ga4", "failed", error="No OAuth connection found")
             return
 
         access_token = oauth_conn.get_access_token()
         refresh_token = oauth_conn.get_refresh_token()
         if not refresh_token:
             logger.error(f"GA4 discovery: no refresh token for org {organization_id}")
+            _set_discovery_status(organization_id, "ga4", "failed", error="No refresh token")
             return
 
         from google.oauth2.credentials import Credentials
@@ -2803,9 +2854,11 @@ def _discover_ga4_properties(organization_id: str, connection_id: str = None) ->
 
         db.commit()
         logger.info(f"GA4 discovery complete for org {organization_id}: {len(discovered_properties)} properties stored")
+        _set_discovery_status(organization_id, "ga4", "completed", accounts_found=len(discovered_properties))
 
     except Exception as e:
         logger.error(f"GA4 discovery failed for org {organization_id}: {e}", exc_info=True)
+        _set_discovery_status(organization_id, "ga4", "failed", error=str(e)[:200])
         db.rollback()
     finally:
         db.close()
