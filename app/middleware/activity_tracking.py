@@ -73,14 +73,17 @@ class ActivityTrackingMiddleware(BaseHTTPMiddleware):
         ip_address = self._get_client_ip(request)
         user_agent = request.headers.get("user-agent", "")
 
-        # Check if IP is blocked
-        blocked, reason = is_ip_blocked(ip_address)
-        if blocked:
-            logger.warning(f"Blocked request from {ip_address}: {reason}")
-            return JSONResponse(
-                status_code=403,
-                content={"detail": f"Access denied: {reason}"}
-            )
+        # Check if IP is blocked — only block auth endpoints, not all traffic.
+        # This prevents shared office IPs from losing access to the entire app
+        # when one user fat-fingers their password.
+        if path in AUTH_ENDPOINTS:
+            blocked, reason = is_ip_blocked(ip_address)
+            if blocked:
+                logger.warning(f"Blocked auth request from {ip_address}: {reason}")
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": f"Access denied: {reason}"}
+                )
 
         # Check rate limits
         rate_limited, response = await self._check_rate_limits(

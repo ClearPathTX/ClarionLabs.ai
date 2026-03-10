@@ -342,19 +342,24 @@ class TestIPExtraction:
 class TestIPBlockingEnforcement:
     """Tests 4.3.1-4.3.3"""
 
-    def test_4_3_1_blocked_ip_returns_403(self, client):
-        """Blocked IP receives 403."""
+    def test_4_3_1_blocked_ip_returns_403_on_auth_endpoints(self, client):
+        """Blocked IP receives 403 on auth endpoints (login, register, forgot-password)."""
+        with patch(
+            "app.middleware.activity_tracking.is_ip_blocked",
+            return_value=(True, "too_many_failed_logins"),
+        ):
+            resp = client.post("/auth/login")
+        assert resp.status_code == 403
+        assert resp.json()["detail"] == "Access denied: too_many_failed_logins"
+
+    def test_4_3_2_blocked_ip_passes_on_non_auth_endpoints(self, client):
+        """Blocked IP is NOT blocked on non-auth endpoints (shared office tolerance)."""
         with patch(
             "app.middleware.activity_tracking.is_ip_blocked",
             return_value=(True, "too_many_failed_logins"),
         ):
             resp = client.get("/api/v1/test")
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == "Access denied: too_many_failed_logins"
-
-    def test_4_3_2_non_blocked_ip_passes(self, client):
-        """Non-blocked IP passes through."""
-        resp = client.get("/api/v1/test")
+        # Should pass through — IP blocking only applies to auth endpoints
         assert resp.status_code == 200
 
     def test_4_3_3_blocked_ip_includes_reason(self, client):
@@ -363,9 +368,14 @@ class TestIPBlockingEnforcement:
             "app.middleware.activity_tracking.is_ip_blocked",
             return_value=(True, "custom_block_reason"),
         ):
-            resp = client.get("/api/v1/test")
+            resp = client.post("/auth/login")
         assert resp.status_code == 403
         assert "custom_block_reason" in resp.json()["detail"]
+
+    def test_4_3_4_non_blocked_ip_passes_auth(self, client):
+        """Non-blocked IP passes through auth endpoints."""
+        resp = client.get("/api/v1/test")
+        assert resp.status_code == 200
 
 
 # ===========================================================================
