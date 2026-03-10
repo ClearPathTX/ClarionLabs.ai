@@ -45,10 +45,12 @@ AUTH_ENDPOINTS: Set[str] = {
 
 # Rate limit configurations
 RATE_LIMITS = {
-    "auth_login": {"limit": 20, "window": 900},     # 20 attempts per 15 min (supports shared office IPs)
-    "auth_register": {"limit": 3, "window": 3600},  # 3 per hour
-    "authenticated": {"limit": 100, "window": 60},  # 100 per minute
-    "unauthenticated": {"limit": 30, "window": 60}, # 30 per minute
+    "auth_login": {"limit": 5, "window": 60},            # 5 attempts per minute
+    "auth_register": {"limit": 3, "window": 60},         # 3 per minute
+    "auth_forgot_password": {"limit": 3, "window": 900}, # 3 per 15 min per email
+    "webhook": {"limit": 60, "window": 60},              # 60 per minute per IP
+    "authenticated": {"limit": 100, "window": 60},       # 100 per minute
+    "unauthenticated": {"limit": 30, "window": 60},      # 30 per minute
 }
 
 # Thread pool for fire-and-forget post-response Redis operations
@@ -167,7 +169,8 @@ class ActivityTrackingMiddleware(BaseHTTPMiddleware):
                     content={
                         "detail": "Too many login attempts. Please try again later.",
                         "retry_after_seconds": config["window"],
-                    }
+                    },
+                    headers={"Retry-After": str(config["window"])},
                 )
 
         elif path == "/auth/register":
@@ -181,7 +184,54 @@ class ActivityTrackingMiddleware(BaseHTTPMiddleware):
                     content={
                         "detail": "Too many registration attempts. Please try again later.",
                         "retry_after_seconds": config["window"],
-                    }
+                    },
+                    headers={"Retry-After": str(config["window"])},
+                )
+
+        elif path == "/auth/forgot-password":
+            config = RATE_LIMITS["auth_forgot_password"]
+            # Email-based rate limiting: extract email from request body
+            identifier = ip_address  # fallback to IP
+            try:
+                body = await request.body()
+                if body:
+                    import json
+                    data = json.loads(body)
+                    email = data.get("email", "").lower().strip()
+                    if email:
+                        identifier = f"email:{email}"
+            except Exception:
+                pass  # Fall back to IP-based limiting
+
+            is_allowed, count = check_rate_limit(
+                identifier, "auth_forgot_password", config["limit"], config["window"]
+            )
+            if not is_allowed:
+                logger.warning(f"Rate limit exceeded for forgot-password from {identifier}: {count} attempts")
+                return True, JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many password reset requests. Please try again later.",
+                        "retry_after_seconds": config["window"],
+                    },
+                    headers={"Retry-After": str(config["window"])},
+                )
+
+        # Webhook rate limiting
+        elif "/webhook/" in path or path.endswith("/webhook"):
+            config = RATE_LIMITS["webhook"]
+            is_allowed, count = check_rate_limit(
+                ip_address, "webhook", config["limit"], config["window"]
+            )
+            if not is_allowed:
+                logger.warning(f"Rate limit exceeded for webhook from {ip_address}: {count} requests/min")
+                return True, JSONResponse(
+                    status_code=429,
+                    content={
+                        "detail": "Too many webhook requests. Please slow down.",
+                        "retry_after_seconds": config["window"],
+                    },
+                    headers={"Retry-After": str(config["window"])},
                 )
 
         # General API rate limiting
@@ -207,7 +257,8 @@ class ActivityTrackingMiddleware(BaseHTTPMiddleware):
                     content={
                         "detail": "Too many requests. Please slow down.",
                         "retry_after_seconds": config["window"],
-                    }
+                    },
+                    headers={"Retry-After": str(config["window"])},
                 )
 
         return False, None

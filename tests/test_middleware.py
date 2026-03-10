@@ -119,6 +119,14 @@ def create_test_app():
     async def auth_register():
         return {"status": "ok"}
 
+    @app.post("/auth/forgot-password")
+    async def auth_forgot_password():
+        return {"status": "ok"}
+
+    @app.post("/auto-dialer/webhook/status")
+    async def webhook_status():
+        return {"status": "ok"}
+
     @app.get("/some-other-path")
     async def other_path():
         return {"status": "ok"}
@@ -367,20 +375,21 @@ class TestRateLimitingEnforcement:
     """Tests 4.4.1-4.4.7"""
 
     def test_4_4_1_login_rate_limit(self, client):
-        """Login rate limit: 20 per 15 min."""
-        for i in range(20):
+        """Login rate limit: 5 per minute."""
+        for i in range(5):
             resp = client.post("/auth/login")
             assert resp.status_code == 200, f"Request {i+1} should succeed"
 
-        # 21st should be rate limited
+        # 6th should be rate limited
         resp = client.post("/auth/login")
         assert resp.status_code == 429
         body = resp.json()
         assert "Too many login attempts" in body["detail"]
-        assert body["retry_after_seconds"] == 900
+        assert body["retry_after_seconds"] == 60
+        assert resp.headers.get("Retry-After") == "60"
 
     def test_4_4_2_register_rate_limit(self, client):
-        """Register rate limit: 3 per hour."""
+        """Register rate limit: 3 per minute."""
         for i in range(3):
             resp = client.post("/auth/register")
             assert resp.status_code == 200, f"Request {i+1} should succeed"
@@ -390,7 +399,8 @@ class TestRateLimitingEnforcement:
         assert resp.status_code == 429
         body = resp.json()
         assert "Too many registration attempts" in body["detail"]
-        assert body["retry_after_seconds"] == 3600
+        assert body["retry_after_seconds"] == 60
+        assert resp.headers.get("Retry-After") == "60"
 
     def test_4_4_3_authenticated_api_rate_limit(self, client):
         """Authenticated API rate limit: 100 per min."""
@@ -451,6 +461,75 @@ class TestRateLimitingEnforcement:
         for i in range(200):
             resp = client.get("/some-other-path")
             assert resp.status_code == 200, f"Request {i+1} should succeed"
+
+    def test_4_4_8_forgot_password_rate_limit(self, client):
+        """Forgot password rate limit: 3 per 15 min per email."""
+        payload = json.dumps({"email": "test@example.com"})
+        headers = {"Content-Type": "application/json"}
+
+        for i in range(3):
+            resp = client.post("/auth/forgot-password", content=payload, headers=headers)
+            assert resp.status_code == 200, f"Request {i+1} should succeed"
+
+        # 4th should be rate limited
+        resp = client.post("/auth/forgot-password", content=payload, headers=headers)
+        assert resp.status_code == 429
+        body = resp.json()
+        assert "Too many password reset requests" in body["detail"]
+        assert body["retry_after_seconds"] == 900
+        assert resp.headers.get("Retry-After") == "900"
+
+    def test_4_4_9_forgot_password_different_emails_separate_limits(self, client):
+        """Different emails have separate forgot-password rate limits."""
+        headers = {"Content-Type": "application/json"}
+
+        # Exhaust limit for email A
+        for i in range(3):
+            resp = client.post(
+                "/auth/forgot-password",
+                content=json.dumps({"email": "a@example.com"}),
+                headers=headers,
+            )
+            assert resp.status_code == 200
+
+        # Email A should be rate limited
+        resp = client.post(
+            "/auth/forgot-password",
+            content=json.dumps({"email": "a@example.com"}),
+            headers=headers,
+        )
+        assert resp.status_code == 429
+
+        # Email B should still work
+        resp = client.post(
+            "/auth/forgot-password",
+            content=json.dumps({"email": "b@example.com"}),
+            headers=headers,
+        )
+        assert resp.status_code == 200
+
+    def test_4_4_10_webhook_rate_limit(self, client):
+        """Webhook rate limit: 60 per minute per IP."""
+        for i in range(60):
+            resp = client.post("/auto-dialer/webhook/status")
+            assert resp.status_code == 200, f"Request {i+1} should succeed"
+
+        # 61st should be rate limited
+        resp = client.post("/auto-dialer/webhook/status")
+        assert resp.status_code == 429
+        body = resp.json()
+        assert "Too many webhook requests" in body["detail"]
+        assert resp.headers.get("Retry-After") == "60"
+
+    def test_4_4_11_retry_after_header_on_429(self, client):
+        """All 429 responses include Retry-After HTTP header."""
+        # Exhaust login rate limit
+        for _ in range(5):
+            client.post("/auth/login")
+
+        resp = client.post("/auth/login")
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers
 
 
 # ===========================================================================
