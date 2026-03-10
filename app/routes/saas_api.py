@@ -7,6 +7,8 @@ Endpoints for the multi-tenant SaaS marketing platform:
 - Connection management and health monitoring
 """
 
+import html
+import re as _re
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta
@@ -18,7 +20,7 @@ from datetime import date
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from loguru import logger
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
@@ -89,6 +91,19 @@ class SaaSRegisterRequest(BaseModel):
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
     invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
+
+    @field_validator('company_name', 'first_name', 'last_name')
+    @classmethod
+    def sanitize_free_text(cls, v: str) -> str:
+        """Sanitize free-text fields to prevent stored XSS."""
+        if not v:
+            return v
+        # Strip javascript: URIs (case-insensitive, ignoring whitespace tricks)
+        if _re.match(r'\s*javascript\s*:', v, _re.IGNORECASE):
+            v = _re.sub(r'\s*javascript\s*:\s*', '', v, count=1, flags=_re.IGNORECASE)
+        # HTML-escape to neutralize any tags/attributes
+        v = html.escape(v, quote=True)
+        return v
 
 
 class SaaSLoginRequest(BaseModel):
