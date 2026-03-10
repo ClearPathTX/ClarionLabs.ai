@@ -27,7 +27,10 @@ os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
 
 import inspect
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, AsyncMock, patch
+from datetime import datetime, timezone
+
+from fastapi import FastAPI, HTTPException
 
 from app.db.session import get_db, get_app_db
 
@@ -174,3 +177,133 @@ class TestRouteDependencyDeclaration:
             )
 
 
+# ---------------------------------------------------------------------------
+# D. /chat route behaviour — commit on success, rollback on failure
+#
+# Directly awaits the route handler with mock arguments instead of going
+# through TestClient. TestClient runs in a separate thread where patch()
+# context managers from the test thread are not reliably visible.
+# Direct async invocation + asyncio_mode=auto = clean, deterministic tests.
+# ---------------------------------------------------------------------------
+
+_SUCCESS_RESULT = {"response": "Spend is $1,000.", "data_summary": {}}
+
+
+def _make_mocks():
+    """Return (marketing_db, app_db, user, ctx) as plain MagicMocks."""
+    user = MagicMock()
+    user.id = 99
+    user.is_active = True
+
+    ctx = MagicMock()
+    ctx.org_id = "00000000-0000-4000-a000-aaaaaaaa0001"
+
+    return MagicMock(name="marketing_db"), MagicMock(name="app_db"), user, ctx
+
+
+async def test_d_app_db_commit_called_on_success():
+    """
+    On a successful /chat, app_db.commit() must be called.
+    marketing_db.commit() must NOT be called — it handles only data reads.
+    """
+    from app.routes.llm_api import chat_with_assistant
+
+    mkt_db, app_db, user, ctx = _make_mocks()
+    mock_conv = MagicMock()
+    mock_conv.id = 42
+    mock_conv.title = "What is my spend?"
+    mock_user_msg = MagicMock()
+    mock_user_msg.id = 1
+    mock_asst_msg = MagicMock()
+    mock_asst_msg.id = 2
+
+    with patch("app.routes.llm_api.InsightsGenerator", return_value=MagicMock(
+        generate_smart_insight=AsyncMock(return_value=_SUCCESS_RESULT)
+    )), patch("app.routes.llm_api.Conversation", return_value=mock_conv), \
+       patch("app.routes.llm_api.Message", side_effect=[mock_user_msg, mock_asst_msg]):
+
+        await chat_with_assistant(
+            message="What is my spend?",
+            conversation_id=None,
+            marketing_db=mkt_db,
+            app_db=app_db,
+            current_user=user,
+            ctx=ctx,
+            _rate_limit=None,
+            _quota=None,
+        )
+
+    app_db.commit.assert_called()
+    mkt_db.commit.assert_not_called()
+
+
+async def test_d_app_db_rollback_on_insights_failure():
+    """
+    When InsightsGenerator raises, app_db.rollback() must be called.
+    marketing_db.rollback() is NOT the route's responsibility —
+    get_db()'s finally block handles it.
+    """
+    from app.routes.llm_api import chat_with_assistant
+
+    mkt_db, app_db, user, ctx = _make_mocks()
+    mock_conv = MagicMock()
+    mock_conv.id = 42
+    mock_user_msg = MagicMock()
+    mock_user_msg.id = 1
+
+    with patch("app.routes.llm_api.InsightsGenerator", return_value=MagicMock(
+        generate_smart_insight=AsyncMock(side_effect=RuntimeError("LLM down"))
+    )), patch("app.routes.llm_api.Conversation", return_value=mock_conv), \
+       patch("app.routes.llm_api.Message", return_value=mock_user_msg):
+
+        with pytest.raises(HTTPException) as exc_info:
+            await chat_with_assistant(
+                message="What is my spend?",
+                conversation_id=None,
+                marketing_db=mkt_db,
+                app_db=app_db,
+                current_user=user,
+                ctx=ctx,
+                _rate_limit=None,
+                _quota=None,
+            )
+
+    assert exc_info.value.status_code == 500
+    app_db.rollback.assert_called()
+    mkt_db.rollback.assert_not_called()
+
+
+async def test_d_conversation_writes_use_app_db_only():
+    """
+    app_db.add() must be called (for Conversation + Message objects).
+    marketing_db.add() must never be called — it is read-only.
+    """
+    from app.routes.llm_api import chat_with_assistant
+
+    mkt_db, app_db, user, ctx = _make_mocks()
+    mock_conv = MagicMock()
+    mock_conv.id = 42
+    mock_conv.title = "What is my spend?"
+    mock_user_msg = MagicMock()
+    mock_user_msg.id = 1
+    mock_asst_msg = MagicMock()
+    mock_asst_msg.id = 2
+
+    with patch("app.routes.llm_api.InsightsGenerator", return_value=MagicMock(
+        generate_smart_insight=AsyncMock(return_value=_SUCCESS_RESULT)
+    )), patch("app.routes.llm_api.Conversation", return_value=mock_conv), \
+       patch("app.routes.llm_api.Message", side_effect=[mock_user_msg, mock_asst_msg]):
+
+        await chat_with_assistant(
+            message="What is my spend?",
+            conversation_id=None,
+            marketing_db=mkt_db,
+            app_db=app_db,
+            current_user=user,
+            ctx=ctx,
+            _rate_limit=None,
+            _quota=None,
+        )
+
+    app_db.add.assert_called()
+    mkt_db.add.assert_not_called()
