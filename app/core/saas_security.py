@@ -39,10 +39,22 @@ REFRESH_TOKEN_EXPIRE_DAYS = 30    # 30 days
 # Password Utilities (same as main app)
 # =============================================================================
 
+def _prehash_password(password: str) -> bytes:
+    """SHA-256 pre-hash before bcrypt to preserve full password uniqueness.
+
+    bcrypt silently truncates at 72 bytes. Pre-hashing with SHA-256 produces
+    a fixed 64-char hex digest (always under 72 bytes), so passwords differing
+    only after byte 72 still produce different bcrypt hashes.
+
+    This is the same approach used by Dropbox and Django.
+    """
+    return hashlib.sha256(password.encode('utf-8')).hexdigest().encode('utf-8')
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against a hash using bcrypt"""
+    """Verify a password against a hash using bcrypt with SHA-256 pre-hash"""
     try:
-        password_bytes = plain_password.encode('utf-8')[:72]  # bcrypt 72 byte limit
+        password_bytes = _prehash_password(plain_password)
         hash_bytes = hashed_password.encode('utf-8')
         return bcrypt.checkpw(password_bytes, hash_bytes)
     except Exception as e:
@@ -51,8 +63,8 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password using bcrypt"""
-    password_bytes = password.encode('utf-8')[:72]
+    """Hash a password using bcrypt with SHA-256 pre-hash"""
+    password_bytes = _prehash_password(password)
     hashed = bcrypt.hashpw(password_bytes, bcrypt.gensalt())
     return hashed.decode('utf-8')
 

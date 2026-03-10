@@ -18,7 +18,7 @@ from datetime import date
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from loguru import logger
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
@@ -83,18 +83,28 @@ router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 class SaaSRegisterRequest(BaseModel):
     """Registration request schema"""
     email: EmailStr
-    password: str = Field(..., min_length=8, description="Minimum 8 characters")
+    password: str = Field(..., min_length=8, max_length=128, description="8-128 characters")
     company_name: str = Field(default="", max_length=255)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
     invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
 
+    @field_validator('password')
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('Password must not contain null bytes')
+        from app.core.common_passwords import COMMON_PASSWORDS
+        if v.lower() in COMMON_PASSWORDS:
+            raise ValueError('This password is too common. Please choose a stronger password.')
+        return v
+
 
 class SaaSLoginRequest(BaseModel):
     """Login request schema"""
     email: EmailStr
-    password: str
+    password: str = Field(..., max_length=128)
 
 
 class SaaSTokenResponse(BaseModel):
