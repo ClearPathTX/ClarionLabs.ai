@@ -339,7 +339,7 @@ celery_app.conf.beat_schedule = {
     # DATA QUALITY VALIDATION
     # =========================================================================
     # Daily check for duplicate (campaign_id, ad_group_id, date) rows in
-    # google_ads_data — alerts via email if any are found. Runs at 6 AM UTC,
+    # ad_group_performance — alerts via email if any are found. Runs at 6 AM UTC,
     # before the AI Analyst peak usage window.
     'check-google-ads-data-duplicates': {
         'task': 'app.workers.data_validation_tasks.check_google_ads_data_duplicates',

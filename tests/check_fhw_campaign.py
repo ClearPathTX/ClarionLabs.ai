@@ -39,11 +39,11 @@ def check_fhw_campaigns():
         else:
             print("   No campaigns found with 'FHW' in name")
 
-        # Check google_ads_data table
-        print("\n2. Checking google_ads_data table...")
+        # Check ad_group_performance table
+        print("\n2. Checking ad_group_performance table...")
         result = session.execute(text("""
             SELECT DISTINCT campaign_id, campaign_name
-            FROM google_ads_data
+            FROM ad_group_performance
             WHERE UPPER(campaign_name) LIKE '%FHW%'
             ORDER BY campaign_name
         """))

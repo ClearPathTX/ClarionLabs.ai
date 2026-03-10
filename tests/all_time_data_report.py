@@ -12,8 +12,8 @@ with engine.connect() as conn:
     print(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("="*80)
 
-    # 1. Google Ads Data - All Campaigns
-    print("\n1. GOOGLE ADS DATA - ALL CAMPAIGNS")
+    # 1. Ad Group Performance - All Campaigns
+    print("\n1. AD GROUP PERFORMANCE DATA - ALL CAMPAIGNS")
     print("-" * 80)
     result = conn.execute(text("""
         SELECT
@@ -25,7 +25,7 @@ with engine.connect() as conn:
             SUM(impressions) as total_impressions,
             SUM(conversions) as total_conversions,
             CASE WHEN SUM(clicks) > 0 THEN SUM(conversions)*100.0/SUM(clicks) ELSE 0 END as conversion_rate
-        FROM google_ads_data
+        FROM ad_group_performance
     """))
     row = result.fetchone()
     print(f"Date Range: {row[0]} to {row[1]}")
@@ -45,7 +45,7 @@ with engine.connect() as conn:
             SUM(impressions) as impressions,
             SUM(conversions) as conversions,
             CASE WHEN SUM(clicks) > 0 THEN SUM(conversions)*100.0/SUM(clicks) ELSE 0 END as conv_rate
-        FROM google_ads_data
+        FROM ad_group_performance
         GROUP BY campaign_name
         ORDER BY clicks DESC
         LIMIT 10
@@ -67,7 +67,7 @@ with engine.connect() as conn:
             SUM(conversions) as total_conversions,
             CASE WHEN SUM(clicks) > 0 THEN SUM(conversions)*100.0/SUM(clicks) ELSE 0 END as conversion_rate,
             CASE WHEN SUM(impressions) > 0 THEN SUM(clicks)*100.0/SUM(impressions) ELSE 0 END as ctr
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
     """))
     row = result.fetchone()
@@ -88,7 +88,7 @@ with engine.connect() as conn:
             SUM(clicks) as clicks,
             SUM(impressions) as impressions,
             SUM(conversions) as conversions
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
         GROUP BY TO_CHAR(date, 'YYYY-MM')
         ORDER BY month DESC
@@ -261,14 +261,14 @@ with engine.connect() as conn:
     print("="*80)
     result = conn.execute(text("""
         SELECT
-            (SELECT COUNT(*) FROM google_ads_data) as google_ads_rows,
+            (SELECT COUNT(*) FROM ad_group_performance) as google_ads_rows,
             (SELECT COUNT(*) FROM call_level_data) as call_rows,
             (SELECT COUNT(*) FROM crm_enhancement) as crm_rows,
             (SELECT COUNT(*) FROM keyword_performance) as keyword_rows
     """))
     row = result.fetchone()
     print(f"Total Records in Database:")
-    print(f"  - Google Ads Data: {row[0]:,} rows")
+    print(f"  - Ad Group Performance: {row[0]:,} rows")
     print(f"  - Call Level Data: {row[1]:,} rows")
     print(f"  - CRM Enhancement: {row[2]:,} rows")
     print(f"  - Keyword Performance: {row[3]:,} rows")

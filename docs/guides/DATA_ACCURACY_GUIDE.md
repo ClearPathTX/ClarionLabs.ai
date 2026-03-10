@@ -61,7 +61,7 @@ curl -X POST "http://localhost:8000/api/v1/validation/validate-metrics" \
 #### C. Verify Specific Numbers
 ```bash
 # Verify a specific metric matches expected value
-curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=google_ads_data&metric=clicks&expected_value=422&tolerance=0.01" \
+curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=ad_group_performance&metric=clicks&expected_value=422&tolerance=0.01" \
   -H "X-API-Key: your-api-key"
 ```
 
@@ -220,7 +220,7 @@ When AI provides numbers, verify them:
 ```python
 # If AI says: "422 clicks"
 # Verify it:
-curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=google_ads_data&metric=clicks&expected_value=422"
+curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=ad_group_performance&metric=clicks&expected_value=422"
 ```
 
 ### 4. **Use Appropriate Tolerance**
@@ -254,7 +254,7 @@ curl "http://localhost:8000/api/v1/validation/validate-campaign/Wellness%20Haven
 cat validation_report.json | jq '.quality_score, .quality_grade, .warnings'
 
 # Step 3: Verify specific metrics
-curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=google_ads_data&metric=clicks&expected_value=422" \
+curl -X POST "http://localhost:8000/api/v1/validation/verify-aggregation?table_name=ad_group_performance&metric=clicks&expected_value=422" \
   -H "X-API-Key: your-api-key"
 ```
 
@@ -350,7 +350,7 @@ if 'Conversion mismatch' in str(report['warnings']):
 **Solution:** Check database connection and table names
 ```bash
 # Verify tables exist
-curl "http://localhost:8000/api/v1/validation/tables/google_ads_data/metadata" \
+curl "http://localhost:8000/api/v1/validation/tables/ad_group_performance/metadata" \
   -H "X-API-Key: your-api-key"
 ```
 

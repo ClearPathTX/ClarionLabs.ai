@@ -33,7 +33,7 @@ def check_latest_dates():
             ("keyword_performance", "date", "Keyword Performance Data"),
             ("call_level_data", "call_datetime", "Call Level Data"),
             ("crm_enhancement", "lead_created_at", "CRM Enhancement (Leads)"),
-            ("google_ads_data", "date", "Google Ads Data"),
+            ("ad_group_performance", "date", "Ad Group Performance"),
             ("campaign_performance", "date", "Campaign Performance"),
             ("users", "created_at", "Users"),
             ("conversations", "created_at", "Conversations"),

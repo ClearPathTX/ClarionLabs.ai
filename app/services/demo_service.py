@@ -25,7 +25,7 @@ from app.models.sqlalchemy_models import (
     OrganizationGoogleAdsAccount,
     OrganizationMetaAdsAccount,
     OrganizationOAuthConnection,
-    GoogleAdsData,
+    AdGroupPerformance,
     CampaignPerformance,
     MetaAdsCampaign,
     MetaAdsAdSet,
@@ -353,12 +353,12 @@ def seed_demo_accounts(db: Session) -> None:
 
 
 def seed_demo_google_ads(db: Session) -> None:
-    """Generate 90 days of Google Ads data: 15 campaigns x 90 days = ~1350 rows."""
-    existing = db.query(GoogleAdsData).filter(
-        GoogleAdsData.organization_id == DEMO_ORG_ID
+    """Generate 90 days of ad group performance data: 15 campaigns x 90 days = ~1350 rows."""
+    existing = db.query(AdGroupPerformance).filter(
+        AdGroupPerformance.organization_id == DEMO_ORG_ID
     ).first()
     if existing:
-        logger.info("Demo Google Ads data already exists, skipping")
+        logger.info("Demo ad group performance data already exists, skipping")
         return
 
     rng = random.Random(42)
@@ -392,29 +392,33 @@ def seed_demo_google_ads(db: Session) -> None:
                 conv_rate = rng.uniform(0.05, 0.15)
                 conversions = clicks * conv_rate
                 cost_per_conv = daily_spend / conversions if conversions > 0 else 0
-                roas = rng.uniform(2.0, 6.0)
+                roas_val = rng.uniform(2.0, 6.0)
+                cost_micros = int(daily_spend * 1_000_000)
 
-                rows.append(GoogleAdsData(
+                rows.append(AdGroupPerformance(
                     organization_id=DEMO_ORG_ID,
                     customer_id=DEMO_GOOGLE_CUSTOMER_ID,
                     campaign_id=campaign_id,
                     campaign_name=campaign_name,
                     ad_group_id=ad_group_id,
                     ad_group_name=ad_group_name,
+                    ad_group_status="ENABLED",
                     clicks=clicks,
                     impressions=impressions,
                     click_through_rate=round(ctr, 4),
-                    average_cost_per_click=round(cpc, 2),
+                    average_cpc=round(cpc, 2),
+                    cost_micros=cost_micros,
                     conversions=round(conversions, 2),
                     cost_per_conversion=round(cost_per_conv, 2),
                     conversion_value=round(conversions * rng.uniform(500, 2000), 2),
-                    return_on_ad_spend=round(roas, 2),
+                    roas=round(roas_val, 2),
+                    device="DESKTOP",
                     date=datetime(d.year, d.month, d.day),
                 ))
 
     _bulk_insert_batched(db, rows)
     db.commit()
-    logger.info(f"Created {len(rows)} demo Google Ads data rows")
+    logger.info(f"Created {len(rows)} demo ad group performance rows")
 
 
 def seed_demo_campaign_performance(db: Session) -> None:
@@ -1056,7 +1060,7 @@ def _delete_demo_data(db: Session) -> None:
         MetaAdsAdSet,
         MetaAdsCampaign,
         CampaignPerformance,
-        GoogleAdsData,
+        AdGroupPerformance,
         OrganizationMetaAdsAccount,
         OrganizationGoogleAdsAccount,
         OrganizationOAuthConnection,

@@ -252,7 +252,7 @@
 #### Advertising Data
 | Table | Database | Purpose |
 |-------|----------|---------|
-| google_ads_data | marketing | Google Ads campaign metrics |
+| ad_group_performance | marketing | Google Ads campaign metrics |
 | keyword_performance | marketing | Keyword-level metrics |
 | campaign_performance | marketing | Campaign-level metrics |
 | meta_ads_accounts | marketing | Meta ad accounts |

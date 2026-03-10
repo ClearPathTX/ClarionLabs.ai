@@ -1236,12 +1236,12 @@
 | `notes` | text | YES |  |  |
 | `organization_id` | character varying | YES |  |  |
 
-### `google_ads_data`
+### `ad_group_performance`
 **12324 rows** | **9512 kB**
 
 | Column | Type | Nullable | Default | Key |
 |--------|------|----------|---------|-----|
-| `id` | integer | NO | nextval('google_ads_data_id_seq'::reg... | PK |
+| `id` | integer | NO | nextval('ad_group_performance_id_seq'::reg... | PK |
 | `campaign_id` | bigint | YES |  |  |
 | `campaign_name` | character varying | YES |  |  |
 | `ad_group_id` | bigint | YES |  |  |
@@ -1249,12 +1249,12 @@
 | `clicks` | integer | YES |  |  |
 | `impressions` | integer | YES |  |  |
 | `click_through_rate` | double precision | YES |  |  |
-| `average_cost_per_click` | double precision | YES |  |  |
+| `average_cpc` | double precision | YES |  |  |
 | `conversions` | double precision | YES |  |  |
 | `conversions_from_interactions_rate` | double precision | YES |  |  |
 | `cost_per_conversion` | double precision | YES |  |  |
 | `conversion_value` | double precision | YES |  |  |
-| `return_on_ad_spend` | double precision | YES |  |  |
+| `roas` | double precision | YES |  |  |
 | `engagement_rate` | double precision | YES |  |  |
 | `engagements` | integer | YES |  |  |
 | `search_impression_share` | double precision | YES |  |  |
@@ -1291,7 +1291,7 @@
 | `clicks` | integer | YES |  |  |
 | `impressions` | integer | YES |  |  |
 | `click_through_rate` | double precision | YES |  |  |
-| `average_cost_per_click` | double precision | YES |  |  |
+| `average_cpc` | double precision | YES |  |  |
 | `cost_micros` | bigint | YES |  |  |
 | `conversions` | double precision | YES |  |  |
 | `conversions_from_interactions_rate` | double precision | YES |  |  |
@@ -1830,7 +1830,7 @@
 | `google_ads_impressions` | integer | NO |  |  |
 | `google_ads_cost` | numeric | NO |  |  |
 | `cost_per_conversion` | numeric | YES |  |  |
-| `return_on_ad_spend` | numeric | YES |  |  |
+| `roas` | numeric | YES |  |  |
 | `created_at` | timestamp without time zone | NO |  |  |
 
 ### `ga4_hourly_patterns_daily`

@@ -2,9 +2,9 @@
 Daily data validation tasks — detect and alert on data quality issues.
 
 Covers:
-  - google_ads_data duplicate (campaign_id, ad_group_id, date) rows
-    (prevented by migration 074 unique constraint, but guarded here too in
-    case the constraint is ever missing on a new DB or staging environment).
+  - ad_group_performance duplicate (campaign_id, ad_group_id, date) rows
+    (guarded here in case a unique constraint is ever missing on a new DB
+    or staging environment).
 """
 
 import sqlalchemy as sa
@@ -22,7 +22,7 @@ _ALERT_RECIPIENT = getattr(settings, "ADMIN_EMAIL", "benjamin@clearpathtx.com")
 @shared_task(name="app.workers.data_validation_tasks.check_google_ads_data_duplicates")
 def check_google_ads_data_duplicates() -> dict:
     """
-    Scan google_ads_data for duplicate (campaign_id, ad_group_id, date) rows.
+    Scan ad_group_performance for duplicate (campaign_id, ad_group_id, date) rows.
 
     Returns a summary dict with:
       - duplicate_groups: number of (campaign_id, ad_group_id, date) combos with > 1 row
@@ -37,7 +37,7 @@ def check_google_ads_data_duplicates() -> dict:
                 ad_group_id,
                 date,
                 COUNT(*) AS row_count
-            FROM google_ads_data
+            FROM ad_group_performance
             GROUP BY campaign_id, ad_group_id, date
             HAVING COUNT(*) > 1
             ORDER BY row_count DESC, date DESC
@@ -45,7 +45,7 @@ def check_google_ads_data_duplicates() -> dict:
         rows = result.fetchall()
 
         if not rows:
-            logger.info("[DataValidation] google_ads_data: no duplicates found ✓")
+            logger.info("[DataValidation] ad_group_performance: no duplicates found ✓")
             return {"duplicate_groups": 0, "extra_rows": 0, "sample": []}
 
         duplicate_groups = len(rows)
@@ -61,7 +61,7 @@ def check_google_ads_data_duplicates() -> dict:
         ]
 
         logger.warning(
-            f"[DataValidation] google_ads_data: {duplicate_groups} duplicate group(s), "
+            f"[DataValidation] ad_group_performance: {duplicate_groups} duplicate group(s), "
             f"{extra_rows} extra row(s). Dates affected: "
             f"{sorted({str(r.date) for r in rows})}"
         )
@@ -98,10 +98,10 @@ def _send_duplicate_alert(
     )
 
     body_html = f"""
-    <h2>⚠️ Data Quality Alert — google_ads_data duplicates detected</h2>
+    <h2>⚠️ Data Quality Alert — ad_group_performance duplicates detected</h2>
     <p>
       The daily data validation job found <strong>{duplicate_groups} duplicate group(s)</strong>
-      ({extra_rows} extra row(s)) in <code>google_ads_data</code>.
+      ({extra_rows} extra row(s)) in <code>ad_group_performance</code>.
       Any query that includes the affected dates will double-count clicks,
       impressions, and cost for those (campaign, ad group, date) combinations.
     </p>
@@ -121,15 +121,15 @@ def _send_duplicate_alert(
     {"<p>…and more.</p>" if duplicate_groups > 5 else ""}
     <hr/>
     <p style="font-size:12px;color:#666">
-      Fix: run migration 074 (dedup + unique constraint) or execute:<br/>
-      <code>DELETE FROM google_ads_data WHERE id NOT IN
-      (SELECT MIN(id) FROM google_ads_data GROUP BY campaign_id, ad_group_id, date)</code>
+      Fix: deduplicate by running:<br/>
+      <code>DELETE FROM ad_group_performance WHERE id NOT IN
+      (SELECT MIN(id) FROM ad_group_performance GROUP BY campaign_id, ad_group_id, date)</code>
     </p>
     """
 
     body_text = (
         f"DATA QUALITY ALERT\n\n"
-        f"google_ads_data has {duplicate_groups} duplicate group(s) "
+        f"ad_group_performance has {duplicate_groups} duplicate group(s) "
         f"({extra_rows} extra rows).\n\n"
         f"Sample:\n"
         + "\n".join(
@@ -142,7 +142,7 @@ def _send_duplicate_alert(
     try:
         email_service.send_email(
             to_email=_ALERT_RECIPIENT,
-            subject=f"[ClarionLabs] Data Quality Alert: {duplicate_groups} duplicate row group(s) in google_ads_data",
+            subject=f"[ClarionLabs] Data Quality Alert: {duplicate_groups} duplicate row group(s) in ad_group_performance",
             body_html=body_html,
             body_text=body_text,
         )

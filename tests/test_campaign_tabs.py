@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import func, distinct, and_
 from app.db.session import MarketingSessionLocal, AppSessionLocal
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignAlert, User
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignAlert, User
 
 def format_number(num):
     """Format number with commas"""
@@ -54,22 +54,22 @@ def main():
 
         # Get all campaigns with metrics
         campaigns = marketing_db.query(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name,
-            func.count(GoogleAdsData.id).label('total_records'),
-            func.sum(GoogleAdsData.impressions).label('total_impressions'),
-            func.sum(GoogleAdsData.clicks).label('total_clicks'),
-            func.sum(GoogleAdsData.conversions).label('total_conversions'),
-            func.avg(GoogleAdsData.click_through_rate).label('avg_ctr'),
-            func.avg(GoogleAdsData.average_cost_per_click).label('avg_cpc'),
-            func.avg(GoogleAdsData.return_on_ad_spend).label('avg_roas'),
-            func.min(GoogleAdsData.date).label('first_date'),
-            func.max(GoogleAdsData.date).label('last_date')
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name,
+            func.count(AdGroupPerformance.id).label('total_records'),
+            func.sum(AdGroupPerformance.impressions).label('total_impressions'),
+            func.sum(AdGroupPerformance.clicks).label('total_clicks'),
+            func.sum(AdGroupPerformance.conversions).label('total_conversions'),
+            func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr'),
+            func.avg(AdGroupPerformance.average_cpc).label('avg_cpc'),
+            func.avg(AdGroupPerformance.roas).label('avg_roas'),
+            func.min(AdGroupPerformance.date).label('first_date'),
+            func.max(AdGroupPerformance.date).label('last_date')
         ).group_by(
-            GoogleAdsData.campaign_id,
-            GoogleAdsData.campaign_name
+            AdGroupPerformance.campaign_id,
+            AdGroupPerformance.campaign_name
         ).order_by(
-            GoogleAdsData.campaign_name
+            AdGroupPerformance.campaign_name
         ).all()
 
         print(f"Found {len(campaigns)} campaigns\n")
@@ -78,9 +78,9 @@ def main():
         for i, camp in enumerate(campaigns, 1):
             # Get ad group count
             ad_group_count = marketing_db.query(
-                func.count(distinct(GoogleAdsData.ad_group_id))
+                func.count(distinct(AdGroupPerformance.ad_group_id))
             ).filter(
-                GoogleAdsData.campaign_id == camp.campaign_id
+                AdGroupPerformance.campaign_id == camp.campaign_id
             ).scalar()
 
             # Get alerts for this campaign

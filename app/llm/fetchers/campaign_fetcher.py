@@ -1,8 +1,7 @@
 """
 Campaign performance data fetcher mixin.
 
-Handles: fetch_campaign_performance, fetch_google_ads_data,
-fetch_day_of_week_performance, _aggregate_by_campaign.
+Handles: fetch_campaign_performance, fetch_day_of_week_performance, _aggregate_by_campaign.
 """
 
 from typing import Dict, List, Optional
@@ -13,7 +12,6 @@ from loguru import logger
 
 from app.models.sqlalchemy_models import (
     CampaignPerformance,
-    GoogleAdsData,
 )
 from app.llm.fetchers._outlier_thresholds import (
     CPA_OUTLIER_THRESHOLD as _CPA_OUTLIER_THRESHOLD,
@@ -61,7 +59,13 @@ class CampaignFetcherMixin:
                 func.sum(CampaignPerformance.conversions).label('total_conversions'),
                 func.sum(CampaignPerformance.conversion_value).label('total_conversion_value'),
                 func.avg(CampaignPerformance.search_impression_share).label('avg_search_impression_share'),
+                func.avg(CampaignPerformance.search_top_impression_share).label('avg_search_top_impression_share'),
+                func.avg(CampaignPerformance.search_absolute_top_impression_share).label('avg_search_absolute_top_impression_share'),
+                func.avg(CampaignPerformance.top_impression_percentage).label('avg_top_impression_percentage'),
+                func.avg(CampaignPerformance.absolute_top_impression_percentage).label('avg_absolute_top_impression_percentage'),
                 func.avg(CampaignPerformance.optimization_score).label('avg_optimization_score'),
+                func.sum(CampaignPerformance.interactions).label('total_interactions'),
+                func.avg(CampaignPerformance.value_per_conversion).label('avg_value_per_conversion'),
             ).filter(
                 CampaignPerformance.date >= start_date,
                 CampaignPerformance.date <= end_date
@@ -137,6 +141,12 @@ class CampaignFetcherMixin:
                     'cpa_is_outlier': cpa_is_outlier,
                     'ctr_is_outlier': ctr_is_outlier,
                     'search_impression_share': float(r.avg_search_impression_share) if r.avg_search_impression_share else 0,
+                    'search_top_impression_share': float(r.avg_search_top_impression_share) if r.avg_search_top_impression_share else 0,
+                    'search_absolute_top_impression_share': float(r.avg_search_absolute_top_impression_share) if r.avg_search_absolute_top_impression_share else 0,
+                    'top_impression_percentage': float(r.avg_top_impression_percentage) if r.avg_top_impression_percentage else 0,
+                    'absolute_top_impression_percentage': float(r.avg_absolute_top_impression_percentage) if r.avg_absolute_top_impression_percentage else 0,
+                    'interactions': int(r.total_interactions) if r.total_interactions else 0,
+                    'value_per_conversion': round(float(r.avg_value_per_conversion), 2) if r.avg_value_per_conversion else 0,
                     'optimization_score': float(r.avg_optimization_score) if r.avg_optimization_score else 0,
                 })
 
@@ -149,254 +159,6 @@ class CampaignFetcherMixin:
 
         except Exception as e:
             logger.error(f"Error fetching campaign performance: {str(e)}")
-            self.db.rollback()
-            return []
-
-    async def fetch_google_ads_data(
-        self,
-        campaign_ids: Optional[List[int]],
-        start_date: date_type,
-        end_date: date_type,
-        return_ad_groups: bool = False
-    ) -> List[Dict]:
-        """Fetch campaign/ad group data from google_ads_data table.
-
-        Args:
-            campaign_ids: Optional list of campaign IDs to filter
-            start_date: Start date for filtering
-            end_date: End date for filtering
-            return_ad_groups: If True, return raw ad group level data instead of aggregating by campaign
-        """
-        try:
-            logger.info("=" * 80)
-            logger.info(f"FETCHING GOOGLE_ADS_DATA (ad_groups={return_ad_groups})")
-            logger.info(f"  Campaign IDs: {campaign_ids}")
-            logger.info(f"  Date Range: {start_date} to {end_date}")
-
-            query = self.db.query(GoogleAdsData).filter(
-                GoogleAdsData.date >= start_date,
-                GoogleAdsData.date <= end_date
-            )
-
-            if campaign_ids:
-                query = query.filter(GoogleAdsData.campaign_id.in_(campaign_ids))
-
-            google_ads_data = query.all()
-
-            logger.info(f"  ✅ Retrieved {len(google_ads_data)} rows from google_ads_data")
-
-            # If ad group data requested, aggregate by ad_group_id
-            if return_ad_groups:
-                ad_groups_dict = {}
-                for row in google_ads_data:
-                    ag_id = row.ad_group_id
-                    if ag_id not in ad_groups_dict:
-                        ad_groups_dict[ag_id] = {
-                            'ad_group_id': ag_id,
-                            'ad_group_name': row.ad_group_name,
-                            'campaign_id': row.campaign_id,
-                            'campaign_name': row.campaign_name,
-                            'impressions': 0,
-                            'clicks': 0,
-                            'conversions': 0.0,
-                            'conversion_value': 0.0,
-                            'cost': 0.0,
-                            'engagements': 0,
-                            'max_ctr': 0.0,  # Track maximum CTR seen
-                        }
-
-                    # Aggregate metrics
-                    ad_groups_dict[ag_id]['impressions'] += row.impressions or 0
-                    ad_groups_dict[ag_id]['clicks'] += row.clicks or 0
-                    ad_groups_dict[ag_id]['conversions'] += float(row.conversions) if row.conversions else 0
-                    ad_groups_dict[ag_id]['conversion_value'] += float(row.conversion_value) if row.conversion_value else 0
-                    # Note: Cost will be fetched from KeywordPerformance table (actual cost data)
-                    ad_groups_dict[ag_id]['engagements'] += row.engagements or 0
-
-                    # Track maximum CTR from all daily records
-                    if row.click_through_rate:
-                        ad_groups_dict[ag_id]['max_ctr'] = max(
-                            ad_groups_dict[ag_id]['max_ctr'],
-                            float(row.click_through_rate)
-                        )
-
-                # Fetch actual costs from GoogleAdsData (average_cost_per_click * clicks) for each ad group
-                logger.info("  💰 Fetching actual costs from GoogleAdsData for ad groups...")
-                for ag_id in ad_groups_dict.keys():
-                    # Calculate cost as sum of (average_cost_per_click * clicks) for each day
-                    total_cost_result = self.db.query(
-                        func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks)
-                    ).filter(
-                        GoogleAdsData.ad_group_id == ag_id,
-                        GoogleAdsData.date >= start_date,
-                        GoogleAdsData.date <= end_date
-                    ).scalar()
-
-                    if total_cost_result:
-                        ad_groups_dict[ag_id]['cost'] = float(total_cost_result)
-                        logger.info(f"    Ad Group {ag_id}: ${ad_groups_dict[ag_id]['cost']:,.2f}")
-
-                # Calculate final metrics for each ad group
-                result = []
-                for ag in ad_groups_dict.values():
-                    # Calculate overall CTR from aggregated clicks and impressions
-                    ctr = 0.0
-                    if ag['impressions'] > 0:
-                        ctr = (ag['clicks'] / ag['impressions']) * 100  # Convert to percentage
-
-                    # Calculate CPA
-                    cpa = 0.0
-                    if ag['conversions'] > 0:
-                        cpa = ag['cost'] / ag['conversions']
-
-                    # Calculate ROAS
-                    roas = 0.0
-                    if ag['cost'] > 0:
-                        roas = ag['conversion_value'] / ag['cost']
-
-                    cpa_is_outlier = cpa > _CPA_OUTLIER_THRESHOLD
-                    ctr_is_outlier = ctr > _CTR_MAX_VALID
-                    if ctr_is_outlier:
-                        logger.warning(
-                            f"[DATA QUALITY] Impossible CTR for ad group '{ag['ad_group_name']}': {ctr:.2f}%. Capping at 100%."
-                        )
-                        ctr = 100.0
-                    if cpa_is_outlier:
-                        logger.warning(
-                            f"[DATA QUALITY] CPA outlier for ad group '{ag['ad_group_name']}': ${cpa:,.2f}. Flagging."
-                        )
-
-                    result.append({
-                        'ad_group_id': ag['ad_group_id'],
-                        'ad_group_name': ag['ad_group_name'],
-                        'campaign_id': ag['campaign_id'],
-                        'campaign_name': ag['campaign_name'],
-                        'impressions': ag['impressions'],
-                        'clicks': ag['clicks'],
-                        'conversions': ag['conversions'],
-                        'conversion_value': ag['conversion_value'],
-                        'cost': ag['cost'],
-                        'ctr': ctr,
-                        'cpa': cpa,
-                        'cpa_is_outlier': cpa_is_outlier,
-                        'ctr_is_outlier': ctr_is_outlier,
-                        'roas': roas,
-                    })
-
-                logger.info(f"  📊 Returning {len(result)} aggregated ad group records")
-                logger.info("=" * 80)
-                return result
-
-            # Otherwise, group by campaign_id and aggregate metrics
-            campaigns_dict = {}
-            for row in google_ads_data:
-                cid = row.campaign_id
-                if cid not in campaigns_dict:
-                    campaigns_dict[cid] = {
-                        'campaign_id': cid,
-                        'campaign_name': row.campaign_name,
-                        'campaign_status': 'ACTIVE',  # GoogleAdsData doesn't have status
-                        'campaign_type': 'SEARCH',  # Default assumption
-                        'date': row.date.isoformat() if row.date else None,
-                        'impressions': 0,
-                        'clicks': 0,
-                        'conversions': 0.0,
-                        'cost': 0.0,
-                        'conversion_value': 0.0,
-                        'ctr': 0.0,
-                        'cpa': 0.0,
-                        'roas': 0.0,
-                        'conversion_rate': 0.0,
-                        'engagement_rate': 0.0,
-                        'search_impression_share': 0.0,
-                    }
-
-                # Aggregate metrics
-                campaigns_dict[cid]['impressions'] += row.impressions or 0
-                campaigns_dict[cid]['clicks'] += row.clicks or 0
-                campaigns_dict[cid]['conversions'] += float(row.conversions) if row.conversions else 0
-                campaigns_dict[cid]['conversion_value'] += float(row.conversion_value) if row.conversion_value else 0
-                # Note: Cost will be fetched from KeywordPerformance table (actual cost data)
-                # GoogleAdsData doesn't have accurate cost column
-                campaigns_dict[cid]['engagements'] = row.engagements or 0
-
-                # Do NOT use stored click_through_rate — it's a per-row value and the last
-                # row's stored CTR would overwrite the aggregated result. CTR is computed
-                # from aggregated clicks/impressions after the loop instead.
-                if row.conversions_from_interactions_rate:
-                    campaigns_dict[cid]['conversion_rate'] = float(row.conversions_from_interactions_rate)
-                if row.return_on_ad_spend:
-                    campaigns_dict[cid]['roas'] = float(row.return_on_ad_spend)
-                if row.engagement_rate:
-                    campaigns_dict[cid]['engagement_rate'] = float(row.engagement_rate)
-                if row.search_impression_share:
-                    campaigns_dict[cid]['search_impression_share'] = float(row.search_impression_share)
-
-            # Compute CTR from aggregated clicks/impressions — never from stored per-row CTR.
-            # ctr_is_outlier MUST be evaluated before capping so we don't lose the signal.
-            for cid, camp in campaigns_dict.items():
-                imp = camp['impressions']
-                clk = camp['clicks']
-                ctr = (clk / imp * 100) if imp > 0 else 0.0
-                ctr_is_outlier = ctr > _CTR_MAX_VALID  # capture before capping
-                if ctr_is_outlier:
-                    logger.warning(
-                        f"[DATA QUALITY] Impossible CTR for campaign {cid}: {ctr:.2f}% "
-                        f"(clicks={clk}, impressions={imp}). Capping at 100%."
-                    )
-                    ctr = 100.0
-                camp['ctr'] = round(ctr, 2)
-                camp['ctr_is_outlier'] = ctr_is_outlier
-
-            # Fetch actual costs from GoogleAdsData (average_cost_per_click * clicks)
-            logger.info("  💰 Fetching actual costs from GoogleAdsData...")
-            for cid in campaigns_dict.keys():
-                # Calculate cost as sum of (average_cost_per_click * clicks) for each day
-                total_cost_result = self.db.query(
-                    func.sum(GoogleAdsData.average_cost_per_click * GoogleAdsData.clicks)
-                ).filter(
-                    GoogleAdsData.campaign_id == cid,
-                    GoogleAdsData.date >= start_date,
-                    GoogleAdsData.date <= end_date
-                ).scalar()
-
-                if total_cost_result:
-                    campaigns_dict[cid]['cost'] = float(total_cost_result)
-                    logger.info(f"    Campaign {cid}: ${campaigns_dict[cid]['cost']:,.2f}")
-
-            # Flag CPA outliers now that costs are populated.
-            # ctr_is_outlier was already set in the CTR loop above — do not re-derive here.
-            for cid, camp in campaigns_dict.items():
-                cost = camp['cost']
-                conv = camp['conversions']
-                cpa = (cost / conv) if conv > 0 else 0.0
-                camp['cpa'] = round(cpa, 2)
-                camp['cpa_is_outlier'] = cpa > _CPA_OUTLIER_THRESHOLD
-                if camp['cpa_is_outlier']:
-                    logger.warning(
-                        f"[DATA QUALITY] CPA outlier for campaign {cid}: ${cpa:,.2f} "
-                        f"(cost=${cost:,.2f}, conversions={conv:.1f}). Flagging."
-                    )
-
-            # Calculate and log totals
-            result = list(campaigns_dict.values())
-            if result:
-                total_impressions = sum(c['impressions'] for c in result)
-                total_clicks = sum(c['clicks'] for c in result)
-                total_conversions = sum(c['conversions'] for c in result)
-                total_cost = sum(c['cost'] for c in result)
-
-                logger.info(f"  📊 Aggregated {len(campaigns_dict)} campaigns:")
-                logger.info(f"    - Total Impressions: {total_impressions:,}")
-                logger.info(f"    - Total Clicks: {total_clicks:,}")
-                logger.info(f"    - Total Conversions: {total_conversions}")
-                logger.info(f"    - Total Cost: ${total_cost:,.2f}")
-                logger.info("=" * 80)
-
-            return result
-
-        except Exception as e:
-            logger.error(f"Error fetching from google_ads_data: {str(e)}")
             self.db.rollback()
             return []
 

@@ -116,8 +116,8 @@
 | 5.5 | Leads delta calculated correctly | Query DB: count leads in current 30d vs previous 30d | Delta = `(current_leads - prev_leads) / prev_leads` matches displayed value | |
 | 5.6 | VOB delta uses vob_verified=true filter | Query DB: count CRMEnhancement where vob_verified=true | Delta matches frontend display | |
 | 5.7 | Admissions delta uses admitted=true filter | Query DB: count CRMEnhancement where admitted=true | Delta matches frontend display | |
-| 5.8 | Cost/Conv delta uses average from GoogleAdsData | Query DB: avg(cost_per_conversion) for both periods | Delta matches frontend display | |
-| 5.9 | ROAS delta uses average from GoogleAdsData | Query DB: avg(return_on_ad_spend) for both periods | Delta matches frontend display | |
+| 5.8 | Cost/Conv delta uses average from AdGroupPerformance | Query DB: avg(cost_per_conversion) for both periods | Delta matches frontend display | |
+| 5.9 | ROAS delta uses average from AdGroupPerformance | Query DB: avg(roas) for both periods | Delta matches frontend display | |
 | 5.10 | Click→Lead % delta calculated correctly | Backend: `(leads/clicks)*100` for each period, then `(current - prev) / prev` | Matches displayed delta | |
 | 5.11 | Previous period with 0 data returns delta=0 | Select date range where previous period has no data | Delta = `0` (not division by zero error), shows gray `0.0%` | |
 
@@ -133,7 +133,7 @@
 | 6.4 | Sparkline uses ResponsiveContainer | Resize card | Chart resizes proportionally within the card, `width="100%" height="100%"` | |
 | 6.5 | Sparkline height is 32px (h-8) | Inspect sparkline container | Container div has `h-8` class (32px) | |
 | 6.6 | Leads trend sourced from daily CRM counts | Query DB: count leads per day for last 7 days | Trend array matches daily counts | |
-| 6.7 | Cost/Conv trend sourced from daily GoogleAdsData averages | Query DB: avg(cost_per_conversion) per day | Trend array matches daily averages | |
+| 6.7 | Cost/Conv trend sourced from daily AdGroupPerformance averages | Query DB: avg(cost_per_conversion) per day | Trend array matches daily averages | |
 | 6.8 | Click→Lead % trend calculated per day | Backend: daily `(leads / clicks) * 100` | Trend array matches daily rates | |
 | 6.9 | Trend with all zeros renders flat line | Period with no data | Flat line at y=0, no errors or empty chart | |
 | 6.10 | Trend for 3-day range shows only 3 points | Set `days=3` (if 7-day preset unavailable, use custom) | `trend.length = 3`, sparkline renders 3 points | |
@@ -338,8 +338,8 @@
 | 18.5 | Leads counted from CRMEnhancement | Query DB: count where `lead_created_at` in range | `leads.value` matches DB count | |
 | 18.6 | VOB counted with vob_verified=True | Query DB: count where `vob_verified=True` AND date in range | `vob.value` matches DB count | |
 | 18.7 | Admissions counted with admitted=True | Query DB: count where `admitted=True` AND date in range | `admissions.value` matches DB count | |
-| 18.8 | Cost/Conv uses AVG from GoogleAdsData | Query DB: `AVG(cost_per_conversion)` for date range | `cost_per_conversion.value` matches | |
-| 18.9 | ROAS uses AVG from GoogleAdsData | Query DB: `AVG(return_on_ad_spend)` for date range | `roas.value` matches | |
+| 18.8 | Cost/Conv uses AVG from AdGroupPerformance | Query DB: `AVG(cost_per_conversion)` for date range | `cost_per_conversion.value` matches | |
+| 18.9 | ROAS uses AVG from AdGroupPerformance | Query DB: `AVG(roas)` for date range | `roas.value` matches | |
 | 18.10 | Click→Lead % = (leads / total_clicks) * 100 | Calculate manually from DB | `click_to_lead_rate.value` matches formula | |
 | 18.11 | Delta = (current - previous) / previous | Calculate from two periods | Delta matches formula for all 6 metrics | |
 | 18.12 | Previous period with 0 data returns 0 delta | Previous period has 0 VOB entries | `vob_prev` defaults to `0`, delta calculation returns `0` via `if prev > 0 else 0` guard (no artificial inflation) | |
@@ -369,7 +369,7 @@
 | 19.11 | Unknown status defaults to "UNKNOWN" | Campaign with null status | Displays "UNKNOWN" | |
 | 19.12 | Campaign IDs filter applied | `GET /analytics/campaigns?campaign_ids=123,456` | Only campaigns 123 and 456 returned | |
 | 19.13 | Client user sees filtered campaigns | Log in as client | Only allowed campaigns returned | |
-| 19.14 | Data sourced from CampaignPerformance table | Compare with GoogleAdsData | Uses CampaignPerformance (has cost_micros, roas, budget) not GoogleAdsData | |
+| 19.14 | Data sourced from CampaignPerformance table | Compare with AdGroupPerformance | Uses CampaignPerformance (has cost_micros, roas, budget) not AdGroupPerformance | |
 | 19.15 | Date range excludes today | Check backend logic | `end_date = now() - 1 day` (yesterday 23:59:59), `start_date = end_date - days + 1` | |
 | 19.16 | Results cached for 10 minutes | Call twice within 10 min | Second call returns cached result (check logs: "Campaigns cache hit") | |
 | 19.17 | Grouped by campaign_id | Multiple rows per campaign | Aggregated into single row per campaign via `GROUP BY campaign_id` | |
@@ -383,9 +383,9 @@
 |---|------|-------|-----------------|-------|
 | 20.1 | Returns daily data points | `GET /analytics/timeseries?days=30` | Array of `{ date, clicks, cost, conversions, impressions }` per day | |
 | 20.2 | Date is ISO format string | Check date values | Format: `YYYY-MM-DD` | |
-| 20.3 | Cost from KeywordPerformance (deduplicated) | Compare with DB | Cost sourced from `KeywordPerformance.cost_micros` (not GoogleAdsData) | |
+| 20.3 | Cost from KeywordPerformance (deduplicated) | Compare with DB | Cost sourced from `KeywordPerformance.cost_micros` (not AdGroupPerformance) | |
 | 20.4 | Cost converted from micros | Check cost values | `cost = SUM(cost_micros) / 1,000,000` | |
-| 20.5 | Clicks/impressions/conversions from GoogleAdsData | Compare with DB | Aggregated from GoogleAdsData grouped by date | |
+| 20.5 | Clicks/impressions/conversions from AdGroupPerformance | Compare with DB | Aggregated from AdGroupPerformance grouped by date | |
 | 20.6 | Campaign IDs filter applied | `GET /analytics/timeseries?campaign_ids=123` | Only data for campaign 123 | |
 | 20.7 | Ordered by date ascending | Check response order | Dates are chronologically ascending | |
 | 20.8 | Null values default to 0 | Day with no data for a metric | Clicks=0, cost=0, conversions=0, impressions=0 | |
@@ -404,7 +404,7 @@
 | 21.5 | API key-only auth rejected for tenant-scoped endpoints | Request with API key only (no JWT) | `401 Unauthorized` — `get_tenant_context` requires JWT to resolve organization membership; API key alone cannot determine org context | |
 | 21.6 | "All time" when days > 3650 | `GET /analytics/campaigns/{id}/details?days=9999` | No date filter applied | |
 | 21.7 | Default days is 30 | Omit days parameter | Uses 30-day lookback | |
-| 21.8 | Falls back to GoogleAdsData if CampaignPerformance empty | Campaign only in GoogleAdsData table | Still returns campaign info from GoogleAdsData | |
+| 21.8 | Falls back to AdGroupPerformance if CampaignPerformance empty | Campaign only in AdGroupPerformance table | Still returns campaign info from AdGroupPerformance | |
 | 21.9 | Returns 500 on database error | Simulate DB failure | `500: "Database error: ..."` | |
 | 21.10 | HTTPException re-raised properly | 403/404 errors | Not wrapped in generic 500; original status code preserved | |
 
@@ -606,8 +606,8 @@
 | 33.1 | Leads count matches DB | Query: `SELECT COUNT(*) FROM crm_enhancement WHERE lead_created_at BETWEEN start AND end AND organization_id = X` | `kpis.leads.value` matches exactly | |
 | 33.2 | VOB count matches DB | Query: `SELECT COUNT(*) FROM crm_enhancement WHERE vob_verified = true AND lead_created_at BETWEEN start AND end` | `kpis.vob.value` matches exactly | |
 | 33.3 | Admissions count matches DB | Query: `SELECT COUNT(*) FROM crm_enhancement WHERE admitted = true AND lead_created_at BETWEEN start AND end` | `kpis.admissions.value` matches exactly | |
-| 33.4 | Cost/Conv matches DB average | Query: `SELECT AVG(cost_per_conversion) FROM google_ads_data WHERE date BETWEEN start AND end` | Matches within $0.01 | |
-| 33.5 | ROAS matches DB average | Query: `SELECT AVG(return_on_ad_spend) FROM google_ads_data WHERE date BETWEEN start AND end` | Matches within 0.01 | |
+| 33.4 | Cost/Conv matches DB average | Query: `SELECT AVG(cost_per_conversion) FROM ad_group_performance WHERE date BETWEEN start AND end` | Matches within $0.01 | |
+| 33.5 | ROAS matches DB average | Query: `SELECT AVG(roas) FROM ad_group_performance WHERE date BETWEEN start AND end` | Matches within 0.01 | |
 
 ### Campaign Table Accuracy
 

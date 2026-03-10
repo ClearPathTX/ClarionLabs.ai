@@ -50,7 +50,7 @@ def _compile_bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base, get_db
 from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, OrganizationOAuthConnection,
-    GoogleAdsData, MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd, MetaAdsInsightsDaily,
+    AdGroupPerformance, MetaAdsCampaign, MetaAdsAdSet, MetaAdsAd, MetaAdsInsightsDaily,
     CRMEnhancement, PowerDialerLead, CallLevelData,
     Conversation, Message,
     BenPatient, BenInsurancePolicy, BenEligibilityCheck, BenPayer,
@@ -73,7 +73,7 @@ _DEMO_TEST_TABLES = [
     OrganizationOAuthConnection.__table__,
     OrganizationGoogleAdsAccount.__table__,
     OrganizationMetaAdsAccount.__table__,
-    GoogleAdsData.__table__,
+    AdGroupPerformance.__table__,
     MetaAdsCampaign.__table__,
     MetaAdsAdSet.__table__,
     MetaAdsAd.__table__,
@@ -236,8 +236,8 @@ class TestSeedAllDemoData:
         ).count() == 1
 
         # Google Ads: 15 campaigns x 90 days = 1350
-        google_count = db_session.query(GoogleAdsData).filter(
-            GoogleAdsData.organization_id == DEMO_ORG_ID
+        google_count = db_session.query(AdGroupPerformance).filter(
+            AdGroupPerformance.organization_id == DEMO_ORG_ID
         ).count()
         assert google_count == 1350
 
@@ -293,8 +293,8 @@ class TestSeedAllDemoData:
         seed_all_demo_data(db_session)
 
         # Should still be exactly 1350, not 2700
-        google_count = db_session.query(GoogleAdsData).filter(
-            GoogleAdsData.organization_id == DEMO_ORG_ID
+        google_count = db_session.query(AdGroupPerformance).filter(
+            AdGroupPerformance.organization_id == DEMO_ORG_ID
         ).count()
         assert google_count == 1350
 
@@ -305,16 +305,16 @@ class TestResetDemoData:
         seed_all_demo_data(db_session)
 
         # Verify data exists
-        assert db_session.query(GoogleAdsData).filter(
-            GoogleAdsData.organization_id == DEMO_ORG_ID
+        assert db_session.query(AdGroupPerformance).filter(
+            AdGroupPerformance.organization_id == DEMO_ORG_ID
         ).count() == 1350
 
         # Reset
         reset_demo_data(db_session)
 
         # Data should still exist (re-seeded)
-        assert db_session.query(GoogleAdsData).filter(
-            GoogleAdsData.organization_id == DEMO_ORG_ID
+        assert db_session.query(AdGroupPerformance).filter(
+            AdGroupPerformance.organization_id == DEMO_ORG_ID
         ).count() == 1350
 
         # Org should still exist
@@ -393,8 +393,8 @@ class TestDemoDataPatterns:
         """Google Ads data covers all 15 campaigns."""
         seed_all_demo_data(db_session)
 
-        campaign_names = db_session.query(GoogleAdsData.campaign_name).filter(
-            GoogleAdsData.organization_id == DEMO_ORG_ID
+        campaign_names = db_session.query(AdGroupPerformance.campaign_name).filter(
+            AdGroupPerformance.organization_id == DEMO_ORG_ID
         ).distinct().all()
 
         unique_names = {name for (name,) in campaign_names}

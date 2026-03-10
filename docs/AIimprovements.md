@@ -569,7 +569,7 @@ Weekly Digest for Forward Recovery (Feb 10-16):
 | Data Source | Table | Fetch Method | Record Limit |
 |-------------|-------|-------------|--------------|
 | Campaign Performance | `campaign_performance` | `fetch_campaign_performance()` | Full (aggregated) |
-| Google Ads Data | `google_ads_data` | `fetch_google_ads_data()` | Full |
+| Google Ads Data | `ad_group_performance` | `fetch_ad_group_performance()` | Full |
 | Keyword Performance | `keyword_performance` | `fetch_keyword_performance()` | 10,000 |
 | Search Term Performance | `search_term_performance` | `fetch_search_term_performance()` | 10,000 |
 | Ad Group Performance | `ad_group_performance` | `fetch_ad_group_performance()` | 1,000 |

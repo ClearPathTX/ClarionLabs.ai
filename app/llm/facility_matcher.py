@@ -15,7 +15,7 @@ from difflib import SequenceMatcher
 from sqlalchemy.orm import Session
 from loguru import logger
 
-from app.models.sqlalchemy_models import GoogleAdsData, CampaignPerformance, OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount
+from app.models.sqlalchemy_models import AdGroupPerformance, CampaignPerformance, OrganizationMetaAdsAccount, OrganizationGoogleAdsAccount
 
 
 def _get_legacy_meta_mappings() -> Dict:
@@ -208,14 +208,14 @@ class FacilityMatcher:
         ]
 
         try:
-            # Always fetch from google_ads_data to capture customer_id per campaign
+            # Fetch from ad_group_performance to capture customer_id per campaign
             campaigns = self.db.query(
-                GoogleAdsData.campaign_id,
-                GoogleAdsData.campaign_name,
-                GoogleAdsData.customer_id,
+                AdGroupPerformance.campaign_id,
+                AdGroupPerformance.campaign_name,
+                AdGroupPerformance.customer_id,
             ).distinct().all()
 
-            # Also try campaign_performance for any campaigns not in google_ads_data
+            # Also try campaign_performance for any campaigns not in ad_group_performance
             try:
                 cp_campaigns = self.db.query(
                     CampaignPerformance.campaign_id,

@@ -23,7 +23,7 @@ class DataValidator:
     # SECURITY: Whitelist of allowed tables for validation queries
     # This prevents SQL injection via table name parameter
     ALLOWED_TABLES = {
-        'google_ads_data', 'call_level_data', 'campaign_performance',
+        'call_level_data', 'campaign_performance',
         'keyword_performance', 'search_term_performance', 'ad_group_performance',
         'ads_performance', 'conversion_action', 'crm_enhancement',
         'google_ads_change_events'
@@ -268,7 +268,7 @@ class DataValidator:
             'warnings': []
         }
 
-        # 1. Google Ads Data
+        # 1. Ad Group Performance Data
         try:
             query = text("""
                 SELECT
@@ -278,9 +278,9 @@ class DataValidator:
                     AVG(click_through_rate) as avg_ctr,
                     SUM(conversions) as total_conversions,
                     SUM(conversion_value) as total_conversion_value,
-                    AVG(return_on_ad_spend) as avg_roas,
-                    SUM(clicks * average_cost_per_click) as estimated_cost
-                FROM google_ads_data
+                    AVG(roas) as avg_roas,
+                    SUM(cost_micros) / 1000000.0 as estimated_cost
+                FROM ad_group_performance
                 WHERE date >= :start_date
                   AND date <= :end_date
                   AND (:campaign_filter IS NULL OR campaign_name LIKE :campaign_pattern)

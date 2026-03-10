@@ -354,7 +354,7 @@ class GoogleInsightsMixin:
         """
         Build a campaign_name → facility_name mapping list for the smart parser.
 
-        Uses FacilityMatcher's cached campaign list (from GoogleAdsData) and
+        Uses FacilityMatcher's cached campaign list (from AdGroupPerformance) and
         resolves each campaign to a facility via FacilityRegistry lookups.
         This lets the parser resolve opaque campaign names like "Competitor Campaign"
         back to the correct facility (e.g. Wellness Haven).

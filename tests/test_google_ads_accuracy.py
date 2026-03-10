@@ -226,7 +226,7 @@ def test_registry_campaign_mapping(db) -> Tuple[int, int, List[Dict]]:
         campaign_ids_str = ",".join(str(cid) for cid in facility.google_campaign_ids)
         result = db.execute(text(f'''
             SELECT DISTINCT campaign_id, campaign_name, MIN(date) as min_date, MAX(date) as max_date, COUNT(*) as row_count
-            FROM google_ads_data
+            FROM ad_group_performance
             WHERE campaign_id IN ({campaign_ids_str})
             GROUP BY campaign_id, campaign_name
             ORDER BY row_count DESC
@@ -307,8 +307,8 @@ def test_data_accuracy(db) -> List[DataAccuracyResult]:
                     COALESCE(SUM(clicks), 0) as total_clicks,
                     COALESCE(SUM(impressions), 0) as total_impressions,
                     COALESCE(SUM(conversions), 0) as total_conversions,
-                    COALESCE(SUM(clicks * average_cost_per_click), 0) as total_cost
-                FROM google_ads_data
+                    COALESCE(SUM(cost_micros) / 1000000.0, 0) as total_cost
+                FROM ad_group_performance
                 WHERE campaign_id IN ({campaign_ids_str})
                 AND date >= '{start_date}' AND date <= '{end_date}'
             '''))
@@ -429,8 +429,8 @@ def test_full_pipeline_accuracy(db) -> Tuple[int, int, List[Dict]]:
                 COALESCE(SUM(clicks), 0) as total_clicks,
                 COALESCE(SUM(impressions), 0) as total_impressions,
                 COALESCE(SUM(conversions), 0) as total_conversions,
-                COALESCE(SUM(clicks * average_cost_per_click), 0) as total_cost
-            FROM google_ads_data
+                COALESCE(SUM(cost_micros) / 1000000.0, 0) as total_cost
+            FROM ad_group_performance
             WHERE campaign_id IN ({campaign_ids_str})
             AND date >= '{test["date_start"]}' AND date <= '{test["date_end"]}'
         '''))

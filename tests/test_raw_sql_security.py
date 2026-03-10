@@ -320,9 +320,9 @@ class TestDataValidatorInjection:
 
         sqli_payloads = [
             "users; DROP TABLE users; --",
-            "google_ads_data UNION SELECT * FROM users",
+            "ad_group_performance UNION SELECT * FROM users",
             "1; SELECT password FROM users --",
-            "google_ads_data; DELETE FROM users",
+            "ad_group_performance; DELETE FROM users",
             "' OR '1'='1",
         ]
 
@@ -345,7 +345,7 @@ class TestDataValidatorInjection:
         mock_db = MagicMock()
         # Mock inspector to pass table_name validation
         mock_inspector = MagicMock()
-        mock_inspector.get_table_names.return_value = ["google_ads_data"]
+        mock_inspector.get_table_names.return_value = ["ad_group_performance"]
         mock_inspector.get_columns.return_value = [{"name": "clicks"}]
         mock_db.bind = MagicMock()
 

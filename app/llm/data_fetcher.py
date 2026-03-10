@@ -1,14 +1,15 @@
 """
 Enhanced Data Fetcher - Active Tables Only
 
-Intelligently fetches data from 4 active database tables based on query context:
-1. GoogleAdsData - Campaign & ad group metrics, ROAS, conversions
-2. KeywordPerformance - Keyword quality scores, bids, performance
-3. CallLevelData - Call tracking, transcripts, demographics
-4. CRMEnhancement - Lead status, admissions, VOB verification
+Intelligently fetches data from active database tables based on query context:
+1. CampaignPerformance - Authoritative campaign-level spend, conversions, impression share (cost_micros)
+2. AdGroupPerformance - Ad group drill-downs with exact cost_micros, status, device, day-of-week
+3. KeywordPerformance - Keyword quality scores, bids, performance
+4. CallLevelData - Call tracking, transcripts, demographics
+5. CRMEnhancement - Lead status, admissions, VOB verification
 
 Note: campaign_performance is the authoritative spend source (uses cost_micros).
-google_ads_data is only fetched for ad-group drill-downs or as a fallback.
+ad_group_performance is used for ad-group drill-downs (also uses cost_micros — no approximation).
 campaign_performance and conversion_actions are used for KPI calculations
 (CPA, conversion tracking) outside this fetcher.
 
@@ -156,27 +157,19 @@ class EnhancedDataFetcher(
                 campaign_ids, start_date, end_date, customer_ids=customer_ids
             )
 
-            # FALLBACK: If campaign_performance is empty, try google_ads_data
+            # FALLBACK: If campaign_performance is empty, try ad_group_performance
             if not result['campaign_performance'] and campaign_ids:
                 logger.warning(
                     f"campaign_performance returned no data for campaign_ids={campaign_ids}, "
-                    f"falling back to google_ads_data"
+                    f"falling back to ad_group_performance"
                 )
-                # Always fetch google_ads_data as fallback when campaign_performance is empty
-                return_ad_groups = 'ad_groups' in (metrics_focus or [])
-                google_ads_result = await self.fetch_google_ads_data(
-                    campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
+                ag_limit = data_budget.get_row_limit('ad_group_performance')
+                ag_result = await self.fetch_ad_group_performance(
+                    campaign_ids, start_date, end_date, limit=ag_limit
                 )
-                if google_ads_result:
-                    logger.info(f"✅ Fallback successful: retrieved {len(google_ads_result)} records from google_ads_data")
-                    result['google_ads_data'] = google_ads_result
-
-        if 'google_ads_data' in tables_needed:
-            # Check if ad_groups metric is requested
-            return_ad_groups = 'ad_groups' in (metrics_focus or [])
-            result['google_ads_data'] = await self.fetch_google_ads_data(
-                campaign_ids, start_date, end_date, return_ad_groups=return_ad_groups
-            )
+                if ag_result:
+                    logger.info(f"✅ Fallback successful: retrieved {len(ag_result)} records from ad_group_performance")
+                    result['ad_group_performance'] = ag_result
 
         if 'keyword_performance' in tables_needed:
             kw_limit = data_budget.get_row_limit('keyword_performance')
@@ -332,18 +325,17 @@ class EnhancedDataFetcher(
         """
         if not metrics_focus:
             # Default: query all active tables.
-            # google_ads_data intentionally excluded — campaign_performance is the
-            # authoritative source for spend/performance metrics (uses cost_micros,
-            # not the approximate avg_cpc × clicks from google_ads_data).
+            # campaign_performance is the authoritative source for spend/performance metrics.
+            # ad_group_performance is queried on-demand for ad-group drill-downs.
             return ['campaign_performance', 'keyword_performance', 'call_data', 'crm_data']
 
         tables = set()
 
         # Map metrics to tables.
-        # google_ads_data is ONLY included for 'ad_groups' (ad-group drill-down).
-        # For all spend/performance metrics, campaign_performance is authoritative:
-        #   - Uses cost_micros (exact) vs google_ads_data avg_cpc×clicks (approximate)
+        # campaign_performance is the authoritative source for all spend/performance metrics:
+        #   - Uses cost_micros (exact)
         #   - Has campaign_status, budget_amount, bid_strategy_type, impression_share
+        # ad_group_performance is used for ad-group drill-downs (also uses cost_micros).
         # The fallback in fetch_comprehensive_data handles the rare case where
         # campaign_performance returns empty for a specific campaign_id filter.
         metric_table_map = {
@@ -361,7 +353,7 @@ class EnhancedDataFetcher(
             'search_terms': ['search_term_performance'],
             'negative_keywords': ['search_term_performance'],  # Negative keyword analysis needs search terms
             'keyword_recommendations': ['search_term_performance'],  # Finding new keywords from search terms
-            'ad_groups': ['ad_group_performance', 'google_ads_data'],  # Only use here — ad-group drill-down
+            'ad_groups': ['ad_group_performance'],  # Ad group drill-down — uses cost_micros (exact)
             'ad_copy': ['ads_performance'],
             'ads': ['ads_performance'],
             'calls': ['call_data'],
@@ -424,12 +416,12 @@ class EnhancedDataFetcher(
         """Calculate summary metrics across all tables."""
         summary = {}
 
-        # Campaign metrics (from campaign_performance OR google_ads_data)
+        # Campaign metrics (from campaign_performance OR ad_group_performance fallback)
         campaigns = None
         if 'campaign_performance' in data and data['campaign_performance']:
             campaigns = data['campaign_performance']
-        elif 'google_ads_data' in data and data['google_ads_data']:
-            campaigns = data['google_ads_data']
+        elif 'ad_group_performance' in data and data['ad_group_performance']:
+            campaigns = data['ad_group_performance']
 
         if campaigns:
             summary['total_impressions'] = sum(c.get('impressions', 0) for c in campaigns)

@@ -723,7 +723,7 @@ class TestPromptSecurity:
         """TEST 20.7 — SQL injection in query treated as natural language."""
         # detect_injection checks for prompt injection, not SQL injection
         # The key is that SQL strings don't trigger prompt injection patterns
-        text = "'; DROP TABLE google_ads_data; --"
+        text = "'; DROP TABLE ad_group_performance; --"
         is_suspicious, _ = detect_injection(text)
         # This particular pattern is not a prompt injection pattern
         assert is_suspicious is False

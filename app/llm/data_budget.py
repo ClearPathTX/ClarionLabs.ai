@@ -26,7 +26,6 @@ from loguru import logger
 SOURCE_TOKEN_PROFILES: Dict[str, Dict[str, float]] = {
     # source_name → { tokens_per_row, avg_columns }
     "campaign_performance":   {"tokens_per_row": 85,  "avg_columns": 12},
-    "google_ads_data":        {"tokens_per_row": 80,  "avg_columns": 12},
     "keyword_performance":    {"tokens_per_row": 75,  "avg_columns": 10},
     "search_term_performance":{"tokens_per_row": 70,  "avg_columns": 11},
     "ad_group_performance":   {"tokens_per_row": 70,  "avg_columns": 10},
@@ -69,7 +68,7 @@ RELEVANCE_SKIP = 0.0
 INTENT_RELEVANCE: Dict[str, Dict[str, float]] = {
     "campaign_overview": {
         "campaign_performance": RELEVANCE_PRIMARY,
-        "google_ads_data": RELEVANCE_PRIMARY,
+        "ad_group_performance": RELEVANCE_SECONDARY,
         "call_data": RELEVANCE_SECONDARY,
         "crm_data": RELEVANCE_SECONDARY,
         "keyword_performance": RELEVANCE_TERTIARY,
@@ -109,7 +108,7 @@ INTENT_RELEVANCE: Dict[str, Dict[str, float]] = {
     },
     "cost_analysis": {
         "campaign_performance": RELEVANCE_PRIMARY,
-        "google_ads_data": RELEVANCE_PRIMARY,
+        "ad_group_performance": RELEVANCE_SECONDARY,
         "keyword_performance": RELEVANCE_SECONDARY,
         "search_term_performance": RELEVANCE_SECONDARY,
         "admit_attribution": RELEVANCE_SECONDARY,
