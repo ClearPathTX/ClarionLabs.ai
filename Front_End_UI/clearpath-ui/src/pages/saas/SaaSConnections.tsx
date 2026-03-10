@@ -139,6 +139,8 @@ export const ConnectionsPanel = () => {
   const [metaConnecting, setMetaConnecting] = useState(false)
   const [metaReconnectId, setMetaReconnectId] = useState<string | null>(null)
   const [showMetaInstructions, setShowMetaInstructions] = useState(false)
+  const [showCTMInstructions, setShowCTMInstructions] = useState(false)
+  const [showSalesforceInstructions, setShowSalesforceInstructions] = useState<string | null>(null)
 
   useEffect(() => {
     loadStatus()
@@ -343,6 +345,76 @@ export const ConnectionsPanel = () => {
                 )}
               </div>
 
+              {/* Salesforce setup instructions (shown when not connected) */}
+              {serviceKey === 'salesforce' && !hasConnections && (
+                <div className="border-t border-navy-700/30">
+                  <div className="mx-5 my-3 rounded-xl border border-navy-600/40 overflow-hidden">
+                    <button
+                      onClick={() => setShowSalesforceInstructions(showSalesforceInstructions === 'salesforce' ? null : 'salesforce')}
+                      className="w-full flex items-center justify-between p-3 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <HelpCircle className="w-4 h-4 text-cyan-500" />
+                        <span className="text-sm font-medium text-gray-300">What you'll need before connecting</span>
+                      </div>
+                      <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showSalesforceInstructions === 'salesforce' ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {showSalesforceInstructions === 'salesforce' && (
+                      <div className="p-4 bg-navy-900/30 space-y-4">
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Before You Click Connect</p>
+                          <div className="space-y-2.5">
+                            {[
+                              { step: 1, title: 'You need a Salesforce admin account', desc: <>OAuth connection requires <span className="text-white">System Administrator</span> or a profile with <span className="text-white">API Enabled</span> and <span className="text-white">Manage Connected Apps</span> permissions.</> },
+                              { step: 2, title: 'Check your Salesforce edition', desc: <>API access is available on <span className="text-white">Enterprise</span>, <span className="text-white">Unlimited</span>, <span className="text-white">Developer</span>, and <span className="text-white">Performance</span> editions. Professional edition requires an API add-on.</> },
+                              { step: 3, title: 'Know your environment', desc: <>We'll connect to your <span className="text-white">production</span> Salesforce org. If you use a sandbox, contact support for custom setup.</> },
+                            ].map(({ step, title, desc }) => (
+                              <div key={step} className="flex gap-2.5">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                </div>
+                                <div className="flex-1 pt-0.5">
+                                  <p className="text-xs text-white font-medium">{title}</p>
+                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">How It Works</p>
+                          <div className="space-y-2.5">
+                            {[
+                              { step: 4, title: 'Click Connect above', desc: <>You'll be redirected to Salesforce's login page to authorize ClarionLabs.</> },
+                              { step: 5, title: 'Log in & approve access', desc: <>Sign in with your Salesforce admin credentials and click <span className="text-cyan-400">Allow</span> to grant read access to your leads, contacts, and opportunities.</> },
+                              { step: 6, title: 'Automatic sync begins', desc: <>Once authorized, we'll automatically sync your Salesforce data. Tokens refresh automatically &mdash; no manual maintenance needed.</> },
+                            ].map(({ step, title, desc }) => (
+                              <div key={step} className="flex gap-2.5">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                </div>
+                                <div className="flex-1 pt-0.5">
+                                  <p className="text-xs text-white font-medium">{title}</p>
+                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
+                          <p className="text-[11px] text-cyan-400/80">
+                            <span className="font-medium">Note:</span> We only request read access to your Salesforce data. ClarionLabs will never create, modify, or delete records in your Salesforce org.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Connected accounts */}
               {hasConnections && (
                 <div className="border-t border-navy-700/30">
@@ -495,6 +567,81 @@ export const ConnectionsPanel = () => {
               </div>
             </div>
 
+            {/* Collapsible Instructions */}
+            <div className="mb-5 rounded-xl border border-navy-600/40 overflow-hidden">
+              <button
+                onClick={() => setShowCTMInstructions(!showCTMInstructions)}
+                className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+              >
+                <div className="flex items-center gap-2.5">
+                  <HelpCircle className="w-4 h-4 text-emerald-500" />
+                  <span className="text-sm font-medium text-gray-300">How to get your API credentials</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showCTMInstructions ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showCTMInstructions && (
+                <div className="p-4 bg-navy-900/30 space-y-4">
+                  <a
+                    href="https://app.calltrackingmetrics.com/accounts/edit#api"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/15 rounded-lg border border-emerald-500/20 transition-colors text-sm"
+                  >
+                    <ExternalLink className="w-4 h-4 text-emerald-400" />
+                    <span className="text-emerald-300 font-medium">Open CTM API Settings</span>
+                  </a>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 1 &mdash; Access API Settings</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 1, title: 'Log in to CallTrackingMetrics', desc: <>Go to <span className="text-white">app.calltrackingmetrics.com</span> and sign in with your admin account</> },
+                        { step: 2, title: 'Open Account Settings', desc: <>Click your account name (top-right) &rarr; <span className="text-white">Settings</span> &rarr; <span className="text-emerald-400">API Integration</span></> },
+                      ].map(({ step, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <p className="text-xs text-white font-medium">{title}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 2 &mdash; Get Your Credentials</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 3, title: 'Find or generate API key & secret', desc: <>Your <span className="text-white">Access Key</span> and <span className="text-white">Secret Key</span> are shown on the API Integration page. If you don't see them, click <span className="text-emerald-400">Generate New API Key</span>.</> },
+                        { step: 4, title: 'Copy your Account ID (optional)', desc: <>Your Account ID is shown at the top of the settings page. We'll auto-detect it if you leave it blank.</> },
+                        { step: 5, title: 'Paste credentials below', desc: <>Copy the <span className="text-white">Access Key</span> into the API Key field and the <span className="text-white">Secret Key</span> into the API Secret field below.</> },
+                      ].map(({ step, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <p className="text-xs text-white font-medium">{title}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
+                    <p className="text-[11px] text-amber-400/80">
+                      <span className="font-medium">Important:</span> You need an admin-level CTM account to access API settings. If you don't see the API tab, contact your CTM account administrator.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-gray-400 mb-1.5">API Key</label>
@@ -591,65 +738,119 @@ export const ConnectionsPanel = () => {
               {showMetaInstructions && (
                 <div className="p-4 bg-navy-900/30 space-y-4">
                   <a
-                    href="https://business.facebook.com/settings"
+                    href="https://business.facebook.com/settings/system-users"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 px-4 py-2.5 bg-indigo-500/10 hover:bg-indigo-500/15 rounded-lg border border-indigo-500/20 transition-colors text-sm"
                   >
                     <ExternalLink className="w-4 h-4 text-indigo-400" />
-                    <span className="text-indigo-300 font-medium">Open Meta Business Settings</span>
+                    <span className="text-indigo-300 font-medium">Open Meta Business Settings &rarr; System Users</span>
                   </a>
 
-                  <div className="space-y-3">
-                    {[
-                      { step: 1, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Open Business Settings', desc: <>Go to <span className="text-white">Settings</span> &rarr; <span className="text-white">Business Settings</span></> },
-                      { step: 2, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Navigate to System Users', desc: <>Find <span className="text-white">Users</span> &rarr; <span className="text-cyan-400">System Users</span></> },
-                      { step: 3, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Create or select System User', desc: <>Click <span className="text-cyan-400">Add</span> or select existing. Name it "ClarionLabs Integration"</> },
-                      { step: 4, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Assign Ad Account Access', desc: <>Click <span className="text-cyan-400">Add Assets</span>, select <span className="text-white">Ad Account</span>, give <span className="text-white">View Performance</span> access</> },
-                      { step: 5, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Generate Access Token', desc: <>Click <span className="text-cyan-400">Generate New Token</span>. Select your app, grant <span className="text-white">ads_read</span></> },
-                    ].map(({ step, icon, title, desc }) => (
-                      <div key={step} className="flex gap-2.5">
-                        <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                          <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                  {/* Section 1: Create System User */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 1 &mdash; Create a System User</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 1, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Go to Business Settings', desc: <>In Meta Business Suite, click <span className="text-white">Settings</span> (gear icon) &rarr; <span className="text-white">Business Settings</span></> },
+                        { step: 2, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Open System Users', desc: <>In the left sidebar under <span className="text-white">Users</span>, click <span className="text-cyan-400">System Users</span></> },
+                        { step: 3, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Create a new System User', desc: <>Click <span className="text-cyan-400">Add</span>. Name it <span className="text-white">"ClarionLabs"</span> and set the role to <span className="text-white">Admin</span>. Click <span className="text-cyan-400">Create System User</span>.</> },
+                      ].map(({ step, icon, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Section 2: Assign Ad Accounts */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 2 &mdash; Assign All Ad Accounts</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 4, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Add Assets to System User', desc: <>Click the <span className="text-cyan-400">Add Assets</span> button on your new System User</> },
+                        { step: 5, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Select all Ad Accounts', desc: <>Choose <span className="text-white">Ad Accounts</span> from the asset type list. Select <span className="text-white">every ad account</span> you want to track, then toggle on <span className="text-white">Full Control</span> for each.</> },
+                        { step: 6, icon: <CheckCircle2 className="w-3.5 h-3.5 text-gray-500" />, title: 'Save changes', desc: <>Click <span className="text-cyan-400">Save Changes</span>. The System User now has access to your ad accounts.</> },
+                      ].map(({ step, icon, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Section 3: Generate Token */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 3 &mdash; Generate a Permanent Token</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 7, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Generate token', desc: <>Click <span className="text-cyan-400">Generate New Token</span> on the System User page. Select your app from the dropdown (or create one at developers.facebook.com if you don't have one).</> },
+                        { step: 8, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Select permissions', desc: <>Check these permissions: <span className="text-white">ads_read</span>, <span className="text-white">ads_management</span>, <span className="text-white">business_management</span>, and <span className="text-white">read_insights</span>.</> },
+                      ].map(({ step, icon, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+
+                      <div className="flex gap-2.5">
+                        <div className="flex-shrink-0 w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
+                          <span className="text-[10px] font-bold text-green-400">9</span>
                         </div>
                         <div className="flex-1 pt-0.5">
-                          <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                          <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          <div className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-green-400" />
+                            <p className="text-xs text-green-400 font-medium">Set expiration to "Never"</p>
+                          </div>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            In the token expiration dropdown, select <span className="text-green-400 font-medium">"Never"</span>. This ensures your connection stays active permanently.
+                          </p>
                         </div>
                       </div>
-                    ))}
 
-                    <div className="flex gap-2.5">
-                      <div className="flex-shrink-0 w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
-                        <span className="text-[10px] font-bold text-green-400">6</span>
-                      </div>
-                      <div className="flex-1 pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-green-400" />
-                          <p className="text-xs text-green-400 font-medium">Set Token to Never Expire</p>
+                      <div className="flex gap-2.5">
+                        <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                          <span className="text-[10px] font-bold text-gray-400">10</span>
                         </div>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          Select <span className="text-green-400 font-medium">"Never"</span> in the expiration dropdown
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex gap-2.5">
-                      <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                        <span className="text-[10px] font-bold text-gray-400">7</span>
-                      </div>
-                      <div className="flex-1 pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Copy className="w-3.5 h-3.5 text-gray-500" />
-                          <p className="text-xs text-white font-medium">Copy token & paste below</p>
+                        <div className="flex-1 pt-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <Copy className="w-3.5 h-3.5 text-gray-500" />
+                            <p className="text-xs text-white font-medium">Copy token & paste below</p>
+                          </div>
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            Click <span className="text-cyan-400">Generate Token</span>, then copy the token immediately &mdash; you won't be able to see it again.
+                          </p>
                         </div>
                       </div>
                     </div>
                   </div>
 
+                  <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
+                    <p className="text-[11px] text-amber-400/80">
+                      <span className="font-medium">Important:</span> Make sure you assign <span className="text-white">all</span> the ad accounts you want to track before generating the token. The token only has access to accounts assigned to the System User.
+                    </p>
+                  </div>
+
                   <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
                     <p className="text-[11px] text-cyan-400/80">
-                      <span className="font-medium">Note:</span> After connecting, you'll choose which ad account to sync from the accounts available to your System User.
+                      <span className="font-medium">After connecting:</span> You'll choose which ad account to sync from the accounts available to your System User.
                     </p>
                   </div>
                 </div>
