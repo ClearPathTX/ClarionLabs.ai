@@ -47,8 +47,7 @@ for (const { name, path } of pages) {
       }
     });
 
-    await authedPage.goto(path);
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.goto(path, { waitUntil: 'domcontentloaded' });
 
     // Wait for async errors to surface (lazy-loaded components, delayed API calls)
     await authedPage.waitForTimeout(3000);

@@ -453,7 +453,6 @@ class GoogleAdsData(Base):
     __table_args__ = (
         Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
         Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
-        UniqueConstraint('campaign_id', 'ad_group_id', 'date', name='uq_google_ads_data_campaign_adgroup_date'),
     )
 
 

@@ -140,6 +140,10 @@ jobs:
       working-directory: ./Front_End_UI/clearpath-ui
       run: npx tsc -b --noEmit
 
+    - name: Run unit tests (Vitest)
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npm test
+
     - name: Build frontend
       working-directory: ./Front_End_UI/clearpath-ui
       run: npm run build

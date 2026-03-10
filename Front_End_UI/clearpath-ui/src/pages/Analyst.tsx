@@ -556,7 +556,7 @@ export const Analyst = () => {
     try {
       const conversation = await conversationApi.getConversation(conversationId)
 
-      const loadedMessages: Message[] = conversation.messages.map(msg => ({
+      const loadedMessages: Message[] = (Array.isArray(conversation.messages) ? conversation.messages : []).map(msg => ({
         id: msg.id?.toString() || Date.now().toString(),
         role: msg.role,
         content: msg.content,
@@ -939,10 +939,12 @@ export const Analyst = () => {
       const finalMessages = [...updatedMessages, assistantMessage]
 
       // For non-streaming paths, add the message to state now.
-      // For the streaming path it was already added incrementally above.
+      // For the streaming path it was already added incrementally above —
+      // merge to preserve clarification fields set by onEarlyReturn.
       setMessages(prev => {
-        if (prev.find(m => m.id === assistantMessage.id)) {
-          return prev.map(m => m.id === assistantMessage.id ? assistantMessage : m)
+        const existing = prev.find(m => m.id === assistantMessage.id)
+        if (existing) {
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
         }
         return finalMessages
       })
@@ -972,9 +974,10 @@ export const Analyst = () => {
       }
 
       // Update messages with recommendations + follow-up suggestions
+      // Merge to preserve clarification fields set by onEarlyReturn in the streaming path.
       setMessages(prev => {
         if (prev.find(m => m.id === assistantMessage.id)) {
-          return prev.map(m => m.id === assistantMessage.id ? assistantMessage : m)
+          return prev.map(m => m.id === assistantMessage.id ? { ...m, ...assistantMessage } : m)
         }
         return [...updatedMessages, assistantMessage]
       })
@@ -1125,6 +1128,19 @@ export const Analyst = () => {
 
     if (data.keywords_analyzed !== undefined) {
       items.push(<span key="keywords" className="flex items-center gap-1"><Key className="w-3.5 h-3.5" />{data.keywords_analyzed} keywords</span>)
+    }
+
+    const warnings = (data as Record<string, unknown>).truncation_warnings as string[] | undefined
+      || (data as Record<string, unknown>).data_warnings as string[] | undefined
+    if (warnings && warnings.length > 0) {
+      warnings.forEach((w, i) => {
+        items.push(
+          <span key={`trunc-${i}`} className="flex items-center gap-1 text-amber-400/90">
+            <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /></svg>
+            {w}
+          </span>
+        )
+      })
     }
 
     return items
@@ -1335,7 +1351,7 @@ export const Analyst = () => {
                     )}
 
                     {/* Clarification Options - Clickable Buttons */}
-                    {message.clarificationOptions && message.clarificationOptions.length > 0 && (
+                    {Array.isArray(message.clarificationOptions) && message.clarificationOptions.length > 0 && (
                       <div className="mt-4 space-y-2">
                         <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-3">Select an option:</span>
                         <div className="flex flex-wrap gap-2">
@@ -1413,7 +1429,7 @@ export const Analyst = () => {
                                   {iconMap[cs.level]} {cs.label}
                                 </span>
                                 {/* Tooltip with factors */}
-                                {cs.factors.length > 0 && (
+                                {Array.isArray(cs.factors) && cs.factors.length > 0 && (
                                   <div className="absolute right-0 top-7 z-10 hidden group-hover:block w-52 bg-navy-900 border border-cyan-500/30 rounded-lg p-3 shadow-xl">
                                     <p className="text-xs font-bold text-cyan-300 mb-2">Based on:</p>
                                     <ul className="space-y-1">
@@ -1431,7 +1447,7 @@ export const Analyst = () => {
                           })()}
                         </div>
                         <div className="flex flex-wrap gap-2 text-xs">
-                          {formatDataSummary(message.data).map((item, idx) => (
+                          {(formatDataSummary(message.data) || []).map((item, idx) => (
                             <span key={idx} className="flex items-center gap-1.5 bg-navy-800/80 border border-navy-600/50 px-3 py-1.5 rounded-lg text-gray-200 font-medium hover:bg-navy-700/80 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
                               {item}
                             </span>
@@ -1555,7 +1571,7 @@ export const Analyst = () => {
                     )}
 
                     {/* Recommendations Display */}
-                    {message.recommendations && message.recommendations.length > 0 && (
+                    {Array.isArray(message.recommendations) && message.recommendations.length > 0 && (
                       <div className="mt-5 space-y-3">
                         <div className="flex items-center gap-2 mb-3">
                           <div className="w-1 h-4 bg-gradient-to-b from-green-400 to-cyan-500 rounded-full"></div>
@@ -1591,7 +1607,7 @@ export const Analyst = () => {
                     )}
 
                     {/* Follow-up Suggestions — only on the last assistant message, not while typing */}
-                    {message.role === 'assistant' && !message.error && message.followUpSuggestions && message.followUpSuggestions.length > 0 && index === messages.length - 1 && !isTyping && (
+                    {message.role === 'assistant' && !message.error && Array.isArray(message.followUpSuggestions) && message.followUpSuggestions.length > 0 && index === messages.length - 1 && !isTyping && (
                       <div className="mt-4 pt-3 border-t border-cyan-500/15">
                         <span className="text-xs text-gray-500 mb-2 block">Suggested follow-ups</span>
                         <div className="flex flex-wrap gap-2">

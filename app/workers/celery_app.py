@@ -6,6 +6,10 @@ import ssl
 from celery import Celery
 from celery.schedules import crontab
 from app.core.config import settings
+from app.core.sentry_config import init_sentry
+
+# Initialize Sentry for worker processes
+init_sentry()
 
 # Create Celery app
 celery_app = Celery(
@@ -36,6 +40,10 @@ celery_app = Celery(
         'app.workers.trial_tasks',
         'app.workers.org_data_backfill_tasks',
         'app.workers.onboarding_email_tasks',
+        'app.workers.data_validation_tasks',
+        'app.workers.http_metrics_tasks',
+        'app.workers.task_failure_tasks',
+        'app.workers.db_pool_metrics_tasks',
     ]
 )
 
@@ -327,4 +335,42 @@ celery_app.conf.beat_schedule = {
         'schedule': crontab(hour='*/6', minute=45),
         'options': {'expires': 3600}
     },
+    # =========================================================================
+    # DATA QUALITY VALIDATION
+    # =========================================================================
+    # Daily check for duplicate (campaign_id, ad_group_id, date) rows in
+    # google_ads_data — alerts via email if any are found. Runs at 6 AM UTC,
+    # before the AI Analyst peak usage window.
+    'check-google-ads-data-duplicates': {
+        'task': 'app.workers.data_validation_tasks.check_google_ads_data_duplicates',
+        'schedule': crontab(hour=6, minute=0),
+        'options': {'expires': 3600}
+    },
+    # =========================================================================
+    # HTTP LATENCY + ERROR RATE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-http-metrics': {
+        'task': 'app.workers.http_metrics_tasks.publish_http_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # CELERY TASK FAILURE METRICS (CloudWatch)
+    # =========================================================================
+    'publish-task-failure-metrics': {
+        'task': 'app.workers.task_failure_tasks.publish_task_failure_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
+    # =========================================================================
+    # DB POOL METRICS (CloudWatch)
+    # =========================================================================
+    'publish-db-pool-metrics': {
+        'task': 'app.workers.db_pool_metrics_tasks.publish_db_pool_metrics',
+        'schedule': 60.0,
+        'options': {'expires': 55}
+    },
 }
+
+# Import task_failure signal handler so it registers at worker boot
+import app.workers.task_failure_tasks  # noqa: F401, E402

@@ -187,6 +187,15 @@ class DialerRedisStore:
         if current == instance_id:
             self.client.delete(key)
 
+    def force_release_session(self, rep_id: int) -> None:
+        """Force-release session ownership regardless of which instance owns it.
+        Used when stop() is called from a different ECS task than the one running the loop."""
+        if not self.client:
+            return self._safe("force_release_session")
+        key = _session_key(rep_id, "owner")
+        self.client.delete(key)
+        logger.info(f"[REDIS] Force-released session lease for rep {rep_id}")
+
     def get_session_owner(self, rep_id: int) -> Optional[str]:
         """Get the instance_id that owns this rep's session, or None if expired."""
         if not self.client:

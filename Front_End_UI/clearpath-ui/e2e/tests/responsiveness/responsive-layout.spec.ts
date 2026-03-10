@@ -181,7 +181,7 @@ test.describe('Responsive Navigation', () => {
 
     // Home.tsx uses onClick with navigate(), not <a href> — cards are div[role="button"]
     // Each card has the module name as visible text
-    const requiredModules = ['Dashboard', 'CRM', 'Auto Dialer', 'Analyst'];
+    const requiredModules = ['Google Analytics', 'CRM', 'Power Dialer', 'AI Analyst'];
     const foundModules: string[] = [];
 
     for (const moduleName of requiredModules) {
