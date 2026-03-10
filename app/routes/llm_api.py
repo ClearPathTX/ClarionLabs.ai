@@ -12,7 +12,7 @@ from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime, timezone
 
-from app.db.session import get_db
+from app.db.session import get_db, get_app_db
 from app.core.security import verify_api_key, get_current_active_user
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.models.sqlalchemy_models import User, Conversation, Message
@@ -626,7 +626,7 @@ async def chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
     marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
@@ -775,7 +775,7 @@ async def stream_chat_with_assistant(
     message: str,
     conversation_id: Optional[int] = None,
     marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
