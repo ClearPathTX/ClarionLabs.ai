@@ -35,6 +35,8 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 REDIS_KEY_LAST_RUN = "meta_sync:last_run_at"
 REDIS_KEY_LAST_SYNCED = "meta_sync:last_run_synced"
 REDIS_KEY_LAST_STATUS = "meta_sync:last_run_status"
+REDIS_KEY_COVERAGE_FROM = "meta_sync:coverage_from"
+REDIS_KEY_COVERAGE_TO = "meta_sync:coverage_to"
 
 
 # ---------------------------------------------------------------------------
@@ -111,18 +113,30 @@ def check_meta_sync_health():
     last_synced = r.get(REDIS_KEY_LAST_SYNCED) or "unknown"
     last_status = r.get(REDIS_KEY_LAST_STATUS) or "unknown"
 
+    # Check coverage gap (how far back the last successful sync covered)
+    coverage_to_raw = r.get(REDIS_KEY_COVERAGE_TO)
+    coverage_gap_days = None
+    if coverage_to_raw:
+        coverage_gap_seconds = now.timestamp() - int(coverage_to_raw)
+        coverage_gap_days = round(coverage_gap_seconds / 86400, 1)
+
     logger.info(
         f"Meta sync health: last run {stale_minutes:.1f}m ago "
-        f"(status={last_status}, synced={last_synced})"
+        f"(status={last_status}, synced={last_synced}"
+        + (f", coverage_gap={coverage_gap_days}d" if coverage_gap_days and coverage_gap_days > 1 else "")
+        + ")"
     )
 
     if stale_minutes < STALE_THRESHOLD_MINUTES:
-        return {
+        result = {
             "status": "healthy",
             "last_run_at": last_run.isoformat(),
             "stale_minutes": round(stale_minutes, 1),
             "last_synced": last_synced,
         }
+        if coverage_gap_days is not None:
+            result["coverage_gap_days"] = coverage_gap_days
+        return result
 
     # ------------------------------------------------------------------
     # STALE — sync task has stopped running
@@ -130,19 +144,23 @@ def check_meta_sync_health():
     logger.warning(
         f"Meta leads sync stalled: no successful run in {stale_minutes:.1f} minutes "
         f"(threshold: {STALE_THRESHOLD_MINUTES}m). Last run: {last_run.isoformat()}"
+        + (f". Coverage gap: {coverage_gap_days} days" if coverage_gap_days and coverage_gap_days > 1 else "")
     )
 
-    _notify_admins(stale_minutes, last_run, last_synced)
+    _notify_admins(stale_minutes, last_run, last_synced, coverage_gap_days)
 
-    return {
+    result = {
         "status": "stale",
         "last_run_at": last_run.isoformat(),
         "stale_minutes": round(stale_minutes, 1),
         "last_synced": last_synced,
     }
+    if coverage_gap_days is not None:
+        result["coverage_gap_days"] = coverage_gap_days
+    return result
 
 
-def _notify_admins(stale_minutes: float, last_run: datetime, last_synced: str):
+def _notify_admins(stale_minutes: float, last_run: datetime, last_synced: str, coverage_gap_days: float = None):
     """Create in-app notifications for org admins about stalled sync."""
     db = SessionLocal()
     try:
@@ -152,12 +170,28 @@ def _notify_admins(stale_minutes: float, last_run: datetime, last_synced: str):
 
         severity = "warning" if stale_minutes < 30 else "critical"
 
+        # Build message with gap info if available
+        gap_warning = ""
+        if coverage_gap_days and coverage_gap_days > 3:
+            gap_warning = (
+                f" IMPORTANT: There is a {coverage_gap_days:.0f}-day coverage gap. "
+                f"Auto-backfill will recover leads (up to 90 days) when sync resumes."
+            )
+
         notified = 0
         for org in orgs:
             admin_ids = _get_org_admin_user_ids(org.id, db)
             for uid in admin_ids:
                 if _has_recent_notification(db, uid, "meta_sync_health", hours=6):
                     continue
+
+                extra = {
+                    "stale_minutes": round(stale_minutes, 1),
+                    "last_run_at": last_run.isoformat(),
+                    "last_synced": last_synced,
+                }
+                if coverage_gap_days is not None:
+                    extra["coverage_gap_days"] = coverage_gap_days
 
                 notification = Notification(
                     organization_id=org.id,
@@ -168,14 +202,11 @@ def _notify_admins(stale_minutes: float, last_run: datetime, last_synced: str):
                         f"(last run: {last_run.strftime('%b %d %H:%M UTC')}, "
                         f"last synced: {last_synced} leads). "
                         f"New leads may be delayed. Check Celery worker health."
+                        + gap_warning
                     ),
                     notification_type="meta_sync_health",
                     severity=severity,
-                    extra_data={
-                        "stale_minutes": round(stale_minutes, 1),
-                        "last_run_at": last_run.isoformat(),
-                        "last_synced": last_synced,
-                    },
+                    extra_data=extra,
                 )
                 db.add(notification)
                 notified += 1

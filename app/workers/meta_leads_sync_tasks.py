@@ -31,16 +31,58 @@ def _get_redis():
         return None
 
 
-def _write_heartbeat(status: str, synced: int = 0):
+def _write_heartbeat(status: str, synced: int = 0, days_back: int = 3):
     """Write sync heartbeat to Redis for health monitoring."""
     r = _get_redis()
     if r:
         try:
-            r.set("meta_sync:last_run_at", str(int(time.time())))
+            now = int(time.time())
+            r.set("meta_sync:last_run_at", str(now))
             r.set("meta_sync:last_run_synced", str(synced))
             r.set("meta_sync:last_run_status", status)
+            # Track coverage window so we can detect gaps after outages
+            if status == "success":
+                coverage_from = now - (days_back * 86400)
+                r.set("meta_sync:coverage_from", str(coverage_from))
+                r.set("meta_sync:coverage_to", str(now))
         except Exception:
             pass
+
+
+def _calculate_days_back(default_days: int = 3) -> int:
+    """
+    Calculate days_back to cover any sync gap.
+
+    If the sync has been down longer than the default window, expand the
+    lookback to cover the gap so no leads are lost. Capped at 90 days
+    (Meta Graph API maximum for lead form data retention).
+    """
+    r = _get_redis()
+    if not r:
+        return default_days
+
+    try:
+        last_coverage_to = r.get("meta_sync:coverage_to")
+        if not last_coverage_to:
+            return default_days  # No history yet, use default
+
+        gap_seconds = time.time() - int(last_coverage_to)
+        gap_days = gap_seconds / 86400
+
+        if gap_days <= default_days:
+            return default_days  # Normal operation, no gap
+
+        # Expand window to cover the gap + 1 day overlap for safety
+        needed = int(gap_days) + 1
+        capped = min(needed, 90)  # Meta API max retention
+        logger.warning(
+            f"Sync gap detected: {gap_days:.1f} days since last coverage. "
+            f"Expanding lookback to {capped} days (max 90)"
+        )
+        return capped
+    except Exception as e:
+        logger.warning(f"Error calculating days_back, using default: {e}")
+        return default_days
 
 
 # Internal service token (user_id=1, type=internal, expires Jan 2027)
@@ -70,21 +112,36 @@ def sync_meta_leads(self, days_back: int = 3):
     forms over the last `days_back` days. Duplicates are automatically
     skipped by the endpoint.
 
+    Gap recovery: If the sync has been down longer than `days_back`,
+    automatically expands the lookback window to cover the gap (up to
+    90 days, Meta's retention limit). This prevents permanent data loss
+    during extended outages.
+
     Rate limit handling: On HTTP 429 (Meta rate limit), retries with
     exponential backoff (3 min, 6 min) to allow the rate limit to clear.
     """
+    # Auto-expand window if there's a gap in coverage
+    effective_days_back = _calculate_days_back(default_days=days_back)
+    is_backfill = effective_days_back > days_back
+
     url = f"{_API_BASE}/meta-leads/sync-all"
-    logger.info(f"Starting Meta leads sync (last {days_back} days) → {url}")
+    logger.info(
+        f"Starting Meta leads sync (last {effective_days_back} days) → {url}"
+        + (f" [BACKFILL: recovering from {effective_days_back - days_back} day gap]" if is_backfill else "")
+    )
 
     try:
+        # Use longer timeout for backfill runs (more leads to process)
+        timeout = 600 if is_backfill else 300
+
         response = requests.post(
             url,
-            json={"days_back": days_back, "dry_run": False},
+            json={"days_back": effective_days_back, "dry_run": False},
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {_SYNC_TOKEN}",
             },
-            timeout=300,
+            timeout=timeout,
         )
 
         if response.status_code == 200:
@@ -95,9 +152,10 @@ def sync_meta_leads(self, days_back: int = 3):
             logger.info(
                 f"Meta leads sync complete: {synced} synced, "
                 f"{duplicates} duplicates, {errors} errors"
+                + (f" [BACKFILL recovered {effective_days_back} days]" if is_backfill else "")
             )
 
-            _write_heartbeat("success", synced)
+            _write_heartbeat("success", synced, effective_days_back)
 
             # Notify AI Analyst cache that new data has landed so FastAPI
             # workers flush their in-process caches on the next query.
