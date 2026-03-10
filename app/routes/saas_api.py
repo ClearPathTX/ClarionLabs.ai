@@ -214,6 +214,50 @@ class OAuthUrlResponse(BaseModel):
 
 
 # =============================================================================
+# Background Email Helpers
+# =============================================================================
+
+def _send_verification_email_bg(email: str, verification_token: str, first_name: str):
+    try:
+        email_service.send_verification_email(
+            to_email=email,
+            verification_token=verification_token,
+            user_name=first_name,
+        )
+        logger.info(f"Verification email sent to: {email}")
+    except Exception as e:
+        logger.error(f"Failed to send verification email to {email}: {e}")
+
+
+def _send_welcome_email_bg(email: str, first_name: str, company_name: str, org_id: int):
+    from app.db.session import SessionLocal
+    try:
+        email_service.send_welcome_email(
+            to_email=email,
+            user_name=first_name,
+            org_name=company_name,
+        )
+        db = SessionLocal()
+        try:
+            from app.models.sqlalchemy_models import Organization
+            org_obj = db.query(Organization).filter(Organization.id == org_id).first()
+            if org_obj:
+                org_settings_dict = org_obj.settings or {}
+                onboarding = org_settings_dict.get("onboarding", {})
+                emails_sent = onboarding.get("emails_sent", {})
+                emails_sent["day_0"] = datetime.utcnow().isoformat()
+                onboarding["emails_sent"] = emails_sent
+                org_settings_dict["onboarding"] = onboarding
+                org_obj.settings = org_settings_dict
+                db.commit()
+        finally:
+            db.close()
+        logger.info(f"Welcome email sent to: {email}")
+    except Exception as e:
+        logger.error(f"Failed to send welcome email to {email}: {e}")
+
+
+# =============================================================================
 # Authentication Endpoints
 # =============================================================================
 
@@ -221,6 +265,7 @@ class OAuthUrlResponse(BaseModel):
 async def register(
     request: SaaSRegisterRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
@@ -354,37 +399,22 @@ async def register(
     user.email_verification_token_expires = datetime.utcnow() + timedelta(hours=24)
     db.commit()
 
-    try:
-        email_service.send_verification_email(
-            to_email=user.email,
-            verification_token=verification_token,
-            user_name=request.first_name
-        )
-        logger.info(f"Verification email sent to: {user.email}")
-    except Exception as e:
-        logger.error(f"Failed to send verification email to {user.email}: {e}")
+    background_tasks.add_task(
+        _send_verification_email_bg,
+        email=user.email,
+        verification_token=verification_token,
+        first_name=request.first_name,
+    )
 
     # Send Day 0 welcome email only for new org registrations (not invitations)
     if not invitation:
-        try:
-            email_service.send_welcome_email(
-                to_email=user.email,
-                user_name=request.first_name,
-                org_name=request.company_name,
-            )
-            org_obj = db.query(Organization).filter(Organization.id == org_id).first()
-            if org_obj:
-                org_settings_dict = org_obj.settings or {}
-                onboarding = org_settings_dict.get("onboarding", {})
-                emails_sent = onboarding.get("emails_sent", {})
-                emails_sent["day_0"] = datetime.utcnow().isoformat()
-                onboarding["emails_sent"] = emails_sent
-                org_settings_dict["onboarding"] = onboarding
-                org_obj.settings = org_settings_dict
-                db.commit()
-            logger.info(f"Welcome email sent to: {user.email}")
-        except Exception as e:
-            logger.error(f"Failed to send welcome email to {user.email}: {e}")
+        background_tasks.add_task(
+            _send_welcome_email_bg,
+            email=user.email,
+            first_name=request.first_name,
+            company_name=request.company_name,
+            org_id=org_id,
+        )
 
     # Generate tokens
     access_token = create_saas_access_token(user.id, user.email)

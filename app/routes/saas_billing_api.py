@@ -92,6 +92,12 @@ class BillingEventResponse(BaseModel):
     created_at: datetime
 
 
+class CreateSubscriptionResponse(BaseModel):
+    """Response with Stripe client secret for embedded payment"""
+    subscription_id: str
+    client_secret: str
+
+
 # =============================================================================
 # Endpoints
 # =============================================================================
@@ -145,6 +151,61 @@ async def create_stripe_customer(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to create billing account: {str(e)}"
         )
+
+
+@router.post("/create-subscription", response_model=CreateSubscriptionResponse)
+async def create_subscription(
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Create a Stripe subscription with an incomplete payment intent.
+
+    Returns a client_secret the frontend uses with Stripe Elements to
+    collect and confirm card details without leaving the page.
+    """
+    import stripe as stripe_module
+    from app.services.stripe_service import STRIPE_PRICE_ID_STANDARD
+
+    org = _get_user_org(current_user.id, db)
+
+    if org.subscription_status == "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Organization already has an active subscription"
+        )
+
+    if not STRIPE_PRICE_ID_STANDARD:
+        raise HTTPException(status_code=500, detail="Stripe price not configured")
+
+    # Create customer if needed
+    if not org.stripe_customer_id:
+        customer = StripeService.create_customer(current_user, org)
+        org.stripe_customer_id = customer.id
+        db.commit()
+
+    try:
+        subscription = stripe_module.Subscription.create(
+            customer=org.stripe_customer_id,
+            items=[{"price": STRIPE_PRICE_ID_STANDARD}],
+            payment_behavior="default_incomplete",
+            payment_settings={"save_default_payment_method": "on_subscription"},
+            metadata={"organization_id": org.id},
+            expand=["latest_invoice.payment_intent"],
+        )
+
+        payment_intent = subscription.latest_invoice.payment_intent
+        if not payment_intent:
+            raise ValueError("No payment intent found on subscription invoice")
+        client_secret = payment_intent.client_secret
+
+        return CreateSubscriptionResponse(
+            subscription_id=subscription.id,
+            client_secret=client_secret,
+        )
+    except Exception as e:
+        logger.error(f"Failed to create subscription: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to create subscription: {str(e)}")
 
 
 @router.post("/create-checkout-session", response_model=CheckoutSessionResponse)
