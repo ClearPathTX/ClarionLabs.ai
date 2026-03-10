@@ -576,7 +576,9 @@ async def compare_performance(
             # Group by campaign
             campaigns = {}
             for data in all_data:
-                cid = data["campaign_id"]
+                cid = data.get("campaign_id")
+                if cid is None:
+                    continue
                 if cid not in campaigns:
                     campaigns[cid] = []
                 campaigns[cid].append(data)
@@ -592,11 +594,14 @@ async def compare_performance(
                 detail="Invalid comparison_type. Use 'time_period' or 'campaigns'"
             )
 
-        # Generate comparison insight
-        result = await insights_gen.generate_general_insight(
+        # Generate comparison insight — pass the pre-built context so Claude sees the data
+        result = await insights_gen.generate_comparison_insight(
             user_message=request.question,
+            context=context,
+            comparison_type=request.comparison_type,
             days=request.period_1_days,
-            user_id=current_user.id
+            user_id=current_user.id,
+            organization_id=ctx.org_id
         )
 
         return InsightResponse(**result)
