@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, Text, Boolean, BigInteger, Double, \
+from sqlalchemy import Column, Integer, String, Float, DateTime, Date, ForeignKey, ForeignKeyConstraint, Text, Boolean, BigInteger, Double, \
     Index, UniqueConstraint, Numeric, func, JSON
 from sqlalchemy.dialects.postgresql import JSONB, ARRAY
 
@@ -1755,13 +1755,26 @@ class MetaAdsCreative(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ['organization_id', 'image_hash'],
+            ['meta_ads_images.organization_id', 'meta_ads_images.image_hash'],
+            name='meta_ads_creatives_image_hash_fkey',
+        ),
+        ForeignKeyConstraint(
+            ['organization_id', 'video_id'],
+            ['meta_ads_videos.organization_id', 'meta_ads_videos.video_id'],
+            name='meta_ads_creatives_video_id_fkey',
+        ),
+    )
+
 
 class MetaAdsImage(Base):
     """Meta Ads - images downloaded from Meta and stored in S3"""
     __tablename__ = "meta_ads_images"
 
+    organization_id = Column(String(36), ForeignKey('organizations.id'), primary_key=True, nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     image_hash = Column(String(64), primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
     account_id = Column(String(50), nullable=False, index=True)
     s3_path = Column(Text, nullable=True)
     original_url = Column(Text, nullable=True)
