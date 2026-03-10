@@ -815,6 +815,14 @@ async def stream_chat_with_assistant(
                     {"role": msg.role, "content": msg.content}
                     for msg in messages
                 ])
+
+                # Extract context_memory from last assistant message for multi-turn memory
+                last_context_memory = None
+                for msg in reversed(messages):
+                    if msg.role == "assistant" and msg.data_summary:
+                        ds = msg.data_summary if isinstance(msg.data_summary, dict) else {}
+                        last_context_memory = ds.get("context_memory")
+                        break
             else:
                 title = message[:60] + "..." if len(message) > 60 else message
                 conversation = Conversation(
@@ -826,6 +834,7 @@ async def stream_chat_with_assistant(
                 app_db.add(conversation)
                 app_db.flush()
                 conversation_history = None
+                last_context_memory = None
 
             # Save user message
             user_message = Message(
@@ -838,30 +847,20 @@ async def stream_chat_with_assistant(
             app_db.add(user_message)
             app_db.commit()
 
-            # Stream AI response (uses marketing_db for data queries)
+            # Generate AI insight through the smart pipeline (SmartQueryParser + facility
+            # resolution + intent-based data fetching) — same path as /chat and /insights/smart.
+            # Note: response is yielded as a single chunk; true token streaming requires a
+            # dedicated stream_google_insight_smart() method (future work).
             insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
-            claude_service = insights_gen.claude_service
-
-            # Fetch context data
-            campaign_data = await insights_gen._fetch_campaign_data(days=30)
-            context = {
-                "campaigns": campaign_data[:10],  # Limit for performance
-                "overview": insights_gen._generate_overview_stats(campaign_data)
-            }
-
-            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
-
-            # Collect full response for saving
-            full_response = ""
-
-            async for chunk in claude_service.stream_insight(
+            result = await insights_gen.generate_smart_insight(
                 user_message=message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
-                context_data=context,
-                conversation_history=conversation_history
-            ):
-                full_response += chunk
-                yield chunk
+                conversation_history=conversation_history,
+                user_id=current_user.id,
+                last_data_summary=last_context_memory if conversation_id else None,
+            )
+
+            full_response = result["response"]
+            yield full_response
 
             # Save assistant response after streaming completes
             assistant_message = Message(
@@ -869,6 +868,7 @@ async def stream_chat_with_assistant(
                 organization_id=ctx.org_id,
                 role="assistant",
                 content=full_response,
+                data_summary=result.get("data_summary"),
                 error=False
             )
             app_db.add(assistant_message)
