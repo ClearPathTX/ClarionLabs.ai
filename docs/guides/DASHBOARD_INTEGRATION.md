@@ -27,7 +27,7 @@ Four new endpoints for dashboard analytics:
    - Supports filtering by campaign IDs and date range
 
 3. **GET `/analytics/campaigns`** - Campaign performance summaries
-   - Aggregates from `google_ads_data` table
+   - Aggregates from `ad_group_performance` table
    - Impressions, clicks, CTR, cost, conversions
    - Calculates ROAS, cost per conversion, conversion rate
    - Supports filtering by campaign IDs and date range
@@ -183,15 +183,15 @@ curl -H "Authorization: Bearer clearpath-ml-dev-key-2024" \
 
 ### KPI Metrics
 - **Leads, VOB, Admissions**: From `crm_enhancement` table
-- **Cost/Conversion, ROAS**: From `google_ads_data` table
+- **Cost/Conversion, ROAS**: From `ad_group_performance` table
 
 ### Campaign Performance
-- Source: `google_ads_data` table
+- Source: `ad_group_performance` table
 - Aggregated by campaign_id + campaign_name
 - Grouped over selected date range
 
 ### Time Series
-- Source: `google_ads_data` table
+- Source: `ad_group_performance` table
 - Grouped by date
 - Returns daily totals
 
@@ -282,12 +282,12 @@ Typical response times:
 ## Troubleshooting
 
 ### Issue: "No facilities found"
-**Cause:** No data in `google_ads_data` table
+**Cause:** No data in `ad_group_performance` table
 
 **Check:**
 ```bash
 curl -H "Authorization: Bearer clearpath-ml-dev-key-2024" \
-  "http://127.0.0.1:8000/database/tables/google_ads_data?limit=5"
+  "http://127.0.0.1:8000/database/tables/ad_group_performance?limit=5"
 ```
 
 ### Issue: "Failed to load dashboard data"

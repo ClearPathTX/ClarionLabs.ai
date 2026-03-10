@@ -46,7 +46,7 @@ def _bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base
 from app.models.sqlalchemy_models import (
     Organization,
-    GoogleAdsData,
+    AdGroupPerformance,
     CampaignPerformance,
     KeywordPerformance,
 )
@@ -57,7 +57,7 @@ from app.llm.context_builder import ContextBuilderMixin
 # ---------------------------------------------------------------------------
 _TEST_TABLES = [
     Organization.__table__,
-    GoogleAdsData.__table__,
+    AdGroupPerformance.__table__,
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
 ]
@@ -120,8 +120,8 @@ def _dt(hours_ago: float) -> datetime:
     return datetime.utcnow() - timedelta(hours=hours_ago)
 
 
-def _gads(db, campaign_id: int, hours_ago: float):
-    row = GoogleAdsData(
+def _agp(db, campaign_id: int, hours_ago: float):
+    row = AdGroupPerformance(
         organization_id=ORG_ID,
         campaign_id=campaign_id,
         date=_dt(hours_ago),
@@ -170,7 +170,7 @@ class TestFreshnessThresholds:
     """Verify the three status buckets and warning text."""
 
     def test_fresh_under_24h(self, tester, db):
-        _gads(db, campaign_id=1, hours_ago=2)
+        _agp(db, campaign_id=1, hours_ago=2)
         result = tester._get_google_data_freshness()
 
         assert result["freshness_status"] == "fresh"
@@ -180,7 +180,7 @@ class TestFreshnessThresholds:
         assert result["last_synced_at"] is not None
 
     def test_stale_between_24_and_72h(self, tester, db):
-        _gads(db, campaign_id=1, hours_ago=48)
+        _agp(db, campaign_id=1, hours_ago=48)
         result = tester._get_google_data_freshness()
 
         assert result["freshness_status"] == "stale"
@@ -189,7 +189,7 @@ class TestFreshnessThresholds:
         assert 24 <= result["data_age_hours"] < 72
 
     def test_very_stale_over_72h(self, tester, db):
-        _gads(db, campaign_id=1, hours_ago=100)
+        _agp(db, campaign_id=1, hours_ago=100)
         result = tester._get_google_data_freshness()
 
         assert result["freshness_status"] == "very_stale"
@@ -210,24 +210,24 @@ class TestCampaignIdsFilter:
     """Verify campaign_ids scopes the query correctly."""
 
     def test_filtered_campaign_is_fresh(self, tester, db):
-        _gads(db, campaign_id=10, hours_ago=1)   # fresh
-        _gads(db, campaign_id=20, hours_ago=96)  # very stale
+        _agp(db, campaign_id=10, hours_ago=1)   # fresh
+        _agp(db, campaign_id=20, hours_ago=96)  # very stale
 
         # Filtering to only campaign 10 → should be fresh
         result = tester._get_google_data_freshness(campaign_ids=[10])
         assert result["freshness_status"] == "fresh"
 
     def test_filtered_campaign_is_stale(self, tester, db):
-        _gads(db, campaign_id=10, hours_ago=1)   # fresh
-        _gads(db, campaign_id=20, hours_ago=96)  # very stale
+        _agp(db, campaign_id=10, hours_ago=1)   # fresh
+        _agp(db, campaign_id=20, hours_ago=96)  # very stale
 
         # Filtering to only campaign 20 → should be very_stale
         result = tester._get_google_data_freshness(campaign_ids=[20])
         assert result["freshness_status"] == "very_stale"
 
     def test_unfiltered_takes_most_recent_across_campaigns(self, tester, db):
-        _gads(db, campaign_id=10, hours_ago=1)   # fresh
-        _gads(db, campaign_id=20, hours_ago=96)  # very stale
+        _agp(db, campaign_id=10, hours_ago=1)   # fresh
+        _agp(db, campaign_id=20, hours_ago=96)  # very stale
 
         # No filter → takes max across all → should reflect fresh data
         result = tester._get_google_data_freshness()
@@ -312,7 +312,7 @@ class TestReturnShape:
     }
 
     def test_shape_when_data_present(self, tester, db):
-        _gads(db, campaign_id=1, hours_ago=5)
+        _agp(db, campaign_id=1, hours_ago=5)
         result = tester._get_google_data_freshness()
         assert set(result.keys()) == self.EXPECTED_KEYS
 
@@ -321,8 +321,8 @@ class TestReturnShape:
         assert set(result.keys()) == self.EXPECTED_KEYS
 
     def test_takes_most_recent_across_all_three_tables(self, tester, db):
-        # GoogleAdsData: 50h old
-        _gads(db, campaign_id=1, hours_ago=50)
+        # AdGroupPerformance: 50h old (was GoogleAdsData)
+        _agp(db, campaign_id=1, hours_ago=50)
         # CampaignPerformance: 1h old (most recent)
         _cp(db, campaign_id=1, customer_id=1, hours_ago=1)
         # KeywordPerformance: 30h old

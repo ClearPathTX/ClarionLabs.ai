@@ -53,7 +53,7 @@ Your analytics platform uses these 4 active tables with real data:
 ---
 
 ### 4. **Ad Group Data** (360 rows) ✅
-**Table:** `google_ads_data`
+**Table:** `ad_group_performance`
 **Purpose:** Ad group level performance metrics
 **Used by:**
 - Dashboard campaigns table
@@ -65,7 +65,7 @@ Your analytics platform uses these 4 active tables with real data:
 - ad_group_id, ad_group_name
 - impressions, clicks, CTR
 - conversions, cost_per_conversion
-- return_on_ad_spend (ROAS)
+- roas (ROAS)
 
 ---
 
@@ -76,7 +76,7 @@ These tables exist but have no data yet. They're not used by the dashboard or da
 ### Campaign Performance (0 rows)
 **Table:** `campaign_performance`
 **Status:** Empty - not populated yet
-**Impact:** None - dashboard uses `google_ads_data` instead
+**Impact:** None - dashboard uses `ad_group_performance` instead
 
 ### Conversion Actions (0 rows)
 **Table:** `conversion_actions`
@@ -93,14 +93,14 @@ Dashboard KPIs
 ├── Leads → crm_enhancement (count where lead_created_at in range)
 ├── VOB → crm_enhancement (count where vob_verified = true)
 ├── Admissions → crm_enhancement (count where admitted = true)
-├── Cost/Conv → google_ads_data (avg cost_per_conversion)
-└── ROAS → google_ads_data (avg return_on_ad_spend)
+├── Cost/Conv → ad_group_performance (avg cost_per_conversion)
+└── ROAS → ad_group_performance (avg roas)
 
 Dashboard Campaigns Table
-└── google_ads_data (aggregated by campaign_id)
+└── ad_group_performance (aggregated by campaign_id)
 
 Dashboard Time Series
-└── google_ads_data (aggregated by date)
+└── ad_group_performance (aggregated by date)
 ```
 
 ### Database Explorer
@@ -108,7 +108,7 @@ Shows all 6 tables, but only 4 have data:
 - ✅ keyword_performance (27,339 rows)
 - ✅ call_level_data (458 rows)
 - ✅ crm_enhancement (237 rows)
-- ✅ google_ads_data (360 rows)
+- ✅ ad_group_performance (360 rows)
 - ⚠️ campaign_performance (0 rows - ignore)
 - ⚠️ conversion_actions (0 rows - ignore)
 
@@ -120,7 +120,7 @@ Shows all 6 tables, but only 4 have data:
 
 **By Table:**
 - **call_level_data**: Last call on Oct 20, 2025 (9 days ago)
-- **google_ads_data**: Most recent date available
+- **ad_group_performance**: Most recent date available
 - **crm_enhancement**: Lead data through Oct 20
 - **keyword_performance**: Most recent keyword data
 
@@ -133,8 +133,8 @@ Shows all 6 tables, but only 4 have data:
 ### campaign_performance
 This table was designed for aggregated campaign-level metrics from Google Ads API, but:
 - Data ingestion pipeline may not be set up
-- Or data is coming directly from `google_ads_data` instead
-- **Dashboard works fine without it** - uses `google_ads_data`
+- Or data is coming directly from `ad_group_performance` instead
+- **Dashboard works fine without it** - uses `ad_group_performance`
 
 ### conversion_actions
 This table was designed for Google Ads conversion action tracking, but:
@@ -149,7 +149,7 @@ This table was designed for Google Ads conversion action tracking, but:
 ### ✅ Everything Works
 Your dashboard and database explorer work perfectly with the 4 populated tables:
 - KPIs calculate correctly from CRM data
-- Campaigns display from google_ads_data
+- Campaigns display from ad_group_performance
 - Charts render with real metrics
 - Database explorer shows all data
 

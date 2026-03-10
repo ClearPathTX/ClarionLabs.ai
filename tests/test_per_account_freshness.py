@@ -59,7 +59,7 @@ def _bigint_sqlite(type_, compiler, **kw):
 from app.db.session import Base
 from app.models.sqlalchemy_models import (
     Organization,
-    GoogleAdsData,
+    AdGroupPerformance,
     CampaignPerformance,
     KeywordPerformance,
 )
@@ -74,7 +74,7 @@ from app.llm.smart_query_parser import ParsedQuery
 
 _TEST_TABLES = [
     Organization.__table__,
-    GoogleAdsData.__table__,
+    AdGroupPerformance.__table__,
     CampaignPerformance.__table__,
     KeywordPerformance.__table__,
 ]

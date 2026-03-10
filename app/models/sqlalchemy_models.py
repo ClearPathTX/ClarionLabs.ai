@@ -421,41 +421,6 @@ class CRMEnhancement(Base):
     )
 
 
-class GoogleAdsData(Base):
-    __tablename__ = "google_ads_data"
-
-    id = Column(Integer, primary_key=True, index=True)
-    organization_id = Column(String(36), ForeignKey('organizations.id'), nullable=False, server_default='00000000-0000-4000-a000-000000000001', index=True)
-    campaign_id = Column(BigInteger, index=True)
-    campaign_name = Column(String)
-    ad_group_id = Column(BigInteger, index=True)
-    ad_group_name = Column(String)
-    clicks = Column(Integer)
-    impressions = Column(Integer)
-    click_through_rate = Column(Double)
-    average_cost_per_click = Column(Double)
-    conversions = Column(Double)
-    conversions_from_interactions_rate = Column(Double)
-    cost_per_conversion = Column(Double)
-    conversion_value = Column(Double)
-    return_on_ad_spend = Column(Double)
-    engagement_rate = Column(Double)
-    engagements = Column(Integer)
-    search_impression_share = Column(Double)
-    search_top_impression_share = Column(Double)
-    search_absolute_top_impression_share = Column(Double)
-    lost_impression_share_rank = Column(Double)
-    top_impression_percentage = Column(Double)
-    absolute_top_impression_percentage = Column(Double)
-    date = Column(DateTime)
-    customer_id = Column(BigInteger, nullable=True, index=True)
-
-    __table_args__ = (
-        Index('ix_gads_org_date', 'organization_id', 'date'),  # Time series trends
-        Index('ix_gads_org_campaign_date', 'organization_id', 'campaign_id', 'date'),  # Campaign-filtered trends
-    )
-
-
 class CallLevelData(Base):
     __tablename__ = "call_level_data"
 

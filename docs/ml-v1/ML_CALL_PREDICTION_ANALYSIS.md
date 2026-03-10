@@ -278,7 +278,7 @@ WITH daily_keyword_perf AS (
     SUM(conversions) as conversions,
     AVG(search_impression_share) as impression_share,
     AVG(top_impression_percentage) as top_impression_pct,
-    AVG(average_cost_per_click) as avg_cpc
+    AVG(average_cpc) as avg_cpc
   FROM keyword_performance
   WHERE impressions > 0
   GROUP BY DATE(date), keyword_text, match_type, campaign_id

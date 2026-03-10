@@ -12,7 +12,7 @@ from loguru import logger
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.sqlalchemy_models import (
-    CampaignAlert, Notification, GoogleAdsData, UserEmailPreference
+    CampaignAlert, Notification, AdGroupPerformance, UserEmailPreference
 )
 from app.services.email_service import email_service
 
@@ -160,16 +160,16 @@ def check_campaign_alerts(self) -> Dict[str, Any]:
 
         for alert in active_alerts:
             try:
-                # Get latest Google Ads data for campaign
-                query = marketing_db.query(GoogleAdsData)
+                # Get latest ad group performance data for campaign
+                query = marketing_db.query(AdGroupPerformance)
 
                 if alert.campaign_id:
                     # Specific campaign
-                    query = query.filter(GoogleAdsData.campaign_id == alert.campaign_id)
+                    query = query.filter(AdGroupPerformance.campaign_id == alert.campaign_id)
 
                 # Get most recent data (last 7 days for aggregation)
                 cutoff_time = datetime.utcnow() - timedelta(days=7)
-                query = query.filter(GoogleAdsData.date >= cutoff_time)
+                query = query.filter(AdGroupPerformance.date >= cutoff_time)
 
                 campaigns = query.all()
 
@@ -182,11 +182,12 @@ def check_campaign_alerts(self) -> Dict[str, Any]:
                 total_impressions = sum(c.impressions or 0 for c in campaigns)
                 total_conversions = sum(c.conversions or 0 for c in campaigns)
                 avg_ctr = sum(c.click_through_rate or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                avg_cpc = sum(c.average_cost_per_click or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                avg_roas = sum(c.return_on_ad_spend or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_cpc = sum(c.average_cpc or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_roas = sum(c.roas or 0 for c in campaigns) / len(campaigns) if campaigns else 0
 
-                # Calculate estimated cost from clicks * average CPC
-                estimated_cost = total_clicks * avg_cpc if total_clicks and avg_cpc else 0
+                # Calculate estimated cost from cost_micros
+                total_cost_micros = sum(c.cost_micros or 0 for c in campaigns)
+                estimated_cost = total_cost_micros / 1_000_000
 
                 # Get metric value based on alert type
                 metric_value = None
@@ -342,20 +343,20 @@ def send_weekly_digests() -> Dict[str, Any]:
 
         for email_pref in email_prefs:
             try:
-                # Get Google Ads data for last 7 days
-                campaigns = marketing_db.query(GoogleAdsData).filter(
+                # Get ad group performance data for last 7 days
+                campaigns = marketing_db.query(AdGroupPerformance).filter(
                     and_(
-                        GoogleAdsData.date >= start_date,
-                        GoogleAdsData.date <= end_date
+                        AdGroupPerformance.date >= start_date,
+                        AdGroupPerformance.date <= end_date
                     )
                 ).all()
 
                 # Calculate summary metrics
                 total_clicks = sum(c.clicks or 0 for c in campaigns)
-                avg_cpc = sum(c.average_cost_per_click or 0 for c in campaigns) / len(campaigns) if campaigns else 0
-                total_spend = total_clicks * avg_cpc  # Estimated from clicks * CPC
+                total_cost_micros = sum(c.cost_micros or 0 for c in campaigns)
+                total_spend = total_cost_micros / 1_000_000
                 total_conversions = sum(c.conversions or 0 for c in campaigns)
-                avg_roas = sum(c.return_on_ad_spend or 0 for c in campaigns) / len(campaigns) if campaigns else 0
+                avg_roas = sum(c.roas or 0 for c in campaigns) / len(campaigns) if campaigns else 0
 
                 summary_data = {
                     'total_spend': total_spend,

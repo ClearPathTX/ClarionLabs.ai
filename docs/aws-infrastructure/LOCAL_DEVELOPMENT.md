@@ -273,7 +273,7 @@ alembic downgrade -1
 psql -U postgres -d clarion_postgres
 
 # Example queries
-SELECT * FROM google_ads_data LIMIT 10;
+SELECT * FROM ad_group_performance LIMIT 10;
 SELECT COUNT(*) FROM crm_enhancement;
 
 # Exit

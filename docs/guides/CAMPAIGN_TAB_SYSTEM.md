@@ -25,7 +25,7 @@ Each campaign displays:
 - Track alert history per campaign
 
 ### 3. Multi-Database Architecture
-- Marketing data from `clarion_postgres.google_ads_data`
+- Marketing data from `clarion_postgres.ad_group_performance`
 - Alert data from `clearpath_app_db.campaign_alerts`
 - Seamlessly joined in a single API response
 

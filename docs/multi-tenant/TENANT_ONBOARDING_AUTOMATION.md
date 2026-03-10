@@ -549,7 +549,7 @@ db.commit()
 5. Update all service credential lookups:
 
 ```python
-# In SaaSGoogleAdsDataPullService (or wherever credentials are read):
+# In SaaSAdGroupPerformancePullService (or wherever credentials are read):
 oauth_conn = db.query(OrganizationOAuthConnection).filter_by(
     organization_id=organization_id,
     service='google_ads',
@@ -783,7 +783,7 @@ def execute_google_ads_sync(job: DataSyncJob, db: Session):
     refresh_token = oauth_conn.get_refresh_token()
 
     # developer_token, client_id, client_secret are shared env vars
-    service = SaaSGoogleAdsDataPullService(
+    service = SaaSAdGroupPerformancePullService(
         organization_id=job.organization_id,
         access_token=access_token,
         refresh_token=refresh_token,
@@ -988,7 +988,7 @@ These columns exist on `organization_google_ads_accounts` (added by ClarionLabs.
 ClarionLabs.ai migration 035 already added `organization_id` (String(36), NOT NULL, server default) to ALL data tables including:
 
 - `campaign_performance`, `keyword_performance`, `search_term_performance`
-- `ad_group_performance`, `ads_performance`, `google_ads_data`
+- `ad_group_performance`, `ads_performance`, `ad_group_performance`
 - `google_ads_change_events`, `call_level_data`, `conversion_actions`
 - All GA4 tables (`ga4_summary_daily`, `ga4_traffic_daily`, etc.)
 

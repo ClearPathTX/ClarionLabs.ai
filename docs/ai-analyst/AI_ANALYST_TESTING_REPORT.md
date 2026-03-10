@@ -31,7 +31,7 @@
 | ISS-003 | Comma before year not parsed ("oct 1-15, 2024") | FIXED | Updated regex to allow comma or space before year |
 | ISS-004 | State names (Alabama, Florida) detected as facilities | FIXED | Added state names to facility exclusion list |
 | ISS-005 | Server not loading updated code | FIXED | Added Docker volume mount for live code updates |
-| ISS-006 | AI Analyst data inflated vs database | FALSE POSITIVE | AI uses correct `campaign_performance` table; debug queries used incomplete `google_ads_data` table |
+| ISS-006 | AI Analyst data inflated vs database | FALSE POSITIVE | AI uses correct `campaign_performance` table; debug queries used incomplete `ad_group_performance` table |
 | ISS-007 | Facility matcher misses related campaigns | FIXED | Removed hardcoded Flagler handling; now returns ALL matching campaigns |
 | ISS-008 | Conversation history inheritance for "all campaigns" queries | FIXED | Added check to skip inheritance when user wants all data |
 | ISS-009 | Call data total_calls capped by 500 limit | FIXED | Added COUNT(*) query before limit; accurate totals now reported |
@@ -47,16 +47,16 @@
 
 **Actual Root Cause:** Database has two tables with different data:
 - `campaign_performance` (campaign-level): Complete data from Google Ads
-- `google_ads_data` (ad-group level): INCOMPLETE - missing some ad group records
+- `ad_group_performance` (ad-group level): INCOMPLETE - missing some ad group records
 
 **Investigation Findings:**
 
-| Date | campaign_performance | google_ads_data | Missing Data |
+| Date | campaign_performance | ad_group_performance | Missing Data |
 |------|---------------------|-----------------|--------------|
 | Dec 5 | 331 clicks | 15 clicks | 316 clicks (95% missing!) |
 | Dec 10 | 59 clicks | 24 clicks | 35 clicks (59% missing) |
 
-**Conclusion:** The AI Analyst correctly uses `campaign_performance` table which has authoritative data. The apparent "inflation" was caused by debug queries checking the incomplete `google_ads_data` table. **No AI bug exists.**
+**Conclusion:** The AI Analyst correctly uses `campaign_performance` table which has authoritative data. The apparent "inflation" was caused by debug queries checking the incomplete `ad_group_performance` table. **No AI bug exists.**
 
 **Precautionary Improvements Applied:** (Still valuable for data accuracy)
 1. Added `CRITICAL VERIFICATION CHECKLIST` at end of context data
@@ -211,15 +211,15 @@ Campaign Breakdown:
 ISS-007 FIX VERIFIED: Now returns BOTH Flagler campaigns.
 
 Data Accuracy Investigation (ISS-006):
-  Initial concern: AI numbers appeared inflated vs google_ads_data table.
+  Initial concern: AI numbers appeared inflated vs ad_group_performance table.
 
   Resolution: AI correctly uses campaign_performance table (authoritative).
-  The google_ads_data table has INCOMPLETE ad-group level data:
+  The ad_group_performance table has INCOMPLETE ad-group level data:
     - Dec 5: Only 15 of 331 clicks captured (95% missing)
     - Dec 10: Only 24 of 59 clicks captured (59% missing)
 
   NonBranded data matches within 1% between tables (no gap).
-  CPTS data has sync gap in google_ads_data only.
+  CPTS data has sync gap in ad_group_performance only.
 
 VERDICT: AI Analyst data is ACCURATE. The discrepancy was in debug
 verification queries using incomplete table, not in the AI.
@@ -1044,7 +1044,7 @@ Added volume mount `./app:/app/app` to docker-compose.yml for live code reloadin
 AI Analyst numbers appeared ~17% higher than database queries for Flagler CPTS campaign.
 
 **Investigation Result:**
-AI correctly uses `campaign_performance` table (complete data). Debug queries were checking `google_ads_data` table which has incomplete ad-group level data due to sync issues in external ETL process.
+AI correctly uses `campaign_performance` table (complete data). Debug queries were checking `ad_group_performance` table which has incomplete ad-group level data due to sync issues in external ETL process.
 
 **See:** [DATA_SYNC_DISCREPANCY_REPORT.md](DATA_SYNC_DISCREPANCY_REPORT.md)
 
@@ -1166,7 +1166,7 @@ CRM data was confirmed CORRECT - AI uses `lead_created_at` field, while initial 
 - Actionable, specific recommendations
 
 ### Data Verification Note
-When verifying AI Analyst data, always use `campaign_performance` table (campaign-level, authoritative) NOT `google_ads_data` table (ad-group level, may be incomplete).
+When verifying AI Analyst data, always use `campaign_performance` table (campaign-level, authoritative) NOT `ad_group_performance` table (ad-group level, may be incomplete).
 
 ```sql
 -- Correct verification query (use this)
@@ -1175,7 +1175,7 @@ FROM campaign_performance
 WHERE campaign_id = 23224330689
 AND date >= '2025-12-01' AND date <= '2025-12-31';
 
--- WRONG: google_ads_data may have incomplete ad-group records
+-- WRONG: ad_group_performance may have incomplete ad-group records
 ```
 
 ---

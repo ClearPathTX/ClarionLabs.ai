@@ -13,7 +13,7 @@ with engine.connect() as conn:
     print("="*80)
 
     # 1. Google Ads Data
-    print("\n1. GOOGLE ADS DATA (Wellness Haven)")
+    print("\n1. AD GROUP PERFORMANCE DATA (Wellness Haven)")
     print("-" * 80)
     result = conn.execute(text("""
         SELECT
@@ -22,7 +22,7 @@ with engine.connect() as conn:
             SUM(clicks) as total_clicks,
             SUM(impressions) as total_impressions,
             SUM(conversions) as total_conversions
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
     """))
     row = result.fetchone()
@@ -35,7 +35,7 @@ with engine.connect() as conn:
     print("\nLast 7 Days:")
     result = conn.execute(text("""
         SELECT date, SUM(clicks) as clicks, SUM(impressions) as impressions, SUM(conversions) as conversions
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
         GROUP BY date
         ORDER BY date DESC
@@ -138,7 +138,7 @@ with engine.connect() as conn:
             SUM(impressions) as impressions,
             SUM(conversions) as conversions,
             CASE WHEN SUM(clicks) > 0 THEN SUM(conversions)*100.0/SUM(clicks) ELSE 0 END as conversion_rate
-        FROM google_ads_data
+        FROM ad_group_performance
         WHERE campaign_name LIKE '%Wellness Haven%'
           AND date >= CURRENT_DATE - INTERVAL '30 days'
     """))

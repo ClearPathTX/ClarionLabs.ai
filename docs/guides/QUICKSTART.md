@@ -80,7 +80,7 @@ tail -f logs/celery.log
 All data comes from AWS `google_ads_warehouse`:
 - `campaign_performance`
 - `keyword_performance`
-- `google_ads_data`
+- `ad_group_performance`
 - `crm_enhancement`
 - `call_level_data`
 - `conversion_actions`

@@ -34,12 +34,12 @@ These routes use **clarion_postgres** for marketing analytics data:
 
 | Route File | Purpose | Tables Used |
 |------------|---------|-------------|
-| [analytics_api.py](../app/routes/analytics_api.py) | Analytics and metrics | google_ads_data, keyword_performance |
-| [data_api.py](../app/routes/data_api.py) | Marketing data queries | google_ads_data, keyword_performance, call_level_data, crm_enhancement |
-| [data_validation.py](../app/routes/data_validation.py) | Data quality checks | google_ads_data, keyword_performance |
-| [database_explorer.py](../app/routes/database_explorer.py) | Database exploration UI | google_ads_data, keyword_performance, call_level_data, crm_enhancement |
-| [ml_api.py](../app/routes/ml_api.py) | Machine learning predictions | google_ads_data, keyword_performance |
-| [llm_api.py](../app/routes/llm_api.py) | AI-powered insights | google_ads_data, keyword_performance, call_level_data, crm_enhancement |
+| [analytics_api.py](../app/routes/analytics_api.py) | Analytics and metrics | ad_group_performance, keyword_performance |
+| [data_api.py](../app/routes/data_api.py) | Marketing data queries | ad_group_performance, keyword_performance, call_level_data, crm_enhancement |
+| [data_validation.py](../app/routes/data_validation.py) | Data quality checks | ad_group_performance, keyword_performance |
+| [database_explorer.py](../app/routes/database_explorer.py) | Database exploration UI | ad_group_performance, keyword_performance, call_level_data, crm_enhancement |
+| [ml_api.py](../app/routes/ml_api.py) | Machine learning predictions | ad_group_performance, keyword_performance |
+| [llm_api.py](../app/routes/llm_api.py) | AI-powered insights | ad_group_performance, keyword_performance, call_level_data, crm_enhancement |
 
 **Endpoints include:**
 - `GET /analytics/*` - Analytics dashboards
@@ -73,7 +73,7 @@ async def save_insight(
     user: User = Depends(get_current_active_user)
 ):
     # Query marketing data from clarion_postgres
-    campaigns = marketing_db.query(GoogleAdsData).all()
+    campaigns = marketing_db.query(AdGroupPerformance).all()
 
     # Save conversation to clearpath_app_db
     conversation = Conversation(user_id=user.id, title="...")
@@ -102,7 +102,7 @@ from app.db.session import get_marketing_db
 
 @router.get("/endpoint")
 async def my_endpoint(db: Session = Depends(get_marketing_db)):
-    # Access: google_ads_data, keyword_performance,
+    # Access: ad_group_performance, keyword_performance,
     # call_level_data, crm_enhancement
     pass
 ```

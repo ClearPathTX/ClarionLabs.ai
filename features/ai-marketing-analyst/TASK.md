@@ -13,7 +13,7 @@
 2. ✅ **Task 1.2** - Removed all campaign_performance table references (backend)
 3. ✅ **Task 1.3** - Removed all conversion_actions table references (backend)
 4. ✅ **Task 2.1** - Increased keyword limit from 100 → 500
-5. ✅ **Task 2.3** - Fixed facility matcher to use google_ads_data (was querying empty table!)
+5. ✅ **Task 2.3** - Fixed facility matcher to use ad_group_performance (was querying empty table!)
 6. ✅ **Task 2.4** - Verified date range parser (working correctly - inclusive dates)
 7. ✅ **Task 2.5** - Verified campaign aggregation (all fixes working - data now accurate!)
 8. ✅ **Task 2.6** - Added comprehensive database query logging
@@ -28,7 +28,7 @@
 - Result: 0 campaigns loaded, no matches found
 - AI couldn't match facility names, returned empty/wrong data
 
-**Fix Applied:** Updated facility_matcher.py to use `google_ads_data` table
+**Fix Applied:** Updated facility_matcher.py to use `ad_group_performance` table
 
 **Test Results (Wellness Haven Oct 14-21):**
 - ✅ Impressions: 2,517 (CORRECT!)
@@ -42,7 +42,7 @@
 - ✅ **ROAS calculations now accurate** (using CPC × Clicks instead of cost_per_conversion)
 - ✅ **30-50% faster queries** (no more querying empty tables)
 - ✅ **5x more keyword data** for AI analysis (500 vs 100 keywords)
-- ✅ **Clean architecture** (only 4 active tables: google_ads_data, keyword_performance, call_level_data, crm_enhancement)
+- ✅ **Clean architecture** (only 4 active tables: ad_group_performance, keyword_performance, call_level_data, crm_enhancement)
 
 ### 🎉 ALL TASKS COMPLETED!
 
@@ -51,7 +51,7 @@
 ### 📝 Files Modified:
 1. `app/llm/data_fetcher.py` - Major refactoring + logging (backend)
 2. `app/llm/insights_generator.py` - Updated references + logging (backend)
-3. `app/llm/facility_matcher.py` - Fixed to use GoogleAdsData (backend)
+3. `app/llm/facility_matcher.py` - Fixed to use AdGroupPerformance (backend)
 4. `app/llm/prompts.py` - 🔥 **ANTI-HALLUCINATION SYSTEM PROMPT** (backend)
 5. `app/llm/llm_service.py` - 🔥 **STRUCTURED METRICS FORMATTING** (backend)
 6. `app/llm/query_parser.py` - Excluded command words from facility matching (backend)
@@ -88,7 +88,7 @@ We are **IGNORING** these tables (they're empty and won't be used):
 
 | Table Name | Rows | Purpose | Status |
 |------------|------|---------|--------|
-| `google_ads_data` | 360 | Campaign & ad group metrics | ✅ Primary source for campaign data |
+| `ad_group_performance` | 360 | Campaign & ad group metrics | ✅ Primary source for campaign data |
 | `keyword_performance` | 27,339 | Keyword quality scores, performance | ✅ Working |
 | `call_level_data` | 458 | Call tracking, demographics | ✅ Working |
 | `crm_enhancement` | 237 | Leads, VOB, admissions | ✅ Working |
@@ -113,8 +113,8 @@ campaigns_dict[cid]['cost'] += float(row.cost_per_conversion) if row.cost_per_co
 ```python
 # Calculate cost from average CPC and clicks (FIXED: was incorrectly using cost_per_conversion)
 row_cost = 0.0
-if row.average_cost_per_click and row.clicks:
-    row_cost = float(row.average_cost_per_click) * int(row.clicks)
+if row.average_cpc and row.clicks:
+    row_cost = float(row.average_cpc) * int(row.clicks)
 campaigns_dict[cid]['cost'] += row_cost
 ```
 
@@ -125,10 +125,10 @@ campaigns_dict[cid]['cost'] += row_cost
 - Users get incorrect cost per admission metrics
 
 **Solution:**
-The `google_ads_data` table doesn't have a direct `cost` column. We need to calculate it:
+The `ad_group_performance` table doesn't have a direct `cost` column. We need to calculate it:
 ```python
 # Option 1: Calculate from CPC and clicks (most accurate)
-cost = float(row.average_cost_per_click) * int(row.clicks) if row.average_cost_per_click and row.clicks else 0
+cost = float(row.average_cpc) * int(row.clicks) if row.average_cpc and row.clicks else 0
 campaigns_dict[cid]['cost'] += cost
 
 # Option 2: Calculate from cost per conversion and conversions
@@ -155,19 +155,19 @@ campaigns_dict[cid]['cost'] += cost
 **Changes Made:**
 - ✅ Removed `CampaignPerformance` and `ConversionAction` from imports
 - ✅ Updated docstring to reflect 4 active tables only
-- ✅ Updated `_determine_tables_needed()` to use `google_ads_data` instead of `campaign_performance`
-- ✅ Renamed `fetch_campaign_performance()` → `fetch_google_ads_data()`
+- ✅ Updated `_determine_tables_needed()` to use `ad_group_performance` instead of `campaign_performance`
+- ✅ Renamed `fetch_campaign_performance()` → `fetch_ad_group_performance()`
 - ✅ Removed all fallback logic (no longer needed)
 - ✅ Deleted `fetch_conversion_actions()` method entirely
-- ✅ Updated `fetch_comprehensive_data()` to call `fetch_google_ads_data()`
-- ✅ Updated `_calculate_comprehensive_summary()` to use `google_ads_data` key
+- ✅ Updated `fetch_comprehensive_data()` to call `fetch_ad_group_performance()`
+- ✅ Updated `_calculate_comprehensive_summary()` to use `ad_group_performance` key
 - ✅ Updated `insights_generator.py` references (lines 242, 300)
 
 **Problem:**
 The code currently:
 1. Tries to query `campaign_performance` (empty table)
 2. Realizes it's empty
-3. Falls back to `google_ads_data`
+3. Falls back to `ad_group_performance`
 
 This adds unnecessary database round trips and complexity.
 
@@ -179,7 +179,7 @@ This adds unnecessary database round trips and complexity.
 from app.models.sqlalchemy_models import (
     CampaignPerformance,  # ❌ DELETE
     KeywordPerformance,
-    GoogleAdsData,
+    AdGroupPerformance,
     CallLevelData,
     CRMEnhancement,
     ConversionAction  # ❌ DELETE
@@ -188,7 +188,7 @@ from app.models.sqlalchemy_models import (
 # KEEP ONLY:
 from app.models.sqlalchemy_models import (
     KeywordPerformance,
-    GoogleAdsData,
+    AdGroupPerformance,
     CallLevelData,
     CRMEnhancement
 )
@@ -199,34 +199,34 @@ from app.models.sqlalchemy_models import (
 def _determine_tables_needed(self, metrics_focus: List[str]) -> List[str]:
     if not metrics_focus:
         # Default: query only active tables
-        return ['google_ads_data', 'keyword_performance', 'call_data', 'crm_data']  # ✅ FIXED
+        return ['ad_group_performance', 'keyword_performance', 'call_data', 'crm_data']  # ✅ FIXED
 
     # ... rest of logic
     # Remove 'campaign_performance' and 'conversion_actions' from all mappings
 ```
 
-#### Location 3: Rename fetch_campaign_performance → fetch_google_ads_data (Line 137)
+#### Location 3: Rename fetch_campaign_performance → fetch_ad_group_performance (Line 137)
 ```python
 # CHANGE:
 async def fetch_campaign_performance(...)  # ❌ OLD NAME
 
 # TO:
-async def fetch_google_ads_data(...)  # ✅ NEW NAME
+async def fetch_ad_group_performance(...)  # ✅ NEW NAME
 ```
 
 #### Location 4: Remove fallback logic (Line 143-159)
 ```python
 # DELETE ENTIRE FALLBACK SECTION:
-# If campaign_performance is empty, fall back to google_ads_data
+# If campaign_performance is empty, fall back to ad_group_performance
 if not campaigns:
-    logger.warning("campaign_performance table empty, falling back to google_ads_data")
-    return await self._fetch_from_google_ads_data(campaign_ids, start_date, end_date)
+    logger.warning("campaign_performance table empty, falling back to ad_group_performance")
+    return await self._fetch_from_ad_group_performance(campaign_ids, start_date, end_date)
 ```
 
-#### Location 5: Delete _fetch_from_google_ads_data method (Line 187-254)
+#### Location 5: Delete _fetch_from_ad_group_performance method (Line 187-254)
 ```python
 # DELETE THIS ENTIRE METHOD - it becomes the main method
-async def _fetch_from_google_ads_data(...):  # ❌ DELETE ENTIRE FUNCTION
+async def _fetch_from_ad_group_performance(...):  # ❌ DELETE ENTIRE FUNCTION
 ```
 
 #### Location 6: Update comprehensive data fetch (Line 70)
@@ -236,8 +236,8 @@ if 'campaign_performance' in tables_needed:
     result['campaign_performance'] = await self.fetch_campaign_performance(...)
 
 # TO:
-if 'google_ads_data' in tables_needed:
-    result['google_ads_data'] = await self.fetch_google_ads_data(...)
+if 'ad_group_performance' in tables_needed:
+    result['ad_group_performance'] = await self.fetch_ad_group_performance(...)
 ```
 
 #### Location 7: Update summary calculations (Line 483)
@@ -246,7 +246,7 @@ if 'google_ads_data' in tables_needed:
 if 'campaign_performance' in data and data['campaign_performance']:
 
 # TO:
-if 'google_ads_data' in data and data['google_ads_data']:
+if 'ad_group_performance' in data and data['ad_group_performance']:
 ```
 
 ---
@@ -414,7 +414,7 @@ After testing with actual database queries, we discovered the AI Marketing Analy
 **Status:** ✅ **COMPLETED** - October 29, 2025
 
 **Problem:**
-The facility matcher was querying `CampaignPerformance` table (empty!) instead of `GoogleAdsData`.
+The facility matcher was querying `CampaignPerformance` table (empty!) instead of `AdGroupPerformance`.
 - Result: **0 campaigns loaded**, no matches found
 - AI couldn't match "Wellness Haven" to any campaign
 
@@ -422,8 +422,8 @@ The facility matcher was querying `CampaignPerformance` table (empty!) instead o
 We removed `campaign_performance` from data_fetcher but forgot to update facility_matcher!
 
 **Fix Applied:**
-- Line 13: Changed import from `CampaignPerformance` → `GoogleAdsData`
-- Lines 76-79: Changed query to use `GoogleAdsData` table
+- Line 13: Changed import from `CampaignPerformance` → `AdGroupPerformance`
+- Lines 76-79: Changed query to use `AdGroupPerformance` table
 
 **Test Results:**
 ✅ Loads 4 unique campaigns (correct!)
@@ -536,8 +536,8 @@ But the AI's text response shows completely different numbers!
 Added comprehensive logging to track all database queries and results:
 
 ```python
-# In data_fetcher.py - fetch_google_ads_data():
-logger.info(f"Fetching google_ads_data:")
+# In data_fetcher.py - fetch_ad_group_performance():
+logger.info(f"Fetching ad_group_performance:")
 logger.info(f"  Campaign IDs: {campaign_ids}")
 logger.info(f"  Date range: {start_date} to {end_date}")
 logger.info(f"  Query: {query}")
@@ -614,7 +614,7 @@ Enhanced Data Fetcher - All Tables
 Intelligently fetches data from all 6 database tables based on query context:
 1. CampaignPerformance - Campaign metrics, ROAS, conversions  # ❌ NOT USED
 2. KeywordPerformance - Keyword quality scores, bids, performance
-3. GoogleAdsData - Ad group level data
+3. AdGroupPerformance - Ad group level data
 4. CallLevelData - Call tracking, transcripts, demographics
 5. CRMEnhancement - Lead status, admissions, VOB verification
 6. ConversionAction - Conversion tracking by action type  # ❌ NOT USED
@@ -627,7 +627,7 @@ Intelligently fetches data from all 6 database tables based on query context:
 Enhanced Data Fetcher - Active Tables Only
 
 Intelligently fetches data from 4 active database tables based on query context:
-1. GoogleAdsData - Campaign & ad group metrics, ROAS, conversions
+1. AdGroupPerformance - Campaign & ad group metrics, ROAS, conversions
 2. KeywordPerformance - Keyword quality scores, bids, performance
 3. CallLevelData - Call tracking, transcripts, demographics
 4. CRMEnhancement - Lead status, admissions, VOB verification
@@ -647,7 +647,7 @@ as they contain no data.
 **Changes Needed:**
 
 1. Update import statement (Line 10) - remove CampaignPerformance, ConversionAction
-2. Update _fetch_campaign_data method (Line 421) - query google_ads_data directly
+2. Update _fetch_campaign_data method (Line 421) - query ad_group_performance directly
 3. Remove fallback logic
 4. Update error messages to reflect correct table names
 
@@ -676,7 +676,7 @@ You have access to Google Ads data including:
 - Call tracking data (duration, outcomes, demographics)
 - CRM data (lead status, VOB verification, admission rates)
 
-Note: Data is sourced from google_ads_data, keyword_performance, call_level_data,
+Note: Data is sourced from ad_group_performance, keyword_performance, call_level_data,
 and crm_enhancement tables only.
 ```
 
@@ -689,7 +689,7 @@ and crm_enhancement tables only.
 **New File:** `app/llm/tests/test_data_fetcher.py`
 
 **Tests Needed:**
-- ✅ Test google_ads_data query with campaign_ids filter
+- ✅ Test ad_group_performance query with campaign_ids filter
 - ✅ Test cost calculation accuracy
 - ✅ Test keyword limit of 500
 - ✅ Test date range filtering
@@ -711,7 +711,7 @@ and crm_enhancement tables only.
    }
    ```
    **Expected:**
-   - ✅ Should query google_ads_data directly
+   - ✅ Should query ad_group_performance directly
    - ✅ Cost should be calculated correctly (CPC × Clicks)
    - ✅ ROAS should match Google Ads dashboard
 
@@ -736,7 +736,7 @@ and crm_enhancement tables only.
    }
    ```
    **Expected:**
-   - ✅ Should join google_ads_data + crm_enhancement
+   - ✅ Should join ad_group_performance + crm_enhancement
    - ✅ Should calculate: admissions / clicks ratio
    - ✅ Should include call data if available
 
@@ -873,8 +873,8 @@ curl -X POST http://127.0.0.1:8000/llm/analyze/keywords \
 ## ⚠️ Known Limitations After Fixes
 
 1. **Missing Cost Column:**
-   - `google_ads_data` doesn't have direct cost column
-   - We calculate: `cost = average_cost_per_click × clicks`
+   - `ad_group_performance` doesn't have direct cost column
+   - We calculate: `cost = average_cpc × clicks`
    - Slightly less accurate than direct cost_micros from campaign_performance
    - **Acceptable tradeoff** since campaign_performance is empty
 

@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv(override=True)
 
 from app.db.session import SessionLocal
-from app.models.sqlalchemy_models import GoogleAdsData
+from app.models.sqlalchemy_models import AdGroupPerformance
 from sqlalchemy import func, desc
 
 def test_ad_group_questions():
@@ -21,9 +21,9 @@ def test_ad_group_questions():
 
     # Test 1: Which ad group has the most clicks?
     result = db.query(
-        GoogleAdsData.ad_group_name,
-        func.sum(GoogleAdsData.clicks).label('total_clicks')
-    ).group_by(GoogleAdsData.ad_group_name)\
+        AdGroupPerformance.ad_group_name,
+        func.sum(AdGroupPerformance.clicks).label('total_clicks')
+    ).group_by(AdGroupPerformance.ad_group_name)\
      .order_by(desc('total_clicks'))\
      .first()
 
@@ -33,10 +33,10 @@ def test_ad_group_questions():
 
     # Test 2: Which ad group has the best CTR?
     result = db.query(
-        GoogleAdsData.ad_group_name,
-        func.avg(GoogleAdsData.click_through_rate).label('avg_ctr')
-    ).filter(GoogleAdsData.click_through_rate.isnot(None))\
-     .group_by(GoogleAdsData.ad_group_name)\
+        AdGroupPerformance.ad_group_name,
+        func.avg(AdGroupPerformance.click_through_rate).label('avg_ctr')
+    ).filter(AdGroupPerformance.click_through_rate.isnot(None))\
+     .group_by(AdGroupPerformance.ad_group_name)\
      .order_by(desc('avg_ctr'))\
      .first()
 
@@ -46,11 +46,11 @@ def test_ad_group_questions():
 
     # Test 3: Which ad group has the best CPA?
     result = db.query(
-        GoogleAdsData.ad_group_name,
-        func.avg(GoogleAdsData.cost_per_conversion).label('avg_cpa')
-    ).filter(GoogleAdsData.cost_per_conversion.isnot(None))\
-     .filter(GoogleAdsData.cost_per_conversion > 0)\
-     .group_by(GoogleAdsData.ad_group_name)\
+        AdGroupPerformance.ad_group_name,
+        func.avg(AdGroupPerformance.cost_per_conversion).label('avg_cpa')
+    ).filter(AdGroupPerformance.cost_per_conversion.isnot(None))\
+     .filter(AdGroupPerformance.cost_per_conversion > 0)\
+     .group_by(AdGroupPerformance.ad_group_name)\
      .order_by('avg_cpa')\
      .first()
 
@@ -60,9 +60,9 @@ def test_ad_group_questions():
 
     # Test 4: Total conversions by ad group
     results = db.query(
-        GoogleAdsData.ad_group_name,
-        func.sum(GoogleAdsData.conversions).label('total_conversions')
-    ).group_by(GoogleAdsData.ad_group_name)\
+        AdGroupPerformance.ad_group_name,
+        func.sum(AdGroupPerformance.conversions).label('total_conversions')
+    ).group_by(AdGroupPerformance.ad_group_name)\
      .order_by(desc('total_conversions'))\
      .limit(3)\
      .all()
@@ -74,9 +74,9 @@ def test_ad_group_questions():
 
     # Test 5: Ad groups with low impressions
     results = db.query(
-        GoogleAdsData.ad_group_name,
-        func.sum(GoogleAdsData.impressions).label('total_impressions')
-    ).group_by(GoogleAdsData.ad_group_name)\
+        AdGroupPerformance.ad_group_name,
+        func.sum(AdGroupPerformance.impressions).label('total_impressions')
+    ).group_by(AdGroupPerformance.ad_group_name)\
      .order_by('total_impressions')\
      .limit(3)\
      .all()
@@ -90,7 +90,7 @@ def test_ad_group_questions():
 
     print("=" * 100)
     print("✅ CHATBOT CAN ANSWER AD GROUP QUESTIONS!")
-    print("The google_ads_data table contains all necessary ad group metrics.")
+    print("The ad_group_performance table contains all necessary ad group metrics.")
     print("=" * 100)
 
 if __name__ == "__main__":

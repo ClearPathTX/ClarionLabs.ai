@@ -10,7 +10,7 @@ Build an end-to-end ML system that predicts conversion probability for keywords 
 ### Data Source:
 **AWS PostgreSQL Database: `clarion_postgres`**
 - All data already exists in the database (no external API integrations needed)
-- Tables: `keyword_performance` (27,339 rows), `call_level_data` (458 rows), `crm_enhancement` (237 rows), `google_ads_data` (360 rows)
+- Tables: `keyword_performance` (27,339 rows), `call_level_data` (458 rows), `crm_enhancement` (237 rows), `ad_group_performance` (360 rows)
 - 90+ days of historical data available
 
 ### Tasks:
@@ -26,7 +26,7 @@ Build an end-to-end ML system that predicts conversion probability for keywords 
   - Identify temporal coverage (date ranges)
 
 - [ ] **Create unified dataset**
-  - Join tables: `keyword_performance` + `call_level_data` + `crm_enhancement` + `google_ads_data`
+  - Join tables: `keyword_performance` + `call_level_data` + `crm_enhancement` + `ad_group_performance`
   - Define conversion target variable from CRM and call outcomes
   - Create master dataset query/view
   - Save as training-ready format

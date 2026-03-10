@@ -76,7 +76,7 @@ Extend the existing Claude-powered AI Analyst to analyze Meta (Facebook/Instagra
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                 ENHANCED DATA FETCHER                                     │
 │  ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐             │
-│  │ google_ads_data │ │keyword_performance│ │search_term_perf │             │
+│  │ ad_group_performance │ │keyword_performance│ │search_term_perf │             │
 │  └────────┬────────┘ └────────┬────────┘ └────────┬────────┘             │
 │           └──────────────────┼──────────────────┘                        │
 │                              ▼                                            │
@@ -143,7 +143,7 @@ Extend the existing Claude-powered AI Analyst to analyze Meta (Facebook/Instagra
 │               MULTI-PLATFORM DATA FETCHER                                 │
 │                                                                           │
 │  ┌─────────────── GOOGLE ADS ───────────────┐                            │
-│  │ google_ads_data │ keyword_perf │ calls   │                            │
+│  │ ad_group_performance │ keyword_perf │ calls   │                            │
 │  └──────────────────────────────────────────┘                            │
 │                        +                                                  │
 │  ┌─────────────── META ADS ─────────────────┐                            │

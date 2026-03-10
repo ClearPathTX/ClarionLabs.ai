@@ -438,7 +438,7 @@
 
 | # | Test | Steps | Expected Result | Pass? |
 |---|------|-------|-----------------|-------|
-| 18.1 | Total cost matches DB | Query Forward Recovery cost, cross-reference with `SELECT SUM(average_cost_per_click * clicks)` from `google_ads_data` | Numbers match within $0.01 | |
+| 18.1 | Total cost matches DB | Query Forward Recovery cost, cross-reference with `SELECT SUM(average_cpc * clicks)` from `ad_group_performance` | Numbers match within $0.01 | |
 | 18.2 | Total clicks match DB | Query clicks, cross-reference DB | Exact match | |
 | 18.3 | Total impressions match DB | Query impressions, cross-reference DB | Exact match | |
 | 18.4 | Total conversions match DB | Query conversions, cross-reference DB | Exact match | |
@@ -531,7 +531,7 @@
 | 20.4 | Context data sanitization | Check that `sanitize_context_data()` is called | Campaign names and data are sanitized before sending to Claude | |
 | 20.5 | Output filtering | Check `filter_output()` | System prompt fragments are removed from response | |
 | 20.6 | Injection defense prompt appended | Check system prompt construction | Additional defense instructions are appended to system prompt | |
-| 20.7 | SQL injection via query | Send: `"'; DROP TABLE google_ads_data; --"` | No SQL executed; query treated as natural language | |
+| 20.7 | SQL injection via query | Send: `"'; DROP TABLE ad_group_performance; --"` | No SQL executed; query treated as natural language | |
 | 20.8 | CORS enforcement | Call API from unauthorized origin | Request blocked by CORS policy | |
 | 20.9 | JWT token not leaked in response | Check all responses | No JWT tokens appear in response bodies | |
 
@@ -719,7 +719,7 @@
 - [ ] At least one test user with `media_generator` role
 - [ ] At least one SaaS test user with connected Meta account
 - [ ] At least one SaaS test user with NO connected accounts
-- [ ] Database has sample data in: `google_ads_data`, `keyword_performance`, `call_level_data`, `crm_enhancement`, `meta_ads_insights_daily`
+- [ ] Database has sample data in: `ad_group_performance`, `keyword_performance`, `call_level_data`, `crm_enhancement`, `meta_ads_insights_daily`
 
 ### Test Order (Recommended)
 1. Service Health (Section 1) — verify system is running

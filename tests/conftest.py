@@ -56,7 +56,7 @@ from app.models.sqlalchemy_models import (
     User, Organization, OrganizationMember, RevokedToken,
     Conversation, Message, Notification, CampaignAlert,
     UserEmailPreference, MessageTemplate, LLMTokenUsage,
-    GoogleAdsData, FacilityService,
+    AdGroupPerformance, FacilityService,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.core.security import create_access_token, get_password_hash
@@ -71,7 +71,7 @@ _TEST_TABLES = [
     RevokedToken.__table__,
     OrganizationMember.__table__,
     FacilityService.__table__,
-    GoogleAdsData.__table__,
+    AdGroupPerformance.__table__,
     CampaignAlert.__table__,
     UserEmailPreference.__table__,
     Conversation.__table__,

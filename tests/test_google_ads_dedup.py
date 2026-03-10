@@ -1,5 +1,5 @@
 """
-Tests for task 86e03jx1y — google_ads_data deduplication.
+Tests for task 86e03jx1y — ad_group_performance deduplication.
 
 Covers:
   1. Migration logic: DELETE keeps lowest-id row per (campaign_id, ad_group_id, date)
@@ -56,7 +56,7 @@ from sqlalchemy.orm import sessionmaker
 # In-memory SQLite DB for migration + task logic tests
 # ---------------------------------------------------------------------------
 _TEST_DDL = """
-CREATE TABLE IF NOT EXISTS google_ads_data (
+CREATE TABLE IF NOT EXISTS ad_group_performance (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     campaign_id INTEGER NOT NULL,
     ad_group_id INTEGER NOT NULL,
@@ -67,10 +67,10 @@ CREATE TABLE IF NOT EXISTS google_ads_data (
 """
 
 _DEDUP_SQL = """
-DELETE FROM google_ads_data
+DELETE FROM ad_group_performance
 WHERE id NOT IN (
     SELECT MIN(id)
-    FROM google_ads_data
+    FROM ad_group_performance
     GROUP BY campaign_id, ad_group_id, date
 )
 """
@@ -89,7 +89,7 @@ def _insert_rows(conn, rows):
     for r in rows:
         conn.execute(
             sa.text(
-                "INSERT INTO google_ads_data "
+                "INSERT INTO ad_group_performance "
                 "(campaign_id, ad_group_id, date, clicks, impressions) "
                 "VALUES (:c, :a, :d, :cl, :im)"
             ),
@@ -99,7 +99,7 @@ def _insert_rows(conn, rows):
 
 
 def _count_rows(conn):
-    return conn.execute(sa.text("SELECT COUNT(*) FROM google_ads_data")).scalar()
+    return conn.execute(sa.text("SELECT COUNT(*) FROM ad_group_performance")).scalar()
 
 
 # ===========================================================================
@@ -134,7 +134,7 @@ class TestDedupMigrationSQL:
             conn.execute(sa.text(_DEDUP_SQL))
             conn.commit()
             rows = conn.execute(
-                sa.text("SELECT id, campaign_id, ad_group_id FROM google_ads_data")
+                sa.text("SELECT id, campaign_id, ad_group_id FROM ad_group_performance")
             ).fetchall()
         assert len(rows) == 1
         assert rows[0].id == 1

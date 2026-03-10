@@ -130,7 +130,7 @@ Central job processing engine:
 
 | Platform | Service | Data Types |
 |----------|---------|------------|
-| `google_ads` | `SaaSGoogleAdsDataPullService.run_full_data_pull()` | 10 types: campaigns, ad groups, ads, geo, search terms, audiences, conversion actions, keywords, change events, change status |
+| `google_ads` | `SaaSAdGroupPerformancePullService.run_full_data_pull()` | 10 types: campaigns, ad groups, ads, geo, search terms, audiences, conversion actions, keywords, change events, change status |
 | `ga4` | `SaaSGA4DataPullService.run_full_data_pull()` | GA4 reporting data for all active properties |
 | `ctm` | `SaasCTMDataPullService.pull_calls()` | Call records with caller info, duration, source, tracking data |
 | `salesforce` | `SaaSSalesforceDataPullService.run_full_data_pull()` | All sync-enabled SF objects (Leads, Contacts, Opportunities, etc.) |

@@ -13,7 +13,7 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User,
     CRMEnhancement,
-    GoogleAdsData,
+    AdGroupPerformance,
     CallLevelData,
     CampaignPerformance,
     KeywordPerformance
@@ -309,13 +309,13 @@ async def get_facilities(
             logger.debug(f"Facilities cache hit for key: {cache_key}")
             return cached_result
 
-        # Get unique campaign names from google_ads_data
+        # Get unique campaign names from ad_group_performance
         facilities = apply_org_filter(
             db.query(
-                GoogleAdsData.campaign_name,
-                GoogleAdsData.campaign_id
+                AdGroupPerformance.campaign_name,
+                AdGroupPerformance.campaign_id
             ),
-            GoogleAdsData,
+            AdGroupPerformance,
             ctx.org_id,
         ).distinct().all()
 
@@ -476,16 +476,16 @@ async def get_kpis(
         camp_both_query = add_campaign_filter(camp_both_query, CampaignPerformance)
         camp_result = camp_both_query.first()
 
-        # Consolidated GoogleAdsData: both periods in one query (clicks fallback)
+        # Consolidated AdGroupPerformance: both periods in one query (clicks fallback)
         ads_both_query = db.query(
-            func.sum(case((GoogleAdsData.date >= start_date, GoogleAdsData.clicks), else_=0)).label('current_clicks'),
-            func.sum(case((GoogleAdsData.date < start_date, GoogleAdsData.clicks), else_=0)).label('prev_clicks'),
+            func.sum(case((AdGroupPerformance.date >= start_date, AdGroupPerformance.clicks), else_=0)).label('current_clicks'),
+            func.sum(case((AdGroupPerformance.date < start_date, AdGroupPerformance.clicks), else_=0)).label('prev_clicks'),
         ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
-            GoogleAdsData.date >= prev_start_date,
-            GoogleAdsData.date <= end_date,
+            AdGroupPerformance.organization_id == ctx.org_id,
+            AdGroupPerformance.date >= prev_start_date,
+            AdGroupPerformance.date <= end_date,
         )
-        ads_both_query = add_campaign_filter(ads_both_query, GoogleAdsData)
+        ads_both_query = add_campaign_filter(ads_both_query, AdGroupPerformance)
         ads_result = ads_both_query.first()
 
         # Calculate metrics using correct formula: total_spend / total_conversions
@@ -500,7 +500,7 @@ async def get_kpis(
         roas = float(camp_result.current_roas or 0) if camp_result else 0
         roas_prev = float(camp_result.prev_roas or 0) if camp_result else 0
 
-        # Clicks: prefer CampaignPerformance, fall back to GoogleAdsData
+        # Clicks: prefer CampaignPerformance, fall back to AdGroupPerformance
         total_clicks_current = int(camp_result.current_clicks or 0) if camp_result and camp_result.current_clicks else int(ads_result.current_clicks or 0) if ads_result else 0
         click_to_lead_rate_current = (leads_current / total_clicks_current * 100) if total_clicks_current > 0 else 0.0
 
@@ -559,17 +559,17 @@ async def get_kpis(
 
         camp_by_day = {row.day: row for row in camp_trend_rows}
 
-        # Also keep GoogleAdsData trend for clicks fallback
+        # Also keep AdGroupPerformance trend for clicks fallback
         ads_trend_query = db.query(
-            cast(GoogleAdsData.date, Date).label('day'),
-            func.sum(GoogleAdsData.clicks).label('clicks'),
+            cast(AdGroupPerformance.date, Date).label('day'),
+            func.sum(AdGroupPerformance.clicks).label('clicks'),
         ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
-            GoogleAdsData.date >= trend_start,
-            GoogleAdsData.date < end_date,
+            AdGroupPerformance.organization_id == ctx.org_id,
+            AdGroupPerformance.date >= trend_start,
+            AdGroupPerformance.date < end_date,
         )
-        ads_trend_query = add_campaign_filter(ads_trend_query, GoogleAdsData)
-        ads_trend_rows = ads_trend_query.group_by(cast(GoogleAdsData.date, Date)).all()
+        ads_trend_query = add_campaign_filter(ads_trend_query, AdGroupPerformance)
+        ads_trend_rows = ads_trend_query.group_by(cast(AdGroupPerformance.date, Date)).all()
         ads_by_day = {row.day: row for row in ads_trend_rows}
 
         trends['cost_per_conversion'] = []
@@ -695,7 +695,7 @@ async def get_campaigns(
             end_date = (datetime.now() - timedelta(days=1)).replace(hour=23, minute=59, second=59, microsecond=999999)
             start_date = (end_date - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Aggregate from CampaignPerformance (more comprehensive than GoogleAdsData)
+        # Aggregate from CampaignPerformance (more comprehensive than AdGroupPerformance)
         query = db.query(
             CampaignPerformance.campaign_id,
             func.max(CampaignPerformance.campaign_name).label('campaign_name'),
@@ -808,20 +808,20 @@ async def get_timeseries(
 
         # Query aggregated by date
         query = db.query(
-            func.date(GoogleAdsData.date).label('date'),
-            func.sum(GoogleAdsData.clicks).label('clicks'),
-            func.sum(GoogleAdsData.conversions).label('conversions'),
-            func.sum(GoogleAdsData.impressions).label('impressions')
+            func.date(AdGroupPerformance.date).label('date'),
+            func.sum(AdGroupPerformance.clicks).label('clicks'),
+            func.sum(AdGroupPerformance.conversions).label('conversions'),
+            func.sum(AdGroupPerformance.impressions).label('impressions')
         ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
-            GoogleAdsData.date >= start_date,
-            GoogleAdsData.date <= end_date
+            AdGroupPerformance.organization_id == ctx.org_id,
+            AdGroupPerformance.date >= start_date,
+            AdGroupPerformance.date <= end_date
         )
 
         if campaign_id_list:
-            query = query.filter(GoogleAdsData.campaign_id.in_(campaign_id_list))
+            query = query.filter(AdGroupPerformance.campaign_id.in_(campaign_id_list))
 
-        query = query.group_by(func.date(GoogleAdsData.date)).order_by(func.date(GoogleAdsData.date))
+        query = query.group_by(func.date(AdGroupPerformance.date)).order_by(func.date(AdGroupPerformance.date))
 
         results = query.all()
 
@@ -839,13 +839,13 @@ async def get_timeseries(
         cost_query = cost_query.group_by(func.date(KeywordPerformance.date))
         cost_rows = cost_query.all()
 
-        # Index by date string for O(1) lookup (matches row.date format from GoogleAdsData query)
+        # Index by date string for O(1) lookup (matches row.date format from AdGroupPerformance query)
         cost_by_date = {}
         for crow in cost_rows:
             key = crow.cost_date.isoformat() if isinstance(crow.cost_date, date) else str(crow.cost_date)
             cost_by_date[key] = float(crow.total_cost_micros or 0) / 1_000_000
 
-        # Merge GoogleAdsData metrics with KeywordPerformance cost
+        # Merge AdGroupPerformance metrics with KeywordPerformance cost
         timeseries = []
         for row in results:
             date_key = row.date.isoformat() if isinstance(row.date, date) else str(row.date)
@@ -895,17 +895,17 @@ async def get_campaign_details(
         # ============================================
         # 1. CAMPAIGN INFO
         # ============================================
-        # Try CampaignPerformance first (more comprehensive), fallback to GoogleAdsData
+        # Try CampaignPerformance first (more comprehensive), fallback to AdGroupPerformance
         campaign_data = db.query(CampaignPerformance).filter(
             CampaignPerformance.organization_id == ctx.org_id,
             CampaignPerformance.campaign_id == campaign_id
         ).first()
 
         if not campaign_data:
-            # Fallback to GoogleAdsData for older campaigns
-            campaign_data = db.query(GoogleAdsData).filter(
-                GoogleAdsData.organization_id == ctx.org_id,
-                GoogleAdsData.campaign_id == campaign_id
+            # Fallback to AdGroupPerformance for older campaigns
+            campaign_data = db.query(AdGroupPerformance).filter(
+                AdGroupPerformance.organization_id == ctx.org_id,
+                AdGroupPerformance.campaign_id == campaign_id
             ).first()
 
         if not campaign_data:
@@ -925,7 +925,7 @@ async def get_campaign_details(
         # ============================================
         # 2. CAMPAIGN KPIs
         # ============================================
-        # Use CampaignPerformance for metrics (more comprehensive than GoogleAdsData)
+        # Use CampaignPerformance for metrics (more comprehensive than AdGroupPerformance)
         ads_query = db.query(
             func.sum(CampaignPerformance.impressions).label('impressions'),
             func.sum(CampaignPerformance.clicks).label('clicks'),
@@ -1034,7 +1034,7 @@ async def get_campaign_details(
             avg_quality_score=avg_quality_score,
             conversion_rate=(total_conversions / total_clicks) if total_clicks > 0 else 0.0,
             cost_per_conversion=actual_cost_per_conversion,  # Use actual cost per conversion
-            roas=avg_roas,  # Use ROAS from GoogleAdsData
+            roas=avg_roas,  # Use ROAS from AdGroupPerformance
             lead_count=leads_count,
             vob_count=vob_count,
             admission_count=admission_count,
@@ -1351,22 +1351,22 @@ async def get_campaign_details(
         # ============================================
         time_series = []
 
-        # Get daily data from GoogleAdsData
+        # Get daily data from AdGroupPerformance
         ads_daily_query = db.query(
-            func.date(GoogleAdsData.date).label('date'),
-            func.sum(GoogleAdsData.impressions).label('impressions'),
-            func.sum(GoogleAdsData.clicks).label('clicks'),
-            func.sum(GoogleAdsData.conversions).label('conversions')
+            func.date(AdGroupPerformance.date).label('date'),
+            func.sum(AdGroupPerformance.impressions).label('impressions'),
+            func.sum(AdGroupPerformance.clicks).label('clicks'),
+            func.sum(AdGroupPerformance.conversions).label('conversions')
         ).filter(
-            GoogleAdsData.organization_id == ctx.org_id,
-            GoogleAdsData.campaign_id == campaign_id
+            AdGroupPerformance.organization_id == ctx.org_id,
+            AdGroupPerformance.campaign_id == campaign_id
         )
         if start_date and end_date:
             ads_daily_query = ads_daily_query.filter(
-                GoogleAdsData.date >= start_date,
-                GoogleAdsData.date <= end_date
+                AdGroupPerformance.date >= start_date,
+                AdGroupPerformance.date <= end_date
             )
-        ads_daily = ads_daily_query.group_by(func.date(GoogleAdsData.date)).order_by(func.date(GoogleAdsData.date)).all()
+        ads_daily = ads_daily_query.group_by(func.date(AdGroupPerformance.date)).order_by(func.date(AdGroupPerformance.date)).all()
 
         # Get accurate cost data from KeywordPerformance grouped by date (deduplicated)
         # First deduplicate by keyword/ad_group/date, then sum by date
