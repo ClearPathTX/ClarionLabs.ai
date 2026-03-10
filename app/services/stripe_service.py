@@ -21,6 +21,8 @@ from app.models.sqlalchemy_models import User, Organization, OrganizationMember,
 
 # Initialize Stripe
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY")
+# Pin to stable API version — 2026-02-25.clover removed payment_intent from Invoice
+stripe.api_version = "2024-12-18.acacia"
 
 # Configuration
 STRIPE_PRICE_ID_STANDARD = os.getenv("STRIPE_PRICE_ID_STANDARD") or os.getenv("STRIPE_PRICE_ID")
