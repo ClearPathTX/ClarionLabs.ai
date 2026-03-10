@@ -39,14 +39,20 @@ test.describe('Auto Dialer', () => {
     await authedPage.waitForLoadState('domcontentloaded');
     await authedPage.waitForTimeout(2000);
 
-    // Meta lead names from mock data
+    // Navigate to Lead Search tab where individual lead names are displayed
+    const leadSearchTab = authedPage.getByText('Lead Search').first();
+    if (await leadSearchTab.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await leadSearchTab.click();
+      await authedPage.waitForTimeout(1000);
+    }
+
+    // Meta lead names from mock data should be visible
     const alexText = authedPage.getByText('Alex Turner');
     const emilyText = authedPage.getByText('Emily Clark');
 
-    // At least one lead should be visible
     const hasAlex = await alexText.isVisible({ timeout: 5000 }).catch(() => false);
     const hasEmily = await emilyText.isVisible({ timeout: 2000 }).catch(() => false);
-    expect(hasAlex || hasEmily).toBe(true);
+    expect(hasAlex || hasEmily, 'Auto Dialer should display lead names from API').toBe(true);
   });
 
   test('buttons meet minimum touch target size on mobile', async ({ authedPage, isMobile }) => {

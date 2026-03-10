@@ -21,20 +21,23 @@ test.describe('Mobile Critical Flows', () => {
     const cardCount = await cards.count();
     expect(cardCount, 'Home page should show navigable module cards').toBeGreaterThanOrEqual(3);
 
-    // Verify cards are stacked vertically (not side by side) on mobile
-    const boxes = [];
-    for (let i = 0; i < Math.min(cardCount, 3); i++) {
-      const box = await cards.nth(i).boundingBox();
-      if (box) boxes.push(box);
-    }
+    // Verify cards are stacked vertically (not side by side) on phone-sized viewports only.
+    // Tablets (1024px+) correctly show multi-column layouts.
+    const viewport = authedPage.viewportSize();
+    if (viewport && viewport.width < 768) {
+      const boxes = [];
+      for (let i = 0; i < Math.min(cardCount, 3); i++) {
+        const box = await cards.nth(i).boundingBox();
+        if (box) boxes.push(box);
+      }
 
-    if (boxes.length >= 2) {
-      // On mobile, cards should stack — each card's top should be below the previous card's top
-      for (let i = 1; i < boxes.length; i++) {
-        expect(
-          boxes[i].y,
-          `Card ${i} should be below card ${i - 1} (stacked layout on mobile)`
-        ).toBeGreaterThan(boxes[i - 1].y);
+      if (boxes.length >= 2) {
+        for (let i = 1; i < boxes.length; i++) {
+          expect(
+            boxes[i].y,
+            `Card ${i} should be below card ${i - 1} (stacked layout on mobile)`
+          ).toBeGreaterThan(boxes[i - 1].y);
+        }
       }
     }
   });
@@ -44,9 +47,9 @@ test.describe('Mobile Critical Flows', () => {
     await authedPage.waitForLoadState('networkidle');
 
     // Home.tsx cards use onClick={() => navigate(path)} with role="button"
-    // Find a card with "Dashboard" text and tap it
+    // The dashboard module is titled "Google Analytics" in Home.tsx
     const dashboardCard = authedPage.locator('[role="button"]').filter({
-      hasText: /dashboard/i,
+      hasText: /google analytics/i,
     }).first();
 
     await expect(dashboardCard).toBeVisible({ timeout: 5000 });
@@ -142,7 +145,8 @@ test.describe('Mobile Critical Flows', () => {
 
   test('auto dialer page loads and shows leads on mobile', async ({ authedPage }) => {
     await authedPage.goto('/auto-dialer');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(3000);
 
     // Should show lead data from mock
     const hasLead =

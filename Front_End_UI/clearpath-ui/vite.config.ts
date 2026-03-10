@@ -46,7 +46,7 @@ export default defineConfig({
       '/message-templates': proxyConfig,
       '/fb-messenger': proxyConfig,
       '/device': proxyConfig,
-      '/activity': proxyConfig,
+      '/activity': spaProxyConfig,
       '/token-usage': proxyConfig,
       '/job-status': proxyConfig,
 
