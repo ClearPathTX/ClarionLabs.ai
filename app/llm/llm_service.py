@@ -5,6 +5,7 @@ Handles all interactions with Anthropic's Claude API for generating
 marketing insights, campaign analysis, and AI-powered recommendations.
 """
 
+import asyncio
 import time
 from datetime import datetime
 from typing import Optional, List, Dict, Any
@@ -59,6 +60,7 @@ class ClaudeService:
         if client is not None:
             # Dependency injection path — skip env-var config
             self.client = client
+            self.async_client = client  # Tests inject a mock; stream_insight uses async_client
             self.model = model or "claude-sonnet-4-5-20250929"
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
             self.api_key = "injected"
@@ -75,6 +77,15 @@ class ClaudeService:
                     connect=settings.LLM_CONNECT_TIMEOUT_SECONDS,
                 ),
                 max_retries=0,  # Don't retry on timeout — retries multiply wait time (25s × 3 = 75s)
+            )
+            # Async client used by stream_insight() to avoid blocking the event loop
+            self.async_client = anthropic.AsyncAnthropic(
+                api_key=self.api_key,
+                timeout=httpx.Timeout(
+                    settings.LLM_TIMEOUT_SECONDS,
+                    connect=settings.LLM_CONNECT_TIMEOUT_SECONDS,
+                ),
+                max_retries=0,
             )
             self.model = model or settings.ANTHROPIC_MODEL
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
@@ -170,7 +181,8 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                response = self.client.messages.create(
+                response = await asyncio.to_thread(
+                    self.client.messages.create,
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
@@ -327,18 +339,18 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                with self.client.messages.stream(
+                async with self.async_client.messages.stream(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
                     messages=messages
                 ) as stream:
-                    # Yield text chunks as they arrive
-                    for text in stream.text_stream:
+                    # Yield text chunks as they arrive (non-blocking)
+                    async for text in stream.text_stream:
                         yield text
 
                     # After streaming completes, get final message for token counts
-                    final_message = stream.get_final_message()
+                    final_message = await stream.get_final_message()
 
                     api_span.set_attribute("llm.input_tokens", final_message.usage.input_tokens)
                     api_span.set_attribute("llm.output_tokens", final_message.usage.output_tokens)
@@ -1466,7 +1478,6 @@ class ClaudeService:
                                 | "connection_error" | "unknown"
         """
         import httpx
-        import asyncio
 
         try:
             loop = asyncio.get_running_loop()
