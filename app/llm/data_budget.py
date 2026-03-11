@@ -315,10 +315,8 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "dialer": "rep_analysis",
         "answer_rate": "rep_analysis",
         "transfer_rate": "rep_analysis",
-        "funnel": "funnel_analysis",
         "pipeline": "funnel_analysis",
         "spend_to_admit": "funnel_analysis",
-        "cost_per_admit": "funnel_analysis",
     }
     for metric in metrics_focus:
         if metric in intent_keywords:

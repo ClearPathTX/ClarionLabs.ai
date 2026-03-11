@@ -367,6 +367,8 @@ class EnhancedDataFetcher(
             'cost_per_admit': ['admit_attribution', 'crm_data'],
             'cpa': ['campaign_performance', 'admit_attribution', 'crm_data'],
             'funnel': ['admit_attribution', 'crm_data', 'call_data'],
+            'pipeline': ['admit_attribution', 'crm_data', 'call_data'],
+            'spend_to_admit': ['admit_attribution', 'crm_data', 'call_data'],
             'roi': ['admit_attribution', 'crm_data', 'campaign_performance'],
             'attribution': ['admit_attribution', 'crm_data', 'call_data'],
             'insurance': ['crm_data'],
