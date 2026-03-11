@@ -52,13 +52,42 @@ def _prehash_password(password: str) -> bytes:
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against a hash using bcrypt with SHA-256 pre-hash"""
+    """Verify a password against a hash using bcrypt with SHA-256 pre-hash.
+
+    Falls back to legacy raw bcrypt verification for passwords hashed before
+    the pre-hash migration. Use ``password_needs_rehash()`` after a successful
+    verify to check if the stored hash should be upgraded.
+    """
+    hash_bytes = hashed_password.encode('utf-8')
     try:
-        password_bytes = _prehash_password(plain_password)
-        hash_bytes = hashed_password.encode('utf-8')
-        return bcrypt.checkpw(password_bytes, hash_bytes)
+        # Try new pre-hashed method first
+        if bcrypt.checkpw(_prehash_password(plain_password), hash_bytes):
+            return True
     except Exception as e:
-        logger.error(f"SaaS password verification error: {e}")
+        logger.error(f"SaaS password verification error (pre-hash): {e}")
+
+    try:
+        # Fall back to legacy raw bcrypt for pre-migration hashes
+        if bcrypt.checkpw(plain_password.encode('utf-8'), hash_bytes):
+            return True
+    except Exception as e:
+        logger.error(f"SaaS password verification error (legacy): {e}")
+
+    return False
+
+
+def password_needs_rehash(plain_password: str, hashed_password: str) -> bool:
+    """Check if a verified password was matched via legacy raw bcrypt.
+
+    Call this after ``verify_password()`` returns True. Returns True when the
+    stored hash is a legacy (non-pre-hashed) hash that should be upgraded.
+    """
+    try:
+        return not bcrypt.checkpw(
+            _prehash_password(plain_password),
+            hashed_password.encode('utf-8'),
+        )
+    except Exception:
         return False
 
 

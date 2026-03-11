@@ -38,6 +38,7 @@ from app.models.saas_models import SaaSRefreshToken
 from app.core.saas_security import (
     get_password_hash,
     verify_password,
+    password_needs_rehash,
     create_saas_access_token,
     create_saas_refresh_token,
     validate_refresh_token,
@@ -421,6 +422,11 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
         )
+
+    # Transparently upgrade legacy bcrypt hashes to pre-hashed bcrypt
+    if password_needs_rehash(request.password, user.hashed_password):
+        user.hashed_password = get_password_hash(request.password)
+        logger.info(f"Upgraded legacy password hash for SaaS user {user.id}")
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {request.email}")
