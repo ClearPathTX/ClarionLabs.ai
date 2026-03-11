@@ -542,6 +542,7 @@ async def compare_performance(
     try:
         logger.info(f"Performing {request.comparison_type} comparison")
 
+        _bypass_rls_for_internal_user(db, current_user)
         insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
 
         if request.comparison_type == "time_period":
