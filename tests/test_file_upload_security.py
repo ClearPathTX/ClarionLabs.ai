@@ -293,8 +293,13 @@ class TestPathTraversalFilename:
         resp = _upload(client, filename="../../../etc/cron.d/evil.png")
         assert resp.status_code == 200
         data = resp.json()
-        file_path = data["file_path"]
-        assert os.path.normpath(upload_dir) in os.path.normpath(file_path)
+        # file_path is no longer exposed in the response (Vuln-9 fix).
+        # Verify the file landed inside upload_dir by checking the only
+        # file written matches the UUID filename from the response.
+        assert "file_path" not in data, "file_path should not be in response"
+        expected = os.path.join(upload_dir, str(data["website_id"]), data["filename"])
+        assert os.path.exists(expected), \
+            f"Uploaded file not found at expected path inside upload dir: {expected}"
 
 
 # =====================================================================
@@ -526,14 +531,16 @@ class TestUploadLimits:
 
     def test_file_too_large(self, client):
         """File exceeding 10MB is rejected."""
-        large_content = b"\x00" * (10 * 1024 * 1024 + 1)
+        # Start with valid PNG header so magic byte check passes before size check
+        large_content = TINY_PNG + b"\x00" * (10 * 1024 * 1024 + 1 - len(TINY_PNG))
         resp = _upload(client, content=large_content)
         assert resp.status_code == 400
         assert "too large" in resp.json()["detail"].lower()
 
     def test_file_exactly_10mb(self, client):
         """File at exactly 10MB is accepted."""
-        content = b"\x00" * (10 * 1024 * 1024)
+        # Start with valid PNG header so magic byte validation passes
+        content = TINY_PNG + b"\x00" * (10 * 1024 * 1024 - len(TINY_PNG))
         resp = _upload(client, content=content)
         assert resp.status_code == 200
 

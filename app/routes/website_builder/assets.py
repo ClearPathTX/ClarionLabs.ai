@@ -4,6 +4,7 @@ Website Builder Assets API - Image search and asset management
 Endpoints for searching images from external sources (Unsplash, Freepik)
 and managing website assets (upload, download, serve).
 """
+import html
 import os
 import uuid
 from typing import List
@@ -239,7 +240,7 @@ async def upload_image_asset(
             source="upload",
             original_url=None,
             attribution=None,
-            alt_text=file.filename,
+            alt_text=html.escape(file.filename) if file.filename else None,
             width=width,
             height=height
         )
@@ -250,11 +251,11 @@ async def upload_image_asset(
         logger.info(f"Image uploaded to website {website_id}: {unique_filename}")
 
         # Return asset with file_url for immediate use in frontend
+        # Note: file_path intentionally excluded to avoid leaking server paths (Vuln-9)
         return {
             "id": asset.id,
             "website_id": asset.website_id,
             "filename": asset.filename,
-            "file_path": asset.file_path,
             "file_size": asset.file_size,
             "mime_type": asset.mime_type,
             "source": asset.source,
