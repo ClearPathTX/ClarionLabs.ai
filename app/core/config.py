@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/api/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(
@@ -275,8 +275,8 @@ class Settings(BaseSettings):
     # Uses the same Google OAuth Client for both Google Ads and GA4
     # Authorized Redirect URIs must be added in Google Cloud Console
     # ==========================================================================
-    GOOGLE_SAAS_CLIENT_ID: Optional[str] = None
-    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = None
+    GOOGLE_SAAS_CLIENT_ID: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_ID")
+    GOOGLE_SAAS_CLIENT_SECRET: Optional[str] = os.getenv("GOOGLE_SAAS_CLIENT_SECRET")
     GOOGLE_ADS_DEVELOPER_TOKEN: Optional[str] = os.getenv("GOOGLE_ADS_DEVELOPER_TOKEN")
     GOOGLE_ADS_LOGIN_CUSTOMER_ID: Optional[str] = os.getenv("GOOGLE_ADS_LOGIN_CUSTOMER_ID")
     GOOGLE_ADS_OAUTH_REDIRECT_URI: str = os.getenv(

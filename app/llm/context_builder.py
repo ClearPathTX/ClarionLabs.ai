@@ -152,12 +152,16 @@ class ContextBuilderMixin:
 
         quality_scores = [k.get("quality_score") for k in keyword_data if k.get("quality_score")]
         avg_quality_score = sum(quality_scores) / len(quality_scores) if quality_scores else 0
+        missing_qs = len(keyword_data) - len(quality_scores)
 
-        return {
+        result = {
             "total_keywords": len(keyword_data),
             "average_quality_score": round(avg_quality_score, 1),
             "keywords_with_conversions": len([k for k in keyword_data if k.get("conversions", 0) > 0])
         }
+        if missing_qs > 0:
+            result["keywords_missing_quality_score"] = missing_qs
+        return result
 
     def _generate_overview_stats(self, campaign_data: List[Dict]) -> Dict[str, Any]:
         """Generate overview statistics."""

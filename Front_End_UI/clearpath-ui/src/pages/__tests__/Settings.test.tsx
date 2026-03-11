@@ -84,9 +84,9 @@ describe('Settings page', () => {
     vi.clearAllMocks()
     mockNavigate.mockReset()
     localStorage.clear()
-    globalThis.fetch = vi.fn(() =>
+    ;(globalThis as any).fetch = vi.fn(() =>
       Promise.resolve(new Response(JSON.stringify({}), { status: 200 }))
-    ) as any
+    )
   })
 
   it('renders without crashing', () => {

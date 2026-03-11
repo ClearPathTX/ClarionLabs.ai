@@ -52,7 +52,25 @@ def upgrade() -> None:
         "ADD CONSTRAINT meta_ads_videos_pkey PRIMARY KEY (organization_id, video_id)"
     ))
 
-    # ── Step 4: Re-add FKs on meta_ads_creatives as composite ──
+    # ── Step 4: Clean up orphan references in meta_ads_creatives ──
+    conn.execute(text(
+        "UPDATE meta_ads_creatives c SET image_hash = NULL "
+        "WHERE c.image_hash IS NOT NULL "
+        "AND NOT EXISTS ("
+        "  SELECT 1 FROM meta_ads_images i "
+        "  WHERE i.organization_id = c.organization_id AND i.image_hash = c.image_hash"
+        ")"
+    ))
+    conn.execute(text(
+        "UPDATE meta_ads_creatives c SET video_id = NULL "
+        "WHERE c.video_id IS NOT NULL "
+        "AND NOT EXISTS ("
+        "  SELECT 1 FROM meta_ads_videos v "
+        "  WHERE v.organization_id = c.organization_id AND v.video_id = c.video_id"
+        ")"
+    ))
+
+    # ── Step 5: Re-add FKs on meta_ads_creatives as composite ──
     conn.execute(text(
         "ALTER TABLE meta_ads_creatives "
         "ADD CONSTRAINT meta_ads_creatives_image_hash_fkey "

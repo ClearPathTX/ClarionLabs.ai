@@ -1670,6 +1670,9 @@ async def disconnect_service(
 
     org_id = _get_user_org_id(current_user.id, db)
 
+    # Google Ads and GA4 share OAuth tokens — disconnecting one should disconnect both
+    paired_services = {"google_ads": "ga4", "ga4": "google_ads"}
+
     if connection_id:
         # Disconnect specific connection
         connection = db.query(OrganizationOAuthConnection).filter(
@@ -1686,11 +1689,31 @@ async def disconnect_service(
 
         cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
         db.delete(connection)
+
+        # Also disconnect the paired service if applicable
+        paired = paired_services.get(service)
+        paired_count = 0
+        if paired:
+            paired_conns = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == org_id,
+                OrganizationOAuthConnection.service == paired,
+            ).all()
+            paired_count = len(paired_conns)
+            if paired_conns:
+                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
+                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
+                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
+                for pc in paired_conns:
+                    db.delete(pc)
+
         db.commit()
         logger.info(
             f"Disconnected {service} connection {connection_id} for user: {current_user.id} "
             f"(cancelled {cleanup['jobs_cancelled']} jobs, deactivated {cleanup['accounts_deactivated']} accounts)"
         )
+        if paired_count:
+            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
+
         return {
             "message": f"{service} connection disconnected successfully",
             "connection_id": connection_id,
@@ -1713,12 +1736,31 @@ async def disconnect_service(
         count = len(connections)
         for c in connections:
             db.delete(c)
+
+        # Also disconnect the paired service if applicable
+        paired = paired_services.get(service)
+        paired_count = 0
+        if paired:
+            paired_conns = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == org_id,
+                OrganizationOAuthConnection.service == paired,
+            ).all()
+            paired_count = len(paired_conns)
+            if paired_conns:
+                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
+                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
+                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
+                for pc in paired_conns:
+                    db.delete(pc)
+
         db.commit()
 
         if count > 1:
             logger.warning(f"Disconnected ALL {count} {service} connections for user: {current_user.id} (no connection_id specified)")
         else:
             logger.info(f"Disconnected {service} for user: {current_user.id}")
+        if paired_count:
+            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
 
         return {"message": f"{service} disconnected successfully", "count": count, **cleanup}
 

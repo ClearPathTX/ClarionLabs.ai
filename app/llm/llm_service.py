@@ -996,9 +996,19 @@ class ClaudeService:
                     )
                 context_parts.append("\n")
 
-                # Pre-compute QS-bucketed totals — prevents Claude arithmetic errors on QS filtering
+                # Pre-compute status breakdown for the header
+                enabled_kws = [kw for kw in keywords if (kw.get('keyword_status') or 'ENABLED') == 'ENABLED']
+                paused_kws = [kw for kw in keywords if (kw.get('keyword_status') or '') == 'PAUSED']
+                removed_kws = [kw for kw in keywords if (kw.get('keyword_status') or '') == 'REMOVED']
+                context_parts.append(
+                    f"- Keyword Status Breakdown: {len(enabled_kws)} ENABLED, "
+                    f"{len(paused_kws)} PAUSED, {len(removed_kws)} REMOVED "
+                    f"(of {total_kws} total)\n\n"
+                )
+
+                # Pre-compute QS-bucketed totals — ENABLED keywords only (PAUSED/REMOVED have stale/NULL QS)
                 qs_buckets: dict = {}
-                for kw in keywords:
+                for kw in enabled_kws:
                     qs = kw.get('quality_score')
                     if qs is not None:
                         bucket = int(round(float(qs)))
@@ -1009,9 +1019,9 @@ class ClaudeService:
                         qs_buckets[bucket]['conv'] += kw.get('conversions', 0)
                         qs_buckets[bucket]['clicks'] += kw.get('clicks', 0)
                 if qs_buckets:
-                    total_kw_count = len(keywords)
                     context_parts.append(
-                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — computed from ALL {total_kw_count} keywords.\n"
+                        f"⚠️ AUTHORITATIVE QUALITY SCORE DISTRIBUTION — computed from {len(enabled_kws)} ENABLED keywords only.\n"
+                        f"⚠️ PAUSED/REMOVED keywords are excluded (Google stops updating QS when paused).\n"
                         f"⚠️ USE THESE EXACT NUMBERS. Do NOT re-count or re-sum from the sample tables below.\n"
                         f"⚠️ The keyword tables below are TOP-N SAMPLES only and do NOT represent the full set.\n"
                     )
@@ -1066,8 +1076,9 @@ class ClaudeService:
                             cpa_str += " ⚠️[OUTLIER]"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"clicks={kw.get('clicks', 0)}, "
                             f"conversions={kw.get('conversions', 0):.1f}, "
@@ -1087,8 +1098,9 @@ class ClaudeService:
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
@@ -1105,8 +1117,9 @@ class ClaudeService:
                     for kw in top_keywords_cpa:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"CPA: ${kw.get('cost_per_conversion', 0):.2f}, "
                             f"{kw.get('conversions', 0)} conversions, "
@@ -1127,8 +1140,9 @@ class ClaudeService:
                         cpa_str = f"${cpa:.2f}" if cpa else "N/A"
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
+                        status_tag = kw.get('keyword_status') or 'ENABLED'
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [{status_tag}]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('conversions', 0):.1f} conversions, "
                             f"CPA: {cpa_str}, "
@@ -1137,9 +1151,12 @@ class ClaudeService:
                 context_parts.append("\n")
 
                 # Show zero-conversion keywords with significant spend (waste analysis)
+                # Only ENABLED keywords — PAUSED ones already stopped spending
                 wasteful_keywords = [
                     k for k in keywords
-                    if k.get('conversions', 0) == 0 and k.get('cost', 0) > 50
+                    if k.get('conversions', 0) == 0
+                    and k.get('cost', 0) > 50
+                    and (k.get('keyword_status') or 'ENABLED') == 'ENABLED'
                 ]
                 if wasteful_keywords:
                     wasteful_keywords.sort(key=lambda k: k.get('cost', 0), reverse=True)
@@ -1148,7 +1165,7 @@ class ClaudeService:
                     total_waste = sum(kw.get('cost', 0) for kw in shown)
                     top10_waste = sum(kw.get('cost', 0) for kw in shown[:10])
                     secondary_waste = sum(kw.get('cost', 0) for kw in shown[10:])
-                    context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend (potential waste):**\n")
+                    context_parts.append("**⚠️ Zero-Conversion Keywords with Significant Spend — ENABLED ONLY (actionable waste):**\n")
                     context_parts.append(f"  PRE-COMPUTED TOTALS — use these exact figures, do NOT recalculate:\n")
                     context_parts.append(f"    • Top-10 subtotal:  ${top10_waste:.2f}\n")
                     if len(shown) > 10:
@@ -1163,7 +1180,7 @@ class ClaudeService:
                         safe_keyword = sanitize_context_data(kw.get('keyword_text', 'N/A'), 'keyword_text')
                         safe_campaign = sanitize_context_data(kw.get('campaign_name', 'N/A'), 'campaign_name')
                         context_parts.append(
-                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}): "
+                            f"  • {safe_keyword} [{kw.get('match_type', 'N/A')}] ({safe_campaign}) [ENABLED]: "
                             f"spend=${kw.get('cost', 0):.2f}, "
                             f"{kw.get('clicks', 0)} clicks, "
                             f"0 conversions\n"

@@ -548,7 +548,7 @@ export const getConnectionsTourSteps = (): TourStep[] => [
   {
     target: 'connections-connect-btn',
     title: 'Connect a Platform',
-    content: 'Click "Connect" to start the OAuth flow for Google Ads, GA4, or Salesforce. For Meta Ads and CTM, you\'ll enter API credentials directly.',
+    content: 'Click "Connect" to start connecting. Google Ads, GA4, Salesforce, and Meta Ads use OAuth \u2014 just sign in and authorize. For CTM, you\'ll enter API credentials directly.',
     placement: 'left',
   },
   {
