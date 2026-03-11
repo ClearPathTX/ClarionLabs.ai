@@ -247,7 +247,7 @@ class Settings(BaseSettings):
     META_APP_SECRET: Optional[str] = os.getenv("META_APP_SECRET")
     META_OAUTH_REDIRECT_URI: str = os.getenv(
         "META_OAUTH_REDIRECT_URI",
-        "https://api.clarionlabs.ai/saas/oauth/meta-ads/callback"
+        "https://api.clarionlabs.ai/api/saas/oauth/meta-ads/callback"
     )
     # Scopes for Meta Ads API access
     META_OAUTH_SCOPES: str = os.getenv(

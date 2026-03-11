@@ -53,6 +53,7 @@ import { SaaSUsageDashboard } from './pages/saas/SaaSUsageDashboard'
 import { SaaSAdminConsole } from './pages/saas/SaaSAdminConsole'
 import { SaaSHelpCenter } from './pages/saas/SaaSHelpCenter'
 import { SaaSVerifyEmail } from './pages/saas/SaaSVerifyEmail'
+import { PrivacyPolicy } from './pages/PrivacyPolicy'
 import { SaaSProtectedRoute } from './components/saas/SaaSProtectedRoute'
 import { SaaSAdminRoute } from './components/saas/SaaSAdminRoute'
 
@@ -93,6 +94,7 @@ function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/client-login" element={<ClientLogin />} />
         <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
 
         {/* Protected routes - authentication required */}
         <Route path="/home" element={<ProtectedRoute><Home /></ProtectedRoute>} />
