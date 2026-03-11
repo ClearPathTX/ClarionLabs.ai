@@ -295,7 +295,7 @@ def _infer_intent(metrics_focus: List[str]) -> str:
         "admission_rate": "admission_analysis",
         "cost_per_admit": "admission_analysis",
         "cpa": "admission_analysis",
-        "funnel": "admission_analysis",
+        "funnel": "funnel_analysis",
         "roi": "admission_analysis",
         "geographic": "geographic_analysis",
         "state": "geographic_analysis",
