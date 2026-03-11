@@ -180,18 +180,34 @@ async def upload_image_asset(
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 10MB")
 
+    # Vuln-8: Validate magic bytes — reject spoofed content-type
+    _IMAGE_SIGNATURES = (
+        b'\x89PNG\r\n\x1a\n',          # PNG
+        b'\xff\xd8\xff',                # JPEG
+        b'GIF87a', b'GIF89a',           # GIF
+        b'RIFF',                        # WebP (RIFF....WEBP)
+    )
+    if not any(content.startswith(sig) for sig in _IMAGE_SIGNATURES):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image content. File does not match a supported image format."
+        )
+    # Extra check for WebP: RIFF header must contain WEBP at bytes 8-12
+    if content.startswith(b'RIFF') and content[8:12] != b'WEBP':
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image content. File does not match a supported image format."
+        )
+
     try:
-        # Generate unique filename
-        file_ext = os.path.splitext(file.filename or "image.png")[1].lower()
-        if not file_ext:
-            # Determine extension from content type
-            ext_map = {
-                "image/png": ".png",
-                "image/jpeg": ".jpg",
-                "image/gif": ".gif",
-                "image/webp": ".webp"
-            }
-            file_ext = ext_map.get(file.content_type, ".png")
+        # Vuln-7: Derive extension from validated content-type, never from user filename
+        ext_map = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/gif": ".gif",
+            "image/webp": ".webp"
+        }
+        file_ext = ext_map.get(file.content_type, ".png")
 
         unique_filename = f"{uuid.uuid4().hex}{file_ext}"
 
