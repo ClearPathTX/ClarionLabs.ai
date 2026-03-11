@@ -270,6 +270,62 @@ jobs:
       continue-on-error: true
 
   # ---------------------------------------------------------------------------
+  # GATE 7: E2E Tests (Playwright) — WARNING-ONLY until app bugs are fixed
+  # ---------------------------------------------------------------------------
+  test-e2e:
+    name: E2E Tests (Playwright)
+    runs-on: ubuntu-latest
+    needs: test-frontend
+    container:
+      image: mcr.microsoft.com/playwright:v1.58.2-noble
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install dependencies
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npm ci
+
+    - name: Build frontend
+      working-directory: ./Front_End_UI/clearpath-ui
+      env:
+        VITE_API_URL: http://localhost:8000
+        VITE_API_KEY: clearpath-ml-dev-key-2024
+      run: npm run build
+
+    - name: Run Playwright tests
+      working-directory: ./Front_End_UI/clearpath-ui
+      run: npx playwright test --reporter=html,github
+      continue-on-error: true
+
+    - name: Upload Playwright report
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-report
+        path: Front_End_UI/clearpath-ui/playwright-report/
+        retention-days: 14
+
+    - name: Upload test videos (failures only)
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-videos
+        path: Front_End_UI/clearpath-ui/test-results/**/*.webm
+        retention-days: 7
+        if-no-files-found: ignore
+
+    - name: Upload failure screenshots
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: playwright-screenshots
+        path: Front_End_UI/clearpath-ui/test-results/**/*.png
+        retention-days: 7
+        if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
   # FINAL: All Gates Must Pass
   # ---------------------------------------------------------------------------
   all-gates-pass:
@@ -283,6 +339,7 @@ jobs:
       - security-scan
       - docker-build
       - dependency-check
+      - test-e2e
 
     steps:
     - name: Check gate results
@@ -294,6 +351,7 @@ jobs:
         echo "Security Scan:    ${{ needs.security-scan.result }}"
         echo "Docker Build:     ${{ needs.docker-build.result }}"
         echo "Dep Vuln Check:   ${{ needs.dependency-check.result }}"
+        echo "E2E Tests:        ${{ needs.test-e2e.result }}"
         echo "========================="
 
         # These gates are BLOCKING — any failure stops the merge
@@ -321,6 +379,11 @@ jobs:
         # Dependency check is WARNING-only for now
         if [ "${{ needs.dependency-check.result }}" != "success" ]; then
           echo "WARNING: Dependency vulnerability check had issues (non-blocking)"
+        fi
+
+        # E2E tests are WARNING-only until remaining app bugs are fixed (62 known failures)
+        if [ "${{ needs.test-e2e.result }}" != "success" ]; then
+          echo "WARNING: E2E tests had failures — check Playwright report artifact for details (non-blocking)"
         fi
 
         echo "All quality gates passed!"
