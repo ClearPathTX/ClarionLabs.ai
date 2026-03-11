@@ -21,7 +21,6 @@ from app.llm.prompt_security import (
     filter_output,
     get_injection_defense_prompt
 )
-from app.llm.cost_monitoring import track_usage
 from app.llm.tracer import llm_tracer, StatusCode, Status
 
 

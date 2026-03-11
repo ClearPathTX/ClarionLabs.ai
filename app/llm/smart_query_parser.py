@@ -24,7 +24,7 @@ from prometheus_client import Counter
 
 from app.core.config import settings
 from app.llm.prompt_security import sanitize_user_input
-from app.llm.cost_monitoring import track_usage
+from app.services.token_usage_service import TokenUsageTracker
 # Note: MetaQueryParser and QueryParser imports removed - no longer using regex fallback
 
 # ---------------------------------------------------------------------------
@@ -647,7 +647,7 @@ Parse this query and return ONLY the JSON:"""
             start_time = time.time()
 
             response = await asyncio.wait_for(
-                self._call_claude(user_message),
+                self._call_claude(user_message, user_id=user_id, organization_id=organization_id),
                 timeout=self.timeout
             )
 
@@ -709,9 +709,15 @@ Parse this query and return ONLY the JSON:"""
                 except Exception as log_err:
                     logger.error(f"Parser accuracy logging failed (non-blocking): {log_err}")
 
-    async def _call_claude(self, user_message: str) -> str:
+    async def _call_claude(
+        self,
+        user_message: str,
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None,
+    ) -> str:
         """Call Claude API for parsing."""
         system_prompt = get_system_prompt(self.platform)
+        start_time = time.time()
         # Run synchronous API call in thread pool
         response = await asyncio.to_thread(
             lambda: self.client.messages.create(
@@ -722,13 +728,18 @@ Parse this query and return ONLY the JSON:"""
             )
         )
 
-        # COST MONITORING: Track token usage for query parsing
+        # Track token usage to DB via canonical tracker
         if hasattr(response, 'usage'):
-            track_usage(
-                model=self.model,
+            TokenUsageTracker.track_usage(
                 input_tokens=response.usage.input_tokens,
                 output_tokens=response.usage.output_tokens,
-                request_type="query_parsing"
+                model=self.model,
+                endpoint="/llm/query-parsing",
+                call_type="non_streaming",
+                user_id=user_id,
+                organization_id=organization_id,
+                request_type="query_parsing",
+                response_time_ms=int((time.time() - start_time) * 1000),
             )
 
         return response.content[0].text
