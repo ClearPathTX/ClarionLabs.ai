@@ -6,6 +6,7 @@ FastAPI endpoints for AI-powered marketing insights using Claude.
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from loguru import logger
@@ -65,6 +66,11 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
 router = APIRouter(prefix="/llm", tags=["LLM Insights"])
+
+
+class ChatRequest(BaseModel):
+    message: str
+    conversation_id: Optional[int] = None
 
 
 def _bypass_rls_for_internal_user(db: Session, current_user: User):
@@ -629,8 +635,7 @@ async def compare_performance(
 
 @router.post("/chat")
 async def chat_with_assistant(
-    message: str,
-    conversation_id: Optional[int] = None,
+    request: ChatRequest,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -653,6 +658,8 @@ async def chat_with_assistant(
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
+    message = request.message
+    conversation_id = request.conversation_id
     try:
         logger.info(f"Chat request from user {current_user.id}: {message[:50]}...")
 
@@ -704,6 +711,7 @@ async def chat_with_assistant(
             app_db.add(conversation)
             app_db.flush()  # Get the ID
             conversation_history = None
+            last_context_memory = None
 
         # Save user message
         user_message = Message(
@@ -778,8 +786,7 @@ async def chat_with_assistant(
 
 @router.post("/chat/stream")
 async def stream_chat_with_assistant(
-    message: str,
-    conversation_id: Optional[int] = None,
+    request: ChatRequest,
     marketing_db: Session = Depends(get_db),
     app_db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -791,10 +798,14 @@ async def stream_chat_with_assistant(
     User-authenticated streaming chat endpoint with automatic conversation saving.
 
     Similar to /chat but streams the response in real-time.
-    Messages are saved to the database after streaming completes.
+    Uses the full smart query pipeline (same as /chat) for accurate data fetching
+    and query parsing. Messages are saved to the database after streaming completes.
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
+    message = request.message
+    conversation_id = request.conversation_id
+
     async def generate_and_save_stream() -> AsyncGenerator[str, None]:
         try:
             logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")
@@ -812,15 +823,22 @@ async def stream_chat_with_assistant(
                     yield "Error: Conversation not found or access denied"
                     return
 
-                messages = app_db.query(Message).filter(
+                db_messages = app_db.query(Message).filter(
                     Message.conversation_id == conversation_id
                 ).order_by(Message.created_at.desc()).limit(200).all()
-                messages.reverse()
+                db_messages.reverse()
 
                 conversation_history = _trim_history_by_tokens([
                     {"role": msg.role, "content": msg.content}
-                    for msg in messages
+                    for msg in db_messages
                 ])
+
+                last_context_memory = None
+                for msg in reversed(db_messages):
+                    if msg.role == "assistant" and msg.data_summary:
+                        ds = msg.data_summary if isinstance(msg.data_summary, dict) else {}
+                        last_context_memory = ds.get("context_memory")
+                        break
             else:
                 title = message[:60] + "..." if len(message) > 60 else message
                 conversation = Conversation(
@@ -832,6 +850,7 @@ async def stream_chat_with_assistant(
                 app_db.add(conversation)
                 app_db.flush()
                 conversation_history = None
+                last_context_memory = None
 
             # Save user message
             user_message = Message(
@@ -844,37 +863,29 @@ async def stream_chat_with_assistant(
             app_db.add(user_message)
             app_db.commit()
 
-            # Stream AI response (uses marketing_db for data queries)
+            # Generate AI insight using the full smart pipeline (same as /chat)
             insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
-            claude_service = insights_gen.claude_service
-
-            # Fetch context data
-            campaign_data = await insights_gen._fetch_campaign_data(days=30)
-            context = {
-                "campaigns": campaign_data[:10],  # Limit for performance
-                "overview": insights_gen._generate_overview_stats(campaign_data)
-            }
-
-            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
-
-            # Collect full response for saving
-            full_response = ""
-
-            async for chunk in claude_service.stream_insight(
+            result = await insights_gen.generate_smart_insight(
                 user_message=message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
-                context_data=context,
-                conversation_history=conversation_history
-            ):
-                full_response += chunk
-                yield chunk
+                conversation_history=conversation_history,
+                user_id=current_user.id,
+                last_data_summary=last_context_memory,
+            )
+
+            response_text = result["response"]
+
+            # Stream response text in chunks
+            chunk_size = 100
+            for i in range(0, len(response_text), chunk_size):
+                yield response_text[i:i + chunk_size]
 
             # Save assistant response after streaming completes
             assistant_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
                 role="assistant",
-                content=full_response,
+                content=response_text,
+                data_summary=result.get("data_summary"),
                 error=False
             )
             app_db.add(assistant_message)

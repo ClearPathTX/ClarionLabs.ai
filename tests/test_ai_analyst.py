@@ -564,7 +564,7 @@ class TestConversationManagement:
             "response": "Here is your analysis", "data_summary": {"info": "test"},
         })
         resp = admin_client.post("/api/v1/llm/chat",
-                                 params={"message": "How are campaigns?"})
+                                 json={"message": "How are campaigns?"})
         assert resp.status_code == 200
         data = resp.json()
         assert "conversation_id" in data
@@ -580,7 +580,7 @@ class TestConversationManagement:
         })
         long_message = "A" * 100
         resp = admin_client.post("/api/v1/llm/chat",
-                                 params={"message": long_message})
+                                 json={"message": long_message})
         data = resp.json()
         assert data["conversation_title"] == "A" * 60 + "..."
 
@@ -588,7 +588,7 @@ class TestConversationManagement:
     def test_15_5_invalid_conversation_id(self, MockGen, admin_client):
         """TEST 15.5 — Non-existent conversation_id returns 404."""
         resp = admin_client.post("/api/v1/llm/chat",
-                                 params={"message": "Hi", "conversation_id": 999999})
+                                 json={"message": "Hi", "conversation_id": 999999})
         assert resp.status_code == 404
         assert "not found" in resp.json()["detail"].lower()
 
@@ -607,7 +607,7 @@ class TestConversationManagement:
         app = _build_app(seed.analyst, ORG_ID, _db)
         with TestClient(app) as c:
             resp = c.post("/api/v1/llm/chat",
-                          params={"message": "Hi", "conversation_id": conv.id})
+                          json={"message": "Hi", "conversation_id": conv.id})
             assert resp.status_code == 404
 
     @patch("app.routes.llm_api.InsightsGenerator")
@@ -618,7 +618,7 @@ class TestConversationManagement:
             "response": "Analysis result", "data_summary": {"test": True},
         })
         resp = admin_client.post("/api/v1/llm/chat",
-                                 params={"message": "Test query"})
+                                 json={"message": "Test query"})
         data = resp.json()
         conv_id = data["conversation_id"]
 
@@ -639,7 +639,7 @@ class TestConversationManagement:
             "response": "Analysis", "data_summary": {"campaigns_analyzed": 5},
         })
         resp = admin_client.post("/api/v1/llm/chat",
-                                 params={"message": "Analyze"})
+                                 json={"message": "Analyze"})
         data = resp.json()
         assert data["data_summary"] == {"campaigns_analyzed": 5}
 
@@ -652,15 +652,15 @@ class TestConversationManagement:
         })
         # Create conversation
         resp1 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "First"})
+                                  json={"message": "First"})
         conv_id = resp1.json()["conversation_id"]
         conv = db.query(Conversation).get(conv_id)
         first_update = conv.updated_at
 
         # Send follow-up
         resp2 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "Second",
-                                          "conversation_id": conv_id})
+                                  json={"message": "Second",
+                                        "conversation_id": conv_id})
         assert resp2.status_code == 200
         db.refresh(conv)
         assert conv.updated_at >= first_update
@@ -1083,7 +1083,7 @@ class TestErrorHandling:
             yield db
         app = _build_app(seed.admin, ORG_ID, _db)
         with TestClient(app) as c:
-            resp = c.post("/api/v1/llm/chat", params={"message": "Crash test"})
+            resp = c.post("/api/v1/llm/chat", json={"message": "Crash test"})
             assert resp.status_code == 500
 
         # No partial messages should have been saved
@@ -2196,7 +2196,7 @@ class TestConversationExtended:
         })
         # Create conversation
         resp1 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "First question"})
+                                  json={"message": "First question"})
         assert resp1.status_code == 200
         conv_id = resp1.json()["conversation_id"]
 
@@ -2205,7 +2205,7 @@ class TestConversationExtended:
             "response": "Follow-up response", "data_summary": {},
         })
         resp2 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "Follow-up", "conversation_id": conv_id})
+                                  json={"message": "Follow-up", "conversation_id": conv_id})
         assert resp2.status_code == 200
         assert resp2.json()["conversation_id"] == conv_id
 
@@ -2221,14 +2221,14 @@ class TestConversationExtended:
             "response": "Initial", "data_summary": {},
         })
         resp1 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "First"})
+                                  json={"message": "First"})
         conv_id = resp1.json()["conversation_id"]
 
         instance.generate_smart_insight = AsyncMock(return_value={
             "response": "Context-aware response", "data_summary": {},
         })
         resp2 = admin_client.post("/api/v1/llm/chat",
-                                  params={"message": "Second", "conversation_id": conv_id})
+                                  json={"message": "Second", "conversation_id": conv_id})
         assert resp2.status_code == 200
         # Verify conversation_history was passed
         call_kwargs = instance.generate_smart_insight.call_args.kwargs
@@ -2346,7 +2346,7 @@ class TestConversationTokenBudget:
 
         resp = admin_client.post(
             "/api/v1/llm/chat",
-            params={"message": "Follow-up question", "conversation_id": conv.id},
+            json={"message": "Follow-up question", "conversation_id": conv.id},
         )
         assert resp.status_code == 200
 
@@ -2390,7 +2390,7 @@ class TestConversationTokenBudget:
 
         resp = admin_client.post(
             "/api/v1/llm/chat",
-            params={"message": "Next question", "conversation_id": conv.id},
+            json={"message": "Next question", "conversation_id": conv.id},
         )
         assert resp.status_code == 200
 
@@ -3128,16 +3128,11 @@ class TestStreamingGap:
     def test_13_8_chat_stream_response(self, MockGen, admin_client, db, seed):
         """TEST 13.8 — Streaming chat returns text/plain stream."""
         instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        instance._generate_overview_stats = MagicMock(return_value={})
-
-        async def mock_stream(*args, **kwargs):
-            yield "Hello "
-            yield "World"
-
-        instance.claude_service.stream_insight = mock_stream
+        instance.generate_smart_insight = AsyncMock(return_value={
+            "response": "Hello World", "data_summary": {},
+        })
         resp = admin_client.post("/api/v1/llm/chat/stream",
-                                 params={"message": "How are campaigns?"})
+                                 json={"message": "How are campaigns?"})
         assert resp.status_code == 200
         assert "Hello" in resp.text
 
@@ -3145,15 +3140,11 @@ class TestStreamingGap:
     def test_13_9_new_conversation_created_on_stream(self, MockGen, admin_client, db, seed):
         """TEST 13.9 — New conversation created on first stream."""
         instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        instance._generate_overview_stats = MagicMock(return_value={})
-
-        async def mock_stream(*args, **kwargs):
-            yield "Response"
-
-        instance.claude_service.stream_insight = mock_stream
+        instance.generate_smart_insight = AsyncMock(return_value={
+            "response": "Response", "data_summary": {},
+        })
         resp = admin_client.post("/api/v1/llm/chat/stream",
-                                 params={"message": "Test query"})
+                                 json={"message": "Test query"})
         assert resp.status_code == 200
         # Verify conversation was created
         convs = db.query(Conversation).filter(
@@ -4179,7 +4170,7 @@ class TestInfoDisclosureFix:
     def test_disclosure_chat_stream_generic_error_body(self, MockGen, db, seed):
         """Exception during chat streaming must yield safe string, not raw exception."""
         instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(
+        instance.generate_smart_insight = AsyncMock(
             side_effect=Exception(self.SENSITIVE_ERROR)
         )
 
@@ -4190,7 +4181,7 @@ class TestInfoDisclosureFix:
         with TestClient(app) as c:
             resp = c.post(
                 "/api/v1/llm/chat/stream",
-                params={"message": "How are my campaigns doing?"}
+                json={"message": "How are my campaigns doing?"}
             )
         assert resp.status_code == 200
         body = resp.text
