@@ -2635,10 +2635,20 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
         # Step 4: Upsert accounts and create backfill jobs
-        # Store MCC info on the connection record for display
+        # Store account info on the connection record for display
         if oauth_conn and mcc_id:
             oauth_conn.account_id = mcc_id
             oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
+        elif oauth_conn and len(regular_accounts) == 1:
+            # Single regular account (no MCC) — use it for display
+            oauth_conn.account_id = str(regular_accounts[0]["customer_id"])
+            oauth_conn.account_name = regular_accounts[0]["customer_name"]
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
+        elif oauth_conn and len(regular_accounts) > 1:
+            oauth_conn.account_name = f"{len(regular_accounts)} accounts"
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
 
