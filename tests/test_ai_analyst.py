@@ -883,7 +883,7 @@ class TestPromptSecurity:
         mock_response.content = [MagicMock(text="ROAS is 3.2x")]
         mock_response.usage = MagicMock(input_tokens=50, output_tokens=20)
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         # Get the singleton (no network — Anthropic client is lazy).
         # Swap the underlying client so no real API call is made.

@@ -53,6 +53,7 @@ class TestValidateConnection:
         """
         from app.llm.llm_service import ClaudeService
         mock_client = MagicMock()
+        mock_client.messages.create = AsyncMock()
         svc = object.__new__(ClaudeService)
         svc.client = mock_client
         svc.model = "claude-test"

@@ -17,7 +17,7 @@ os.environ.setdefault("POSTGRES_SERVER", "localhost")
 os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
 
 import pytest
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from datetime import datetime, timezone
 
 from app.services.token_usage_service import TokenUsageTracker
@@ -293,7 +293,7 @@ class TestNoDuplicateTracking:
         mock_response.usage.input_tokens = 100
         mock_response.usage.output_tokens = 50
         mock_response.content = [MagicMock(text="Test insight response")]
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         # Bypass singleton __new__ kwargs restriction by constructing and wiring manually
         service = object.__new__(ClaudeService)

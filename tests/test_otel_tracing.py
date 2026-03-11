@@ -258,7 +258,7 @@ class TestClaudeServiceSpan:
         tracer, exporter = _make_test_tracer()
         fake_resp = self._fake_anthropic_response(input_tokens=200, output_tokens=75)
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = fake_resp
+        mock_client.messages.create = AsyncMock(return_value=fake_resp)
 
         service = self._make_service(mock_client, model="claude-test-model")
 
@@ -309,7 +309,7 @@ class TestClaudeServiceSpan:
         tracer, exporter = _make_test_tracer()
         fake_resp = self._fake_anthropic_response(input_tokens=10, output_tokens=5, text="ok")
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = fake_resp
+        mock_client.messages.create = AsyncMock(return_value=fake_resp)
 
         service = self._make_service(mock_client, model="test")
 
@@ -354,7 +354,7 @@ class TestClaudeServiceSpan:
         tracer, exporter = _make_test_tracer()
         fake_resp = self._fake_anthropic_response()
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = fake_resp
+        mock_client.messages.create = AsyncMock(return_value=fake_resp)
 
         service = self._make_service(mock_client, model="test")
 
