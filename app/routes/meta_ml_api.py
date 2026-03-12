@@ -627,6 +627,331 @@ async def get_training_status(
 
 
 # ============================================================
+# Model Versioning Endpoints
+# ============================================================
+
+class CompareVersionsRequest(BaseModel):
+    """Request to compare two model versions."""
+    version_id_a: int = Field(..., description="First version ID")
+    version_id_b: int = Field(..., description="Second version ID")
+
+
+@router.get("/versions/{model_type}")
+async def list_model_versions(
+    model_type: str,
+    status: Optional[str] = None,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    List all registered versions of a model type.
+
+    Optional ?status= filter: registered | active | archived | deprecated
+    """
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager(model_type, db)
+        versions = mgr.list_versions(status=status, limit=limit)
+        return {
+            "model_type": model_type,
+            "versions": [
+                {
+                    "id": v.id,
+                    "version_string": v.version_string,
+                    "status": v.status,
+                    "is_active": v.is_active,
+                    "metrics": v.metrics,
+                    "training_completed_at": v.training_completed_at.isoformat() if v.training_completed_at else None,
+                    "training_duration_seconds": v.training_duration_seconds,
+                    "feedback_source": v.feedback_source,
+                    "notes": v.notes,
+                    "created_at": v.created_at.isoformat() if v.created_at else None,
+                }
+                for v in versions
+            ],
+            "count": len(versions),
+        }
+    except Exception as e:
+        logger.error(f"Error listing versions for {model_type}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/versions/{model_type}/{version_id}/activate")
+async def activate_model_version(
+    model_type: str,
+    version_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Promote a specific version to active (production).
+
+    Previous active version is automatically archived.
+    Superuser only.
+    """
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required to activate model versions")
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager(model_type, db)
+        version = mgr.activate_version(version_id)
+        logger.info(f"User {current_user.id} activated {model_type} v{version.version_string}")
+        return {
+            "status": "activated",
+            "model_type": model_type,
+            "version_id": version.id,
+            "version_string": version.version_string,
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error activating version {version_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/versions/compare")
+async def compare_model_versions(
+    request: CompareVersionsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Compare metrics between two model versions.
+
+    Returns side-by-side metrics and improvement percentages
+    (positive = version_b is better than version_a).
+    """
+    try:
+        from app.models.sqlalchemy_models import MLModelVersion
+        from app.ml.model_registry import UnifiedModelVersionManager
+
+        va = db.query(MLModelVersion).filter_by(id=request.version_id_a).first()
+        vb = db.query(MLModelVersion).filter_by(id=request.version_id_b).first()
+
+        if not va:
+            raise HTTPException(status_code=404, detail=f"Version id={request.version_id_a} not found")
+        if not vb:
+            raise HTTPException(status_code=404, detail=f"Version id={request.version_id_b} not found")
+        if va.model_type != vb.model_type:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Cannot compare versions of different model types: "
+                    f"id={va.id} is '{va.model_type}', id={vb.id} is '{vb.model_type}'"
+                )
+            )
+
+        mgr = UnifiedModelVersionManager(va.model_type, db)
+        return mgr.compare_versions(request.version_id_a, request.version_id_b)
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error comparing versions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================
+# A/B Testing Endpoints
+# ============================================================
+
+class CreateABTestRequest(BaseModel):
+    """Request to create a new A/B test."""
+    model_type: str = Field(..., description="Model type being tested")
+    test_name: str = Field(..., description="Human-readable test name")
+    control_version_id: int = Field(..., description="ID of the control (current) version")
+    treatment_version_id: int = Field(..., description="ID of the treatment (new) version")
+    split_pct: int = Field(default=50, ge=1, le=99, description="% of traffic sent to treatment")
+    split_rule: str = Field(default="random", description="random | by_user_id | by_account_id")
+    primary_metric: str = Field(default="mae", description="mae | rmse | r2 | auc | f1")
+    min_sample_size: int = Field(default=100, ge=10, description="Min predictions per arm before concluding")
+    description: str = Field(default="")
+    notes: str = Field(default="")
+
+
+@router.post("/ab-tests")
+async def create_ab_test(
+    request: CreateABTestRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Create a new A/B test between two model versions (in 'draft' status).
+
+    Start it explicitly via POST /ab-tests/{id}/start.
+    """
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required to create A/B tests")
+    try:
+        from app.ml.model_registry import ABTestManager
+        mgr = ABTestManager(db)
+        test = mgr.create_test(
+            model_type=request.model_type,
+            test_name=request.test_name,
+            control_version_id=request.control_version_id,
+            treatment_version_id=request.treatment_version_id,
+            split_pct=request.split_pct,
+            split_rule=request.split_rule,
+            primary_metric=request.primary_metric,
+            min_sample_size=request.min_sample_size,
+            description=request.description,
+            notes=request.notes,
+            created_by_user_id=current_user.id,
+        )
+        return {
+            "test_id": test.id,
+            "test_name": test.test_name,
+            "status": test.status,
+            "model_type": test.model_type,
+            "control_version_id": test.control_version_id,
+            "treatment_version_id": test.treatment_version_id,
+            "treatment_split_pct": test.treatment_split_pct,
+        }
+    except Exception as e:
+        logger.error(f"Error creating A/B test: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ab-tests")
+async def list_ab_tests(
+    model_type: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    List A/B tests, optionally filtered by model_type and/or status.
+    """
+    try:
+        from app.ml.model_registry import ABTestManager
+        mgr = ABTestManager(db)
+        tests = mgr.list_tests(model_type=model_type, status=status, limit=limit)
+        return {
+            "tests": [
+                {
+                    "id": t.id,
+                    "test_name": t.test_name,
+                    "model_type": t.model_type,
+                    "status": t.status,
+                    "control_version_id": t.control_version_id,
+                    "treatment_version_id": t.treatment_version_id,
+                    "treatment_split_pct": t.treatment_split_pct,
+                    "primary_metric": t.primary_metric,
+                    "started_at": t.started_at.isoformat() if t.started_at else None,
+                    "ended_at": t.ended_at.isoformat() if t.ended_at else None,
+                    "p_value": t.p_value,
+                    "is_statistically_significant": t.is_statistically_significant,
+                    "improvement_pct": (
+                        round((t.control_mean - t.treatment_mean) / t.control_mean * 100, 2)
+                        if t.control_mean and t.treatment_mean and t.control_mean > 0
+                        else None
+                    ),
+                    "created_at": t.created_at.isoformat() if t.created_at else None,
+                }
+                for t in tests
+            ],
+            "count": len(tests),
+        }
+    except Exception as e:
+        logger.error(f"Error listing A/B tests: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/start")
+async def start_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Start routing traffic through the A/B test. Moves status draft → running."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).start_test(test_id)
+        return {"test_id": test.id, "status": test.status, "started_at": test.started_at.isoformat()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error starting A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/stop")
+async def stop_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Stop the A/B test. Moves status running → completed."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).stop_test(test_id)
+        return {"test_id": test.id, "status": test.status, "ended_at": test.ended_at.isoformat()}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error stopping A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/ab-tests/{test_id}/cancel")
+async def cancel_ab_test(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """Cancel an A/B test (any status → cancelled)."""
+    if not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Superuser required")
+    try:
+        from app.ml.model_registry import ABTestManager
+        test = ABTestManager(db).cancel_test(test_id)
+        return {"test_id": test.id, "status": test.status}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error cancelling A/B test {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/ab-tests/{test_id}/results")
+async def get_ab_test_results(
+    test_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Compute A/B test results including per-arm MAE/RMSE and Welch t-test.
+
+    Requires actual_value to be back-filled on prediction logs (done by
+    the ML feedback loop).  Returns a recommendation string.
+    """
+    try:
+        from app.ml.model_registry import ABTestManager
+        return ABTestManager(db).get_test_results(test_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error computing A/B test results for {test_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================
 # Model Info Endpoints
 # ============================================================
 
