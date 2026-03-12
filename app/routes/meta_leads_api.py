@@ -519,7 +519,17 @@ async def bulk_sync_all_leads(
                         keep_in_dialer=auto_queue,
                     )
 
-                    db.add(new_lead)
+                    # Use savepoint so a duplicate doesn't roll back the entire batch
+                    try:
+                        nested = db.begin_nested()
+                        db.add(new_lead)
+                        db.flush()
+                    except IntegrityError:
+                        nested.rollback()
+                        logger.debug(f"Duplicate lead {lead_id} caught by DB constraint, skipping")
+                        form_duplicates += 1
+                        continue
+
                     form_synced += 1
                     facilities_to_create.add(facility_name)
                     newly_created_lead_ids.append(new_lead)
@@ -534,17 +544,10 @@ async def bulk_sync_all_leads(
                     db.commit()
                 except Exception as commit_err:
                     db.rollback()
-                    err_str = str(commit_err)
-                    if "UniqueViolation" in err_str or "duplicate key" in err_str:
-                        logger.warning(f"Duplicate key on commit for form '{form_name}' — already synced, skipping")
-                        form_duplicates += form_synced
-                        form_synced = 0
-                        newly_created_lead_ids = []
-                    else:
-                        logger.error(f"Commit failed for form '{form_name}': {commit_err}")
-                        form_errors += form_synced
-                        form_synced = 0
-                        newly_created_lead_ids = []
+                    logger.error(f"Commit failed for form '{form_name}': {commit_err}")
+                    form_errors += form_synced
+                    form_synced = 0
+                    newly_created_lead_ids = []
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message
@@ -646,6 +649,97 @@ async def bulk_sync_all_leads(
         logger.error(f"Error in bulk sync: {e}")
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# =============================================================================
+# Backfill Endpoint (manual recovery for extended outages)
+# =============================================================================
+
+class BackfillRequest(BaseModel):
+    """Request to backfill leads after an extended sync outage"""
+    days_back: int = Field(default=30, ge=1, le=90, description="How many days back to recover (max 90, Meta API limit)")
+    page_ids: Optional[List[str]] = Field(None, description="Specific page IDs to backfill (default: all)")
+
+
+class BackfillResponse(BaseModel):
+    """Response from backfill operation"""
+    total_synced: int
+    total_duplicates_skipped: int
+    total_errors: int
+    total_leads_found: int
+    days_back: int
+    coverage_gap_days: Optional[float] = None
+    forms_processed: int
+
+
+@router.post("/backfill", response_model=BackfillResponse)
+async def backfill_leads(
+    request: BackfillRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context)
+):
+    """
+    Manually backfill leads after an extended sync outage.
+
+    Use this when the periodic sync has been down and you need to recover
+    leads older than the normal 3-day window (up to 90 days, Meta's limit).
+
+    Deduplication ensures already-synced leads are safely skipped.
+    """
+    import redis as redis_lib
+
+    # Check coverage gap from Redis
+    coverage_gap_days = None
+    try:
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        r = redis_lib.from_url(redis_url, decode_responses=True)
+        coverage_to = r.get("meta_sync:coverage_to")
+        if coverage_to:
+            import time
+            gap_seconds = time.time() - int(coverage_to)
+            coverage_gap_days = round(gap_seconds / 86400, 1)
+    except Exception:
+        pass
+
+    logger.info(
+        f"Manual backfill requested: days_back={request.days_back}, "
+        f"coverage_gap={coverage_gap_days}d, user={ctx.user.id}"
+    )
+
+    # Delegate to the existing bulk sync endpoint logic
+    bulk_request = BulkSyncRequest(
+        days_back=request.days_back,
+        page_ids=request.page_ids,
+        dry_run=False,
+    )
+    result = await bulk_sync_all_leads(bulk_request, http_request, background_tasks, db, ctx)
+
+    # Log as backfill in audit trail
+    from app.services.org_resolver import CLEARPATH_ORG_ID
+    sync_org_id = ctx.org_id or CLEARPATH_ORG_ID
+    log_audit(
+        db, sync_org_id, ctx.user.id, ACTION_UPDATE, "meta_leads_backfill",
+        ip_address=get_client_ip(http_request),
+        changes={
+            "days_back": request.days_back,
+            "coverage_gap_days": coverage_gap_days,
+            "total_synced": result.total_synced,
+            "total_duplicates": result.total_duplicates_skipped,
+        }
+    )
+    db.commit()
+
+    return BackfillResponse(
+        total_synced=result.total_synced,
+        total_duplicates_skipped=result.total_duplicates_skipped,
+        total_errors=result.total_errors,
+        total_leads_found=result.total_leads_found,
+        days_back=request.days_back,
+        coverage_gap_days=coverage_gap_days,
+        forms_processed=len(result.forms),
+    )
 
 
 # =============================================================================

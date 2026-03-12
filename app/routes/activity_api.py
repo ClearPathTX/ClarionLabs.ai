@@ -1057,3 +1057,46 @@ async def unblock_ip(
         return {"message": f"IP {ip_address} has been unblocked"}
     else:
         raise HTTPException(status_code=500, detail="Failed to unblock IP")
+
+
+@router.post("/security-events/unlock-account")
+async def unlock_account(
+    user_id: int = Query(None, description="User ID to unlock"),
+    email: str = Query(None, description="Email of user to unlock (alternative to user_id)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Unlock a locked user account (Admin only).
+
+    Clears the progressive lockout and failed attempt counters.
+    Accepts either user_id or email to identify the account.
+    """
+    if not user_id and not email:
+        raise HTTPException(status_code=400, detail="Provide either user_id or email")
+
+    # Resolve user
+    if email and not user_id:
+        from app.models.sqlalchemy_models import User as UserModel
+        target_user = db.query(UserModel).filter(UserModel.email == email).first()
+        if not target_user:
+            raise HTTPException(status_code=404, detail=f"User with email {email} not found")
+        user_id = target_user.id
+
+    success = SecurityService.unlock_account(user_id)
+
+    if success:
+        # Log the admin action
+        SecurityService.log_security_event(
+            db,
+            event_type=SecurityEventType.ADMIN_ACTION.value,
+            severity=EventSeverity.LOW.value,
+            ip_address="admin",
+            description=f"Account {user_id} unlocked by admin {current_user.email}",
+            user_id=current_user.id,
+            organization_id=ctx.org_id,
+        )
+        return {"message": f"Account {user_id} has been unlocked"}
+    else:
+        raise HTTPException(status_code=500, detail="Failed to unlock account")

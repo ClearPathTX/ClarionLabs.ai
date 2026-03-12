@@ -1,8 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState, useCallback, useRef } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/ui/Button'
 import { saasApi } from '../../services/saasApi'
-import type { ConnectionStatus, ServiceConnectionDetail } from '../../services/saasApi'
+import type { ConnectionStatus, ServiceConnectionDetail, DiscoveryPlatformStatus } from '../../services/saasApi'
 import { ProductTour, getConnectionsTourSteps } from '../../components/saas/ProductTour'
 import {
   CheckCircle2,
@@ -143,9 +143,71 @@ export const ConnectionsPanel = () => {
   const [showCTMInstructions, setShowCTMInstructions] = useState(false)
   const [showSalesforceInstructions, setShowSalesforceInstructions] = useState<string | null>(null)
 
+  // Discovery polling state
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [discoveryStatus, setDiscoveryStatus] = useState<Record<string, DiscoveryPlatformStatus>>({})
+  const discoveryPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
   useEffect(() => {
     loadStatus()
+
+    // Check if we just returned from an OAuth callback
+    const justConnected: string[] = []
+    if (searchParams.get('google_ads') === 'connected') justConnected.push('google_ads')
+    if (searchParams.get('ga4') === 'connected') justConnected.push('ga4')
+
+    if (justConnected.length > 0) {
+      // Clean up URL params
+      const newParams = new URLSearchParams(searchParams)
+      newParams.delete('google_ads')
+      newParams.delete('ga4')
+      setSearchParams(newParams, { replace: true })
+
+      // Start polling discovery status
+      startDiscoveryPolling(justConnected)
+    }
+
+    return () => {
+      if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
+    }
   }, [])
+
+  const startDiscoveryPolling = (platforms: string[]) => {
+    // Set initial "discovering" state immediately for responsiveness
+    const initial: Record<string, DiscoveryPlatformStatus> = {}
+    for (const p of platforms) {
+      initial[p] = { status: 'discovering', platform: p }
+    }
+    setDiscoveryStatus(initial)
+
+    const poll = async () => {
+      try {
+        const resp = await saasApi.getDiscoveryStatus()
+        const discovery = resp.discovery
+        setDiscoveryStatus(discovery)
+
+        // Check if all tracked platforms are done
+        const allDone = platforms.every(
+          p => discovery[p]?.status === 'completed' || discovery[p]?.status === 'failed' || discovery[p]?.status === 'idle'
+        )
+
+        if (allDone) {
+          if (discoveryPollRef.current) clearInterval(discoveryPollRef.current)
+          discoveryPollRef.current = null
+          // Refresh connections to show newly discovered accounts
+          loadStatus()
+          // Clear discovery banners after a few seconds
+          setTimeout(() => setDiscoveryStatus({}), 5000)
+        }
+      } catch {
+        // Silently ignore polling errors
+      }
+    }
+
+    // Poll immediately, then every 3 seconds
+    poll()
+    discoveryPollRef.current = setInterval(poll, 3000)
+  }
 
   const loadStatus = async () => {
     try {
@@ -365,6 +427,50 @@ export const ConnectionsPanel = () => {
                   <span className="text-[11px] text-gray-600">Auto-connects with Google Ads</span>
                 )}
               </div>
+
+              {/* Discovery status banner */}
+              {discoveryStatus[serviceKey] && discoveryStatus[serviceKey].status !== 'idle' && (
+                <div className="border-t border-navy-700/30">
+                  <div className={`mx-5 my-3 flex items-center gap-3 px-4 py-3 rounded-xl border ${
+                    discoveryStatus[serviceKey].status === 'discovering'
+                      ? 'bg-cyan-500/5 border-cyan-500/20'
+                      : discoveryStatus[serviceKey].status === 'completed'
+                        ? 'bg-green-500/5 border-green-500/20'
+                        : 'bg-red-500/5 border-red-500/20'
+                  }`}>
+                    {discoveryStatus[serviceKey].status === 'discovering' && (
+                      <>
+                        <Loader2 className="w-4 h-4 text-cyan-400 animate-spin flex-shrink-0" />
+                        <div>
+                          <p className="text-sm text-cyan-300 font-medium">Discovering accounts...</p>
+                          <p className="text-xs text-cyan-400/60 mt-0.5">Scanning for available accounts to sync</p>
+                        </div>
+                      </>
+                    )}
+                    {discoveryStatus[serviceKey].status === 'completed' && (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-green-400 flex-shrink-0" />
+                        <div>
+                          <p className="text-sm text-green-300 font-medium">
+                            Discovery complete — {discoveryStatus[serviceKey].accounts_found || 0} account{discoveryStatus[serviceKey].accounts_found !== 1 ? 's' : ''} found
+                          </p>
+                        </div>
+                      </>
+                    )}
+                    {discoveryStatus[serviceKey].status === 'failed' && (
+                      <>
+                        <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                        <div>
+                          <p className="text-sm text-red-300 font-medium">Account discovery failed</p>
+                          {discoveryStatus[serviceKey].error && (
+                            <p className="text-xs text-red-400/70 mt-0.5">{discoveryStatus[serviceKey].error}</p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Salesforce setup instructions (shown when not connected) */}
               {serviceKey === 'salesforce' && !hasConnections && (

@@ -28,7 +28,7 @@ from app.core.security import (
     revoke_token
 )
 from app.services.email_service import email_service
-from app.services.security_service import SecurityService, clear_failed_logins
+from app.services.security_service import SecurityService, clear_failed_logins, is_ip_blocked
 from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_org_filter
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -195,12 +195,45 @@ async def login(
             user_type = getattr(user, 'user_type', 'internal')
             logger.info(f"User found: {user.email} (ID: {user.id}, type: {user_type})")
 
+            # Check if account is locked (progressive lockout)
+            is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+            if is_locked:
+                minutes = max(1, seconds_remaining // 60)
+                logger.warning(f"Login attempt for locked account: {credentials.email} ({seconds_remaining}s remaining)")
+                raise HTTPException(
+                    status_code=status.HTTP_423_LOCKED,
+                    detail=f"Account temporarily locked. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                    headers={"Retry-After": str(seconds_remaining)},
+                )
+
             # Verify password
             if not verify_password(credentials.password, user.hashed_password):
                 logger.warning(f"Password verification failed for user: {credentials.email}")
                 SecurityService.log_failed_login_event(
                     db, ip_address, credentials.email, user_agent, user.id
                 )
+
+                # Check if this failure triggered a lockout
+                is_locked, seconds_remaining = SecurityService.is_account_locked(user.id)
+                if is_locked:
+                    # Send lockout notification email
+                    try:
+                        email_service.send_account_lockout_email(
+                            to_email=user.email,
+                            user_name=user.full_name or user.email,
+                            lockout_minutes=max(1, seconds_remaining // 60),
+                            ip_address=ip_address,
+                        )
+                    except Exception as email_err:
+                        logger.warning(f"Failed to send lockout email: {email_err}")
+
+                    minutes = max(1, seconds_remaining // 60)
+                    raise HTTPException(
+                        status_code=status.HTTP_423_LOCKED,
+                        detail=f"Account temporarily locked after too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+                        headers={"Retry-After": str(seconds_remaining)},
+                    )
+
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Incorrect email or password",
@@ -214,8 +247,8 @@ async def login(
                     detail="Inactive user account"
                 )
 
-            # Clear failed login attempts on successful login
-            clear_failed_logins(ip_address)
+            # Clear failed login attempts on successful login (IP + account)
+            clear_failed_logins(ip_address, user.id)
 
             # Update last login
             user.last_login = datetime.utcnow()
