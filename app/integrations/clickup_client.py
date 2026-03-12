@@ -16,6 +16,7 @@ from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 
 import httpx
+from fastapi import HTTPException
 from loguru import logger
 
 from app.core.config import settings
@@ -32,6 +33,10 @@ LIST_IDS = {
     "onboarding": "901711294283",
     "testing": "901711294290",
 }
+
+PRIORITY_MAP = {1: "urgent", 2: "high", 3: "normal", 4: "low"}
+# Map ClickUp priorities to internal task priorities
+PRIORITY_TO_INTERNAL = {"urgent": "high", "high": "high", "normal": "medium", "low": "low"}
 
 
 @dataclass
@@ -57,35 +62,64 @@ class ClickUpClient:
     """Client for ClickUp API v2."""
 
     BASE_URL = "https://api.clickup.com/api/v2"
+    _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
     def __init__(self, token: Optional[str] = None):
         self.token = token or settings.CLICKUP_API_TOKEN
         if not self.token:
             logger.warning("ClickUp API token not configured")
+        # Shared async client — reused across all requests (connection pooling)
+        self._client: Optional[httpx.AsyncClient] = None
+
+    async def _get_client(self) -> httpx.AsyncClient:
+        """Return (or lazily create) the shared async HTTP client."""
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=self._TIMEOUT)
+        return self._client
+
+    async def close(self) -> None:
+        """Close the underlying HTTP client. Call on app shutdown."""
+        if self._client and not self._client.is_closed:
+            await self._client.aclose()
 
     def _headers(self) -> Dict[str, str]:
+        if not self.token:
+            raise HTTPException(status_code=503, detail="ClickUp integration not configured — CLICKUP_API_TOKEN missing")
         return {"Authorization": self.token, "Content-Type": "application/json"}
+
+    def _raise_for_status(self, r: httpx.Response) -> None:
+        """Raise a user-friendly HTTPException on ClickUp API errors."""
+        try:
+            r.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code
+            if status == 401:
+                raise HTTPException(status_code=502, detail="ClickUp authentication failed — check CLICKUP_API_TOKEN")
+            if status == 429:
+                raise HTTPException(status_code=429, detail="ClickUp rate limit exceeded — try again later")
+            logger.error(f"ClickUp API error {status}: {e.response.text[:200]}")
+            raise HTTPException(status_code=502, detail=f"ClickUp API returned {status}")
 
     async def get_user(self) -> Dict:
         """Get the authenticated user."""
-        async with httpx.AsyncClient() as client:
-            r = await client.get(f"{self.BASE_URL}/user", headers=self._headers())
-            r.raise_for_status()
-            return r.json()["user"]
+        client = await self._get_client()
+        r = await client.get(f"{self.BASE_URL}/user", headers=self._headers())
+        self._raise_for_status(r)
+        return r.json()["user"]
 
     async def get_lists(self) -> List[ClickUpList]:
         """Get all lists in the Clarion Development space."""
-        async with httpx.AsyncClient() as client:
-            r = await client.get(
-                f"{self.BASE_URL}/space/{SPACE_ID}/list",
-                headers=self._headers(),
-                params={"archived": "false"},
-            )
-            r.raise_for_status()
-            return [
-                ClickUpList(id=l["id"], name=l["name"], task_count=l.get("task_count", 0))
-                for l in r.json()["lists"]
-            ]
+        client = await self._get_client()
+        r = await client.get(
+            f"{self.BASE_URL}/space/{SPACE_ID}/list",
+            headers=self._headers(),
+            params={"archived": "false"},
+        )
+        self._raise_for_status(r)
+        return [
+            ClickUpList(id=l["id"], name=l["name"], task_count=l.get("task_count", 0))
+            for l in r.json()["lists"]
+        ]
 
     async def get_tasks(
         self,
@@ -94,28 +128,45 @@ class ClickUpClient:
         assignees: Optional[List[int]] = None,
         include_closed: bool = False,
     ) -> List[ClickUpTask]:
-        """Get tasks from a list."""
-        params: Dict = {"archived": "false", "include_closed": str(include_closed).lower()}
-        if statuses:
-            params["statuses[]"] = statuses
-        if assignees:
-            params["assignees[]"] = assignees
+        """Get all tasks from a list, handling pagination automatically."""
+        client = await self._get_client()
+        all_tasks: List[ClickUpTask] = []
+        page = 0
 
-        async with httpx.AsyncClient() as client:
+        while True:
+            params: Dict = {
+                "archived": "false",
+                "include_closed": str(include_closed).lower(),
+                "page": page,
+            }
+            if statuses:
+                params["statuses[]"] = statuses
+            if assignees:
+                params["assignees[]"] = assignees
+
             r = await client.get(
                 f"{self.BASE_URL}/list/{list_id}/task",
                 headers=self._headers(),
                 params=params,
             )
-            r.raise_for_status()
-            return [self._parse_task(t) for t in r.json()["tasks"]]
+            self._raise_for_status(r)
+            batch = r.json().get("tasks", [])
+            if not batch:
+                break
+            all_tasks.extend(self._parse_task(t) for t in batch)
+            # ClickUp returns fewer than 100 tasks on the last page
+            if len(batch) < 100:
+                break
+            page += 1
+
+        return all_tasks
 
     async def get_task(self, task_id: str) -> ClickUpTask:
         """Get a single task by ID."""
-        async with httpx.AsyncClient() as client:
-            r = await client.get(f"{self.BASE_URL}/task/{task_id}", headers=self._headers())
-            r.raise_for_status()
-            return self._parse_task(r.json())
+        client = await self._get_client()
+        r = await client.get(f"{self.BASE_URL}/task/{task_id}", headers=self._headers())
+        self._raise_for_status(r)
+        return self._parse_task(r.json())
 
     async def create_task(
         self,
@@ -142,16 +193,16 @@ class ClickUpClient:
         if status:
             payload["status"] = status
 
-        async with httpx.AsyncClient() as client:
-            r = await client.post(
-                f"{self.BASE_URL}/list/{list_id}/task",
-                headers=self._headers(),
-                json=payload,
-            )
-            r.raise_for_status()
-            task = self._parse_task(r.json())
-            logger.info(f"Created ClickUp task '{name}' in list {list_id}")
-            return task
+        client = await self._get_client()
+        r = await client.post(
+            f"{self.BASE_URL}/list/{list_id}/task",
+            headers=self._headers(),
+            json=payload,
+        )
+        self._raise_for_status(r)
+        task = self._parse_task(r.json())
+        logger.info(f"Created ClickUp task '{name}' in list {list_id}")
+        return task
 
     async def update_task(
         self,
@@ -172,44 +223,43 @@ class ClickUpClient:
         if priority is not None:
             payload["priority"] = priority
 
-        async with httpx.AsyncClient() as client:
-            r = await client.put(
-                f"{self.BASE_URL}/task/{task_id}",
-                headers=self._headers(),
-                json=payload,
-            )
-            r.raise_for_status()
-            return self._parse_task(r.json())
+        client = await self._get_client()
+        r = await client.put(
+            f"{self.BASE_URL}/task/{task_id}",
+            headers=self._headers(),
+            json=payload,
+        )
+        self._raise_for_status(r)
+        return self._parse_task(r.json())
 
     async def add_comment(self, task_id: str, comment: str) -> Dict:
         """Add a comment to a task."""
-        async with httpx.AsyncClient() as client:
-            r = await client.post(
-                f"{self.BASE_URL}/task/{task_id}/comment",
-                headers=self._headers(),
-                json={"comment_text": comment},
-            )
-            r.raise_for_status()
-            return r.json()
+        client = await self._get_client()
+        r = await client.post(
+            f"{self.BASE_URL}/task/{task_id}/comment",
+            headers=self._headers(),
+            json={"comment_text": comment},
+        )
+        self._raise_for_status(r)
+        return r.json()
 
     async def get_members(self) -> List[Dict]:
         """Get workspace members."""
-        async with httpx.AsyncClient() as client:
-            r = await client.get(
-                f"{self.BASE_URL}/team/{WORKSPACE_ID}",
-                headers=self._headers(),
-            )
-            r.raise_for_status()
-            return r.json()["team"]["members"]
+        client = await self._get_client()
+        r = await client.get(
+            f"{self.BASE_URL}/team/{WORKSPACE_ID}",
+            headers=self._headers(),
+        )
+        self._raise_for_status(r)
+        return r.json()["team"]["members"]
 
     def _parse_task(self, data: Dict) -> ClickUpTask:
-        priority_map = {1: "urgent", 2: "high", 3: "normal", 4: "low"}
         raw_priority = data.get("priority")
         priority = None
         if isinstance(raw_priority, dict):
             priority = raw_priority.get("priority")
         elif isinstance(raw_priority, int):
-            priority = priority_map.get(raw_priority)
+            priority = PRIORITY_MAP.get(raw_priority)
 
         assignees = [a.get("username", a.get("email", "")) for a in data.get("assignees", [])]
         tags = [t["name"] for t in data.get("tags", [])]
@@ -221,7 +271,7 @@ class ClickUpClient:
             priority=priority,
             assignees=assignees,
             url=data.get("url", ""),
-            description=data.get("description", ""),
+            description=data.get("description") or "",  # API can return null; default only fires on missing key
             tags=tags,
         )
 
