@@ -7,6 +7,8 @@ Data Isolation:
 - SaaS users: Only see data from their connected Meta accounts
 """
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
@@ -1189,7 +1191,8 @@ async def analyze_creative(
         logger.info(f"Creative analysis request from user {current_user.id} ({current_user.user_type})")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.analyze_creative(
+        result = await asyncio.to_thread(
+            analyzer.analyze_creative,
             s3_path=request.s3_path,
             account_id=request.account_id,
             image_hash=request.image_hash,
@@ -1237,7 +1240,7 @@ async def compare_creatives(
         logger.info(f"Creative comparison request from user {current_user.id}: {len(request.creatives)} creatives")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.compare_creatives(request.creatives)
+        result = await asyncio.to_thread(analyzer.compare_creatives, request.creatives)
 
         if "error" in result:
             logger.warning(f"Creative comparison failed: {result['error']}")
@@ -1277,7 +1280,8 @@ async def quick_score_creative(
         logger.info(f"Quick score request for {request.account_id}/{request.image_hash}")
 
         analyzer = CreativeAnalyzer()
-        result = analyzer.quick_score(
+        result = await asyncio.to_thread(
+            analyzer.quick_score,
             account_id=request.account_id,
             image_hash=request.image_hash,
             headline=request.headline

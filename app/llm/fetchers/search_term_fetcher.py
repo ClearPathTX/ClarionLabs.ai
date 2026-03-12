@@ -5,7 +5,7 @@ Provides methods for fetching search term performance data,
 keyword recommendations, and negative keyword recommendations.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from datetime import date as date_type
 from loguru import logger
 
@@ -25,7 +25,7 @@ class SearchTermFetcherMixin:
         start_date: date_type,
         end_date: date_type,
         limit: int = 10000
-    ) -> List[Dict]:
+    ) -> Tuple[List[Dict], int]:
         """
         Fetch search term performance data aggregated by unique search term.
 
@@ -128,33 +128,32 @@ class SearchTermFetcherMixin:
             # Sort by cost DESC to show highest spend search terms first
             results.sort(key=lambda x: x['cost'], reverse=True)
 
+            # Capture true unique count BEFORE applying the row limit
+            total_unique = len(search_term_aggregates)
+
             # Apply limit
             results = results[:limit]
 
-            # Log summary for debugging
+            logger.info(f"  Aggregated to {total_unique} unique search terms (showing top {len(results)})")
+
             if results:
-                unique_terms = len(search_term_aggregates)
                 total_cost = sum(r['cost'] for r in results)
                 total_clicks = sum(r['clicks'] for r in results)
                 total_conversions = sum(r['conversions'] for r in results)
-
-                logger.info(f"  Aggregated to {unique_terms} unique search terms")
                 logger.info(f"  Total cost: ${total_cost:,.2f}")
                 logger.info(f"  Total clicks: {total_clicks:,}")
                 logger.info(f"  Total conversions: {total_conversions:.1f}")
-
-                # Show top 5 for debugging
                 logger.info(f"  Top 5 by cost:")
                 for st in results[:5]:
                     logger.info(f"    - '{st['search_term']}': ${st['cost']:,.2f} ({st['conversions']} conv)")
 
             logger.info("=" * 80)
-            return results
+            return results, total_unique
 
         except Exception as e:
             logger.error(f"Error fetching search term performance: {str(e)}")
             self.db.rollback()
-            return []
+            return [], 0
 
     async def fetch_search_term_keyword_recommendations(
         self,

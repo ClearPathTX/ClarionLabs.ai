@@ -173,20 +173,26 @@ class EnhancedDataFetcher(
 
         if 'keyword_performance' in tables_needed:
             kw_limit = data_budget.get_row_limit('keyword_performance')
-            result['keyword_performance'] = await self.fetch_keyword_performance(
+            kw_result = await self.fetch_keyword_performance(
                 campaign_ids, start_date, end_date, limit=kw_limit
             )
+            kw_data, kw_total = kw_result if isinstance(kw_result, tuple) else (kw_result, len(kw_result))
+            result['keyword_performance'] = kw_data
+            # Record now with true total so truncation message says "150 of 4,988" not "row limit reached"
+            data_budget.record_actual('keyword_performance', len(kw_data), kw_total if kw_total > len(kw_data) else 0)
 
         if 'search_term_performance' in tables_needed:
             st_limit = data_budget.get_row_limit('search_term_performance')
-            raw_search_terms = await self.fetch_search_term_performance(
+            st_result = await self.fetch_search_term_performance(
                 campaign_ids, start_date, end_date, limit=10000  # fetch full set for pre-aggregation
             )
+            raw_search_terms, st_true_total = st_result if isinstance(st_result, tuple) else (st_result, len(st_result))
             aggregated, original_count, _ = pre_aggregate_search_terms(
                 raw_search_terms, budget_rows=st_limit
             )
             result['search_term_performance'] = aggregated
-            data_budget.record_actual('search_term_performance', len(aggregated), original_count)
+            # Use st_true_total (true DB unique count) rather than original_count (capped at 10k)
+            data_budget.record_actual('search_term_performance', len(aggregated), st_true_total or original_count)
 
         if 'ad_group_performance' in tables_needed:
             ag_limit = data_budget.get_row_limit('ad_group_performance')
@@ -277,8 +283,9 @@ class EnhancedDataFetcher(
             )
 
         # Record actual data sizes for budget tracking.
-        # search_term_performance is already recorded above with total_available — skip it.
-        _already_recorded = {'search_term_performance'}
+        # search_term_performance and keyword_performance are already recorded above with
+        # true total counts — skip them here so the generic loop doesn't overwrite with sentinel -1.
+        _already_recorded = {'search_term_performance', 'keyword_performance'}
         for source_name, source_data in result.items():
             if source_name in ('summary', *_already_recorded):
                 continue
