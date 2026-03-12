@@ -8,7 +8,7 @@ Thin facade that inherits domain-specific methods from mixins:
 - MetaAttributionFetcherMixin: admit attribution, ad-level attribution, full funnel
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Any
 from sqlalchemy import select, func, and_, or_, desc, Integer
 from sqlalchemy.orm import Session
@@ -71,13 +71,19 @@ class MetaDataFetcher(
         Returns:
             Structured data dict for Claude to analyze
         """
-        # Default to last 30 days if no date range
+        # Default to last 30 days if no date range.
+        # Use UTC-aware datetime so the fallback is consistent with callers that
+        # pass datetime.now(timezone.utc).
         if not end_date:
-            end_date = datetime.now()
+            end_date = datetime.now(timezone.utc)
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
-        # Check cache first
+        # Cache key uses .date() (day-level granularity) so that repeated queries
+        # within the same UTC day share a cache entry regardless of intra-day
+        # microsecond differences in end_date.  include_media is included so a
+        # request with media=True doesn't get a cache hit on a result that has no
+        # media data.
         cache_key = make_cache_key(
             "meta_comprehensive",
             account_ids=account_ids,
@@ -86,6 +92,7 @@ class MetaDataFetcher(
             end_date=end_date.date(),
             demographics=include_demographics,
             creatives=include_creatives,
+            media=include_media,
         )
         cached = cache_get(cache_key)
         if cached is not None:
