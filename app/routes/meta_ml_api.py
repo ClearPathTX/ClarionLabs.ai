@@ -154,15 +154,36 @@ async def predict_leads(
             MetaLeadOptimizationEngine
         )
 
-        # Load model
+        # Route to correct version (A/B test or active version)
         model = MetaLeadPredictionModel()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            model.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Lead prediction model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("lead", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("lead", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    model.regressor = pkls.get("regressor")
+                    model.feature_columns = pkls.get("feature_columns", model.FEATURE_COLUMNS)
+                    model.label_encoders = pkls.get("label_encoders", {})
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                model.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Lead prediction model not trained. Please train the model first."
+                )
 
         # Create optimization engine
         engine = MetaLeadOptimizationEngine(db, model)
@@ -192,6 +213,22 @@ async def predict_leads(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="lead",
+                    prediction_value=float(result.get("summary", {}).get("total_leads", 0)),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return LeadPredictionResponse(**result)
 
@@ -253,15 +290,35 @@ async def detect_fatigue(
             MetaFatigueAnalyzer
         )
 
-        # Load model
+        # Route to correct version (A/B test or active version)
         detector = MetaFatigueDetector()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            detector.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Fatigue detection model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("fatigue", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("fatigue", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    detector.classifier = pkls.get("classifier")
+                    detector.feature_columns = pkls.get("feature_columns", detector.feature_columns)
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                detector.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Fatigue detection model not trained. Please train the model first."
+                )
 
         analyzer = MetaFatigueAnalyzer(db, detector)
 
@@ -283,6 +340,25 @@ async def detect_fatigue(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                fatigued = sum(
+                    1 for ad in result.get("ads", []) if ad.get("is_fatigued")
+                )
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="fatigue",
+                    prediction_value=float(fatigued),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return FatigueDetectionResponse(**result)
 
@@ -318,7 +394,34 @@ async def optimize_demographics(
             MetaDemographicAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         optimizer = MetaDemographicOptimizer()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
+        try:
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("demographic", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("demographic", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    optimizer.scaler = pkls.get("scaler", optimizer.scaler)
+                    optimizer.segment_clusters = pkls.get("segment_clusters")
+                    optimizer.cluster_model = pkls.get("cluster_model")
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                optimizer.load()
+            except Exception:
+                pass  # Demographic optimizer can function without pre-trained clusters
+
         analyzer = MetaDemographicAnalyzer(db, optimizer)
 
         if request.campaign_id:
@@ -341,6 +444,23 @@ async def optimize_demographics(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                n_segments = len(result.get("allocation", {}).get("allocations", []))
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="demographic",
+                    prediction_value=float(n_segments),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         # Format response
         allocation = result.get('allocation', {})
@@ -384,14 +504,37 @@ async def predict_creative_performance(
             MetaCreativeAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         model = MetaCreativePerformanceModel()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            model.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Creative performance model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.creative_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("creative", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("creative", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    model.ctr_model = pkls.get("ctr_model")
+                    model.cpl_model = pkls.get("cpl_model")
+                    model.label_encoders = pkls.get("label_encoders", {})
+                    model.feature_columns = pkls.get("feature_columns")
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                model.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Creative performance model not trained. Please train the model first."
+                )
 
         analyzer = MetaCreativeAnalyzer(db, model)
 
@@ -415,6 +558,21 @@ async def predict_creative_performance(
                 account_id=request.account_id,
                 lookback_days=request.lookback_days
             )
+            # Log aggregate prediction for A/B test tracking
+            if ab_test_id_used and version_id_used:
+                try:
+                    from app.ml.model_registry import ABTestManager
+                    avg_ctr = result.get("summary", {}).get("avg_ctr", 0)
+                    ABTestManager(db).log_prediction(
+                        ab_test_id=ab_test_id_used,
+                        model_version_id=version_id_used,
+                        model_type="creative",
+                        prediction_value=float(avg_ctr or 0),
+                        user_id=current_user.id,
+                        account_id=request.account_id,
+                    )
+                except Exception as log_err:
+                    logger.debug(f"Prediction log failed (non-fatal): {log_err}")
             return CreativeAnalysisResponse(
                 status=result['status'],
                 creatives=result.get('creatives', []),
@@ -460,14 +618,37 @@ async def detect_anomalies(
             MetaAnomalyAnalyzer
         )
 
+        # Route to correct version (A/B test or active version)
         detector = MetaAnomalyDetector()
+        version_id_used = None
+        ab_test_id_used = None
+        version_loaded = False
         try:
-            detector.load()
-        except FileNotFoundError:
-            raise HTTPException(
-                status_code=503,
-                detail="Anomaly detection model not trained. Please train the model first."
-            )
+            from app.ml.model_registry import PredictionRouter, UnifiedModelVersionManager
+            routing_key = str(request.account_id or request.campaign_id or current_user.id)
+            router_inst = PredictionRouter(db)
+            version_id_used, ab_test_id_used = router_inst.get_version_for_request("anomaly", routing_key)
+            if version_id_used:
+                from app.models.sqlalchemy_models import MLModelVersion
+                vrow = db.query(MLModelVersion).filter_by(id=version_id_used).first()
+                if vrow:
+                    mgr = UnifiedModelVersionManager("anomaly", db)
+                    pkls, _ = mgr.load_version(version_string=vrow.version_string)
+                    detector.isolation_forest = pkls.get("isolation_forest")
+                    detector.scaler = pkls.get("scaler", detector.scaler)
+                    detector.baseline_stats = pkls.get("baseline_stats")
+                    detector.dbscan_params = pkls.get("dbscan_params", {})
+                    version_loaded = True
+        except Exception as route_err:
+            logger.debug(f"PredictionRouter unavailable, using legacy load: {route_err}")
+        if not version_loaded:
+            try:
+                detector.load()
+            except FileNotFoundError:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Anomaly detection model not trained. Please train the model first."
+                )
 
         analyzer = MetaAnomalyAnalyzer(db, detector)
 
@@ -489,6 +670,23 @@ async def detect_anomalies(
 
         if result.get('status') == 'no_data':
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
+
+        # Log aggregate prediction for A/B test tracking
+        if ab_test_id_used and version_id_used:
+            try:
+                from app.ml.model_registry import ABTestManager
+                anomaly_count = len(result.get("recent_anomalies", result.get("anomalies", [])))
+                ABTestManager(db).log_prediction(
+                    ab_test_id=ab_test_id_used,
+                    model_version_id=version_id_used,
+                    model_type="anomaly",
+                    prediction_value=float(anomaly_count),
+                    user_id=current_user.id,
+                    account_id=request.account_id,
+                    campaign_id=request.campaign_id,
+                )
+            except Exception as log_err:
+                logger.debug(f"Prediction log failed (non-fatal): {log_err}")
 
         return AnomalyDetectionResponse(
             status='success',

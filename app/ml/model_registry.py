@@ -205,6 +205,24 @@ class UnifiedModelVersionManager:
             .first()
         )
 
+    def next_version_string(self, is_learned: bool = False) -> str:
+        """
+        Auto-generate the next version string based on existing DB entries.
+
+        Pattern: 1.0.0 → 1.1.0 → 1.2.0 → ...
+        Appends '_learned' suffix when is_learned=True.
+        """
+        latest = self.list_versions(limit=1)
+        if not latest:
+            base = "1.0.0"
+        else:
+            parts = latest[0].version_string.split("_")[0].split(".")
+            try:
+                base = f"{parts[0]}.{int(parts[1]) + 1}.0"
+            except (IndexError, ValueError):
+                base = "1.0.0"
+        return f"{base}_learned" if is_learned else base
+
     # ------------------------------------------------------------------
     # Activation
     # ------------------------------------------------------------------

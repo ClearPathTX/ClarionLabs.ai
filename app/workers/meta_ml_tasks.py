@@ -95,6 +95,7 @@ def _train_lead_model(db, start_date, end_date, account_ids) -> Dict:
     )
 
     logger.info("Training Meta Lead Prediction Model...")
+    training_started_at = datetime.now()
 
     engineer = MetaLeadFeatureEngineer(db)
     df = engineer.create_training_dataset(
@@ -126,6 +127,35 @@ def _train_lead_model(db, start_date, end_date, account_ids) -> Dict:
 
     model.save()
 
+    # Register in DB-backed version registry
+    version_string = "unknown"
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager("lead", db)
+        version_string = mgr.next_version_string()
+        mgr.register_version(
+            models={
+                "regressor": model.regressor,
+                "feature_columns": model.feature_columns,
+                "label_encoders": model.label_encoders,
+            },
+            version_string=version_string,
+            metrics=metrics.get('metrics', {}),
+            feature_columns=model.feature_columns or [],
+            training_data_info={
+                "samples": len(df),
+                "start_date": str(start_date.date()),
+                "end_date": str(end_date.date()),
+                "train_samples": metrics.get('train_samples'),
+                "test_samples": metrics.get('test_samples'),
+            },
+            training_started_at=training_started_at,
+            set_as_active=True,
+        )
+        logger.info(f"Registered lead model version {version_string}")
+    except Exception as reg_err:
+        logger.warning(f"Failed to register lead model version: {reg_err}")
+
     logger.success(
         f"Meta Lead Prediction training complete! "
         f"MAE: {metrics['metrics']['mae']:.4f}, R²: {metrics['metrics']['r2']:.4f}"
@@ -134,6 +164,7 @@ def _train_lead_model(db, start_date, end_date, account_ids) -> Dict:
     return {
         "model": "lead",
         "status": "success",
+        "version": version_string,
         "samples": len(df),
         "metrics": metrics['metrics'],
         "feature_importance": metrics.get('feature_importance', [])[:5]
@@ -148,6 +179,7 @@ def _train_creative_model(db, start_date, end_date, account_ids) -> Dict:
     )
 
     logger.info("Training Meta Creative Performance Model...")
+    training_started_at = datetime.now()
 
     engineer = MetaCreativeFeatureEngineer(db)
     df = engineer.create_training_dataset(
@@ -179,11 +211,43 @@ def _train_creative_model(db, start_date, end_date, account_ids) -> Dict:
 
     model.save()
 
+    # Register in DB-backed version registry
+    version_string = "unknown"
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager("creative", db)
+        version_string = mgr.next_version_string()
+        model_artifacts = {
+            "label_encoders": model.label_encoders,
+            "feature_columns": model.feature_columns,
+        }
+        if model.ctr_model is not None:
+            model_artifacts["ctr_model"] = model.ctr_model
+        if model.cpl_model is not None:
+            model_artifacts["cpl_model"] = model.cpl_model
+        mgr.register_version(
+            models=model_artifacts,
+            version_string=version_string,
+            metrics={"ctr": metrics.get('ctr', {}), "cpl": metrics.get('cpl', {})},
+            feature_columns=model.feature_columns or [],
+            training_data_info={
+                "samples": len(df),
+                "start_date": str(start_date.date()),
+                "end_date": str(end_date.date()),
+            },
+            training_started_at=training_started_at,
+            set_as_active=True,
+        )
+        logger.info(f"Registered creative model version {version_string}")
+    except Exception as reg_err:
+        logger.warning(f"Failed to register creative model version: {reg_err}")
+
     logger.success("Meta Creative Performance training complete!")
 
     return {
         "model": "creative",
         "status": "success",
+        "version": version_string,
         "samples": len(df),
         "ctr_metrics": metrics.get('ctr', {}),
         "cpl_metrics": metrics.get('cpl', {}),
@@ -199,6 +263,7 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
     )
 
     logger.info("Training Meta Fatigue Detection Model...")
+    training_started_at = datetime.now()
 
     engineer = MetaFatigueFeatureEngineer(db)
     df = engineer.create_training_dataset(
@@ -228,6 +293,33 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
 
     detector.save()
 
+    # Register in DB-backed version registry
+    version_string = "unknown"
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager("fatigue", db)
+        version_string = mgr.next_version_string()
+        model_artifacts = {"classifier": detector.classifier}
+        if detector.feature_columns:
+            model_artifacts["feature_columns"] = detector.feature_columns
+        mgr.register_version(
+            models=model_artifacts,
+            version_string=version_string,
+            metrics=metrics.get('metrics', {}),
+            feature_columns=detector.feature_columns or [],
+            training_data_info={
+                "samples": len(df),
+                "lookback_days": lookback_days,
+                "fatigued_count": metrics.get('fatigued_count'),
+                "healthy_count": metrics.get('healthy_count'),
+            },
+            training_started_at=training_started_at,
+            set_as_active=True,
+        )
+        logger.info(f"Registered fatigue model version {version_string}")
+    except Exception as reg_err:
+        logger.warning(f"Failed to register fatigue model version: {reg_err}")
+
     logger.success(
         f"Meta Fatigue Detection training complete! "
         f"AUC: {metrics['metrics']['auc']:.4f}, F1: {metrics['metrics']['f1']:.4f}"
@@ -236,6 +328,7 @@ def _train_fatigue_model(db, lookback_days, account_ids) -> Dict:
     return {
         "model": "fatigue",
         "status": "success",
+        "version": version_string,
         "samples": len(df),
         "metrics": metrics['metrics'],
         "fatigued_count": metrics.get('fatigued_count'),
@@ -251,6 +344,7 @@ def _train_demographic_model(db, start_date, end_date, account_ids) -> Dict:
     )
 
     logger.info("Setting up Meta Demographic Optimizer...")
+    training_started_at = datetime.now()
 
     engineer = MetaDemographicFeatureEngineer(db)
     df = engineer.create_dataset(
@@ -277,11 +371,39 @@ def _train_demographic_model(db, start_date, end_date, account_ids) -> Dict:
 
     optimizer.save()
 
+    # Register in DB-backed version registry
+    version_string = "unknown"
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager("demographic", db)
+        version_string = mgr.next_version_string()
+        model_artifacts = {"scaler": optimizer.scaler}
+        if optimizer.segment_clusters is not None:
+            model_artifacts["segment_clusters"] = optimizer.segment_clusters
+        if optimizer.cluster_model is not None:
+            model_artifacts["cluster_model"] = optimizer.cluster_model
+        mgr.register_version(
+            models=model_artifacts,
+            version_string=version_string,
+            metrics={"n_clusters": cluster_result.get('n_clusters', 0)},
+            training_data_info={
+                "segments": len(df),
+                "start_date": str(start_date.date()),
+                "end_date": str(end_date.date()),
+            },
+            training_started_at=training_started_at,
+            set_as_active=True,
+        )
+        logger.info(f"Registered demographic model version {version_string}")
+    except Exception as reg_err:
+        logger.warning(f"Failed to register demographic model version: {reg_err}")
+
     logger.success("Meta Demographic Optimizer setup complete!")
 
     return {
         "model": "demographic",
         "status": "success",
+        "version": version_string,
         "segments": len(df),
         "clusters": cluster_result.get('n_clusters', 0)
     }
@@ -295,6 +417,7 @@ def _train_anomaly_model(db, lookback_days, account_ids) -> Dict:
     )
 
     logger.info("Training Meta Anomaly Detection Model...")
+    training_started_at = datetime.now()
 
     engineer = MetaAnomalyFeatureEngineer(db)
 
@@ -323,13 +446,43 @@ def _train_anomaly_model(db, lookback_days, account_ids) -> Dict:
     detector.fit(df)
     detector.save()
 
+    baseline = detector.get_baseline_summary()
+
+    # Register in DB-backed version registry
+    version_string = "unknown"
+    try:
+        from app.ml.model_registry import UnifiedModelVersionManager
+        mgr = UnifiedModelVersionManager("anomaly", db)
+        version_string = mgr.next_version_string()
+        model_artifacts = {
+            "isolation_forest": detector.isolation_forest,
+            "scaler": detector.scaler,
+            "baseline_stats": detector.baseline_stats,
+            "dbscan_params": detector.dbscan_params,
+        }
+        mgr.register_version(
+            models=model_artifacts,
+            version_string=version_string,
+            metrics=baseline if isinstance(baseline, dict) else {},
+            training_data_info={
+                "days": len(df),
+                "lookback_days": lookback_days,
+            },
+            training_started_at=training_started_at,
+            set_as_active=True,
+        )
+        logger.info(f"Registered anomaly model version {version_string}")
+    except Exception as reg_err:
+        logger.warning(f"Failed to register anomaly model version: {reg_err}")
+
     logger.success("Meta Anomaly Detection training complete!")
 
     return {
         "model": "anomaly",
         "status": "success",
+        "version": version_string,
         "days": len(df),
-        "baseline": detector.get_baseline_summary()
+        "baseline": baseline
     }
 
 
