@@ -6,22 +6,20 @@ FastAPI endpoints for AI-powered marketing insights using Claude.
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import text
 from loguru import logger
 from typing import AsyncGenerator, Optional
 from datetime import datetime, timezone
 
-from app.db.session import get_db
+from app.db.session import get_db, get_app_db
 from app.core.security import verify_api_key, get_current_active_user
 from app.services.rate_limit_service import rate_limit, RateLimitConfig
 from app.models.sqlalchemy_models import User, Conversation, Message
 from app.llm.schemas import (
     InsightRequest,
     InsightResponse,
-    CampaignAnalysisRequest,
-    KeywordAnalysisRequest,
-    ComparisonRequest,
     HealthCheckResponse,
     GoogleSmartInsightRequest,
     GoogleSmartInsightResponse
@@ -65,6 +63,11 @@ from app.core.tenant import TenantContext, get_tenant_context, org_query, apply_
 from app.services.llm_quota_service import check_llm_quota, LLMQuotaService
 
 router = APIRouter(prefix="/llm", tags=["LLM Insights"])
+
+
+class ChatRequest(BaseModel):
+    message: str
+    conversation_id: Optional[int] = None
 
 
 def _bypass_rls_for_internal_user(db: Session, current_user: User):
@@ -342,291 +345,11 @@ async def stream_smart_google_insights(
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
-@router.post("/insights/stream")
-async def stream_insight(
-    request: InsightRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-    ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
-    _quota: None = Depends(check_llm_quota)
-):
-    """
-    Stream AI-powered insights in real-time.
-
-    Similar to /insights endpoint but streams the response as it's generated
-    for a better user experience with longer responses.
-    """
-    async def generate_stream() -> AsyncGenerator[str, None]:
-        try:
-            logger.info("Starting streaming insight generation")
-
-            # Check circuit breaker before starting stream
-            try:
-                from app.services.circuit_breaker import CircuitBreaker
-                cb = CircuitBreaker()
-                cb.check()
-            except CircuitBreakerOpen:
-                yield "\n\nAI service temporarily unavailable. Please try again in a moment."
-                return
-
-            insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
-            claude_service = insights_gen.claude_service
-
-            # Fetch data
-            if request.campaign_ids:
-                campaign_data = await insights_gen._fetch_campaign_data(
-                    campaign_ids=request.campaign_ids,
-                    days=request.days
-                )
-                context = {
-                    "campaigns": campaign_data,
-                    "metrics": insights_gen._calculate_aggregate_metrics(campaign_data)
-                }
-            else:
-                campaign_data = await insights_gen._fetch_campaign_data(days=request.days)
-                context = {
-                    "campaigns": campaign_data,
-                    "overview": insights_gen._generate_overview_stats(campaign_data)
-                }
-
-            # Convert conversation history
-            conversation_history = None
-            if request.conversation_history:
-                conversation_history = [
-                    {"role": msg.role, "content": msg.content}
-                    for msg in request.conversation_history
-                ]
-
-            # Stream response from Claude
-            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
-
-            async for chunk in claude_service.stream_insight(
-                user_message=request.message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
-                context_data=context,
-                conversation_history=conversation_history
-            ):
-                yield chunk
-
-        except Exception as e:
-            logger.error(f"Error streaming insight: {str(e)}")
-            yield "\n\nAn error occurred. Please try again."
-
-    return StreamingResponse(
-        generate_stream(),
-        media_type="text/plain"
-    )
-
-
-@router.post("/analyze/campaign", response_model=InsightResponse)
-async def analyze_campaign(
-    request: CampaignAnalysisRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-    ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
-    _quota: None = Depends(check_llm_quota)
-):
-    """
-    Analyze a specific campaign's performance.
-
-    Provides detailed analysis including:
-    - Performance metrics
-    - Trends over time
-    - Comparison to previous period (if requested)
-    - Specific recommendations
-    """
-    try:
-        logger.info(f"Analyzing campaign {request.campaign_id}")
-
-        _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
-
-        result = await insights_gen.generate_campaign_insight(
-            user_message=request.question,
-            campaign_ids=[request.campaign_id],
-            days=request.days,
-            user_id=current_user.id
-        )
-
-        return InsightResponse(**result)
-
-    except CircuitBreakerOpen:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI service temporarily unavailable. Please try again in a moment."
-        )
-    except anthropic.APITimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AI service timed out. Please try again."
-        )
-    except Exception as e:
-        logger.error(f"Error analyzing campaign: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to analyze campaign"
-        )
-
-
-@router.post("/analyze/keywords", response_model=InsightResponse)
-async def analyze_keywords(
-    request: KeywordAnalysisRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-    ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
-    _quota: None = Depends(check_llm_quota)
-):
-    """
-    Analyze keyword performance.
-
-    Provides insights on:
-    - Best performing keywords
-    - Underperforming keywords
-    - Quality score analysis
-    - Budget optimization opportunities
-    """
-    try:
-        logger.info("Analyzing keyword performance")
-
-        _bypass_rls_for_internal_user(db, current_user)
-        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
-
-        result = await insights_gen.generate_keyword_insight(
-            user_message=request.question,
-            campaign_id=request.campaign_id,
-            keyword_ids=request.keyword_ids,
-            days=request.days,
-            limit=request.limit,
-            user_id=current_user.id
-        )
-
-        return InsightResponse(**result)
-
-    except CircuitBreakerOpen:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI service temporarily unavailable. Please try again in a moment."
-        )
-    except anthropic.APITimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AI service timed out. Please try again."
-        )
-    except Exception as e:
-        logger.error(f"Error analyzing keywords: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to analyze keywords"
-        )
-
-
-@router.post("/compare", response_model=InsightResponse)
-async def compare_performance(
-    request: ComparisonRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
-    ctx: TenantContext = Depends(get_tenant_context),
-    _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
-    _quota: None = Depends(check_llm_quota)
-):
-    """
-    Compare performance across time periods or campaigns.
-
-    Supports:
-    - Time period comparisons (e.g., this month vs last month)
-    - Campaign comparisons (e.g., Campaign A vs Campaign B)
-    """
-    try:
-        logger.info(f"Performing {request.comparison_type} comparison")
-
-        insights_gen = InsightsGenerator(db, organization_id=ctx.org_id)
-
-        if request.comparison_type == "time_period":
-            # Fetch data for both periods
-            period_1_data = await insights_gen._fetch_campaign_data(
-                campaign_ids=request.campaign_ids,
-                days=request.period_1_days
-            )
-            period_2_data = await insights_gen._fetch_campaign_data(
-                campaign_ids=request.campaign_ids,
-                days=request.period_2_days
-            )
-
-            context = {
-                "period_1": insights_gen._calculate_aggregate_metrics(period_1_data),
-                "period_2": insights_gen._calculate_aggregate_metrics(period_2_data)
-            }
-
-        elif request.comparison_type == "campaigns":
-            if not request.campaign_ids or len(request.campaign_ids) < 2:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="At least 2 campaign IDs required for campaign comparison"
-                )
-
-            # Fetch data for each campaign
-            all_data = await insights_gen._fetch_campaign_data(
-                campaign_ids=request.campaign_ids,
-                days=request.period_1_days
-            )
-
-            # Group by campaign
-            campaigns = {}
-            for data in all_data:
-                cid = data["campaign_id"]
-                if cid not in campaigns:
-                    campaigns[cid] = []
-                campaigns[cid].append(data)
-
-            context = {
-                f"campaign_{cid}": insights_gen._calculate_aggregate_metrics(data)
-                for cid, data in campaigns.items()
-            }
-
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid comparison_type. Use 'time_period' or 'campaigns'"
-            )
-
-        # Generate comparison insight
-        result = await insights_gen.generate_general_insight(
-            user_message=request.question,
-            days=request.period_1_days,
-            user_id=current_user.id
-        )
-
-        return InsightResponse(**result)
-
-    except CircuitBreakerOpen:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI service temporarily unavailable. Please try again in a moment."
-        )
-    except anthropic.APITimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AI service timed out. Please try again."
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error comparing performance: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to compare performance"
-        )
-
-
 @router.post("/chat")
 async def chat_with_assistant(
-    message: str,
-    conversation_id: Optional[int] = None,
+    request: ChatRequest,
     marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
@@ -647,6 +370,8 @@ async def chat_with_assistant(
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
+    message = request.message
+    conversation_id = request.conversation_id
     try:
         logger.info(f"Chat request from user {current_user.id}: {message[:50]}...")
 
@@ -687,29 +412,13 @@ async def chat_with_assistant(
                     last_context_memory = ds.get("context_memory")
                     break
         else:
-            # Create new conversation
-            title = message[:60] + "..." if len(message) > 60 else message
-            conversation = Conversation(
-                title=title,
-                user_id=current_user.id,
-                organization_id=ctx.org_id,
-                tags=[]
-            )
-            app_db.add(conversation)
-            app_db.flush()  # Get the ID
+            # New conversation — no DB writes until Claude succeeds.
             conversation_history = None
+            last_context_memory = None
 
-        # Save user message
-        user_message = Message(
-            conversation_id=conversation.id,
-            organization_id=ctx.org_id,
-            role="user",
-            content=message,
-            error=False
-        )
-        app_db.add(user_message)
-
-        # Generate AI insight (uses marketing_db for data queries)
+        # Call Claude BEFORE any DB writes.  If Claude fails (timeout, API
+        # error, etc.) nothing has been flushed or committed, so there is
+        # nothing to roll back and no partial records are left behind.
         insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
@@ -718,7 +427,26 @@ async def chat_with_assistant(
             last_data_summary=last_context_memory if conversation_id else None,
         )
 
-        # Save assistant response
+        # Claude succeeded — write conversation, user message, and assistant
+        # message in one atomic commit so they either all land or none do.
+        if not conversation_id:
+            title = message[:60] + "..." if len(message) > 60 else message
+            conversation = Conversation(
+                title=title,
+                user_id=current_user.id,
+                organization_id=ctx.org_id,
+                tags=[]
+            )
+            app_db.add(conversation)
+            app_db.flush()  # Safe: Claude already succeeded, just need the ID
+
+        user_message = Message(
+            conversation_id=conversation.id,
+            organization_id=ctx.org_id,
+            role="user",
+            content=message,
+            error=False
+        )
         assistant_message = Message(
             conversation_id=conversation.id,
             organization_id=ctx.org_id,
@@ -727,11 +455,9 @@ async def chat_with_assistant(
             data_summary=result.get("data_summary"),
             error=False
         )
+        app_db.add(user_message)
         app_db.add(assistant_message)
-
-        # Update conversation timestamp
         conversation.updated_at = datetime.now(timezone.utc)
-
         app_db.commit()
         app_db.refresh(conversation)
         app_db.refresh(user_message)
@@ -772,10 +498,9 @@ async def chat_with_assistant(
 
 @router.post("/chat/stream")
 async def stream_chat_with_assistant(
-    message: str,
-    conversation_id: Optional[int] = None,
+    request: ChatRequest,
     marketing_db: Session = Depends(get_db),
-    app_db: Session = Depends(get_db),
+    app_db: Session = Depends(get_app_db),
     current_user: User = Depends(get_current_active_user),
     ctx: TenantContext = Depends(get_tenant_context),
     _rate_limit: None = Depends(rate_limit(*RateLimitConfig.LLM_QUERY)),
@@ -785,11 +510,17 @@ async def stream_chat_with_assistant(
     User-authenticated streaming chat endpoint with automatic conversation saving.
 
     Similar to /chat but streams the response in real-time.
-    Messages are saved to the database after streaming completes.
+    Uses the full smart query pipeline (same as /chat) for accurate data fetching
+    and query parsing. Messages are saved to the database after streaming completes.
 
     Note: Uses marketing_db for data queries, app_db for conversation storage.
     """
+    message = request.message
+    conversation_id = request.conversation_id
+
     async def generate_and_save_stream() -> AsyncGenerator[str, None]:
+        conversation = None
+        user_message_committed = False
         try:
             logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")
 
@@ -806,15 +537,23 @@ async def stream_chat_with_assistant(
                     yield "Error: Conversation not found or access denied"
                     return
 
-                messages = app_db.query(Message).filter(
+                db_messages = app_db.query(Message).filter(
                     Message.conversation_id == conversation_id
                 ).order_by(Message.created_at.desc()).limit(200).all()
-                messages.reverse()
+                db_messages.reverse()
 
                 conversation_history = _trim_history_by_tokens([
                     {"role": msg.role, "content": msg.content}
-                    for msg in messages
+                    for msg in db_messages
                 ])
+
+                # Extract context_memory from last assistant message for multi-turn memory
+                last_context_memory = None
+                for msg in reversed(db_messages):
+                    if msg.role == "assistant" and msg.data_summary:
+                        ds = msg.data_summary if isinstance(msg.data_summary, dict) else {}
+                        last_context_memory = ds.get("context_memory")
+                        break
             else:
                 title = message[:60] + "..." if len(message) > 60 else message
                 conversation = Conversation(
@@ -826,8 +565,10 @@ async def stream_chat_with_assistant(
                 app_db.add(conversation)
                 app_db.flush()
                 conversation_history = None
+                last_context_memory = None
 
-            # Save user message
+            # Save user message and commit before streaming starts so the
+            # conversation record exists for the client immediately.
             user_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
@@ -837,38 +578,32 @@ async def stream_chat_with_assistant(
             )
             app_db.add(user_message)
             app_db.commit()
+            user_message_committed = True  # flag: early commit done
 
-            # Stream AI response (uses marketing_db for data queries)
+            # Generate AI insight through the smart pipeline (SmartQueryParser + facility
+            # resolution + intent-based data fetching) — same path as /chat and /insights/smart.
             insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
-            claude_service = insights_gen.claude_service
-
-            # Fetch context data
-            campaign_data = await insights_gen._fetch_campaign_data(days=30)
-            context = {
-                "campaigns": campaign_data[:10],  # Limit for performance
-                "overview": insights_gen._generate_overview_stats(campaign_data)
-            }
-
-            from app.llm.prompts import MARKETING_ANALYST_SYSTEM_PROMPT
-
-            # Collect full response for saving
-            full_response = ""
-
-            async for chunk in claude_service.stream_insight(
+            result = await insights_gen.generate_smart_insight(
                 user_message=message,
-                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
-                context_data=context,
-                conversation_history=conversation_history
-            ):
-                full_response += chunk
-                yield chunk
+                conversation_history=conversation_history,
+                user_id=current_user.id,
+                last_data_summary=last_context_memory if conversation_id else None,
+            )
+
+            response_text = result["response"]
+
+            # Stream response text in chunks
+            chunk_size = 100
+            for i in range(0, len(response_text), chunk_size):
+                yield response_text[i:i + chunk_size]
 
             # Save assistant response after streaming completes
             assistant_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
                 role="assistant",
-                content=full_response,
+                content=response_text,
+                data_summary=result.get("data_summary"),
                 error=False
             )
             app_db.add(assistant_message)
@@ -881,7 +616,26 @@ async def stream_chat_with_assistant(
         except Exception as e:
             logger.error(f"Error in streaming chat: {str(e)}")
             yield "\n\nAn error occurred. Please try again."
-            app_db.rollback()
+            # If the user message was already committed we cannot roll it back.
+            # Save an error assistant message so the conversation is not left
+            # orphaned with no reply.
+            try:
+                if user_message_committed and conversation is not None:
+                    error_msg = Message(
+                        conversation_id=conversation.id,
+                        organization_id=ctx.org_id,
+                        role="assistant",
+                        content="An error occurred while generating a response. Please try again.",
+                        error=True
+                    )
+                    app_db.add(error_msg)
+                    conversation.updated_at = datetime.now(timezone.utc)
+                    app_db.commit()
+                else:
+                    app_db.rollback()
+            except Exception as save_err:
+                logger.error(f"Failed to save error message to conversation: {save_err}")
+                app_db.rollback()
 
     return StreamingResponse(
         generate_and_save_stream(),

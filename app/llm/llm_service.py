@@ -69,7 +69,7 @@ class ClaudeService:
                 logger.warning("ANTHROPIC_API_KEY not found in environment variables")
                 raise ValueError("ANTHROPIC_API_KEY must be set in environment")
 
-            self.client = anthropic.Anthropic(
+            self.client = anthropic.AsyncAnthropic(
                 api_key=self.api_key,
                 timeout=httpx.Timeout(
                     settings.LLM_TIMEOUT_SECONDS,
@@ -171,7 +171,7 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                response = self.client.messages.create(
+                response = await self.client.messages.create(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
@@ -433,6 +433,45 @@ class ClaudeService:
                 context_parts.append(f"- Account Name: {acc.get('name')}\n")
                 context_parts.append(f"- Google Ads Customer ID: {acc.get('customer_id')}\n")
             context_parts.append("\n")
+
+        # ========================================================================
+        # COMPARISON DATA (time period or campaign side-by-side)
+        # ========================================================================
+        if "period_1" in context_data and "period_2" in context_data:
+            p1 = context_data["period_1"] or {}
+            p2 = context_data["period_2"] or {}
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 TIME PERIOD COMPARISON — USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+            for label, metrics in [("PERIOD 1 (more recent)", p1), ("PERIOD 2 (baseline)", p2)]:
+                context_parts.append(f"**{label}:**\n")
+                context_parts.append(f"- Total Impressions: {metrics.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {metrics.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- CTR: {metrics.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Total Conversions: {metrics.get('total_conversions', 0)}\n")
+                context_parts.append(f"- Total Spend: ${metrics.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- CPA: ${metrics.get('overall_cpa', 0):,.2f}\n")
+                context_parts.append(f"- ROAS: {metrics.get('overall_roas', 0):.2f}x\n\n")
+            context_parts.append("⚠️ IMPORTANT: Compute deltas from these exact numbers. Do not estimate.\n")
+            context_parts.append("=" * 80 + "\n\n")
+
+        elif any(k.startswith("campaign_") for k in context_data):
+            campaign_keys = [k for k in context_data if k.startswith("campaign_")]
+            context_parts.append("=" * 80 + "\n")
+            context_parts.append("📊 CAMPAIGN COMPARISON DATA — USE THESE EXACT VALUES\n")
+            context_parts.append("=" * 80 + "\n\n")
+            for key in campaign_keys:
+                metrics = context_data[key] or {}
+                context_parts.append(f"**Campaign ID {key[len('campaign_'):]}:**\n")
+                context_parts.append(f"- Total Impressions: {metrics.get('total_impressions', 0):,}\n")
+                context_parts.append(f"- Total Clicks: {metrics.get('total_clicks', 0):,}\n")
+                context_parts.append(f"- CTR: {metrics.get('overall_ctr', 0):.2f}%\n")
+                context_parts.append(f"- Total Conversions: {metrics.get('total_conversions', 0)}\n")
+                context_parts.append(f"- Total Spend: ${metrics.get('total_cost', 0):,.2f}\n")
+                context_parts.append(f"- CPA: ${metrics.get('overall_cpa', 0):,.2f}\n")
+                context_parts.append(f"- ROAS: {metrics.get('overall_roas', 0):.2f}x\n\n")
+            context_parts.append("⚠️ IMPORTANT: Compare using these exact values. Do not estimate.\n")
+            context_parts.append("=" * 80 + "\n\n")
 
         # ========================================================================
         # CRITICAL: SUMMARY METRICS AT THE TOP (Most Important!)
@@ -1467,18 +1506,13 @@ class ClaudeService:
                                 | "connection_error" | "unknown"
         """
         import httpx
-        import asyncio
 
         try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: self.client.messages.create(
-                    model=self.model,
-                    max_tokens=10,
-                    messages=[{"role": "user", "content": "Hi"}],
-                    timeout=httpx.Timeout(5.0),
-                )
+            await self.client.messages.create(
+                model=self.model,
+                max_tokens=10,
+                messages=[{"role": "user", "content": "Hi"}],
+                timeout=httpx.Timeout(5.0),
             )
             logger.info("Claude API connection validated successfully")
             return {"status": "healthy", "error_category": None}

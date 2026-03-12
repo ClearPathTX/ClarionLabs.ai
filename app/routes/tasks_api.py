@@ -1176,3 +1176,145 @@ async def sync_fireflies_transcripts(
     except Exception as e:
         logger.error(f"Unexpected error in Fireflies sync for user {current_user.email}: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred during sync. Please try again later.")
+
+
+# =============================================================================
+# ClickUp Integration Routes
+# =============================================================================
+
+@router.get("/clickup/lists")
+async def get_clickup_lists(
+    current_user: User = Depends(get_current_user),
+):
+    """Get all ClickUp lists in the Clarion Development space."""
+    from app.integrations.clickup_client import clickup_client
+    lists = await clickup_client.get_lists()
+    return {
+        "lists": [{"id": l.id, "name": l.name, "task_count": l.task_count} for l in lists],
+        "count": len(lists),
+    }
+
+
+@router.get("/clickup/tasks")
+async def get_clickup_tasks(
+    list_id: str = Query(..., description="ClickUp list ID"),
+    include_closed: bool = Query(False),
+    current_user: User = Depends(get_current_user),
+):
+    """Get tasks from a ClickUp list."""
+    from app.integrations.clickup_client import clickup_client
+    tasks = await clickup_client.get_tasks(list_id, include_closed=include_closed)
+    return {
+        "tasks": [
+            {
+                "id": t.id,
+                "name": t.name,
+                "status": t.status,
+                "priority": t.priority,
+                "assignees": t.assignees,
+                "url": t.url,
+                "description": t.description,
+                "tags": t.tags,
+            }
+            for t in tasks
+        ],
+        "count": len(tasks),
+        "list_id": list_id,
+    }
+
+
+class ClickUpImportRequest(BaseModel):
+    list_id: str
+    include_closed: bool = False
+
+
+@router.post("/clickup/import")
+async def import_clickup_tasks(
+    request: ClickUpImportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    ctx: TenantContext = Depends(get_tenant_context),
+):
+    """
+    Import ClickUp tasks as local Task records.
+
+    Skips tasks already imported (matched by source_id).
+    Priority mapping: urgent/high → high, normal → medium, low → low.
+    """
+    from app.integrations.clickup_client import clickup_client, PRIORITY_TO_INTERNAL
+
+    cu_tasks = await clickup_client.get_tasks(
+        request.list_id, include_closed=request.include_closed
+    )
+
+    # Fetch already-imported source IDs to avoid duplicates, scoped to this user+org
+    existing_ids = {
+        row[0]
+        for row in db.query(Task.source_id).filter(
+            Task.source == "clickup",
+            Task.user_id == current_user.id,
+            Task.organization_id == ctx.org_id,
+            Task.is_deleted == False,
+        ).all()
+        if row[0]
+    }
+
+    created_ids = []
+    skipped = 0
+
+    for cu in cu_tasks:
+        if cu.id in existing_ids:
+            skipped += 1
+            continue
+
+        internal_priority = PRIORITY_TO_INTERNAL.get(cu.priority or "", "medium")
+
+        task = Task(
+            user_id=current_user.id,
+            organization_id=ctx.org_id,
+            task_text=cu.name,
+            description=cu.description or None,
+            status="inbox",
+            bucket="today",
+            priority=internal_priority,
+            source="clickup",
+            source_id=cu.id,
+            source_context=cu.url,
+        )
+        db.add(task)
+        db.flush()
+        created_ids.append(task.id)
+
+    db.commit()
+    logger.info(
+        f"ClickUp import: {len(created_ids)} created, {skipped} skipped (duplicates) "
+        f"for user {current_user.id} from list {request.list_id}"
+    )
+
+    return {
+        "message": f"Imported {len(created_ids)} tasks from ClickUp",
+        "imported": len(created_ids),
+        "skipped_duplicates": skipped,
+        "task_ids": created_ids,
+        "list_id": request.list_id,
+    }
+
+
+@router.get("/clickup/members")
+async def get_clickup_members(
+    current_user: User = Depends(get_current_user),
+):
+    """Get all members in the ClickUp workspace."""
+    from app.integrations.clickup_client import clickup_client
+    members = await clickup_client.get_members()
+    return {
+        "members": [
+            {
+                "id": m["user"]["id"],
+                "username": m["user"].get("username"),
+                "email": m["user"].get("email"),
+            }
+            for m in members
+        ],
+        "count": len(members),
+    }

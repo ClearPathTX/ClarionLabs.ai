@@ -582,6 +582,9 @@ class MetaInsightsMixin:
             _org_registry = FacilityRegistry.get_instance(self.db, organization_id=organization_id)
             available_accounts = _org_registry.get_available_accounts_for_parser(RegistryPlatform.META)
             logger.info(f"[org-scope] Org {organization_id}: {len(available_accounts)} Meta accounts visible")
+            # Distinct facility names — used for auto-resolve logic (one facility = no ambiguity,
+            # even if that facility has multiple ad accounts under it).
+            _distinct_facility_names = {acc["name"] for acc in available_accounts}
 
             # 2. Extract conversation context for follow-up queries
             conv_context = self.context_extractor.extract_context(conversation_history)
@@ -705,11 +708,13 @@ class MetaInsightsMixin:
                 )
                 logger.info(f"After context merge: facilities={parsed.facilities}")
 
-            # 5.5 Pre-emptive cross-org block for single-account SaaS orgs.
+            # 5.5 Pre-emptive cross-org block for single-facility SaaS orgs.
             # Fires regardless of what Claude parsed — catches the case where Claude
             # substituted the org's own facility name instead of flagging ambiguity.
-            if len(available_accounts) == 1:
-                own_name = available_accounts[0]["name"]
+            # Uses distinct facility names (not raw account count) so orgs with multiple
+            # accounts under one facility still get the cross-org guard.
+            if len(_distinct_facility_names) == 1:
+                own_name = next(iter(_distinct_facility_names))
                 if _query_names_different_facility(user_message, own_name):
                     logger.warning(
                         f"[pre-check] Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocked"
@@ -727,11 +732,13 @@ class MetaInsightsMixin:
 
             # 6. Check if clarification is needed
             if parsed.needs_clarification():
-                # Auto-resolve facility ambiguity when org has exactly one account.
+                # Auto-resolve facility ambiguity when org has exactly one distinct facility.
+                # A facility may have multiple ad accounts (e.g. different campaigns per account)
+                # but still represents a single client — no clarification needed.
                 # Guard: if the query explicitly names a facility outside this org's accounts,
                 # do NOT auto-resolve — return a clear no-access message instead.
-                if parsed.ambiguity == "facility" and len(available_accounts) == 1:
-                    own_name = available_accounts[0]["name"]
+                if parsed.ambiguity == "facility" and len(_distinct_facility_names) == 1:
+                    own_name = next(iter(_distinct_facility_names))
                     if _query_names_different_facility(user_message, own_name):
                         logger.warning(
                             f"Cross-org query detected for org '{own_name}': '{user_message[:80]}' — blocking auto-resolve"

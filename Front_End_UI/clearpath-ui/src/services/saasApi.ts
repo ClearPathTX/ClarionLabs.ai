@@ -741,6 +741,20 @@ class SaaSApiService {
   }
 
   /**
+   * Create a Stripe subscription and return client_secret for embedded payment
+   */
+  async createSubscription(): Promise<{ subscription_id: string; client_secret: string }> {
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/billing/create-subscription`, {
+      method: 'POST'
+    })
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: 'Failed to create subscription' }))
+      throw new Error(error.detail || 'Failed to create subscription')
+    }
+    return response.json()
+  }
+
+  /**
    * Create a checkout session and get redirect URL
    */
   async createCheckoutSession(successUrl?: string, cancelUrl?: string): Promise<CheckoutSessionResponse> {

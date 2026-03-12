@@ -201,6 +201,17 @@ async def startup_dialer_recovery():
         logger.warning(f"[STARTUP] Redis pub/sub listener failed to start (non-fatal): {e}")
 
 
+@app.on_event("shutdown")
+async def shutdown_integrations():
+    """Close shared HTTP clients gracefully on app shutdown."""
+    try:
+        from app.integrations.clickup_client import clickup_client
+        await clickup_client.close()
+        logger.info("[SHUTDOWN] ClickUp HTTP client closed")
+    except Exception as e:
+        logger.warning(f"[SHUTDOWN] ClickUp client close failed (non-fatal): {e}")
+
+
 @app.get("/")
 async def root():
     return {

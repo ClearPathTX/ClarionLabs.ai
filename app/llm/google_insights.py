@@ -723,6 +723,59 @@ search_term_analysis
             logger.error(f"Error generating general insight: {str(e)}")
             raise
 
+    async def generate_comparison_insight(
+        self,
+        user_message: str,
+        context: Dict[str, Any],
+        comparison_type: str,
+        days: int = 30,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
+        user_id: Optional[int] = None,
+        organization_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate insights for a comparison query (time periods or campaigns).
+
+        Args:
+            user_message: User's question
+            context: Pre-built comparison context (period_1/period_2 or per-campaign metrics)
+            comparison_type: 'time_period' or 'campaigns'
+            days: Reference time window (used for data_summary only)
+            conversation_history: Previous conversation for context
+
+        Returns:
+            Dictionary with insight response and metadata
+        """
+        try:
+            logger.info(f"Generating comparison insight (type={comparison_type})")
+
+            response = await self.claude_service.generate_insight(
+                user_message=user_message,
+                system_prompt=MARKETING_ANALYST_SYSTEM_PROMPT,
+                context_data=context,
+                conversation_history=conversation_history,
+                endpoint="/llm/compare",
+                user_id=user_id,
+                organization_id=organization_id,
+                request_type="comparison_insight",
+                extra_data={"comparison_type": comparison_type, "days": days}
+            )
+
+            return {
+                "response": response,
+                "data_summary": {
+                    "comparison_type": comparison_type,
+                    "time_period_days": days,
+                    "anomaly_detection_available": False,
+                    "anomaly_detection_warning": "Anomaly detection is not yet available for Google Ads.",
+                },
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+        except Exception as e:
+            logger.error(f"Error generating comparison insight: {str(e)}")
+            raise
+
     async def generate_google_insight_smart(
         self,
         user_message: str,
