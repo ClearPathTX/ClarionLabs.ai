@@ -354,6 +354,81 @@ class MetaAnalystApiService {
   }
 
   /**
+   * Stream smart Meta Ads insights with SSE.
+   *
+   * Calls /meta-analyst/insights/smart/stream and invokes callbacks as events arrive:
+   *   onDataSummary  — fired once when metadata is ready (before text starts)
+   *   onChunk        — fired for each Claude text chunk
+   *   onDone         — fired when stream completes
+   *   onEarlyReturn  — fired for clarification / cross-org block / search responses
+   *   onError        — fired on unexpected failure
+   */
+  async streamSmartInsight(
+    request: MetaInsightRequest,
+    callbacks: {
+      onDataSummary?: (data: SmartMetaInsightResponse['data_summary']) => void
+      onChunk: (text: string) => void
+      onEarlyReturn: (data: SmartMetaInsightResponse) => void
+      onDone: () => void
+      onError?: (message: string) => void
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const response = await apiFetch(`${this.baseUrl}/meta-analyst/insights/smart/stream`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(request),
+      signal,
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ detail: response.statusText }))
+      throw new Error(error.detail || 'Failed to stream Meta smart insight')
+    }
+
+    const reader = response.body?.getReader()
+    const decoder = new TextDecoder()
+    if (!reader) throw new Error('Response body is not readable')
+
+    let buffer = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      // SSE lines arrive as "data: {...}\n\n"
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''  // keep incomplete last line
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const jsonStr = trimmed.slice(5).trim()
+        if (!jsonStr) continue
+
+        let event: { type: string; [key: string]: unknown }
+        try {
+          event = JSON.parse(jsonStr)
+        } catch {
+          continue
+        }
+
+        if (event.type === 'data_summary') {
+          callbacks.onDataSummary?.(event.data as SmartMetaInsightResponse['data_summary'])
+        } else if (event.type === 'content') {
+          callbacks.onChunk(event.text as string)
+        } else if (event.type === 'done') {
+          callbacks.onDone()
+        } else if (event.type === 'early_return') {
+          callbacks.onEarlyReturn(event.data as SmartMetaInsightResponse)
+        } else if (event.type === 'error') {
+          callbacks.onError?.(event.message as string)
+        }
+      }
+    }
+  }
+
+  /**
    * List available Meta ad accounts
    */
   async listAccounts(): Promise<MetaAccount[]> {
