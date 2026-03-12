@@ -7,6 +7,8 @@ Endpoints for the multi-tenant SaaS marketing platform:
 - Connection management and health monitoring
 """
 
+import html
+import re as _re
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta
@@ -99,6 +101,19 @@ class SaaSRegisterRequest(BaseModel):
         from app.core.common_passwords import COMMON_PASSWORDS
         if v.lower() in COMMON_PASSWORDS:
             raise ValueError('This password is too common. Please choose a stronger password.')
+        return v
+
+    @field_validator('company_name', 'first_name', 'last_name')
+    @classmethod
+    def sanitize_free_text(cls, v: str) -> str:
+        """Sanitize free-text fields to prevent stored XSS."""
+        if not v:
+            return v
+        # Strip javascript: URIs (case-insensitive, ignoring whitespace tricks)
+        if _re.match(r'\s*javascript\s*:', v, _re.IGNORECASE):
+            v = _re.sub(r'\s*javascript\s*:\s*', '', v, count=1, flags=_re.IGNORECASE)
+        # HTML-escape to neutralize any tags/attributes
+        v = html.escape(v, quote=True)
         return v
 
 
