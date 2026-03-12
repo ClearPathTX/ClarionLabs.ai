@@ -41,7 +41,7 @@ def queue_token_usage_for_insert(usage_data: Dict[str, Any]) -> None:
         ...     "user_id": 123,
         ...     "input_tokens": 500,
         ...     "output_tokens": 200,
-        ...     "model": "claude-sonnet-4-5-20250929",
+        ...     "model": "claude-sonnet-4-6",
         ...     ...
         ... })
     """

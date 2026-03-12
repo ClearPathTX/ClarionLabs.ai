@@ -60,7 +60,7 @@ class ClaudeService:
         if client is not None:
             # Dependency injection path — skip env-var config
             self.client = client
-            self.model = model or "claude-sonnet-4-5-20250929"
+            self.model = model or settings.ANTHROPIC_MODEL
             self.max_tokens = settings.ANTHROPIC_MAX_TOKENS
             self.api_key = "injected"
         else:

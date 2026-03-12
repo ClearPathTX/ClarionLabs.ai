@@ -109,7 +109,7 @@ def make_token_usage(
     organization_id: str,
     user_id: int,
     endpoint: str = "/test/endpoint",
-    model: str = "claude-sonnet-4-5-20250929",
+    model: str = "claude-sonnet-4-6",
     input_tokens: int = 100,
     output_tokens: int = 50,
 ) -> LLMTokenUsage:

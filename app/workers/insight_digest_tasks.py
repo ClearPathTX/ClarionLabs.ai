@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.workers.celery_app import celery_app
 from app.db.session import get_unscoped_session, get_org_scoped_session
+from app.core.config import settings
 
 
 DIGEST_PROMPT = """You are generating a weekly performance digest for a behavioral health marketing team.
@@ -389,7 +390,7 @@ def _call_claude_for_digest(digest_data: dict, org_name: str) -> str:
             data_text += f"  Admitted: {ml['admitted']}\n\n"
 
         response = client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=settings.ANTHROPIC_MODEL,
             max_tokens=800,
             system=DIGEST_PROMPT,
             messages=[{"role": "user", "content": data_text}],

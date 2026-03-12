@@ -558,7 +558,7 @@ Create a headline and body text that:
 
         try:
             response = self.anthropic_client.messages.create(
-                model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929"),
+                model=os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"),
                 max_tokens=1024,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}]

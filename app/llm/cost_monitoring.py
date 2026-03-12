@@ -21,7 +21,10 @@ import threading
 # NOTE: Pricing for newer models (Claude 4.x) may need verification
 # Update these values when official pricing is confirmed
 MODEL_PRICING = {
-    # Claude 4.5 Sonnet (new naming convention)
+    # Claude 4.6 Sonnet (current default)
+    "claude-sonnet-4-6": {"input": 3.00, "output": 15.00},
+
+    # Claude 4.5 Sonnet (legacy — kept for historical token usage records)
     "claude-sonnet-4-5-20250929": {"input": 3.00, "output": 15.00},
 
     # Claude 4 Sonnet (new naming convention)

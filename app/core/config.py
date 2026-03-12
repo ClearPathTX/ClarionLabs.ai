@@ -113,7 +113,7 @@ class Settings(BaseSettings):
 
     # Anthropic API settings
     ANTHROPIC_API_KEY: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
-    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
+    ANTHROPIC_MODEL: str = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
     ANTHROPIC_MAX_TOKENS: int = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
     # LLM Timeout & Circuit Breaker settings
@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     # Updated: 2026-02-03
     # Source: https://www.anthropic.com/pricing
     ANTHROPIC_PRICING: Dict[str, Dict[str, int]] = {
+        "claude-sonnet-4-6": {
+            "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
+            "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents
+        },
         "claude-sonnet-4-5-20250929": {
             "input_per_mtok_cents": 300,   # $3.00 per 1M tokens = 300 cents
             "output_per_mtok_cents": 1500  # $15.00 per 1M tokens = 1500 cents

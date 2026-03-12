@@ -648,7 +648,7 @@ class LLMTokenUsage(Base):
 
     # API call details
     endpoint = Column(String(255), nullable=False, index=True)  # e.g., "/meta-analyst/insights"
-    model = Column(String(100), nullable=False)  # e.g., "claude-sonnet-4-5-20250929"
+    model = Column(String(100), nullable=False)  # e.g., "claude-sonnet-4-6"
     call_type = Column(String(20), nullable=False)  # 'streaming' or 'non_streaming'
 
     # Token usage (from Anthropic response.usage)
