@@ -519,7 +519,17 @@ async def bulk_sync_all_leads(
                         keep_in_dialer=auto_queue,
                     )
 
-                    db.add(new_lead)
+                    # Use savepoint so a duplicate doesn't roll back the entire batch
+                    try:
+                        nested = db.begin_nested()
+                        db.add(new_lead)
+                        db.flush()
+                    except IntegrityError:
+                        nested.rollback()
+                        logger.debug(f"Duplicate lead {lead_id} caught by DB constraint, skipping")
+                        form_duplicates += 1
+                        continue
+
                     form_synced += 1
                     facilities_to_create.add(facility_name)
                     newly_created_lead_ids.append(new_lead)
@@ -534,17 +544,10 @@ async def bulk_sync_all_leads(
                     db.commit()
                 except Exception as commit_err:
                     db.rollback()
-                    err_str = str(commit_err)
-                    if "UniqueViolation" in err_str or "duplicate key" in err_str:
-                        logger.warning(f"Duplicate key on commit for form '{form_name}' — already synced, skipping")
-                        form_duplicates += form_synced
-                        form_synced = 0
-                        newly_created_lead_ids = []
-                    else:
-                        logger.error(f"Commit failed for form '{form_name}': {commit_err}")
-                        form_errors += form_synced
-                        form_synced = 0
-                        newly_created_lead_ids = []
+                    logger.error(f"Commit failed for form '{form_name}': {commit_err}")
+                    form_errors += form_synced
+                    form_synced = 0
+                    newly_created_lead_ids = []
 
                 # Sync newly created leads to Salesforce and queue welcome messages (non-blocking)
                 from app.workers.mac_mini_polling_tasks import send_welcome_message

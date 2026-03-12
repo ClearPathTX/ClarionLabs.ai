@@ -260,6 +260,7 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
     from app.db.session import get_org_scoped_session
     from app.models.sqlalchemy_models import PowerDialerLead
     from app.routes.meta_leads_api import parse_lead_fields, normalize_phone, normalize_state, parse_iso_datetime
+    from sqlalchemy.exc import IntegrityError
     from app.services.org_resolver import CLEARPATH_ORG_ID
 
     sync_org_id = org_id or CLEARPATH_ORG_ID
@@ -329,7 +330,17 @@ def sync_single_form_task(self, form_id: str, facility_name: str, days_back: int
                     form_responses=form_responses if form_responses else None,
                     is_duplicate=False,
                 )
-                db.add(new_lead)
+                # Use savepoint so a duplicate doesn't roll back the entire batch
+                try:
+                    nested = db.begin_nested()
+                    db.add(new_lead)
+                    db.flush()
+                except IntegrityError:
+                    nested.rollback()
+                    logger.debug(f"Duplicate lead {lead_id} caught by DB constraint, skipping")
+                    duplicates += 1
+                    continue
+
                 synced += 1
 
             except Exception as e:
