@@ -14,6 +14,7 @@ import re as _re
 import time
 from datetime import datetime, timedelta, date as _date_type
 from zoneinfo import ZoneInfo
+from collections import deque
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -492,7 +493,8 @@ class SmartQueryParser:
     """
 
     # Class-level shared state for adaptive timeout (persists across instances)
-    _shared_response_times: List[float] = []
+    # deque(maxlen=20) is thread-safe for append and auto-evicts oldest entries
+    _shared_response_times: deque = deque(maxlen=20)
     _timeout_base: float = 25.0
     _timeout_min: float = 25.0
     _timeout_max: float = 45.0
@@ -526,9 +528,6 @@ class SmartQueryParser:
     def _record_response_time(self, elapsed: float):
         """Record response time for adaptive timeout calculation (shared across instances)."""
         SmartQueryParser._shared_response_times.append(elapsed)
-        # Keep only last 20 measurements to prevent memory growth
-        if len(SmartQueryParser._shared_response_times) > 20:
-            SmartQueryParser._shared_response_times = SmartQueryParser._shared_response_times[-20:]
 
     def _get_facility_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
         """
