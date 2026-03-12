@@ -1455,7 +1455,7 @@ export const Analyst = () => {
                         </div>
 
                         {/* Matched Campaigns */}
-                        {message.data.matched_campaigns && message.data.matched_campaigns.length > 0 && (
+                        {Array.isArray(message.data.matched_campaigns) && message.data.matched_campaigns.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Matched Facilities:</span>
                             <div className="mt-2 space-y-2">
@@ -1515,7 +1515,7 @@ export const Analyst = () => {
                         )}
 
                         {/* Data Sources Used */}
-                        {message.data.data_sources_used && message.data.data_sources_used.length > 0 && (
+                        {Array.isArray(message.data.data_sources_used) && message.data.data_sources_used.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Sources:</span>
                             <div className="flex flex-wrap gap-2">

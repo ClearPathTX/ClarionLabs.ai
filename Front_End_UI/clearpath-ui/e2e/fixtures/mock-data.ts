@@ -450,6 +450,216 @@ export const mockSyncJobs = {
   total: 0,
 };
 
+// Settings — Facility Settings
+export const mockFacilitySettings = {
+  facility_name: 'ClearPath TX',
+  npi: '1234567890',
+  taxonomy: '261QR0405X',
+  address: '123 Main St, Austin, TX 78701',
+  phone: '512-555-0100',
+  tax_id: '12-3456789',
+};
+
+// Settings — Facility Services
+export const mockFacilityServices = [
+  { id: 1, service_code: 'H0010', description: 'Detox', daily_rate: 850.00, stay_days: 7 },
+  { id: 2, service_code: 'H0018', description: 'Residential', daily_rate: 650.00, stay_days: 30 },
+  { id: 3, service_code: 'H0015', description: 'IOP', daily_rate: 350.00, stay_days: 60 },
+];
+
+// Settings — Notification Preferences
+export const mockNotificationPreferences = {
+  email_digest: true,
+  campaign_alerts: true,
+  sync_failures: true,
+};
+
+// Settings — Email Addresses
+export const mockEmailAddresses = [
+  { email: 'admin@clearpathtx.com', verified: true },
+];
+
+// Settings — Campaign Alerts
+export const mockCampaignAlerts = [
+  { id: 1, campaign_id: 1001, campaign_name: 'Brand Awareness - Detox', alert_type: 'spend', threshold: 500, comparison: 'above', method: 'email' },
+];
+
+// Settings — Token Usage
+export const mockTokenUsageSummary = {
+  total_tokens: 125000,
+  total_cost: 4.50,
+  period_days: 30,
+};
+
+export const mockTokenUsageByEndpoint = [
+  { endpoint: '/llm/chat', tokens: 80000, cost: 2.88 },
+  { endpoint: '/call-analysis/analyze', tokens: 30000, cost: 1.08 },
+  { endpoint: '/recommendations/generate', tokens: 15000, cost: 0.54 },
+];
+
+export const mockTokenUsageDailyTrend = [
+  { date: '2026-03-08', tokens: 4200 },
+  { date: '2026-03-09', tokens: 3800 },
+  { date: '2026-03-10', tokens: 4500 },
+];
+
+// B.E.N. — Payers list
+export const mockBenPayers = [
+  { payer_id: 'BCBS', payer_name: 'Blue Cross Blue Shield', state: 'TX' },
+  { payer_id: 'AETNA', payer_name: 'Aetna', state: 'TX' },
+  { payer_id: 'CIGNA', payer_name: 'Cigna', state: 'TX' },
+];
+
+// B.E.N. — Eligibility Checks history (uses patient_name, not member_name)
+export const mockBenChecks = [
+  {
+    id: 1,
+    member_id: 'MBR001',
+    patient_name: 'John Doe',
+    payer_name: 'Blue Cross Blue Shield',
+    coverage_status: 'active',
+    is_active: true,
+    plan_type: 'PPO',
+    created_at: '2026-03-04T10:00:00Z',
+    service_type: 'Detox',
+    facility_name: 'ClearPath TX',
+    verified_by_name: 'Test Admin',
+  },
+  {
+    id: 2,
+    member_id: 'MBR002',
+    patient_name: 'Jane Smith',
+    payer_name: 'Aetna',
+    coverage_status: 'inactive',
+    is_active: false,
+    plan_type: 'HMO',
+    created_at: '2026-03-03T14:30:00Z',
+    service_type: 'Residential',
+    facility_name: 'ClearPath TX',
+    verified_by_name: 'Test Admin',
+  },
+];
+
+// B.E.N. — Dashboard metrics
+export const mockBenDashboard = {
+  total_checks: 156,
+  eligible_count: 124,
+  ineligible_count: 32,
+  eligibility_rate: 79.5,
+  avg_response_time_ms: 2340,
+  checks_today: 8,
+  by_state: { TX: 80, FL: 45, CA: 31 },
+  by_payer: { 'Blue Cross Blue Shield': 60, Aetna: 45, Cigna: 30, Other: 21 },
+  daily_volume: [
+    { date: '2026-03-08', count: 12 },
+    { date: '2026-03-09', count: 8 },
+    { date: '2026-03-10', count: 10 },
+  ],
+};
+
+// B.E.N. — Filter options
+export const mockBenFilterOptions = {
+  statuses: ['eligible', 'ineligible', 'pending', 'error'],
+  service_types: ['Detox', 'Residential', 'IOP', 'PHP', 'Outpatient'],
+  facilities: ['ClearPath TX'],
+};
+
+// SaaS — Profile
+export const mockSaasProfile = {
+  id: 1,
+  email: 'admin@clearpathtx.com',
+  first_name: 'Test',
+  last_name: 'Admin',
+  company_name: 'ClearPath TX',
+  role: 'owner',
+  is_active: true,
+  created_at: '2026-01-01T00:00:00Z',
+  subscription_tier: 'pro',
+  subscription_status: 'active',
+};
+
+// SaaS — Features
+export const mockSaasFeatures = {
+  analyst: true,
+  dashboard: true,
+  meta_dashboard: true,
+  crm: true,
+  auto_dialer: true,
+  ben: true,
+  media_generator: false,
+};
+
+// SaaS — Onboarding Status
+export const mockSaasOnboardingStatus = {
+  completed: true,
+  current_step: null,
+  steps_completed: ['account', 'plan', 'connections'],
+};
+
+// SaaS — Dashboard Onboarding
+export const mockSaasDashboardStatus = {
+  show_checklist: false,
+  items: [
+    { key: 'connect_google', label: 'Connect Google Ads', completed: true },
+    { key: 'connect_meta', label: 'Connect Meta Ads', completed: true },
+    { key: 'first_analyst_chat', label: 'Chat with AI Analyst', completed: false },
+  ],
+};
+
+// SaaS — Connections Status
+export const mockSaasConnectionsStatus = {
+  google_ads: { connected: true, account_name: 'ClearPath - Google', account_id: 'ads-123', connected_at: '2026-02-01T00:00:00Z' },
+  ga4: { connected: true, account_name: 'ClearPath - GA4', account_id: 'ga4-456', connected_at: '2026-02-01T00:00:00Z' },
+  meta_ads: { connected: false },
+  ctm: { connected: false },
+  salesforce: { connected: false },
+};
+
+// SaaS — Tour Status
+export const mockSaasTourStatus = {
+  completed: false,
+};
+
+// SaaS — Team Members
+export const mockSaasMembers = [
+  { id: 1, email: 'admin@clearpathtx.com', full_name: 'Test Admin', role: 'owner', is_active: true },
+  { id: 2, email: 'user@clearpathtx.com', full_name: 'Team Member', role: 'member', is_active: true },
+];
+
+// SaaS — Invitations
+export const mockSaasInvitations = [
+  { id: 1, email: 'invited@example.com', role: 'member', expires_at: '2026-03-17T00:00:00Z' },
+];
+
+// SaaS — Admin Overview
+export const mockSaasAdminOverview = {
+  organization_name: 'ClearPath TX',
+  subscription_tier: 'pro',
+  subscription_status: 'active',
+  member_count: 2,
+  trial_days_remaining: null,
+  features: ['analyst', 'dashboard', 'meta_dashboard', 'crm', 'auto_dialer', 'ben'],
+  add_ons: [],
+  daily_usage: { tokens: 4500, api_calls: 120 },
+  monthly_usage: { tokens: 125000, api_calls: 3200 },
+};
+
+// SaaS — Billing History
+export const mockSaasBillingHistory = [
+  { id: 1, event: 'payment', amount: 500.00, status: 'succeeded', created_at: '2026-03-01T00:00:00Z', description: 'ClarionLabs Pro - Monthly' },
+  { id: 2, event: 'payment', amount: 500.00, status: 'succeeded', created_at: '2026-02-01T00:00:00Z', description: 'ClarionLabs Pro - Monthly' },
+];
+
+// SaaS — Admin Settings
+export const mockSaasAdminSettings = {
+  timezone: 'America/Chicago',
+  email_digest: true,
+  campaign_alerts: true,
+  sync_failures: true,
+  trial_alerts: true,
+  data_retention_days: 365,
+};
+
 // Conversation for Analyst page — must match ConversationDetail interface
 export const mockConversation = {
   id: 1,
