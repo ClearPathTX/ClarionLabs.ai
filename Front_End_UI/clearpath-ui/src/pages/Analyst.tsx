@@ -719,7 +719,10 @@ export const Analyst = () => {
       const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent && !isCallCountQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
-      const platform = detectPlatform(messageText)
+      // When responding to a clarification, messageText is the raw option value (e.g. "1364220978822205")
+      // which contains no platform keywords — use pendingQuery (original question) instead.
+      // Mirrors the same pattern used for dateSourceText on the line below.
+      const platform = detectPlatform(pendingQuery || messageText)
 
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
       // When responding to a clarification, use the original query (pendingQuery) for date
