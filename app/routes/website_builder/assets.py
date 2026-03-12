@@ -4,6 +4,7 @@ Website Builder Assets API - Image search and asset management
 Endpoints for searching images from external sources (Unsplash, Freepik)
 and managing website assets (upload, download, serve).
 """
+import html
 import os
 import uuid
 from typing import List
@@ -180,18 +181,34 @@ async def upload_image_asset(
     if len(content) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File too large. Maximum size is 10MB")
 
+    # Vuln-8: Validate magic bytes — reject spoofed content-type
+    _IMAGE_SIGNATURES = (
+        b'\x89PNG\r\n\x1a\n',          # PNG
+        b'\xff\xd8\xff',                # JPEG
+        b'GIF87a', b'GIF89a',           # GIF
+        b'RIFF',                        # WebP (RIFF....WEBP)
+    )
+    if not any(content.startswith(sig) for sig in _IMAGE_SIGNATURES):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image content. File does not match a supported image format."
+        )
+    # Extra check for WebP: RIFF header must contain WEBP at bytes 8-12
+    if content.startswith(b'RIFF') and content[8:12] != b'WEBP':
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image content. File does not match a supported image format."
+        )
+
     try:
-        # Generate unique filename
-        file_ext = os.path.splitext(file.filename or "image.png")[1].lower()
-        if not file_ext:
-            # Determine extension from content type
-            ext_map = {
-                "image/png": ".png",
-                "image/jpeg": ".jpg",
-                "image/gif": ".gif",
-                "image/webp": ".webp"
-            }
-            file_ext = ext_map.get(file.content_type, ".png")
+        # Vuln-7: Derive extension from validated content-type, never from user filename
+        ext_map = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/gif": ".gif",
+            "image/webp": ".webp"
+        }
+        file_ext = ext_map.get(file.content_type, ".png")
 
         unique_filename = f"{uuid.uuid4().hex}{file_ext}"
 
@@ -223,7 +240,7 @@ async def upload_image_asset(
             source="upload",
             original_url=None,
             attribution=None,
-            alt_text=file.filename,
+            alt_text=html.escape(file.filename) if file.filename else None,
             width=width,
             height=height
         )
@@ -234,11 +251,11 @@ async def upload_image_asset(
         logger.info(f"Image uploaded to website {website_id}: {unique_filename}")
 
         # Return asset with file_url for immediate use in frontend
+        # Note: file_path intentionally excluded to avoid leaking server paths (Vuln-9)
         return {
             "id": asset.id,
             "website_id": asset.website_id,
             "filename": asset.filename,
-            "file_path": asset.file_path,
             "file_size": asset.file_size,
             "mime_type": asset.mime_type,
             "source": asset.source,
