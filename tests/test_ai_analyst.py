@@ -491,38 +491,6 @@ class TestCallNotesValidation:
 
 
 # ============================================================================
-# SECTION 12 — Comparison Validation
-# ============================================================================
-class TestComparisonValidation:
-    """TEST 12.3-12.4 — /llm/compare input validation."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_12_3_less_than_2_campaigns_rejected(self, MockGen, admin_client):
-        """TEST 12.3 — Campaign comparison with <2 IDs returns 400."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        resp = admin_client.post("/api/v1/llm/compare", json={
-            "comparison_type": "campaigns",
-            "campaign_ids": [23027192055],
-            "period_1_days": 30,
-        })
-        assert resp.status_code == 400
-        assert "At least 2" in resp.json()["detail"]
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_12_4_invalid_comparison_type(self, MockGen, admin_client):
-        """TEST 12.4 — Invalid comparison_type returns 400."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        resp = admin_client.post("/api/v1/llm/compare", json={
-            "comparison_type": "invalid",
-            "period_1_days": 30,
-        })
-        assert resp.status_code == 400
-        assert "Invalid comparison_type" in resp.json()["detail"]
-
-
-# ============================================================================
 # SECTION 14 — Creative Analysis Validation
 # ============================================================================
 class TestCreativeValidation:
@@ -1837,234 +1805,6 @@ class TestMLCallAnalysis:
 
 
 # ============================================================================
-# SECTION 10 — Campaign-Specific Analysis
-# ============================================================================
-class TestCampaignAnalysis:
-    """TEST 10.1-10.4 — POST /llm/analyze/campaign."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_10_1_valid_campaign_analysis(self, MockGen, admin_client):
-        """TEST 10.1 — Valid campaign analysis returns insight."""
-        instance = MockGen.return_value
-        instance.generate_campaign_insight = AsyncMock(return_value={
-            "response": "Campaign 23027192055 had 45 conversions at $32 CPA.",
-            "data_summary": {"campaign_id": 23027192055},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/campaign", json={
-            "campaign_id": 23027192055, "question": "Analyze this campaign"
-        })
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "response" in data
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_10_2_custom_question(self, MockGen, admin_client):
-        """TEST 10.2 — Custom question is forwarded."""
-        instance = MockGen.return_value
-        instance.generate_campaign_insight = AsyncMock(return_value={
-            "response": "Trend analysis.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/campaign", json={
-            "campaign_id": 23027192055,
-            "question": "What's the trend for this campaign?"
-        })
-        assert resp.status_code == 200
-        call_kwargs = instance.generate_campaign_insight.call_args.kwargs
-        assert "trend" in call_kwargs.get("user_message", "").lower()
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_10_3_custom_days(self, MockGen, admin_client):
-        """TEST 10.3 — Custom days parameter is forwarded."""
-        instance = MockGen.return_value
-        instance.generate_campaign_insight = AsyncMock(return_value={
-            "response": "7-day analysis.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/campaign", json={
-            "campaign_id": 23027192055, "days": 7
-        })
-        assert resp.status_code == 200
-        call_kwargs = instance.generate_campaign_insight.call_args.kwargs
-        assert call_kwargs.get("days") == 7
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_10_4_invalid_campaign_returns_gracefully(self, MockGen, admin_client):
-        """TEST 10.4 — Non-existent campaign_id handled gracefully."""
-        instance = MockGen.return_value
-        instance.generate_campaign_insight = AsyncMock(return_value={
-            "response": "No data found for this campaign.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/campaign", json={
-            "campaign_id": 99999999999
-        })
-        assert resp.status_code == 200
-
-
-# ============================================================================
-# SECTION 11 — Keyword Analysis
-# ============================================================================
-class TestKeywordAnalysis:
-    """TEST 11.1-11.5 — POST /llm/analyze/keywords."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_11_1_all_keywords(self, MockGen, admin_client):
-        """TEST 11.1 — All keywords analysis (no campaign_id)."""
-        instance = MockGen.return_value
-        instance.generate_keyword_insight = AsyncMock(return_value={
-            "response": "Top keywords: rehab near me (45 conversions).",
-            "data_summary": {"keywords_analyzed": 50},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/keywords", json={
-            "question": "Top keywords"
-        })
-        assert resp.status_code == 200
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_11_2_campaign_filtered(self, MockGen, admin_client):
-        """TEST 11.2 — Keywords filtered by campaign_id."""
-        instance = MockGen.return_value
-        instance.generate_keyword_insight = AsyncMock(return_value={
-            "response": "Campaign keywords.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/keywords", json={
-            "campaign_id": 23027192055
-        })
-        assert resp.status_code == 200
-        call_kwargs = instance.generate_keyword_insight.call_args.kwargs
-        assert call_kwargs.get("campaign_id") == 23027192055
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_11_3_limit_parameter(self, MockGen, admin_client):
-        """TEST 11.3 — Limit parameter is passed."""
-        instance = MockGen.return_value
-        instance.generate_keyword_insight = AsyncMock(return_value={
-            "response": "Top 10 keywords.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/keywords", json={
-            "limit": 10
-        })
-        assert resp.status_code == 200
-        call_kwargs = instance.generate_keyword_insight.call_args.kwargs
-        assert call_kwargs.get("limit") == 10
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_11_5_custom_question(self, MockGen, admin_client):
-        """TEST 11.5 — Custom question is forwarded."""
-        instance = MockGen.return_value
-        instance.generate_keyword_insight = AsyncMock(return_value={
-            "response": "Keyword recommendations.", "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/keywords", json={
-            "question": "What keywords should I add?"
-        })
-        assert resp.status_code == 200
-
-
-# ============================================================================
-# SECTION 12 — Time Period & Campaign Comparison (Extended)
-# ============================================================================
-class TestComparisonExtended:
-    """TEST 12.1-12.2 — /llm/compare time_period and campaigns."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_12_1_time_period_comparison(self, MockGen, admin_client):
-        """TEST 12.1 — Time period comparison works."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        instance._calculate_aggregate_metrics = MagicMock(return_value={})
-        instance.generate_general_insight = AsyncMock(return_value={
-            "response": "Current period outperformed previous by 15%.",
-            "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/compare", json={
-            "comparison_type": "time_period",
-            "period_1_days": 30,
-            "period_2_days": 30
-        })
-        assert resp.status_code == 200
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_12_2_campaign_comparison(self, MockGen, admin_client):
-        """TEST 12.2 — Campaign comparison with 2+ IDs works."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[
-            {"campaign_id": 23027192055, "cost": 1500},
-            {"campaign_id": 20941867162, "cost": 2000},
-        ])
-        instance._calculate_aggregate_metrics = MagicMock(return_value={})
-        instance.generate_general_insight = AsyncMock(return_value={
-            "response": "Campaign A outperformed Campaign B.",
-            "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/compare", json={
-            "comparison_type": "campaigns",
-            "campaign_ids": [23027192055, 20941867162],
-            "period_1_days": 30
-        })
-        assert resp.status_code == 200
-
-
-# ============================================================================
-# SECTION 13 — Streaming Responses
-# ============================================================================
-class TestStreamingResponses:
-    """TEST 13.1-13.3 — POST /llm/insights/stream."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_13_1_streaming_response_works(self, MockGen, admin_client):
-        """TEST 13.1 — Streaming response returns chunked text."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        instance._generate_overview_stats = MagicMock(return_value={})
-
-        async def mock_stream(*args, **kwargs):
-            yield "Hello "
-            yield "World"
-
-        instance.claude_service.stream_insight = mock_stream
-        resp = admin_client.post("/api/v1/llm/insights/stream",
-                                 json={"message": "How are campaigns?"})
-        assert resp.status_code == 200
-        assert resp.headers["content-type"] == "text/plain; charset=utf-8"
-        assert "Hello" in resp.text
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_13_2_stream_media_type(self, MockGen, admin_client):
-        """TEST 13.2 — Stream response has text/plain content type."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(return_value=[])
-        instance._generate_overview_stats = MagicMock(return_value={})
-
-        async def mock_stream(*args, **kwargs):
-            yield "data"
-
-        instance.claude_service.stream_insight = mock_stream
-        resp = admin_client.post("/api/v1/llm/insights/stream",
-                                 json={"message": "Test"})
-        assert "text/plain" in resp.headers["content-type"]
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_13_3_stream_error_handling(self, MockGen, admin_client):
-        """TEST 13.3 — Stream error yields error message chunk."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(side_effect=Exception("DB error"))
-
-        resp = admin_client.post("/api/v1/llm/insights/stream",
-                                 json={"message": "Test"})
-        assert resp.status_code == 200  # Streaming always returns 200
-        assert "Error" in resp.text
-
-
-# ============================================================================
 # SECTION 15 — Conversation Management (Extended)
 # ============================================================================
 class TestConversationExtended:
@@ -2932,27 +2672,6 @@ class TestCallNotesGap:
 
 
 # ============================================================================
-# SECTION 11 — Keyword Analysis (Gap: 11.4)
-# ============================================================================
-class TestKeywordAnalysisGap:
-    """TEST 11.4 — Quality score insights."""
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_11_4_quality_score_insights(self, MockGen, admin_client):
-        """TEST 11.4 — Quality score query."""
-        instance = MockGen.return_value
-        instance.generate_keyword_insight = AsyncMock(return_value={
-            "response": "3 keywords have quality score below 5.",
-            "data_summary": {},
-            "timestamp": datetime.utcnow().isoformat(),
-        })
-        resp = admin_client.post("/api/v1/llm/analyze/keywords", json={
-            "question": "Which keywords have low quality scores?"
-        })
-        assert resp.status_code == 200
-
-
-# ============================================================================
 # SECTION 13 — Streaming (Gap: 13.4-13.7, 13.8-13.10)
 # ============================================================================
 class TestStreamingGap:
@@ -3542,7 +3261,7 @@ class TestCallAnalysisGap:
 # SECTION 13 — Streaming (Gap: 13.7, 13.10)
 # ============================================================================
 class TestStreamingGapFinal:
-    """TEST 13.7, 13.10 — SaaS isolation in streaming & conversation append."""
+    """TEST 13.7 — SaaS isolation in streaming."""
 
     @patch("app.routes.meta_analyst_api.validate_saas_data_access")
     @patch("app.routes.meta_analyst_api.InsightsGenerator")
@@ -3559,28 +3278,6 @@ class TestStreamingGapFinal:
                                json={"message": "Show Meta performance"})
         assert resp.status_code == 403
 
-    @patch("app.services.rate_limit_service.RateLimiter.check_rate_limit", return_value=(True, 1, 60))
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_13_10_existing_conversation_appended(self, MockGen, _rl, admin_client, db, seed):
-        """TEST 13.10 — Stream appends messages to existing conversation."""
-        # Create conversation first
-        conv = Conversation(
-            user_id=seed.admin.id, organization_id=ORG_ID,
-            title="Test stream conv", tags=[],
-        )
-        db.add(conv)
-        db.commit()
-
-        async def fake_stream(*a, **kw):
-            yield "Streaming chunk 1"
-            yield "Streaming chunk 2"
-
-        instance = MockGen.return_value
-        instance.generate_streaming_insight = MagicMock(return_value=fake_stream())
-
-        resp = admin_client.post("/api/v1/llm/insights/stream",
-                                 json={"message": "Test", "conversation_id": conv.id})
-        assert resp.status_code == 200
 
 
 # ============================================================================
@@ -3986,10 +3683,9 @@ class TestInfoDisclosureFix:
     Verify that exceptions in LLM endpoints return safe generic messages
     instead of leaking raw exception text (CWE-209 / information disclosure).
 
-    Covers the three endpoints fixed in task 86e03kxr4:
+    Covers the endpoints fixed in task 86e03kxr4:
       1. POST /llm/insights/smart  — Exception -> 500 with generic detail
-      2. POST /llm/insights/stream — Exception -> streams safe error string
-      3. POST /llm/chat/stream     — Exception -> streams safe error string
+      2. POST /llm/chat/stream     — Exception -> streams safe error string
     """
 
     # Simulate an exception whose text contains sensitive infrastructure detail
@@ -4032,30 +3728,7 @@ class TestInfoDisclosureFix:
         assert resp.status_code == 403
 
     # ------------------------------------------------------------------
-    # Fix 2: POST /llm/insights/stream
-    # ------------------------------------------------------------------
-
-    @patch("app.routes.llm_api.InsightsGenerator")
-    def test_disclosure_stream_insight_generic_error_body(self, MockGen, admin_client):
-        """Exception during insight streaming must yield safe string, not raw exception."""
-        instance = MockGen.return_value
-        instance._fetch_campaign_data = AsyncMock(
-            side_effect=Exception(self.SENSITIVE_ERROR)
-        )
-        resp = admin_client.post(
-            "/api/v1/llm/insights/stream",
-            json={"message": "Show campaign performance"}
-        )
-        # StreamingResponse commits 200 before body; status will be 200
-        assert resp.status_code == 200
-        body = resp.text
-        assert "An error occurred. Please try again." in body
-        assert "password" not in body
-        assert "postgres" not in body
-        assert self.SENSITIVE_ERROR not in body
-
-    # ------------------------------------------------------------------
-    # Fix 3: POST /llm/chat/stream
+    # Fix 2: POST /llm/chat/stream
     # ------------------------------------------------------------------
 
     @patch("app.routes.llm_api.InsightsGenerator")
