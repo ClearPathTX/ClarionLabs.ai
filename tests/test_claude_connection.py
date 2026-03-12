@@ -34,7 +34,7 @@ try:
     print("\nTesting API connection...")
     client = anthropic.Anthropic(api_key=api_key)
 
-    model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-5-20250929")
+    model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
     print(f"Using model: {model}")
 
     response = client.messages.create(

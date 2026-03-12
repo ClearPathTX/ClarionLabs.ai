@@ -53,7 +53,7 @@ class TokenUsageTracker:
         Args:
             input_tokens: Number of input tokens sent to API
             output_tokens: Number of output tokens received from API
-            model: Claude model identifier (e.g., "claude-sonnet-4-5-20250929")
+            model: Claude model identifier (e.g., "claude-sonnet-4-6")
             endpoint: API endpoint path (e.g., "/meta-analyst/insights")
             call_type: 'streaming' or 'non_streaming'
             user_id: User ID who made the request (optional)
@@ -69,7 +69,7 @@ class TokenUsageTracker:
             >>> TokenUsageTracker.track_usage(
             ...     input_tokens=500,
             ...     output_tokens=200,
-            ...     model="claude-sonnet-4-5-20250929",
+            ...     model="claude-sonnet-4-6",
             ...     endpoint="/meta-analyst/insights/smart",
             ...     call_type="non_streaming",
             ...     user_id=123,
@@ -164,7 +164,7 @@ class TokenUsageTracker:
             ...     response=response,
             ...     endpoint="/llm/insights",
             ...     call_type="non_streaming",
-            ...     model="claude-sonnet-4-5-20250929",
+            ...     model="claude-sonnet-4-6",
             ...     user_id=123
             ... )
         """
