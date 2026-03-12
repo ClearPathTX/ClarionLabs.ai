@@ -407,12 +407,12 @@ class SaaSMetaAdsApiService {
     return []
   }
 
-  async getStatePerformance(_options: MetaApiOptions = {}): Promise<StatePerformance[]> {
-    return []
+  async getStatePerformance(options: MetaApiOptions = {}): Promise<StatePerformance[]> {
+    return this.fetch<StatePerformance[]>('/demographics/states', options)
   }
 
-  async getCityPerformance(_options: MetaApiOptions = {}): Promise<CityPerformance[]> {
-    return []
+  async getCityPerformance(options: MetaApiOptions = {}): Promise<CityPerformance[]> {
+    return this.fetch<CityPerformance[]>('/demographics/cities', options)
   }
 
   // ============================================================================
@@ -471,12 +471,12 @@ class SaaSMetaAdsApiService {
     return response.json()
   }
 
-  async getRadiusBandPerformance(_options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
-    return []
+  async getRadiusBandPerformance(options: MetaApiOptions = {}): Promise<RadiusBandPerformance[]> {
+    return this.fetch<RadiusBandPerformance[]>('/demographics/cities-by-radius', options)
   }
 
-  async getDMAPerformance(_options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
-    return []
+  async getDMAPerformance(options: MetaApiOptions = {}): Promise<DMAPerformance[]> {
+    return this.fetch<DMAPerformance[]>('/demographics/dma', options)
   }
 
   // ============================================================================
