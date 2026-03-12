@@ -7,6 +7,8 @@ Endpoints for the multi-tenant SaaS marketing platform:
 - Connection management and health monitoring
 """
 
+import html
+import re as _re
 import secrets
 import urllib.parse
 from datetime import datetime, timedelta
@@ -18,7 +20,7 @@ from datetime import date
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from loguru import logger
 from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
@@ -38,6 +40,7 @@ from app.models.saas_models import SaaSRefreshToken
 from app.core.saas_security import (
     get_password_hash,
     verify_password,
+    password_needs_rehash,
     create_saas_access_token,
     create_saas_refresh_token,
     validate_refresh_token,
@@ -83,18 +86,41 @@ router = APIRouter(prefix="/saas", tags=["SaaS Platform"])
 class SaaSRegisterRequest(BaseModel):
     """Registration request schema"""
     email: EmailStr
-    password: str = Field(..., min_length=8, description="Minimum 8 characters")
+    password: str = Field(..., min_length=8, max_length=128, description="8-128 characters")
     company_name: str = Field(default="", max_length=255)
     first_name: str = Field(..., min_length=1, max_length=100)
     last_name: str = Field(..., min_length=1, max_length=100)
     baa_accepted: bool = Field(default=False, description="Whether the user accepted the BAA")
     invitation_token: Optional[str] = Field(default=None, description="Token from team invitation email")
 
+    @field_validator('password')
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        if '\x00' in v:
+            raise ValueError('Password must not contain null bytes')
+        from app.core.common_passwords import COMMON_PASSWORDS
+        if v.lower() in COMMON_PASSWORDS:
+            raise ValueError('This password is too common. Please choose a stronger password.')
+        return v
+
+    @field_validator('company_name', 'first_name', 'last_name')
+    @classmethod
+    def sanitize_free_text(cls, v: str) -> str:
+        """Sanitize free-text fields to prevent stored XSS."""
+        if not v:
+            return v
+        # Strip javascript: URIs (case-insensitive, ignoring whitespace tricks)
+        if _re.match(r'\s*javascript\s*:', v, _re.IGNORECASE):
+            v = _re.sub(r'\s*javascript\s*:\s*', '', v, count=1, flags=_re.IGNORECASE)
+        # HTML-escape to neutralize any tags/attributes
+        v = html.escape(v, quote=True)
+        return v
+
 
 class SaaSLoginRequest(BaseModel):
     """Login request schema"""
     email: EmailStr
-    password: str
+    password: str = Field(..., max_length=128)
 
 
 class SaaSTokenResponse(BaseModel):
@@ -441,6 +467,11 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password"
         )
+
+    # Transparently upgrade legacy bcrypt hashes to pre-hashed bcrypt
+    if password_needs_rehash(request.password, user.hashed_password):
+        user.hashed_password = get_password_hash(request.password)
+        logger.info(f"Upgraded legacy password hash for SaaS user {user.id}")
 
     if not user.is_active:
         logger.warning(f"SaaS login failed - inactive user: {request.email}")
@@ -1700,6 +1731,9 @@ async def disconnect_service(
 
     org_id = _get_user_org_id(current_user.id, db)
 
+    # Google Ads and GA4 share OAuth tokens — disconnecting one should disconnect both
+    paired_services = {"google_ads": "ga4", "ga4": "google_ads"}
+
     if connection_id:
         # Disconnect specific connection
         connection = db.query(OrganizationOAuthConnection).filter(
@@ -1716,11 +1750,31 @@ async def disconnect_service(
 
         cleanup = _cleanup_on_disconnect(db, org_id, service, connection_id=connection_id)
         db.delete(connection)
+
+        # Also disconnect the paired service if applicable
+        paired = paired_services.get(service)
+        paired_count = 0
+        if paired:
+            paired_conns = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == org_id,
+                OrganizationOAuthConnection.service == paired,
+            ).all()
+            paired_count = len(paired_conns)
+            if paired_conns:
+                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
+                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
+                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
+                for pc in paired_conns:
+                    db.delete(pc)
+
         db.commit()
         logger.info(
             f"Disconnected {service} connection {connection_id} for user: {current_user.id} "
             f"(cancelled {cleanup['jobs_cancelled']} jobs, deactivated {cleanup['accounts_deactivated']} accounts)"
         )
+        if paired_count:
+            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
+
         return {
             "message": f"{service} connection disconnected successfully",
             "connection_id": connection_id,
@@ -1743,12 +1797,31 @@ async def disconnect_service(
         count = len(connections)
         for c in connections:
             db.delete(c)
+
+        # Also disconnect the paired service if applicable
+        paired = paired_services.get(service)
+        paired_count = 0
+        if paired:
+            paired_conns = db.query(OrganizationOAuthConnection).filter(
+                OrganizationOAuthConnection.organization_id == org_id,
+                OrganizationOAuthConnection.service == paired,
+            ).all()
+            paired_count = len(paired_conns)
+            if paired_conns:
+                paired_cleanup = _cleanup_on_disconnect(db, org_id, paired)
+                cleanup["jobs_cancelled"] += paired_cleanup["jobs_cancelled"]
+                cleanup["accounts_deactivated"] += paired_cleanup["accounts_deactivated"]
+                for pc in paired_conns:
+                    db.delete(pc)
+
         db.commit()
 
         if count > 1:
             logger.warning(f"Disconnected ALL {count} {service} connections for user: {current_user.id} (no connection_id specified)")
         else:
             logger.info(f"Disconnected {service} for user: {current_user.id}")
+        if paired_count:
+            logger.info(f"Also disconnected {paired_count} paired {paired} connection(s)")
 
         return {"message": f"{service} disconnected successfully", "count": count, **cleanup}
 
@@ -2623,10 +2696,20 @@ def _discover_google_ads_accounts(organization_id: str, connection_id: str = Non
         logger.info(f"Google Ads discovery: found {len(regular_accounts)} accounts for org {organization_id}")
 
         # Step 4: Upsert accounts and create backfill jobs
-        # Store MCC info on the connection record for display
+        # Store account info on the connection record for display
         if oauth_conn and mcc_id:
             oauth_conn.account_id = mcc_id
             oauth_conn.account_name = mcc_name or f"MCC {mcc_id}"
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
+        elif oauth_conn and len(regular_accounts) == 1:
+            # Single regular account (no MCC) — use it for display
+            oauth_conn.account_id = str(regular_accounts[0]["customer_id"])
+            oauth_conn.account_name = regular_accounts[0]["customer_name"]
+            if not oauth_conn.label:
+                oauth_conn.label = oauth_conn.account_name
+        elif oauth_conn and len(regular_accounts) > 1:
+            oauth_conn.account_name = f"{len(regular_accounts)} accounts"
             if not oauth_conn.label:
                 oauth_conn.label = oauth_conn.account_name
 

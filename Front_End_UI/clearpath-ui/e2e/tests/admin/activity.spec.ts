@@ -3,7 +3,8 @@ import { test, expect } from '../../fixtures/auth.fixture';
 test.describe('Activity Dashboard', () => {
   test('renders all four tabs with visible labels or accessible names', async ({ authedPage }) => {
     await authedPage.goto('/activity');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     // Tab labels should be visible OR have accessible text (aria-label) on all viewports.
     // ActivityDashboard.tsx uses "hidden sm:inline" which hides labels on mobile,
@@ -25,11 +26,11 @@ test.describe('Activity Dashboard', () => {
 
   test('tab switching changes content', async ({ authedPage }) => {
     await authedPage.goto('/activity');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
-    // Click the All Users tab — try by text first, fall back to aria-label
-    const allUsersTab = authedPage.getByText('All Users').first()
-      .or(authedPage.getByRole('button', { name: 'All Users' }));
+    // Click the All Users tab via its aria-label
+    const allUsersTab = authedPage.getByRole('button', { name: 'All Users' });
     await expect(allUsersTab).toBeVisible({ timeout: 5000 });
     await allUsersTab.click();
     await authedPage.waitForTimeout(300);
@@ -37,9 +38,8 @@ test.describe('Activity Dashboard', () => {
     // All Users tab should render user list — look for the mock user's email
     await expect(authedPage.getByText('admin@clearpathtx.com')).toBeVisible({ timeout: 3000 });
 
-    // Click Security Events tab
-    const securityTab = authedPage.getByText('Security Events').first()
-      .or(authedPage.getByRole('button', { name: 'Security Events' }));
+    // Click Security Events tab via its aria-label
+    const securityTab = authedPage.getByRole('button', { name: 'Security Events' });
     await expect(securityTab).toBeVisible({ timeout: 3000 });
     await securityTab.click();
     await authedPage.waitForTimeout(300);
@@ -55,7 +55,8 @@ test.describe('Activity Dashboard', () => {
 
   test('no horizontal scroll on any viewport', async ({ authedPage }) => {
     await authedPage.goto('/activity');
-    await authedPage.waitForLoadState('networkidle');
+    await authedPage.waitForLoadState('domcontentloaded');
+    await authedPage.waitForTimeout(2000);
 
     const scrollWidth = await authedPage.evaluate(() => document.documentElement.scrollWidth);
     const clientWidth = await authedPage.evaluate(() => document.documentElement.clientWidth);

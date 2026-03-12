@@ -268,8 +268,9 @@ export const Login = () => {
         </Card>
 
         {/* Footer */}
-        <div className="text-center mt-6 text-xs text-gray-500">
+        <div className="text-center mt-6 text-xs text-gray-500 space-y-1">
           <p>Powered by Advanced AI & Machine Learning</p>
+          <a href="/privacy" className="text-gray-500 hover:text-gray-400 transition-colors underline">Privacy Policy</a>
         </div>
       </div>
     </div>

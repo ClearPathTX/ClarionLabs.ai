@@ -35,6 +35,36 @@ def _compile_jsonb_sqlite(type_, compiler, **kw):
 def _compile_array_sqlite(type_, compiler, **kw):
     return "TEXT"
 
+import json as _json
+# Monkey-patch ARRAY bind/result processors so Python lists survive SQLite.
+_orig_array_bind = ARRAY.bind_processor
+_orig_array_result = ARRAY.result_processor
+
+def _array_bind_sqlite(self, dialect):
+    if dialect.name == "sqlite":
+        def process(value):
+            if value is None:
+                return None
+            return _json.dumps(value)
+        return process
+    if _orig_array_bind:
+        return _orig_array_bind(self, dialect)
+    return None
+
+def _array_result_sqlite(self, dialect, coltype):
+    if dialect.name == "sqlite":
+        def process(value):
+            if value is None:
+                return None
+            return _json.loads(value)
+        return process
+    if _orig_array_result:
+        return _orig_array_result(self, dialect, coltype)
+    return None
+
+ARRAY.bind_processor = _array_bind_sqlite
+ARRAY.result_processor = _array_result_sqlite
+
 
 # BigInteger PK + autoincrement requires the exact type "INTEGER" in SQLite.
 # Without this, BigInteger compiles to "BIGINT" and SQLite won't autoincrement.
@@ -57,6 +87,16 @@ from app.models.sqlalchemy_models import (
     Conversation, Message, Notification, CampaignAlert,
     UserEmailPreference, MessageTemplate, LLMTokenUsage,
     AdGroupPerformance, FacilityService,
+    # Audit log (used by create endpoints via log_audit)
+    AuditLog,
+    # CRM models
+    CRMEnhancement, CallLevelData, CampaignPerformance,
+    # Messenger / Power Dialer models
+    PowerDialerLead, LeadMessage,
+    # Invitation model
+    OrganizationInvitation,
+    # B.E.N. eligibility models
+    BenPayer, BenPatient, BenInsurancePolicy, BenEligibilityCheck,
 )
 from app.models.activity_models import UserActivity, SecurityEvent
 from app.core.security import create_access_token, get_password_hash
@@ -66,8 +106,11 @@ from app.core.security import create_access_token, get_password_hash
 # (e.g. change_events → recommendation_feedback) have FK refs to
 # tables that aren't registered yet, causing NoReferencedTableError.
 _TEST_TABLES = [
+    # --- Core tables (no FKs or FK only to themselves) ---
     Organization.__table__,
     User.__table__,
+    BenPayer.__table__,
+    # --- FK → organizations, users ---
     RevokedToken.__table__,
     OrganizationMember.__table__,
     FacilityService.__table__,
@@ -81,6 +124,21 @@ _TEST_TABLES = [
     LLMTokenUsage.__table__,
     UserActivity.__table__,
     SecurityEvent.__table__,
+    # --- Audit log (FK → organizations, users) ---
+    AuditLog.__table__,
+    # --- CRM tables (FK → organizations) ---
+    CRMEnhancement.__table__,
+    CallLevelData.__table__,
+    CampaignPerformance.__table__,
+    # --- Messenger / Power Dialer (FK → organizations, self-ref) ---
+    PowerDialerLead.__table__,
+    LeadMessage.__table__,
+    # --- Invitations (FK → organizations, users) ---
+    OrganizationInvitation.__table__,
+    # --- B.E.N. eligibility chain (FK order: payer → patient → policy → check) ---
+    BenPatient.__table__,
+    BenInsurancePolicy.__table__,
+    BenEligibilityCheck.__table__,
 ]
 
 # Import only the route modules needed for tenant isolation tests
@@ -90,7 +148,12 @@ from app.routes import (
     message_templates_api,
     token_usage_api,
     activity_api,
+    messenger_api,
+    saas_invitation_api,
+    saas_api,
 )
+from app.routes.crm import router as crm_router
+from app.routes.ben import router as ben_router
 
 # Build a minimal FastAPI app with just the routers under test
 app = FastAPI(title="Tenant Isolation Test App")
@@ -99,6 +162,11 @@ app.include_router(notification_api.router)
 app.include_router(message_templates_api.router)
 app.include_router(token_usage_api.router)
 app.include_router(activity_api.router)
+app.include_router(crm_router)
+app.include_router(messenger_api.router)
+app.include_router(saas_invitation_api.router)
+app.include_router(saas_api.router)
+app.include_router(ben_router)
 
 
 # ---------------------------------------------------------------------------

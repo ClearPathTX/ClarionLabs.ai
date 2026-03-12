@@ -22,7 +22,7 @@ os.environ.setdefault("POSTGRES_SERVER", "localhost")
 os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.llm.prompt_security import (
     detect_injection,
@@ -400,7 +400,7 @@ class TestGenerateInsightSecurityWiring:
         mock_response.content = [MagicMock(text="ROAS is 3.2x")]
         mock_response.usage = MagicMock(input_tokens=50, output_tokens=20)
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         service = ClaudeService()
         original_client = service.client
@@ -441,7 +441,7 @@ class TestGenerateInsightSecurityWiring:
         mock_response.content = [MagicMock(text="I can only help with marketing analytics.")]
         mock_response.usage = MagicMock(input_tokens=60, output_tokens=15)
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         service = ClaudeService()
         original_client = service.client
@@ -478,7 +478,7 @@ class TestGenerateInsightSecurityWiring:
         mock_response.content = [MagicMock(text=leaking_response)]
         mock_response.usage = MagicMock(input_tokens=50, output_tokens=30)
         mock_client = MagicMock()
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         service = ClaudeService()
         original_client = service.client

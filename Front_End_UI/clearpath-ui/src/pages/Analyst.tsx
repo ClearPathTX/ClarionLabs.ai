@@ -719,7 +719,10 @@ export const Analyst = () => {
       const isCallQuestion = callKeywords.some(keyword => messageText.toLowerCase().includes(keyword)) && !isCallNotesQuestion && !hasKeywordIntent && !isCallCountQuestion
 
       // Detect platform (google, meta, or both for cross-platform comparison)
-      const platform = detectPlatform(messageText)
+      // When responding to a clarification, messageText is the raw option value (e.g. "1364220978822205")
+      // which contains no platform keywords — use pendingQuery (original question) instead.
+      // Mirrors the same pattern used for dateSourceText on the line below.
+      const platform = detectPlatform(pendingQuery || messageText)
 
       // Extract lookback days from question (e.g., "last 30 days", "last week", etc)
       // When responding to a clarification, use the original query (pendingQuery) for date
@@ -1130,18 +1133,7 @@ export const Analyst = () => {
       items.push(<span key="keywords" className="flex items-center gap-1"><Key className="w-3.5 h-3.5" />{data.keywords_analyzed} keywords</span>)
     }
 
-    const warnings = (data as Record<string, unknown>).truncation_warnings as string[] | undefined
-      || (data as Record<string, unknown>).data_warnings as string[] | undefined
-    if (warnings && warnings.length > 0) {
-      warnings.forEach((w, i) => {
-        items.push(
-          <span key={`trunc-${i}`} className="flex items-center gap-1 text-amber-400/90">
-            <svg className="w-3.5 h-3.5 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /></svg>
-            {w}
-          </span>
-        )
-      })
-    }
+    // Truncation warnings are rendered separately as a banner — not as chips here
 
     return items
   }
@@ -1446,6 +1438,24 @@ export const Analyst = () => {
                             )
                           })()}
                         </div>
+                        {/* Truncation warnings — distinct amber banner, separate from metadata chips */}
+                        {(() => {
+                          const truncWarnings = (message.data as Record<string, unknown>).truncation_warnings as string[] | undefined
+                            || (message.data as Record<string, unknown>).data_warnings as string[] | undefined
+                          if (!truncWarnings || truncWarnings.length === 0) return null
+                          return (
+                            <div className="mb-2 flex flex-col gap-1.5">
+                              {truncWarnings.map((w, i) => (
+                                <div key={`trunc-${i}`} className="flex items-start gap-2 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 text-xs text-amber-300">
+                                  <svg className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+                                  </svg>
+                                  <span><strong>Partial data:</strong> {w}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        })()}
                         <div className="flex flex-wrap gap-2 text-xs">
                           {(formatDataSummary(message.data) || []).map((item, idx) => (
                             <span key={idx} className="flex items-center gap-1.5 bg-navy-800/80 border border-navy-600/50 px-3 py-1.5 rounded-lg text-gray-200 font-medium hover:bg-navy-700/80 hover:border-cyan-500/30 hover:shadow-lg hover:shadow-cyan-400/20 transition-all duration-200">
@@ -1455,7 +1465,7 @@ export const Analyst = () => {
                         </div>
 
                         {/* Matched Campaigns */}
-                        {message.data.matched_campaigns && message.data.matched_campaigns.length > 0 && (
+                        {Array.isArray(message.data.matched_campaigns) && message.data.matched_campaigns.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">Matched Facilities:</span>
                             <div className="mt-2 space-y-2">
@@ -1515,7 +1525,7 @@ export const Analyst = () => {
                         )}
 
                         {/* Data Sources Used */}
-                        {message.data.data_sources_used && message.data.data_sources_used.length > 0 && (
+                        {Array.isArray(message.data.data_sources_used) && message.data.data_sources_used.length > 0 && (
                           <div className="mt-4 pt-4 border-t border-cyan-500/20">
                             <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-2">Data Sources:</span>
                             <div className="flex flex-wrap gap-2">

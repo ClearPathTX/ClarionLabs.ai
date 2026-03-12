@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { Analyst } from '../Analyst'
 import { ThemeProvider } from '../../context/ThemeContext'
 import { llmApi } from '../../services/llmApi'
+import { metaAnalystApi, detectPlatform } from '../../services/metaAnalystApi'
 
 const mockNavigate = vi.fn()
 vi.mock('react-router-dom', async () => {
@@ -352,5 +353,129 @@ describe('Analyst — clarification flow', () => {
 
     const forwardBtn = screen.getByRole('button', { name: /Forward Recovery/ })
     expect(forwardBtn).not.toBeDisabled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Meta clarification routing (task 86e03kk36)
+// Verifies that clicking a clarification option for a Meta query routes the
+// follow-up call to metaAnalystApi.generateSmartInsight, not llmApi.streamSmartInsight.
+// Root cause: detectPlatform(messageText) where messageText is the raw option value
+// (e.g. "1364220978822205") returns 'google' — fix uses pendingQuery || messageText.
+// ---------------------------------------------------------------------------
+
+const META_FACILITY_CLARIFICATION = {
+  response: null,
+  data_summary: null,
+  timestamp: '2024-01-01T00:00:00Z',
+  needs_clarification: true,
+  clarification: {
+    type: 'facility' as const,
+    question: 'Which Meta account would you like to analyze?',
+    options: [
+      { value: '1364220978822205', label: 'Forward Recovery' },
+      { value: '823482156921775',  label: 'Wellness Haven' },
+      { value: 'all',              label: 'All accounts' },
+    ],
+    allow_custom: true,
+  },
+  parsed_query: null,
+}
+
+const META_INSIGHT_RESPONSE = {
+  response: 'Forward Recovery generated 156 Meta leads at $42.50 CPL.',
+  data_summary: {
+    time_period_days: 30,
+    date_range: { start: '2024-01-01', end: '2024-01-31' },
+    total_spend: 6630,
+    total_leads: 156,
+  },
+  timestamp: '2024-01-01T00:00:01Z',
+  needs_clarification: false,
+  clarification: null,
+  parsed_query: null,
+}
+
+describe('Analyst — Meta clarification routing (86e03kk36)', () => {
+  const mockDetectPlatform = vi.mocked(detectPlatform)
+  const mockGenerateSmartInsight = vi.mocked(metaAnalystApi.generateSmartInsight)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    // Simulate real detectPlatform behaviour:
+    // - queries containing Meta keywords   → 'meta'
+    // - raw option values (account IDs, "all", facility names) → 'google'
+    // This is the exact scenario that triggered the bug: the follow-up call after
+    // clicking a clarification button would get messageText = "1364220978822205"
+    // (no Meta keywords) and would have been routed to the Google path before the fix.
+    mockDetectPlatform.mockImplementation((query: string) => {
+      if (/\b(meta|facebook|instagram|cpl|fb\b|ig\b)/i.test(query)) return 'meta'
+      return 'google'
+    })
+  })
+
+  async function sendMessage(user: ReturnType<typeof userEvent.setup>, text: string) {
+    const input = screen.getByPlaceholderText('Ask about campaigns, leads, calls, keywords...')
+    await user.type(input, text)
+    await user.keyboard('{Enter}')
+  }
+
+  it('routes Meta clarification response to generateSmartInsight, not streamSmartInsight', async () => {
+    // Round 1: clarification needed
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_FACILITY_CLARIFICATION as any)
+    // Round 2: full insight after user selects option
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me meta performance')
+    await waitFor(() => screen.getByText('Which Meta account would you like to analyze?'))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await waitFor(() => expect(mockGenerateSmartInsight).toHaveBeenCalledTimes(2))
+
+    // Must NOT fall through to the Google streaming path
+    expect(vi.mocked(llmApi.streamSmartInsight)).not.toHaveBeenCalled()
+  })
+
+  it('sends clarification_response with raw account ID value on Meta path', async () => {
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_FACILITY_CLARIFICATION as any)
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me meta performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await waitFor(() => expect(mockGenerateSmartInsight).toHaveBeenCalledTimes(2))
+
+    const secondCall = mockGenerateSmartInsight.mock.calls[1][0]
+    expect(secondCall.clarification_response).toEqual({
+      type: 'facility',
+      selected: '1364220978822205', // raw account ID, not the label "Forward Recovery"
+    })
+  })
+
+  it('displays the insight response after Meta clarification is resolved', async () => {
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_FACILITY_CLARIFICATION as any)
+    mockGenerateSmartInsight.mockResolvedValueOnce(META_INSIGHT_RESPONSE as any)
+
+    const user = userEvent.setup()
+    renderAnalyst()
+
+    await sendMessage(user, 'show me meta performance')
+    await waitFor(() => screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await user.click(screen.getByRole('button', { name: /Forward Recovery/ }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Forward Recovery generated 156 Meta leads/)).toBeInTheDocument()
+    })
   })
 })

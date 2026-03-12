@@ -70,7 +70,7 @@ const SERVICE_META: Record<string, {
     bgColor: 'bg-indigo-500/10',
     borderColor: 'border-indigo-500/20',
     description: 'Facebook & Instagram Ads',
-    connectionType: 'token',
+    connectionType: 'oauth',
     oauthService: 'meta-ads',
   },
   ctm: {
@@ -133,12 +133,15 @@ export const ConnectionsPanel = () => {
   const [ctmConnecting, setCtmConnecting] = useState(false)
   const [ctmReconnectId, setCtmReconnectId] = useState<string | null>(null)
 
-  // Meta Ads token modal state
+  // Meta Ads modal state
   const [showMetaModal, setShowMetaModal] = useState(false)
   const [metaToken, setMetaToken] = useState('')
   const [metaConnecting, setMetaConnecting] = useState(false)
   const [metaReconnectId, setMetaReconnectId] = useState<string | null>(null)
   const [showMetaInstructions, setShowMetaInstructions] = useState(false)
+  const [metaConnectionMethod, setMetaConnectionMethod] = useState<'oauth' | 'token'>('oauth')
+  const [showCTMInstructions, setShowCTMInstructions] = useState(false)
+  const [showSalesforceInstructions, setShowSalesforceInstructions] = useState<string | null>(null)
 
   useEffect(() => {
     loadStatus()
@@ -181,8 +184,10 @@ export const ConnectionsPanel = () => {
       return
     }
 
-    if (meta.connectionType === 'token') {
+    // Meta Ads: show the modal with OAuth + System User options
+    if (service === 'meta_ads') {
       setMetaReconnectId(connectionId || null)
+      setMetaConnectionMethod('oauth')
       setShowMetaModal(true)
       return
     }
@@ -250,7 +255,25 @@ export const ConnectionsPanel = () => {
     }
   }
 
-  const handleMetaConnect = async () => {
+  const handleMetaOAuth = async () => {
+    setMetaConnecting(true)
+    setError(null)
+
+    try {
+      const authUrl = await saasApi.getOAuthUrl(
+        'meta-ads',
+        undefined,
+        metaReconnectId || undefined,
+      )
+      window.location.href = authUrl
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to start Meta OAuth'
+      setError(message)
+      setMetaConnecting(false)
+    }
+  }
+
+  const handleMetaTokenConnect = async () => {
     if (!metaToken) return
 
     setMetaConnecting(true)
@@ -342,6 +365,76 @@ export const ConnectionsPanel = () => {
                   <span className="text-[11px] text-gray-600">Auto-connects with Google Ads</span>
                 )}
               </div>
+
+              {/* Salesforce setup instructions (shown when not connected) */}
+              {serviceKey === 'salesforce' && !hasConnections && (
+                <div className="border-t border-navy-700/30">
+                  <div className="mx-5 my-3 rounded-xl border border-navy-600/40 overflow-hidden">
+                    <button
+                      onClick={() => setShowSalesforceInstructions(showSalesforceInstructions === 'salesforce' ? null : 'salesforce')}
+                      className="w-full flex items-center justify-between p-3 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <HelpCircle className="w-4 h-4 text-cyan-500" />
+                        <span className="text-sm font-medium text-gray-300">What you'll need before connecting</span>
+                      </div>
+                      <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showSalesforceInstructions === 'salesforce' ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {showSalesforceInstructions === 'salesforce' && (
+                      <div className="p-4 bg-navy-900/30 space-y-4">
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Before You Click Connect</p>
+                          <div className="space-y-2.5">
+                            {[
+                              { step: 1, title: 'You need a Salesforce admin account', desc: <>OAuth connection requires <span className="text-white">System Administrator</span> or a profile with <span className="text-white">API Enabled</span> and <span className="text-white">Manage Connected Apps</span> permissions.</> },
+                              { step: 2, title: 'Check your Salesforce edition', desc: <>API access is available on <span className="text-white">Enterprise</span>, <span className="text-white">Unlimited</span>, <span className="text-white">Developer</span>, and <span className="text-white">Performance</span> editions. Professional edition requires an API add-on.</> },
+                              { step: 3, title: 'Know your environment', desc: <>We'll connect to your <span className="text-white">production</span> Salesforce org. If you use a sandbox, contact support for custom setup.</> },
+                            ].map(({ step, title, desc }) => (
+                              <div key={step} className="flex gap-2.5">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                </div>
+                                <div className="flex-1 pt-0.5">
+                                  <p className="text-xs text-white font-medium">{title}</p>
+                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">How It Works</p>
+                          <div className="space-y-2.5">
+                            {[
+                              { step: 4, title: 'Click Connect above', desc: <>You'll be redirected to Salesforce's login page to authorize ClarionLabs.</> },
+                              { step: 5, title: 'Log in & approve access', desc: <>Sign in with your Salesforce admin credentials and click <span className="text-cyan-400">Allow</span> to grant read access to your leads, contacts, and opportunities.</> },
+                              { step: 6, title: 'Automatic sync begins', desc: <>Once authorized, we'll automatically sync your Salesforce data. Tokens refresh automatically &mdash; no manual maintenance needed.</> },
+                            ].map(({ step, title, desc }) => (
+                              <div key={step} className="flex gap-2.5">
+                                <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                  <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                                </div>
+                                <div className="flex-1 pt-0.5">
+                                  <p className="text-xs text-white font-medium">{title}</p>
+                                  <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
+                          <p className="text-[11px] text-cyan-400/80">
+                            <span className="font-medium">Note:</span> We only request read access to your Salesforce data. ClarionLabs will never create, modify, or delete records in your Salesforce org.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Connected accounts */}
               {hasConnections && (
@@ -473,9 +566,9 @@ export const ConnectionsPanel = () => {
       {/* Help */}
       <div className="mt-8 px-5 py-4 rounded-xl bg-navy-800/20 border border-navy-700/20">
         <p className="text-xs text-gray-500 leading-relaxed">
-          Connect multiple accounts per service. Meta Ads uses System User tokens (permanent).
-          Salesforce and Google Ads use OAuth with auto-refreshing tokens. Each connection
-          can be reconnected or removed independently.
+          Connect multiple accounts per service. Meta Ads, Salesforce, and Google Ads use OAuth
+          with auto-refreshing tokens. Meta Ads also supports System User tokens for advanced setups.
+          Each connection can be reconnected or removed independently.
         </p>
       </div>
 
@@ -493,6 +586,81 @@ export const ConnectionsPanel = () => {
                 </h3>
                 <p className="text-xs text-gray-500">Enter your API credentials</p>
               </div>
+            </div>
+
+            {/* Collapsible Instructions */}
+            <div className="mb-5 rounded-xl border border-navy-600/40 overflow-hidden">
+              <button
+                onClick={() => setShowCTMInstructions(!showCTMInstructions)}
+                className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+              >
+                <div className="flex items-center gap-2.5">
+                  <HelpCircle className="w-4 h-4 text-emerald-500" />
+                  <span className="text-sm font-medium text-gray-300">How to get your API credentials</span>
+                </div>
+                <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showCTMInstructions ? 'rotate-180' : ''}`} />
+              </button>
+
+              {showCTMInstructions && (
+                <div className="p-4 bg-navy-900/30 space-y-4">
+                  <a
+                    href="https://app.calltrackingmetrics.com/accounts/edit#api"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2 px-4 py-2.5 bg-emerald-500/10 hover:bg-emerald-500/15 rounded-lg border border-emerald-500/20 transition-colors text-sm"
+                  >
+                    <ExternalLink className="w-4 h-4 text-emerald-400" />
+                    <span className="text-emerald-300 font-medium">Open CTM API Settings</span>
+                  </a>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 1 &mdash; Access API Settings</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 1, title: 'Log in to CallTrackingMetrics', desc: <>Go to <span className="text-white">app.calltrackingmetrics.com</span> and sign in with your admin account</> },
+                        { step: 2, title: 'Open Account Settings', desc: <>Click your account name (top-right) &rarr; <span className="text-white">Settings</span> &rarr; <span className="text-emerald-400">API Integration</span></> },
+                      ].map(({ step, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <p className="text-xs text-white font-medium">{title}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] uppercase tracking-wider text-emerald-400/70 font-semibold">Step 2 &mdash; Get Your Credentials</p>
+                    <div className="space-y-2.5">
+                      {[
+                        { step: 3, title: 'Find or generate API key & secret', desc: <>Your <span className="text-white">Access Key</span> and <span className="text-white">Secret Key</span> are shown on the API Integration page. If you don't see them, click <span className="text-emerald-400">Generate New API Key</span>.</> },
+                        { step: 4, title: 'Copy your Account ID (optional)', desc: <>Your Account ID is shown at the top of the settings page. We'll auto-detect it if you leave it blank.</> },
+                        { step: 5, title: 'Paste credentials below', desc: <>Copy the <span className="text-white">Access Key</span> into the API Key field and the <span className="text-white">Secret Key</span> into the API Secret field below.</> },
+                      ].map(({ step, title, desc }) => (
+                        <div key={step} className="flex gap-2.5">
+                          <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                            <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                          </div>
+                          <div className="flex-1 pt-0.5">
+                            <p className="text-xs text-white font-medium">{title}</p>
+                            <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
+                    <p className="text-[11px] text-amber-400/80">
+                      <span className="font-medium">Important:</span> You need an admin-level CTM account to access API settings. If you don't see the API tab, contact your CTM account administrator.
+                    </p>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -558,7 +726,7 @@ export const ConnectionsPanel = () => {
         </div>
       )}
 
-      {/* Meta Ads Token Modal */}
+      {/* Meta Ads Connection Modal */}
       {showMetaModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 rounded-2xl bg-navy-800 border border-navy-700/50 shadow-2xl">
@@ -571,143 +739,378 @@ export const ConnectionsPanel = () => {
                 <h3 className="text-base font-semibold text-white">
                   {metaReconnectId ? 'Reconnect' : 'Connect'} Meta Ads
                 </h3>
-                <p className="text-xs text-gray-500">System User token for permanent access</p>
+                <p className="text-xs text-gray-500">Choose how to connect your Meta ad accounts</p>
               </div>
             </div>
 
-            {/* Collapsible Instructions */}
-            <div className="mb-5 rounded-xl border border-navy-600/40 overflow-hidden">
+            {/* Option Selector */}
+            <div className="space-y-3 mb-5">
+              {/* Option A: OAuth (Recommended) */}
               <button
-                onClick={() => setShowMetaInstructions(!showMetaInstructions)}
-                className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                onClick={() => { setMetaConnectionMethod('oauth'); setShowMetaInstructions(false) }}
+                className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
+                  metaConnectionMethod === 'oauth'
+                    ? 'border-indigo-500/60 bg-indigo-500/5'
+                    : 'border-navy-600/40 bg-navy-900/20 hover:border-navy-500/40'
+                }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <HelpCircle className="w-4 h-4 text-cyan-500" />
-                  <span className="text-sm font-medium text-gray-300">How to get your token</span>
+                <div className="flex items-start gap-3">
+                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                    metaConnectionMethod === 'oauth' ? 'border-indigo-400' : 'border-gray-600'
+                  }`}>
+                    {metaConnectionMethod === 'oauth' && (
+                      <div className="w-2 h-2 rounded-full bg-indigo-400" />
+                    )}
+                  </div>
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-white">Sign in with Meta</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Recommended</span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Authorize with your Meta account in one click. We'll automatically detect your ad accounts and keep the connection active. No manual setup required.
+                    </p>
+                    <div className="flex items-center gap-3 mt-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                        <CheckCircle2 className="w-3 h-3" /> Instant setup
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                        <CheckCircle2 className="w-3 h-3" /> Auto-refreshing
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-green-400/80">
+                        <CheckCircle2 className="w-3 h-3" /> Self-service
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showMetaInstructions ? 'rotate-180' : ''}`} />
               </button>
 
-              {showMetaInstructions && (
-                <div className="p-4 bg-navy-900/30 space-y-4">
-                  <a
-                    href="https://business.facebook.com/settings"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-2 px-4 py-2.5 bg-indigo-500/10 hover:bg-indigo-500/15 rounded-lg border border-indigo-500/20 transition-colors text-sm"
-                  >
-                    <ExternalLink className="w-4 h-4 text-indigo-400" />
-                    <span className="text-indigo-300 font-medium">Open Meta Business Settings</span>
-                  </a>
-
-                  <div className="space-y-3">
-                    {[
-                      { step: 1, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Open Business Settings', desc: <>Go to <span className="text-white">Settings</span> &rarr; <span className="text-white">Business Settings</span></> },
-                      { step: 2, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Navigate to System Users', desc: <>Find <span className="text-white">Users</span> &rarr; <span className="text-cyan-400">System Users</span></> },
-                      { step: 3, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Create or select System User', desc: <>Click <span className="text-cyan-400">Add</span> or select existing. Name it "ClarionLabs Integration"</> },
-                      { step: 4, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Assign Ad Account Access', desc: <>Click <span className="text-cyan-400">Add Assets</span>, select <span className="text-white">Ad Account</span>, give <span className="text-white">View Performance</span> access</> },
-                      { step: 5, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Generate Access Token', desc: <>Click <span className="text-cyan-400">Generate New Token</span>. Select your app, grant <span className="text-white">ads_read</span></> },
-                    ].map(({ step, icon, title, desc }) => (
-                      <div key={step} className="flex gap-2.5">
-                        <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                          <span className="text-[10px] font-bold text-gray-400">{step}</span>
-                        </div>
-                        <div className="flex-1 pt-0.5">
-                          <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
-                          <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
-                        </div>
-                      </div>
-                    ))}
-
-                    <div className="flex gap-2.5">
-                      <div className="flex-shrink-0 w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
-                        <span className="text-[10px] font-bold text-green-400">6</span>
-                      </div>
-                      <div className="flex-1 pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-green-400" />
-                          <p className="text-xs text-green-400 font-medium">Set Token to Never Expire</p>
-                        </div>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          Select <span className="text-green-400 font-medium">"Never"</span> in the expiration dropdown
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex gap-2.5">
-                      <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
-                        <span className="text-[10px] font-bold text-gray-400">7</span>
-                      </div>
-                      <div className="flex-1 pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <Copy className="w-3.5 h-3.5 text-gray-500" />
-                          <p className="text-xs text-white font-medium">Copy token & paste below</p>
-                        </div>
-                      </div>
-                    </div>
+              {/* Option B: System User Token (Advanced) */}
+              <button
+                onClick={() => setMetaConnectionMethod('token')}
+                className={`w-full text-left p-4 rounded-xl border-2 transition-all ${
+                  metaConnectionMethod === 'token'
+                    ? 'border-indigo-500/60 bg-indigo-500/5'
+                    : 'border-navy-600/40 bg-navy-900/20 hover:border-navy-500/40'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
+                    metaConnectionMethod === 'token' ? 'border-indigo-400' : 'border-gray-600'
+                  }`}>
+                    {metaConnectionMethod === 'token' && (
+                      <div className="w-2 h-2 rounded-full bg-indigo-400" />
+                    )}
                   </div>
-
-                  <div className="p-2.5 bg-cyan-500/5 rounded-lg border border-cyan-500/20">
-                    <p className="text-[11px] text-cyan-400/80">
-                      <span className="font-medium">Note:</span> After connecting, you'll choose which ad account to sync from the accounts available to your System User.
+                  <div className="flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-white">System User Token</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-navy-600/50 text-gray-400 border border-navy-500/30">Advanced</span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      For organizations that need server-to-server access independent of any individual user account. Requires creating a Meta App, a System User in Business Manager, assigning ad accounts, and generating a permanent token manually.
                     </p>
+                    <div className="flex items-center gap-3 mt-2">
+                      <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+                        <Shield className="w-3 h-3" /> Non-expiring token
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-gray-500">
+                        <Users className="w-3 h-3" /> Not tied to a user
+                      </span>
+                    </div>
                   </div>
                 </div>
-              )}
+              </button>
             </div>
 
-            {/* Form */}
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-400 mb-1.5">System User Token</label>
-                <textarea
-                  value={metaToken}
-                  onChange={e => setMetaToken(e.target.value)}
-                  placeholder="Paste your System User access token..."
-                  rows={3}
-                  className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 font-mono transition-colors"
-                />
-                {metaToken && (
-                  <p className="text-[11px] text-green-400/80 mt-1 flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" />
-                    Token entered ({metaToken.length} chars)
+            {/* OAuth Flow Content */}
+            {metaConnectionMethod === 'oauth' && (
+              <div className="space-y-4">
+                <div className="p-3.5 bg-navy-900/30 rounded-xl border border-navy-600/30">
+                  <p className="text-xs text-gray-400 leading-relaxed">
+                    You'll be redirected to Meta to sign in and grant ClarionLabs access to your ad accounts.
+                    After authorizing, you'll select which accounts to sync. Your connection stays active automatically &mdash;
+                    no token management needed.
                   </p>
+                </div>
+
+                {error && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
+                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                    <p className="text-xs text-red-400">{error}</p>
+                  </div>
                 )}
-              </div>
 
-            </div>
-
-            {error && (
-              <div className="mt-4 flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
-                <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                <p className="text-xs text-red-400">{error}</p>
+                <div className="flex gap-2.5">
+                  <button
+                    className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                    onClick={() => {
+                      setShowMetaModal(false)
+                      setMetaReconnectId(null)
+                      setError(null)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <Button
+                    variant="glow"
+                    size="sm"
+                    className="flex-1"
+                    onClick={handleMetaOAuth}
+                    disabled={metaConnecting}
+                    isLoading={metaConnecting}
+                  >
+                    {metaConnecting ? 'Redirecting...' : 'Sign in with Meta'}
+                  </Button>
+                </div>
               </div>
             )}
 
-            <div className="flex gap-2.5 mt-5">
-              <button
-                className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
-                onClick={() => {
-                  setShowMetaModal(false)
-                  setMetaToken('')
-                  setMetaReconnectId(null)
-                  setError(null)
-                  setShowMetaInstructions(true)
-                }}
-              >
-                Cancel
-              </button>
-              <Button
-                variant="glow"
-                size="sm"
-                className="flex-1"
-                onClick={handleMetaConnect}
-                disabled={!metaToken || metaConnecting}
-                isLoading={metaConnecting}
-              >
-                {metaConnecting ? 'Verifying...' : metaReconnectId ? 'Reconnect' : 'Connect Meta Ads'}
-              </Button>
-            </div>
+            {/* System User Token Content */}
+            {metaConnectionMethod === 'token' && (
+              <div className="space-y-4">
+                {/* Support recommendation */}
+                <div className="p-3.5 bg-indigo-500/5 rounded-xl border border-indigo-500/20">
+                  <div className="flex items-start gap-2.5">
+                    <HelpCircle className="w-4 h-4 text-indigo-400 flex-shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs text-indigo-300 font-medium">Need help with this setup?</p>
+                      <p className="text-xs text-gray-400 mt-1 leading-relaxed">
+                        The System User setup involves multiple steps in Meta Business Manager. We highly recommend reaching out to{' '}
+                        <a href="mailto:support@clearpathtx.com" className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2">
+                          support@clearpathtx.com
+                        </a>{' '}
+                        to schedule an onboarding meeting where we'll walk you through each step.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Why use System User */}
+                <div className="p-3.5 bg-navy-900/30 rounded-xl border border-navy-600/30">
+                  <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold mb-2">Why choose a System User?</p>
+                  <ul className="space-y-1.5">
+                    <li className="text-xs text-gray-400 flex items-start gap-2">
+                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                      Token is not tied to any individual's Meta account &mdash; no disruption if someone leaves the organization
+                    </li>
+                    <li className="text-xs text-gray-400 flex items-start gap-2">
+                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                      Non-expiring token eliminates any need for periodic re-authorization
+                    </li>
+                    <li className="text-xs text-gray-400 flex items-start gap-2">
+                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                      Granular control over exactly which ad accounts and permissions are assigned
+                    </li>
+                    <li className="text-xs text-gray-400 flex items-start gap-2">
+                      <span className="text-gray-600 mt-0.5">&#8226;</span>
+                      Preferred for organizations with strict security policies around service accounts
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Collapsible Instructions */}
+                <div className="rounded-xl border border-navy-600/40 overflow-hidden">
+                  <button
+                    onClick={() => setShowMetaInstructions(!showMetaInstructions)}
+                    className="w-full flex items-center justify-between p-3.5 bg-navy-800/70 hover:bg-navy-700/50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <HelpCircle className="w-4 h-4 text-cyan-500" />
+                      <span className="text-sm font-medium text-gray-300">Step-by-step setup guide</span>
+                    </div>
+                    <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${showMetaInstructions ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {showMetaInstructions && (
+                    <div className="p-4 bg-navy-900/30 space-y-4">
+                      {/* Prerequisite: Create a Meta App */}
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Prerequisite &mdash; Create a Meta App</p>
+                        <div className="space-y-2.5">
+                          {[
+                            { step: 1, icon: <ExternalLink className="w-3.5 h-3.5 text-gray-500" />, title: 'Create a Meta App', desc: <>Go to <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer" className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2">developers.facebook.com/apps</a>, click <span className="text-cyan-400">Create App</span>, and select all <span className="text-white">Marketing API</span> use cases during setup.</> },
+                            { step: 2, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Complete all required actions', desc: <>After the app is created, go to the app <span className="text-white">Homepage</span>. Complete all required actions listed there before proceeding.</> },
+                            { step: 3, icon: <ExternalLink className="w-3.5 h-3.5 text-gray-500" />, title: 'Add a Privacy Policy URL', desc: <>Go to <span className="text-white">Settings &rarr; Basic</span>. Add your website's privacy policy URL in the <span className="text-white">Privacy Policy URL</span> field. This is required before publishing.</> },
+                            { step: 4, icon: <CheckCircle2 className="w-3.5 h-3.5 text-gray-500" />, title: 'Publish the app', desc: <>Once all required actions are complete and the privacy policy is set, publish the app to make it <span className="text-green-400 font-medium">Live</span>.</> },
+                          ].map(({ step, icon, title, desc }) => (
+                            <div key={step} className="flex gap-2.5">
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              </div>
+                              <div className="flex-1 pt-0.5">
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Section 1: Create System User */}
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 1 &mdash; Create a System User</p>
+                        <a
+                          href="https://business.facebook.com/settings/system-users"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-2 px-4 py-2.5 bg-indigo-500/10 hover:bg-indigo-500/15 rounded-lg border border-indigo-500/20 transition-colors text-sm"
+                        >
+                          <ExternalLink className="w-4 h-4 text-indigo-400" />
+                          <span className="text-indigo-300 font-medium">Open Meta Business Settings &rarr; System Users</span>
+                        </a>
+                        <div className="space-y-2.5 mt-2">
+                          {[
+                            { step: 5, icon: <Settings className="w-3.5 h-3.5 text-gray-500" />, title: 'Go to Business Settings', desc: <>In Meta Business Suite, click <span className="text-white">Settings</span> (gear icon) &rarr; <span className="text-white">Business Settings</span></> },
+                            { step: 6, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Open System Users', desc: <>In the left sidebar under <span className="text-white">Users</span>, click <span className="text-cyan-400">System Users</span></> },
+                            { step: 7, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Create a new System User', desc: <>Click <span className="text-cyan-400">Add</span>. Name it <span className="text-white">"ClarionLabs"</span> and set the role to <span className="text-white">Admin</span>. Click <span className="text-cyan-400">Create System User</span>.</> },
+                          ].map(({ step, icon, title, desc }) => (
+                            <div key={step} className="flex gap-2.5">
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              </div>
+                              <div className="flex-1 pt-0.5">
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Section 2: Assign Ad Accounts */}
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 2 &mdash; Assign Ad Accounts & Request Access</p>
+                        <div className="space-y-2.5">
+                          {[
+                            { step: 8, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Add Assets to System User', desc: <>Click the <span className="text-cyan-400">Add Assets</span> button on your new System User.</> },
+                            { step: 9, icon: <Users className="w-3.5 h-3.5 text-gray-500" />, title: 'Select all Ad Accounts', desc: <>Choose <span className="text-white">Ad Accounts</span> from the asset type list. Select <span className="text-white">every ad account</span> you want to track, then toggle on <span className="text-white">Full Control</span> for each.</> },
+                            { step: 10, icon: <CheckCircle2 className="w-3.5 h-3.5 text-gray-500" />, title: 'Save & request approval', desc: <>Click <span className="text-cyan-400">Save Changes</span>. If your Business Manager requires approval, another admin will need to accept the System User's access request.</> },
+                          ].map(({ step, icon, title, desc }) => (
+                            <div key={step} className="flex gap-2.5">
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              </div>
+                              <div className="flex-1 pt-0.5">
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Section 3: Generate Token */}
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] uppercase tracking-wider text-cyan-400/70 font-semibold">Step 3 &mdash; Generate a Permanent Token</p>
+                        <div className="space-y-2.5">
+                          {[
+                            { step: 11, icon: <Key className="w-3.5 h-3.5 text-gray-500" />, title: 'Generate token', desc: <>Click <span className="text-cyan-400">Generate New Token</span> on the System User page. Select the app you created in the prerequisite step from the dropdown.</> },
+                            { step: 12, icon: <Shield className="w-3.5 h-3.5 text-gray-500" />, title: 'Select permissions', desc: <>Check these permissions: <span className="text-white">ads_read</span>, <span className="text-white">ads_management</span>, <span className="text-white">business_management</span>, and <span className="text-white">read_insights</span>.</> },
+                          ].map(({ step, icon, title, desc }) => (
+                            <div key={step} className="flex gap-2.5">
+                              <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                                <span className="text-[10px] font-bold text-gray-400">{step}</span>
+                              </div>
+                              <div className="flex-1 pt-0.5">
+                                <div className="flex items-center gap-1.5">{icon}<p className="text-xs text-white font-medium">{title}</p></div>
+                                <p className="text-xs text-gray-500 mt-0.5">{desc}</p>
+                              </div>
+                            </div>
+                          ))}
+
+                          <div className="flex gap-2.5">
+                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-green-500/10 flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-green-400">13</span>
+                            </div>
+                            <div className="flex-1 pt-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <Clock className="w-3.5 h-3.5 text-green-400" />
+                                <p className="text-xs text-green-400 font-medium">Set expiration to "Never"</p>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                In the token expiration dropdown, select <span className="text-green-400 font-medium">"Never"</span>. This ensures your connection stays active permanently.
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2.5">
+                            <div className="flex-shrink-0 w-6 h-6 rounded-full bg-navy-700/50 flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-gray-400">14</span>
+                            </div>
+                            <div className="flex-1 pt-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <Copy className="w-3.5 h-3.5 text-gray-500" />
+                                <p className="text-xs text-white font-medium">Copy token & paste below</p>
+                              </div>
+                              <p className="text-xs text-gray-500 mt-0.5">
+                                Click <span className="text-cyan-400">Generate Token</span>, then copy the token immediately &mdash; you won't be able to see it again.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="p-2.5 bg-amber-500/5 rounded-lg border border-amber-500/20">
+                        <p className="text-[11px] text-amber-400/80">
+                          <span className="font-medium">Important:</span> Make sure you assign <span className="text-white">all</span> the ad accounts you want to track before generating the token. The token only has access to accounts assigned to the System User.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Token Input */}
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1.5">System User Token</label>
+                  <textarea
+                    value={metaToken}
+                    onChange={e => setMetaToken(e.target.value)}
+                    placeholder="Paste your System User access token..."
+                    rows={3}
+                    className="w-full px-3 py-2.5 bg-navy-900/50 border border-navy-600/50 rounded-lg text-sm text-white placeholder-gray-600 focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 font-mono transition-colors"
+                  />
+                  {metaToken && (
+                    <p className="text-[11px] text-green-400/80 mt-1 flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Token entered ({metaToken.length} chars)
+                    </p>
+                  )}
+                </div>
+
+                {error && (
+                  <div className="flex items-start gap-2 p-3 rounded-lg bg-red-500/5 border border-red-500/20">
+                    <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
+                    <p className="text-xs text-red-400">{error}</p>
+                  </div>
+                )}
+
+                <div className="flex gap-2.5">
+                  <button
+                    className="flex-1 px-4 py-2.5 text-sm text-gray-400 hover:text-white rounded-lg hover:bg-navy-700/50 transition-colors"
+                    onClick={() => {
+                      setShowMetaModal(false)
+                      setMetaToken('')
+                      setMetaReconnectId(null)
+                      setError(null)
+                      setShowMetaInstructions(false)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <Button
+                    variant="glow"
+                    size="sm"
+                    className="flex-1"
+                    onClick={handleMetaTokenConnect}
+                    disabled={!metaToken || metaConnecting}
+                    isLoading={metaConnecting}
+                  >
+                    {metaConnecting ? 'Verifying...' : metaReconnectId ? 'Reconnect' : 'Connect Meta Ads'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
