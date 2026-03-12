@@ -6,10 +6,12 @@ WORKDIR /app
 # Accept build arguments for Vite environment variables
 ARG VITE_API_URL=http://localhost:8000
 ARG VITE_API_KEY=clearpath-ml-dev-key-2024
+ARG VITE_STRIPE_PUBLISHABLE_KEY=
 
 # Set environment variables for build
 ENV VITE_API_URL=${VITE_API_URL}
 ENV VITE_API_KEY=${VITE_API_KEY}
+ENV VITE_STRIPE_PUBLISHABLE_KEY=${VITE_STRIPE_PUBLISHABLE_KEY}
 
 # Copy package files
 COPY package*.json ./
