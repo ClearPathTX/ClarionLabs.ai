@@ -17,7 +17,7 @@ from loguru import logger
 from app.models.sqlalchemy_models import (
     OrganizationMetaAdsAccount, MetaAdsCampaign, MetaAdsAdSet,
     MetaAdsAd, MetaAdsCreative, MetaAdsInsightsDaily,
-    MetaAdsInsightsDemographics, MetaAdsImage,
+    MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsVideo,
     PowerDialerLead,
 )
 from app.llm.data_budget import DataBudget
@@ -348,6 +348,64 @@ class MetaDataFetcher(
             "ad_count": len(ads),
             "demographic_segments": len(demographics) if demographics else 0
         }
+
+    def _fetch_video_performance(
+        self,
+        account_ids: Optional[List[str]],
+        start_date: datetime,
+        end_date: datetime,
+        limit: int = 20,
+    ) -> List[Dict]:
+        """Aggregate video usage across ads/creatives with performance metrics."""
+        try:
+            query = self.db.query(
+                MetaAdsVideo.video_id,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+                func.count(func.distinct(MetaAdsCreative.creative_id)).label("creative_count"),
+                func.sum(MetaAdsInsightsDaily.spend).label("total_spend"),
+                func.sum(MetaAdsInsightsDaily.impressions).label("total_impressions"),
+                func.sum(MetaAdsInsightsDaily.clicks).label("total_clicks"),
+            ).join(
+                MetaAdsCreative, MetaAdsCreative.video_id == MetaAdsVideo.video_id
+            ).join(
+                MetaAdsAd, MetaAdsAd.creative_id == MetaAdsCreative.creative_id
+            ).join(
+                MetaAdsInsightsDaily, MetaAdsInsightsDaily.ad_id == MetaAdsAd.ad_id
+            ).filter(
+                and_(
+                    MetaAdsInsightsDaily.date >= start_date.date(),
+                    MetaAdsInsightsDaily.date <= end_date.date(),
+                )
+            )
+
+            if account_ids:
+                query = query.filter(MetaAdsVideo.account_id.in_(account_ids))
+
+            query = query.group_by(
+                MetaAdsVideo.video_id,
+                MetaAdsVideo.title,
+                MetaAdsVideo.duration_seconds,
+            ).order_by(desc(func.sum(MetaAdsInsightsDaily.spend))).limit(limit)
+
+            rows = query.all()
+            return [
+                {
+                    "video_id": row.video_id,
+                    "title": row.title,
+                    "duration_seconds": float(row.duration_seconds) if row.duration_seconds else None,
+                    "creative_count": row.creative_count,
+                    "spend": round(float(row.total_spend or 0), 2),
+                    "impressions": int(row.total_impressions or 0),
+                    "clicks": int(row.total_clicks or 0),
+                    "ctr": round(int(row.total_clicks or 0) / int(row.total_impressions or 1) * 100, 2)
+                        if int(row.total_impressions or 0) > 0 else 0,
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"Error fetching video performance: {e}")
+            return []
 
     def _get_data_freshness(
         self,

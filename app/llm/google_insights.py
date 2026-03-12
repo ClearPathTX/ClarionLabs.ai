@@ -1924,6 +1924,19 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
 
         return prompt
 
+    def _generate_google_clarification_question(self, parsed: ParsedQuery) -> str:
+        """Generate a clarification question for Google Ads context."""
+        questions = {
+            "facility": "Which Google Ads account would you like to analyze?",
+            "date": "What time period would you like to look at?",
+            "metric": "Which metrics are you most interested in?",
+            "intent": "What would you like me to help you with?",
+            "timeout": "I'm having trouble understanding. Could you try rephrasing?",
+            "error": "Something went wrong. Could you try again?",
+            "parse_error": "I couldn't understand that. Could you rephrase?",
+        }
+        return questions.get(parsed.ambiguity, "Could you please clarify your request?")
+
     def _build_google_clarification_response(
         self,
         parsed: ParsedQuery,
@@ -1932,7 +1945,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
         """Build a clarification request response for Google Ads."""
         clarification = {
             "type": parsed.ambiguity,
-            "question": parsed.suggested_clarification or self._generate_clarification_question(parsed),
+            "question": parsed.suggested_clarification or self._generate_google_clarification_question(parsed),
             "options": [],
             "allow_custom": True,
             "partial_understanding": parsed.to_dict()
@@ -1951,7 +1964,7 @@ You MAY mention the {len(paused)} paused campaigns separately as context."""
                     {"value": acc["account_id"], "label": acc["name"]}
                     for acc in available_accounts[:5]  # Limit to 5 options
                 ]
-            clarification["options"].append({"value": "all", "label": "All campaigns"})
+            clarification["options"].append({"value": "all", "label": "All accounts"})
 
         elif parsed.ambiguity == "date":
             clarification["options"] = [

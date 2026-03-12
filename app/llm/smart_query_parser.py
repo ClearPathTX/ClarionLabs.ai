@@ -287,7 +287,7 @@ class ParsedQuery:
         # - date: Recoverable with defaults, higher threshold
         # - timeout/error: Always clarify
         thresholds = {
-            "facility": 0.75,       # Facility ambiguity is critical
+            "facility": 0.75,       # Account ambiguity is critical
             "date": 0.85,           # Date ambiguity is recoverable
             "metric": 0.90,         # Metrics have good defaults
             "intent": 0.80,         # Intent ambiguity - standard threshold
@@ -307,7 +307,7 @@ CRITICAL: Return ONLY valid JSON. No markdown, no explanation, just the JSON obj
 
 JSON SCHEMA:
 {{
-  "facilities": ["ONLY facilities EXPLICITLY mentioned - use EXACT names from AVAILABLE ACCOUNTS"],
+  "facilities": ["ONLY accounts EXPLICITLY mentioned - use EXACT names from AVAILABLE ACCOUNTS"],
   "metrics": {metrics_list},
   "date_range": {{
     "type": "relative|absolute",
@@ -317,7 +317,7 @@ JSON SCHEMA:
   }},
   "intent": "performance|comparison|troubleshooting|recommendation|creative_analysis|audience_analysis|cost_analysis|search",
   "comparison": {{
-    "type": "facility_vs_facility|time_period|platform|null",
+    "type": "account_vs_account|time_period|platform|null",
     "entities": ["entities being compared"]
   }},
   "include_demographics": true/false,
@@ -336,10 +336,10 @@ JSON SCHEMA:
 === CRITICAL RULES ===
 
 1. SEARCH QUERIES (NEW - HIGHEST PRIORITY):
-   When user is SEARCHING for something across facilities, use intent: "search"
+   When user is SEARCHING for something across accounts, use intent: "search"
 
-   SEARCH PATTERNS - DO NOT ask for facility clarification:
-   - "which facility has..." → intent: "search", extract search_term
+   SEARCH PATTERNS - DO NOT ask for account clarification:
+   - "which account has..." → intent: "search", extract search_term
    - "find the creative named..." → intent: "search", search_type: "creative"
    - "where is the ad called..." → intent: "search", search_type: "ad"
    - "who has a campaign named..." → intent: "search", search_type: "campaign"
@@ -347,20 +347,20 @@ JSON SCHEMA:
 
    For search queries:
    - facilities: [] (empty - we search ALL)
-   - ambiguity: null (NOT "facility" - user wants to FIND which facility)
+   - ambiguity: null (NOT "facility" - user wants to FIND which account)
    - confidence: 0.9+ (search intent is clear)
    - search_term: extract the exact name being searched for
    - search_type: "creative", "campaign", "ad", or "adset"
 
-2. FACILITY MATCHING (FOR NON-SEARCH QUERIES):
-   ONLY return facilities that are EXPLICITLY mentioned in the query.
-   - If user says "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
+2. ACCOUNT MATCHING (FOR NON-SEARCH QUERIES):
+   ONLY return accounts that are EXPLICITLY mentioned in the query.
+   - If user says "all accounts" or "every account" or "all facilities" or "every facility" → return EMPTY list [], ambiguity: null, confidence: 0.9
    - If the query is an INVENTORY/OVERVIEW query (see patterns below) → return EMPTY list [], ambiguity: null, confidence: 0.85
-   - If user mentions NO facility AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
-   - NEVER infer or guess facilities. Only match what's explicitly stated.
+   - If user mentions NO account AND query asks about a SPECIFIC metric/performance context → return EMPTY list [] and set ambiguity: "facility"
+   - NEVER infer or guess accounts. Only match what's explicitly stated.
 
-   INVENTORY/OVERVIEW PATTERNS (do NOT ask for facility clarification):
-   These queries ask "what do I have" or "show everything" — they want ALL facilities:
+   INVENTORY/OVERVIEW PATTERNS (do NOT ask for account clarification):
+   These queries ask "what do I have" or "show everything" — they want ALL accounts:
    - "what do I have running" / "what ads do I have" / "what campaigns are running"
    - "what google ads do I have" / "what facebook ads do I have"
    - "show me all my campaigns" / "show all campaigns" / "list my campaigns"
@@ -402,7 +402,7 @@ JSON SCHEMA:
    - type: "absolute", start_date: "YYYY-MM-DD", end_date: "YYYY-MM-DD"
 
 4. INTENT DETECTION:
-   - "which facility has", "find the", "where is", "locate" → "search" (PRIORITY)
+   - "which account has", "find the", "where is", "locate" → "search" (PRIORITY)
    - "how is X doing", "performance", "stats", "metrics" → "performance"
    - "compare", "vs", "versus", "which is better" → "comparison"
    - "why", "what's wrong", "problem", "issue", "worst" → "troubleshooting"
@@ -413,15 +413,15 @@ JSON SCHEMA:
    Handle common typos: "performnce" → performance, "lst" → last, "wek" → week
 
 6. CONFIDENCE SCORING:
-   - 0.95-1.0: Facility explicitly named, date clear, intent obvious
-   - 0.85-0.94: Minor typos but facility identifiable, OR inventory/overview query (all facilities intent)
-   - 0.70-0.84: Facility mentioned but slightly ambiguous
-   - 0.50-0.69: Clearly asking about a SPECIFIC facility's performance but NO facility named → set ambiguity: "facility"
+   - 0.95-1.0: Account explicitly named, date clear, intent obvious
+   - 0.85-0.94: Minor typos but account identifiable, OR inventory/overview query (all accounts intent)
+   - 0.70-0.84: Account mentioned but slightly ambiguous
+   - 0.50-0.69: Clearly asking about a SPECIFIC account's performance but NO account named → set ambiguity: "facility"
    - <0.50: Cannot understand query → set ambiguity
 
    KEY DISTINCTION:
    - "What do I have running?" = inventory query → confidence: 0.85, no ambiguity (wants all)
-   - "How is performance?" = performance query for unknown facility → confidence: 0.55, ambiguity: "facility"
+   - "How is performance?" = performance query for unknown account → confidence: 0.55, ambiguity: "facility"
 
 7. METRICS ({platform}-specific):
 {metrics_rules}
@@ -429,13 +429,13 @@ JSON SCHEMA:
 EXAMPLES:
 - "spark leads yesterday" → facilities: ["Spark to Recovery"], date_range.value: "yesterday"
 - "Forward Recovery and Flagler last week" → facilities: ["Forward Recovery", "Flagler"], date_range.value: "last_7_days"
-- "How are all facilities doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
+- "How are all accounts doing?" → facilities: [], ambiguity: null, confidence: 0.9, date_range.value: "last_30_days"
 - "What google ads do I have running currently?" → facilities: [], ambiguity: null, confidence: 0.85, date_range.value: "last_30_days"
 - "What campaigns are active?" → facilities: [], ambiguity: null, confidence: 0.85
 - "Show me all my campaigns" → facilities: [], ambiguity: null, confidence: 0.9
 - "How is performance?" → facilities: [], ambiguity: "facility", confidence: 0.5
 - "Show me performance" → facilities: [], ambiguity: "facility", confidence: 0.5
-- "which facility has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
+- "which account has a creative named Image Ad 5" → intent: "search", search_type: "creative", search_term: "Image Ad 5", facilities: [], ambiguity: null
 - "find the campaign called Summer Promo" → intent: "search", search_type: "campaign", search_term: "Summer Promo"
 - "where is the ad named Lead Gen V2" → intent: "search", search_type: "ad", search_term: "Lead Gen V2\""""
 
@@ -529,12 +529,12 @@ class SmartQueryParser:
         """Record response time for adaptive timeout calculation (shared across instances)."""
         SmartQueryParser._shared_response_times.append(elapsed)
 
-    def _get_facility_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
+    def _get_account_aliases_text(self, organization_id: Optional[str] = None, db=None) -> str:
         """
-        Generate facility aliases text from FacilityRegistry.
+        Generate account aliases text from FacilityRegistry.
 
         Uses org-scoped registry when organization_id is provided so only
-        that org's facility aliases appear in the Claude system prompt.
+        that org's account aliases appear in the Claude system prompt.
 
         Returns formatted string like:
         - "spark", "s2r" → Spark to Recovery
@@ -596,7 +596,7 @@ class SmartQueryParser:
             ])
 
             # Get facility variations from org-scoped registry for better matching
-            facility_aliases = self._get_facility_aliases_text(organization_id=organization_id, db=db)
+            facility_aliases = self._get_account_aliases_text(organization_id=organization_id, db=db)
 
             context_summary = ""
             if conversation_context:
@@ -633,12 +633,12 @@ PREVIOUS CONTEXT:
 AVAILABLE ACCOUNTS:
 {account_list}
 
-FACILITY ALIASES (use these to match abbreviations/typos to proper names):
+ACCOUNT ALIASES (use these to match abbreviations/typos to proper names):
 {facility_aliases}
 {campaign_map_text}{context_summary}
 USER QUERY: "{sanitized_query}"
 
-IMPORTANT: Only return facilities that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
+IMPORTANT: Only return accounts that are EXPLICITLY mentioned. "spark" = "Spark to Recovery", "flaggler" = "Flagler", etc.
 
 Parse this query and return ONLY the JSON:"""
 
