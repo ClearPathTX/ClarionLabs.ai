@@ -188,6 +188,34 @@ def get_org_scoped_session(org_id: str):
     return db
 
 
+def get_app_db():
+    """
+    Dedicated session for conversation/message persistence.
+
+    Same database (clarion_postgres) as get_db(), but a separate session object
+    so that conversation CRUD transactions are isolated from the InsightsGenerator's
+    session. This prevents mid-flight commits/rollbacks on the marketing_db session
+    from corrupting or losing conversation saves.
+
+    Does NOT activate RLS — Conversation and Message rows are already filtered by
+    user_id in the query layer. No org-scoped SET ROLE needed here.
+
+    Example:
+        @router.post("/chat")
+        async def chat(
+            marketing_db: Session = Depends(get_db),
+            app_db: Session = Depends(get_app_db),
+        ):
+            ...
+    """
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.rollback()
+        db.close()
+
+
 def get_unscoped_session():
     """
     Create a session for cross-org operations (ML learning, analytics aggregation).
