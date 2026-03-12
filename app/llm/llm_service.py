@@ -69,7 +69,7 @@ class ClaudeService:
                 logger.warning("ANTHROPIC_API_KEY not found in environment variables")
                 raise ValueError("ANTHROPIC_API_KEY must be set in environment")
 
-            self.client = anthropic.Anthropic(
+            self.client = anthropic.AsyncAnthropic(
                 api_key=self.api_key,
                 timeout=httpx.Timeout(
                     settings.LLM_TIMEOUT_SECONDS,
@@ -171,7 +171,7 @@ class ClaudeService:
                 if user_id:
                     api_span.set_attribute("llm.user_id", str(user_id))
 
-                response = self.client.messages.create(
+                response = await self.client.messages.create(
                     model=self.model,
                     max_tokens=self.max_tokens,
                     system=enhanced_system_prompt,
@@ -1506,18 +1506,13 @@ class ClaudeService:
                                 | "connection_error" | "unknown"
         """
         import httpx
-        import asyncio
 
         try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: self.client.messages.create(
-                    model=self.model,
-                    max_tokens=10,
-                    messages=[{"role": "user", "content": "Hi"}],
-                    timeout=httpx.Timeout(5.0),
-                )
+            await self.client.messages.create(
+                model=self.model,
+                max_tokens=10,
+                messages=[{"role": "user", "content": "Hi"}],
+                timeout=httpx.Timeout(5.0),
             )
             logger.info("Claude API connection validated successfully")
             return {"status": "healthy", "error_category": None}
