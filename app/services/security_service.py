@@ -41,72 +41,164 @@ redis_client = get_redis_client()
 # Redis key prefixes
 FAILED_LOGIN_PREFIX = "failed_login:"
 BLOCKED_IP_PREFIX = "blocked_ip:"
+ACCOUNT_LOCKOUT_PREFIX = "account_lockout:"
+LOCKOUT_TIER_PREFIX = "lockout_tier:"
 
 # TTL settings
 FAILED_LOGIN_TTL = 900  # 15 minutes
-BLOCKED_IP_TTL = 900  # 15 minutes (reduced from 1 hour for faster recovery)
+BLOCKED_IP_TTL = 900  # 15 minutes
 
-# Rate limits
-MAX_FAILED_LOGINS = 10  # Block after 10 failed attempts (supports shared office IPs)
-LOGIN_RATE_LIMIT_WINDOW = 900  # 15 minute window
+# IP-level blocking — high threshold for shared office IPs, login-only
+MAX_FAILED_LOGINS_IP = 25  # Block IP login after 25 failed attempts (shared office tolerance)
+
+# Account-level lockout — lower threshold, progressive
+MAX_FAILED_LOGINS_ACCOUNT = 5  # Lock account after 5 failed attempts
+ACCOUNT_FAILED_LOGIN_TTL = 900  # 15-minute window for counting failures
+
+# Progressive lockout durations (seconds)
+LOCKOUT_TIERS = [
+    60,    # Tier 0: 1 minute
+    300,   # Tier 1: 5 minutes
+    900,   # Tier 2: 15 minutes
+    3600,  # Tier 3+: 1 hour
+]
+LOCKOUT_TIER_TTL = 86400  # Tier memory lasts 24 hours
 
 
 class SecurityService:
     """Service for security monitoring and event tracking"""
 
     # =========================================================================
-    # FAILED LOGIN TRACKING (Redis)
+    # ACCOUNT-BASED LOCKOUT (Redis)
     # =========================================================================
 
     @staticmethod
     def record_failed_login(
         ip_address: str,
         email: Optional[str] = None,
+        user_id: Optional[int] = None,
     ) -> tuple[int, bool]:
         """
-        Record a failed login attempt.
+        Record a failed login attempt. Tracks both per-account and per-IP.
+
+        Account lockout (5 attempts) is the primary protection.
+        IP blocking (25 attempts) is a backstop for distributed attacks.
 
         Args:
             ip_address: IP address of the attempt
-            email: Email that was attempted (if known)
+            email: Email that was attempted
+            user_id: User ID if the account exists
 
         Returns:
-            Tuple of (attempt_count, is_blocked)
+            Tuple of (attempt_count, is_account_locked)
         """
         if not redis_client:
             return 1, False
 
-        key = f"{FAILED_LOGIN_PREFIX}{ip_address}"
+        is_account_locked = False
+        account_count = 0
 
         try:
-            # Increment failed login counter
-            count = redis_client.incr(key)
+            # --- Account-level tracking (primary) ---
+            if user_id:
+                acct_key = f"{ACCOUNT_LOCKOUT_PREFIX}{user_id}"
+                account_count = redis_client.incr(acct_key)
+                if account_count == 1:
+                    redis_client.expire(acct_key, ACCOUNT_FAILED_LOGIN_TTL)
 
-            # Set expiry on first attempt
-            if count == 1:
-                redis_client.expire(key, FAILED_LOGIN_TTL)
+                if account_count >= MAX_FAILED_LOGINS_ACCOUNT:
+                    is_account_locked = True
+                    SecurityService._apply_progressive_lockout(user_id, email)
 
-            # Check if should block
-            is_blocked = count >= MAX_FAILED_LOGINS
+            # --- IP-level tracking (backstop for shared IPs) ---
+            ip_key = f"{FAILED_LOGIN_PREFIX}{ip_address}"
+            ip_count = redis_client.incr(ip_key)
+            if ip_count == 1:
+                redis_client.expire(ip_key, FAILED_LOGIN_TTL)
 
-            if is_blocked:
-                # Block the IP
+            if ip_count >= MAX_FAILED_LOGINS_IP:
+                # IP-level block only affects login, not all endpoints
                 redis_client.setex(
                     f"{BLOCKED_IP_PREFIX}{ip_address}",
                     BLOCKED_IP_TTL,
                     json.dumps({
                         "reason": "too_many_failed_logins",
                         "email": email,
-                        "attempt_count": count,
+                        "attempt_count": ip_count,
                         "blocked_at": datetime.utcnow().isoformat(),
                     })
                 )
-                logger.warning(f"IP {ip_address} blocked after {count} failed login attempts")
+                logger.warning(f"IP {ip_address} login-blocked after {ip_count} failed attempts")
 
-            return count, is_blocked
+            return account_count or ip_count, is_account_locked
         except Exception as e:
             logger.warning(f"Failed to record failed login: {e}")
             return 1, False
+
+    @staticmethod
+    def _apply_progressive_lockout(user_id: int, email: Optional[str] = None) -> int:
+        """
+        Apply progressive lockout to an account. Returns lockout duration in seconds.
+
+        Tiers escalate: 1min → 5min → 15min → 1hr
+        Tier resets after 24 hours or admin unlock.
+        """
+        if not redis_client:
+            return 0
+
+        tier_key = f"{LOCKOUT_TIER_PREFIX}{user_id}"
+
+        try:
+            # Get and increment the lockout tier
+            tier = redis_client.incr(tier_key)
+            if tier == 1:
+                redis_client.expire(tier_key, LOCKOUT_TIER_TTL)
+
+            # Determine lockout duration from tier (0-indexed into LOCKOUT_TIERS)
+            tier_index = min(tier - 1, len(LOCKOUT_TIERS) - 1)
+            lockout_duration = LOCKOUT_TIERS[tier_index]
+
+            # Set the account lockout with TTL (auto-expires)
+            acct_key = f"{ACCOUNT_LOCKOUT_PREFIX}{user_id}"
+            redis_client.setex(acct_key, lockout_duration, json.dumps({
+                "locked": True,
+                "tier": tier,
+                "duration": lockout_duration,
+                "email": email,
+                "locked_at": datetime.utcnow().isoformat(),
+            }))
+
+            logger.warning(
+                f"Account {user_id} ({email}) locked: tier {tier}, "
+                f"duration {lockout_duration}s"
+            )
+            return lockout_duration
+        except Exception as e:
+            logger.warning(f"Failed to apply progressive lockout: {e}")
+            return 0
+
+    @staticmethod
+    def is_account_locked(user_id: int) -> tuple[bool, int]:
+        """
+        Check if an account is locked.
+
+        Returns:
+            Tuple of (is_locked, seconds_remaining)
+        """
+        if not redis_client:
+            return False, 0
+
+        try:
+            acct_key = f"{ACCOUNT_LOCKOUT_PREFIX}{user_id}"
+            data = redis_client.get(acct_key)
+            if data:
+                info = json.loads(data)
+                if info.get("locked"):
+                    ttl = redis_client.ttl(acct_key)
+                    return True, max(ttl, 0)
+            return False, 0
+        except Exception:
+            return False, 0
 
     @staticmethod
     def get_failed_login_count(ip_address: str) -> int:
@@ -120,12 +212,15 @@ class SecurityService:
             return 0
 
     @staticmethod
-    def clear_failed_logins(ip_address: str) -> bool:
-        """Clear failed login count (on successful login)"""
+    def clear_failed_logins(ip_address: str, user_id: Optional[int] = None) -> bool:
+        """Clear failed login counters on successful login (IP + account)"""
         if not redis_client:
             return False
         try:
             redis_client.delete(f"{FAILED_LOGIN_PREFIX}{ip_address}")
+            if user_id:
+                redis_client.delete(f"{ACCOUNT_LOCKOUT_PREFIX}{user_id}")
+                redis_client.delete(f"{LOCKOUT_TIER_PREFIX}{user_id}")
             return True
         except Exception:
             return False
@@ -133,7 +228,7 @@ class SecurityService:
     @staticmethod
     def is_ip_blocked(ip_address: str) -> tuple[bool, Optional[str]]:
         """
-        Check if an IP is blocked.
+        Check if an IP is blocked (login-only blocking).
 
         Returns:
             Tuple of (is_blocked, reason)
@@ -162,6 +257,20 @@ class SecurityService:
             return True
         except Exception as e:
             logger.error(f"Failed to unblock IP {ip_address}: {e}")
+            return False
+
+    @staticmethod
+    def unlock_account(user_id: int) -> bool:
+        """Manually unlock a locked account (admin action)"""
+        if not redis_client:
+            return False
+        try:
+            redis_client.delete(f"{ACCOUNT_LOCKOUT_PREFIX}{user_id}")
+            redis_client.delete(f"{LOCKOUT_TIER_PREFIX}{user_id}")
+            logger.info(f"Account {user_id} unlocked by admin")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to unlock account {user_id}: {e}")
             return False
 
     # =========================================================================
@@ -237,8 +346,8 @@ class SecurityService:
         # Get current attempt count
         attempt_count = SecurityService.get_failed_login_count(ip_address)
 
-        # Record the failed login (increments counter)
-        new_count, is_blocked = SecurityService.record_failed_login(ip_address, email)
+        # Record the failed login (increments both IP and account counters)
+        new_count, is_blocked = SecurityService.record_failed_login(ip_address, email, user_id)
 
         # Create security event with appropriate severity
         event = SecurityEvent.create_failed_login(
@@ -529,9 +638,9 @@ def is_ip_blocked(ip_address: str) -> tuple[bool, Optional[str]]:
     return SecurityService.is_ip_blocked(ip_address)
 
 
-def record_failed_login(ip_address: str, email: str = None) -> tuple[int, bool]:
-    return SecurityService.record_failed_login(ip_address, email)
+def record_failed_login(ip_address: str, email: str = None, user_id: int = None) -> tuple[int, bool]:
+    return SecurityService.record_failed_login(ip_address, email, user_id)
 
 
-def clear_failed_logins(ip_address: str) -> bool:
-    return SecurityService.clear_failed_logins(ip_address)
+def clear_failed_logins(ip_address: str, user_id: int = None) -> bool:
+    return SecurityService.clear_failed_logins(ip_address, user_id)

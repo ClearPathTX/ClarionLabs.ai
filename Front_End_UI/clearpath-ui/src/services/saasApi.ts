@@ -288,6 +288,18 @@ export interface TenantConnectionHealthResponse {
   accounts: AccountHealthSummary[]
 }
 
+export interface DiscoveryPlatformStatus {
+  status: 'idle' | 'discovering' | 'completed' | 'failed'
+  platform: string
+  accounts_found?: number
+  error?: string
+  updated_at?: string
+}
+
+export interface DiscoveryStatusResponse {
+  discovery: Record<string, DiscoveryPlatformStatus>
+}
+
 export interface OnboardingChecklistItem {
   id: string
   title: string
@@ -889,6 +901,15 @@ class SaaSApiService {
     const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/health`)
     if (!response.ok) {
       throw new Error('Failed to fetch connection health')
+    }
+    return response.json()
+  }
+
+  async getDiscoveryStatus(platform?: string): Promise<DiscoveryStatusResponse> {
+    const params = platform ? `?platform=${platform}` : ''
+    const response = await this.authenticatedFetch(`${SAAS_BASE_URL}/sync/discovery-status${params}`)
+    if (!response.ok) {
+      throw new Error('Failed to fetch discovery status')
     }
     return response.json()
   }
