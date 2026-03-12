@@ -18,10 +18,18 @@ const pages = [
   { name: 'Settings', path: '/settings' },
 ];
 
+// Pages with aggressive polling that prevent networkidle from settling
+const pollingPages = new Set(['/auto-dialer', '/activity']);
+
 for (const { name, path } of pages) {
   test(`no horizontal scroll on ${name} (${path})`, async ({ authedPage }) => {
     await authedPage.goto(path);
-    await authedPage.waitForLoadState('networkidle');
+    if (pollingPages.has(path)) {
+      await authedPage.waitForLoadState('domcontentloaded');
+      await authedPage.waitForTimeout(2000);
+    } else {
+      await authedPage.waitForLoadState('networkidle');
+    }
 
     // Allow a 1px tolerance for sub-pixel rendering differences
     const hasHorizontalScroll = await authedPage.evaluate(() => {

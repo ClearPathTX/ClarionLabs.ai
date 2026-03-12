@@ -17,7 +17,7 @@ os.environ.setdefault("POSTGRES_SERVER", "localhost")
 os.environ.setdefault("POSTGRES_DB", "clarion_postgres")
 
 import pytest
-from unittest.mock import patch, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from datetime import datetime, timezone
 
 from app.services.token_usage_service import TokenUsageTracker
@@ -293,7 +293,7 @@ class TestNoDuplicateTracking:
         mock_response.usage.input_tokens = 100
         mock_response.usage.output_tokens = 50
         mock_response.content = [MagicMock(text="Test insight response")]
-        mock_client.messages.create.return_value = mock_response
+        mock_client.messages.create = AsyncMock(return_value=mock_response)
 
         # Bypass singleton __new__ kwargs restriction by constructing and wiring manually
         service = object.__new__(ClaudeService)
@@ -356,3 +356,172 @@ class TestCostCalculation:
         assert queued["output_cost_cents"] > 0  # 5000 * 1500 // 1M = 7 cents
         assert queued["total_cost_cents"] == queued["input_cost_cents"] + queued["output_cost_cents"]
         assert queued["total_tokens"] == 15_000
+
+
+# ---------------------------------------------------------------------------
+# 6. SmartQueryParser._call_claude uses TokenUsageTracker (86e03k74p)
+# ---------------------------------------------------------------------------
+
+class TestQueryParserTokenTracking:
+    """
+    Verify that SmartQueryParser._call_claude routes token usage to
+    TokenUsageTracker (DB-backed) and not cost_monitoring (in-memory ghost).
+    """
+
+    def _make_mock_response(self, input_tokens=120, output_tokens=60):
+        resp = MagicMock()
+        resp.usage.input_tokens = input_tokens
+        resp.usage.output_tokens = output_tokens
+        resp.content = [MagicMock(text='{"facilities":[],"date_range":{"type":"last_30_days"},"intent":"performance","metrics":[],"confidence":{"intent":0.9,"date_range":0.9,"facilities":0.9}}')]
+        return resp
+
+    def test_cost_monitoring_not_imported_in_smart_query_parser(self):
+        """cost_monitoring must NOT be imported in smart_query_parser after the fix."""
+        import ast, pathlib
+        source = pathlib.Path("app/llm/smart_query_parser.py").read_text()
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "app.llm.cost_monitoring":
+                pytest.fail(
+                    "app.llm.cost_monitoring is still imported in smart_query_parser.py — "
+                    "legacy ghost tracker was not removed"
+                )
+
+    def test_call_claude_calls_token_usage_tracker(self):
+        """_call_claude must call TokenUsageTracker.track_usage, not cost_monitoring."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="google")
+        mock_response = self._make_mock_response()
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = mock_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("test query"))
+
+        mock_track.assert_called_once()
+
+    def test_call_claude_passes_user_id_and_org_id_to_tracker(self):
+        """user_id and organization_id must flow from _call_claude args into TokenUsageTracker."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="google")
+        mock_response = self._make_mock_response(input_tokens=200, output_tokens=80)
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = mock_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("test query", user_id=42, organization_id=ORG_A))
+
+        kwargs = mock_track.call_args.kwargs
+        assert kwargs["user_id"] == 42
+        assert kwargs["organization_id"] == ORG_A
+
+    def test_call_claude_uses_correct_endpoint_and_request_type(self):
+        """Tracker must record endpoint=/llm/query-parsing and request_type=query_parsing."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="meta")
+        mock_response = self._make_mock_response()
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = mock_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("what are my top ads?"))
+
+        kwargs = mock_track.call_args.kwargs
+        assert kwargs["endpoint"] == "/llm/query-parsing"
+        assert kwargs["request_type"] == "query_parsing"
+        assert kwargs["call_type"] == "non_streaming"
+
+    def test_call_claude_uses_haiku_model(self):
+        """Tracker must record the haiku model, not sonnet."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="google")
+        mock_response = self._make_mock_response()
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = mock_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("show keyword data"))
+
+        kwargs = mock_track.call_args.kwargs
+        assert kwargs["model"] == "claude-haiku-4-5-20251001"
+
+    def test_call_claude_populates_response_time_ms(self):
+        """response_time_ms must be a positive integer in the tracker call."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="google")
+        mock_response = self._make_mock_response()
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = mock_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("test"))
+
+        kwargs = mock_track.call_args.kwargs
+        assert "response_time_ms" in kwargs
+        assert isinstance(kwargs["response_time_ms"], int)
+        assert kwargs["response_time_ms"] >= 0
+
+    def test_call_claude_no_tracking_when_no_usage_attr(self):
+        """If the response has no .usage attribute, TokenUsageTracker must NOT be called."""
+        import asyncio
+        from unittest.mock import AsyncMock
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        parser = SmartQueryParser(platform="google")
+        bare_response = MagicMock(spec=["content"])
+        bare_response.content = [MagicMock(text="{}")]
+
+        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_thread:
+            mock_thread.return_value = bare_response
+            with patch("app.services.token_usage_service.TokenUsageTracker.track_usage") as mock_track:
+                asyncio.run(parser._call_claude("test"))
+
+        mock_track.assert_not_called()
+
+    def test_parse_forwards_user_id_org_id_to_call_claude(self):
+        """parse() must forward user_id and organization_id down to _call_claude."""
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+        from app.llm.smart_query_parser import SmartQueryParser
+
+        valid_json = (
+            '{"facilities":[],'
+            '"date_range":{"type":"last_30_days","start_date":null,"end_date":null},'
+            '"intent":"performance","metrics":[],'
+            '"confidence":{"intent":0.9,"date_range":0.9,"facilities":0.9}}'
+        )
+
+        parser = SmartQueryParser(platform="google")
+
+        mock_call_claude = AsyncMock(return_value=valid_json)
+        parser._call_claude = mock_call_claude
+
+        with patch.object(parser, "_get_facility_aliases_text", return_value=""):
+            with patch.object(parser, "_record_response_time"):
+                with patch("app.services.parser_accuracy_service.ParserAccuracyService.log_parse"):
+                    asyncio.run(parser.parse(
+                        query="show campaign performance",
+                        available_accounts=[{"name": "Wellness Haven", "account_id": "3362544966"}],
+                        user_id=99,
+                        organization_id=ORG_B,
+                    ))
+
+        mock_call_claude.assert_called_once()
+        _, kwargs = mock_call_claude.call_args
+        assert kwargs.get("user_id") == 99
+        assert kwargs.get("organization_id") == ORG_B

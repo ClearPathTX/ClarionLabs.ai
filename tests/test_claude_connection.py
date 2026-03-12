@@ -57,9 +57,8 @@ try:
     print("=" * 60)
     print("\nYou can now use the LLM endpoints:")
     print("  - POST /llm/insights")
-    print("  - POST /llm/insights/stream")
-    print("  - POST /llm/analyze/campaign")
-    print("  - POST /llm/analyze/keywords")
+    print("  - POST /llm/insights/smart")
+    print("  - POST /llm/insights/smart/stream")
     print("\nNext: Start your FastAPI server to use these endpoints")
 
 except anthropic.APIError as e:
