@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
-import { mlVersioningApi, ModelVersion, ABTest, ABTestResults, CreateABTestPayload } from '../services/mlVersioningApi'
+import { mlVersioningApi } from '../services/mlVersioningApi'
+import type { ModelVersion, ABTest, ABTestResults, CreateABTestPayload } from '../services/mlVersioningApi'
 
 const MODEL_TYPES = ['lead', 'creative', 'fatigue', 'demographic', 'anomaly']
 
