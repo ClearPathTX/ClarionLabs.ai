@@ -66,11 +66,12 @@ def _make_campaign_row(
 
 
 def _make_fetcher(db=None):
-    """Instantiate a minimal EnhancedDataFetcher-like object using only CampaignFetcherMixin."""
+    """Instantiate a minimal test fetcher combining campaign, keyword, and ad fetcher mixins."""
     from app.llm.fetchers.campaign_fetcher import CampaignFetcherMixin
     from app.llm.fetchers.keyword_fetcher import KeywordFetcherMixin
+    from app.llm.fetchers.ad_fetcher import AdFetcherMixin
 
-    class TestFetcher(CampaignFetcherMixin, KeywordFetcherMixin):
+    class TestFetcher(CampaignFetcherMixin, KeywordFetcherMixin, AdFetcherMixin):
         def __init__(self, db):
             self.db = db
 
@@ -247,7 +248,6 @@ class TestFetchAdGroupPerformanceCampaignPath:
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
-                return_ad_groups=return_ad_groups,
             )
         )
 
@@ -358,13 +358,14 @@ class TestFetchKeywordPerformance:
         db.query.return_value = query_mock
 
         fetcher = _make_fetcher(db)
-        return asyncio.run(
+        results, _ = asyncio.run(
             fetcher.fetch_keyword_performance(
                 campaign_ids=None,
                 start_date=date(2026, 2, 1),
                 end_date=date(2026, 2, 28),
             )
         )
+        return results
 
     def test_normal_keyword_no_flags(self):
         """A well-performing keyword — no outlier flags."""

@@ -412,30 +412,13 @@ async def chat_with_assistant(
                     last_context_memory = ds.get("context_memory")
                     break
         else:
-            # Create new conversation
-            title = message[:60] + "..." if len(message) > 60 else message
-            conversation = Conversation(
-                title=title,
-                user_id=current_user.id,
-                organization_id=ctx.org_id,
-                tags=[]
-            )
-            app_db.add(conversation)
-            app_db.flush()  # Get the ID
+            # New conversation — no DB writes until Claude succeeds.
             conversation_history = None
             last_context_memory = None
 
-        # Save user message
-        user_message = Message(
-            conversation_id=conversation.id,
-            organization_id=ctx.org_id,
-            role="user",
-            content=message,
-            error=False
-        )
-        app_db.add(user_message)
-
-        # Generate AI insight (uses marketing_db for data queries)
+        # Call Claude BEFORE any DB writes.  If Claude fails (timeout, API
+        # error, etc.) nothing has been flushed or committed, so there is
+        # nothing to roll back and no partial records are left behind.
         insights_gen = InsightsGenerator(marketing_db, organization_id=ctx.org_id)
         result = await insights_gen.generate_smart_insight(
             user_message=message,
@@ -444,7 +427,26 @@ async def chat_with_assistant(
             last_data_summary=last_context_memory if conversation_id else None,
         )
 
-        # Save assistant response
+        # Claude succeeded — write conversation, user message, and assistant
+        # message in one atomic commit so they either all land or none do.
+        if not conversation_id:
+            title = message[:60] + "..." if len(message) > 60 else message
+            conversation = Conversation(
+                title=title,
+                user_id=current_user.id,
+                organization_id=ctx.org_id,
+                tags=[]
+            )
+            app_db.add(conversation)
+            app_db.flush()  # Safe: Claude already succeeded, just need the ID
+
+        user_message = Message(
+            conversation_id=conversation.id,
+            organization_id=ctx.org_id,
+            role="user",
+            content=message,
+            error=False
+        )
         assistant_message = Message(
             conversation_id=conversation.id,
             organization_id=ctx.org_id,
@@ -453,11 +455,9 @@ async def chat_with_assistant(
             data_summary=result.get("data_summary"),
             error=False
         )
+        app_db.add(user_message)
         app_db.add(assistant_message)
-
-        # Update conversation timestamp
         conversation.updated_at = datetime.now(timezone.utc)
-
         app_db.commit()
         app_db.refresh(conversation)
         app_db.refresh(user_message)
@@ -519,6 +519,8 @@ async def stream_chat_with_assistant(
     conversation_id = request.conversation_id
 
     async def generate_and_save_stream() -> AsyncGenerator[str, None]:
+        conversation = None
+        user_message_committed = False
         try:
             logger.info(f"Streaming chat from user {current_user.id}: {message[:50]}...")
 
@@ -565,7 +567,8 @@ async def stream_chat_with_assistant(
                 conversation_history = None
                 last_context_memory = None
 
-            # Save user message
+            # Save user message and commit before streaming starts so the
+            # conversation record exists for the client immediately.
             user_message = Message(
                 conversation_id=conversation.id,
                 organization_id=ctx.org_id,
@@ -575,6 +578,7 @@ async def stream_chat_with_assistant(
             )
             app_db.add(user_message)
             app_db.commit()
+            user_message_committed = True  # flag: early commit done
 
             # Generate AI insight through the smart pipeline (SmartQueryParser + facility
             # resolution + intent-based data fetching) — same path as /chat and /insights/smart.
@@ -612,7 +616,26 @@ async def stream_chat_with_assistant(
         except Exception as e:
             logger.error(f"Error in streaming chat: {str(e)}")
             yield "\n\nAn error occurred. Please try again."
-            app_db.rollback()
+            # If the user message was already committed we cannot roll it back.
+            # Save an error assistant message so the conversation is not left
+            # orphaned with no reply.
+            try:
+                if user_message_committed and conversation is not None:
+                    error_msg = Message(
+                        conversation_id=conversation.id,
+                        organization_id=ctx.org_id,
+                        role="assistant",
+                        content="An error occurred while generating a response. Please try again.",
+                        error=True
+                    )
+                    app_db.add(error_msg)
+                    conversation.updated_at = datetime.now(timezone.utc)
+                    app_db.commit()
+                else:
+                    app_db.rollback()
+            except Exception as save_err:
+                logger.error(f"Failed to save error message to conversation: {save_err}")
+                app_db.rollback()
 
     return StreamingResponse(
         generate_and_save_stream(),
