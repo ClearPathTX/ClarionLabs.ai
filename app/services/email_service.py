@@ -616,6 +616,75 @@ You can now log in with your new password.
 
         return self.send_email(to_email, subject, body_html, body_text)
 
+    def send_account_lockout_email(
+        self,
+        to_email: str,
+        user_name: Optional[str] = None,
+        lockout_minutes: int = 1,
+        ip_address: Optional[str] = None,
+    ) -> bool:
+        """Send notification that account has been temporarily locked."""
+        subject = "ClarionLabs.AI — Account Temporarily Locked"
+        display_name = user_name or "there"
+        ip_info = f" from IP address {ip_address}" if ip_address else ""
+
+        body_html = f"""
+        <html>
+            <head>
+                <style>
+                    body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
+                    .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
+                    .header {{ background: linear-gradient(135deg, #ef4444 0%, #f59e0b 100%);
+                              color: white; padding: 30px; border-radius: 8px 8px 0 0; text-align: center; }}
+                    .content {{ background: #f9fafb; padding: 30px; border-radius: 0 0 8px 8px; }}
+                    .warning {{ background: #fef3cd; border-left: 4px solid #ffc107;
+                               padding: 12px; margin: 20px 0; }}
+                    .info {{ background: #d1ecf1; border-left: 4px solid #17a2b8;
+                            padding: 12px; margin: 20px 0; font-size: 14px; }}
+                </style>
+            </head>
+            <body>
+                <div class="container">
+                    <div class="header">
+                        <h1 style="margin: 0;">Account Temporarily Locked</h1>
+                    </div>
+                    <div class="content">
+                        <p>Hi {display_name},</p>
+                        <div class="warning">
+                            Your ClarionLabs.AI account has been temporarily locked due to
+                            multiple failed login attempts{ip_info}.
+                        </div>
+                        <p>Your account will automatically unlock in
+                        <strong>{lockout_minutes} minute{'s' if lockout_minutes != 1 else ''}</strong>.</p>
+                        <div class="info">
+                            <strong>What to do:</strong><br>
+                            &bull; Wait for the lockout to expire, then try again<br>
+                            &bull; If you forgot your password, use the "Forgot Password" link on the login page<br>
+                            &bull; If this wasn't you, contact your administrator or support@clarionlabs.ai
+                        </div>
+                    </div>
+                </div>
+            </body>
+        </html>
+        """
+
+        body_text = f"""Account Temporarily Locked
+
+Hi {display_name},
+
+Your ClarionLabs.AI account has been temporarily locked due to multiple failed login attempts{ip_info}.
+
+Your account will automatically unlock in {lockout_minutes} minute{'s' if lockout_minutes != 1 else ''}.
+
+What to do:
+- Wait for the lockout to expire, then try again
+- If you forgot your password, use the "Forgot Password" link on the login page
+- If this wasn't you, contact your administrator or support@clarionlabs.ai
+
+- The ClarionLabs.AI Team
+        """
+
+        return self.send_email(to_email, subject, body_html, body_text)
 
     def send_trial_expiring_email(
         self,
