@@ -20,7 +20,12 @@ from app.db.session import get_db
 from app.models.sqlalchemy_models import (
     User, OrganizationOAuthConnection, OrganizationMember,
     MetaAdsInsightsDaily, MetaAdsInsightsDemographics, MetaAdsImage, MetaAdsAd,
-    MetaAdsCampaign, OrganizationMetaAdsAccount,
+    MetaAdsCampaign, MetaAdsAdSet, OrganizationMetaAdsAccount,
+)
+from app.routes.meta_api import (
+    StatePerformance, CityPerformance, RadiusBandPerformance, DMAPerformance,
+    STATE_CODES, CITY_COORDS, CITY_STATE_TO_DMA, RADIUS_BANDS,
+    _get_city_targeting_with_insights,
 )
 from app.core.saas_security import get_current_saas_user
 from app.services.oauth_token_service import get_valid_token, TokenRefreshError, mark_connection_unhealthy
@@ -789,6 +794,252 @@ async def get_age_gender_heatmap(
             "cpl": round(spend / leads, 2) if leads > 0 else 0,
         })
     return result
+
+
+# =============================================================================
+# Geographic Demographics Endpoints (DB-backed — from adset targeting)
+# =============================================================================
+
+@router.get("/demographics/states")
+async def get_demographics_states(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance by US state from adset targeting data."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    adsets = db.query(MetaAdsAdSet.adset_id, MetaAdsAdSet.targeting).filter(
+        MetaAdsAdSet.organization_id == org_id,
+        MetaAdsAdSet.targeting.isnot(None)
+    ).all()
+
+    adset_states = {}
+    for adset in adsets:
+        targeting = adset.targeting or {}
+        geo = targeting.get('geo_locations', {})
+        state_codes_for_adset = set()
+        for region in geo.get('regions', []):
+            state_name = region.get('name', '')
+            if state_name in STATE_CODES:
+                state_codes_for_adset.add(STATE_CODES[state_name])
+        for city in geo.get('cities', []):
+            region_name = city.get('region', '')
+            if region_name and region_name in STATE_CODES:
+                state_codes_for_adset.add(STATE_CODES[region_name])
+        if state_codes_for_adset:
+            adset_states[adset.adset_id] = list(state_codes_for_adset)
+
+    def _query_insights(use_date_filter: bool = True):
+        base_filter = [MetaAdsInsightsDaily.organization_id == org_id]
+        if use_date_filter:
+            base_filter.append(MetaAdsInsightsDaily.date.between(dt_start, dt_end))
+        return db.query(
+            MetaAdsInsightsDaily.adset_id,
+            MetaAdsInsightsDaily.spend,
+            MetaAdsInsightsDaily.impressions,
+            MetaAdsInsightsDaily.actions
+        ).filter(
+            *base_filter,
+            MetaAdsInsightsDaily.adset_id.in_(adset_states.keys())
+        ).all()
+
+    insights = _query_insights(use_date_filter=True)
+    if not insights:
+        insights = _query_insights(use_date_filter=False)
+
+    state_data = {}
+    for insight in insights:
+        states = adset_states.get(insight.adset_id, [])
+        if not states:
+            continue
+        num_states = len(states)
+        spend_per_state = float(insight.spend or 0) / num_states
+        impressions_per_state = int(insight.impressions or 0) / num_states
+        leads = extract_leads_from_actions(insight.actions)
+        leads_per_state = leads / num_states
+        for state_code in states:
+            if state_code not in state_data:
+                state_data[state_code] = {'spend': 0, 'impressions': 0, 'leads': 0}
+            state_data[state_code]['spend'] += spend_per_state
+            state_data[state_code]['impressions'] += impressions_per_state
+            state_data[state_code]['leads'] += leads_per_state
+
+    code_to_name = {v: k for k, v in STATE_CODES.items()}
+    total_leads = sum(d['leads'] for d in state_data.values())
+
+    results = []
+    for state_code, data in state_data.items():
+        if data['spend'] > 0 or data['leads'] > 0:
+            raw_leads = data['leads']
+            results.append(StatePerformance(
+                state_code=state_code,
+                state_name=code_to_name.get(state_code, state_code),
+                leads=round(raw_leads),
+                spend=round(data['spend'], 2),
+                cpl=round(data['spend'] / max(raw_leads, 0.1), 2),
+                impressions=round(data['impressions']),
+                percentage=round((raw_leads / max(total_leads, 1)) * 100, 1)
+            ))
+
+    return sorted(results, key=lambda x: x.leads, reverse=True)
+
+
+@router.get("/demographics/cities")
+async def get_demographics_cities(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance by city for map markers."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=True)
+
+    results = []
+    for data in city_data.values():
+        if data['spend'] > 0 or data['leads'] > 0:
+            results.append(CityPerformance(
+                city_name=data['city_name'],
+                state=data['state'],
+                state_code=data['state_code'],
+                lat=data['lat'],
+                lng=data['lng'],
+                radius=data['radius'],
+                leads=int(round(data['leads'])),
+                spend=round(data['spend'], 2),
+                cpl=data['spend'] / max(data['leads'], 1),
+                impressions=int(round(data['impressions']))
+            ))
+
+    return sorted(results, key=lambda x: x.leads, reverse=True)
+
+
+@router.get("/demographics/cities-by-radius")
+async def get_demographics_cities_by_radius(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get performance grouped by targeting radius band."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=False)
+    if not city_data:
+        return []
+
+    band_data = {}
+    for band_min, band_max, band_label in RADIUS_BANDS:
+        band_data[band_label] = {'band': band_label, 'band_min': band_min, 'cities': set(), 'leads': 0, 'spend': 0.0, 'impressions': 0}
+
+    for data in city_data.values():
+        if data['spend'] <= 0 and data['leads'] <= 0:
+            continue
+        radius = data['radius']
+        r = radius if radius and radius > 0 else 0
+        matched_band = "Exact (0 mi)"
+        for band_min, band_max, band_label in RADIUS_BANDS:
+            if band_min <= r <= band_max:
+                matched_band = band_label
+                break
+        band_data[matched_band]['cities'].add(data['city_name'])
+        band_data[matched_band]['leads'] += data['leads']
+        band_data[matched_band]['spend'] += data['spend']
+        band_data[matched_band]['impressions'] += data['impressions']
+
+    total_leads = sum(b['leads'] for b in band_data.values())
+
+    results = []
+    for bd in band_data.values():
+        if bd['leads'] > 0 or bd['spend'] > 0:
+            leads = int(round(bd['leads']))
+            results.append(RadiusBandPerformance(
+                band=bd['band'],
+                band_min=bd['band_min'],
+                city_count=len(bd['cities']),
+                leads=leads,
+                spend=round(bd['spend'], 2),
+                cpl=round(bd['spend'] / max(leads, 1), 2),
+                impressions=int(round(bd['impressions'])),
+                percentage=round(bd['leads'] / max(total_leads, 1) * 100, 1)
+            ))
+
+    return sorted(results, key=lambda x: x.band_min)
+
+
+@router.get("/demographics/dma")
+async def get_demographics_dma(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Get estimated performance by Designated Market Area (DMA)."""
+    import types
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+    ctx = types.SimpleNamespace(org_id=org_id)
+
+    city_data = _get_city_targeting_with_insights(db, ctx, dt_start, dt_end, None, require_coords=False)
+    if not city_data:
+        return []
+
+    dma_data = {}
+    for data in city_data.values():
+        if data['spend'] <= 0 and data['leads'] <= 0:
+            continue
+        lookup_key = f"{data['city_name']}|{data['state_code']}"
+        dma_code, dma_name = CITY_STATE_TO_DMA.get(lookup_key, (0, 'Other / Unmapped'))
+        if dma_code not in dma_data:
+            dma_data[dma_code] = {'dma_name': dma_name, 'dma_code': dma_code, 'cities': set(), 'leads': 0, 'spend': 0.0, 'impressions': 0}
+        dma_data[dma_code]['cities'].add(data['city_name'])
+        dma_data[dma_code]['leads'] += data['leads']
+        dma_data[dma_code]['spend'] += data['spend']
+        dma_data[dma_code]['impressions'] += data['impressions']
+
+    total_leads = sum(d['leads'] for d in dma_data.values())
+
+    results = []
+    for dd in dma_data.values():
+        leads = int(round(dd['leads']))
+        results.append(DMAPerformance(
+            dma_name=dd['dma_name'],
+            dma_code=dd['dma_code'],
+            city_count=len(dd['cities']),
+            leads=leads,
+            spend=round(dd['spend'], 2),
+            cpl=round(dd['spend'] / max(leads, 1), 2),
+            impressions=int(round(dd['impressions'])),
+            percentage=round(dd['leads'] / max(total_leads, 1) * 100, 1),
+            is_estimated=True
+        ))
+
+    results.sort(key=lambda x: (x.dma_code == 0, -x.leads))
+    return results[:20]
 
 
 # =============================================================================
