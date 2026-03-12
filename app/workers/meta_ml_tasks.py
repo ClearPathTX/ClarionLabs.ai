@@ -598,3 +598,89 @@ def check_meta_anomalies_daily() -> Dict:
         return {"status": "error", "error": str(e)}
     finally:
         db.close()
+
+
+@shared_task(name='backfill_ml_prediction_actuals')
+def backfill_ml_prediction_actuals(observation_days: int = 7, batch_size: int = 500) -> Dict:
+    """
+    Back-fills actual_value on ml_predictions_log rows so A/B test
+    significance can be computed.
+
+    For 'lead' model: actual_value = total leads that arrived for that
+    account in the <observation_days>-day window starting at prediction_timestamp.
+
+    Only processes rows that are older than observation_days (outcomes have
+    had time to arrive) and still have actual_value IS NULL.
+    """
+    logger.info("Running ML prediction actuals back-fill...")
+
+    db = get_db_session()
+
+    try:
+        from app.models.sqlalchemy_models import MLPredictionLog
+        from sqlalchemy import text, and_
+        from datetime import timedelta
+
+        cutoff = datetime.utcnow() - timedelta(days=observation_days)
+
+        rows = (
+            db.query(MLPredictionLog)
+            .filter(
+                MLPredictionLog.actual_value == None,  # noqa: E711
+                MLPredictionLog.model_type == 'lead',
+                MLPredictionLog.account_id != None,  # noqa: E711
+                MLPredictionLog.prediction_timestamp <= cutoff,
+            )
+            .limit(batch_size)
+            .all()
+        )
+
+        if not rows:
+            logger.info("No prediction log rows to back-fill")
+            return {"status": "no_rows", "updated": 0}
+
+        updated = 0
+        for log in rows:
+            window_start = log.prediction_timestamp.date()
+            window_end = (log.prediction_timestamp + timedelta(days=observation_days)).date()
+
+            actual = db.execute(text("""
+                SELECT COALESCE(SUM(
+                    CASE
+                        WHEN actions IS NOT NULL AND jsonb_typeof(actions) = 'array' THEN
+                            COALESCE((
+                                SELECT SUM((elem->>'value')::int)
+                                FROM jsonb_array_elements(actions) AS elem
+                                WHERE elem->>'action_type' IN (
+                                    'lead', 'leadgen_grouped',
+                                    'onsite_conversion.lead_grouped',
+                                    'offsite_conversion.fb_pixel_lead'
+                                )
+                            ), 0)
+                        ELSE 0
+                    END
+                ), 0)
+                FROM meta_ads_insights_daily
+                WHERE account_id = :account_id
+                  AND date >= :start
+                  AND date < :end
+            """), {
+                "account_id": log.account_id,
+                "start": window_start,
+                "end": window_end,
+            }).scalar()
+
+            actual_val = float(actual or 0)
+            log.actual_value = actual_val
+            log.residual = actual_val - log.prediction_value
+            updated += 1
+
+        db.commit()
+        logger.success(f"Back-filled {updated} prediction log rows")
+        return {"status": "success", "updated": updated}
+
+    except Exception as e:
+        logger.error(f"Error back-filling prediction actuals: {e}")
+        return {"status": "error", "error": str(e)}
+    finally:
+        db.close()

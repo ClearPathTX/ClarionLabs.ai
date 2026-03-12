@@ -215,14 +215,19 @@ async def predict_leads(
             raise HTTPException(status_code=404, detail=result.get('message', 'No data found'))
 
         # Log aggregate prediction for A/B test tracking
+        # Use sum of model's predicted_leads (ML output), not actual historical total.
+        # Back-fill task will populate actual_value 7 days later for MAE comparison.
         if ab_test_id_used and version_id_used:
             try:
                 from app.ml.model_registry import ABTestManager
+                predicted_total = sum(
+                    float(ad.get("predicted_leads", 0)) for ad in result.get("ads", [])
+                )
                 ABTestManager(db).log_prediction(
                     ab_test_id=ab_test_id_used,
                     model_version_id=version_id_used,
                     model_type="lead",
-                    prediction_value=float(result.get("summary", {}).get("total_leads", 0)),
+                    prediction_value=predicted_total,
                     user_id=current_user.id,
                     account_id=request.account_id,
                     campaign_id=request.campaign_id,
