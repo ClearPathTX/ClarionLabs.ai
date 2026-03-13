@@ -947,6 +947,72 @@ async def get_age_gender_heatmap(
     return result
 
 
+@router.get("/demographics/platform")
+async def get_demographics_platform(
+    days: int = Query(30, ge=1, le=365),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_saas_user),
+    db: Session = Depends(get_db),
+):
+    """Publisher platform breakdown (Facebook vs Instagram) derived from adset targeting config"""
+    org_id = _get_user_org_id(current_user.id, db)
+    if not org_id:
+        return []
+    dt_start, dt_end = _get_date_range(days, start_date, end_date)
+
+    rows = db.query(
+        MetaAdsInsightsDemographics.spend,
+        MetaAdsInsightsDemographics.clicks,
+        MetaAdsInsightsDemographics.actions,
+        MetaAdsAdSet.targeting,
+    ).outerjoin(
+        MetaAdsAdSet,
+        MetaAdsInsightsDemographics.adset_id == MetaAdsAdSet.adset_id,
+    ).filter(
+        MetaAdsInsightsDemographics.organization_id == org_id,
+        MetaAdsInsightsDemographics.date >= dt_start,
+        MetaAdsInsightsDemographics.date <= dt_end,
+    ).all()
+
+    def _platform_label(targeting) -> str:
+        if not targeting:
+            return "All Platforms (Auto)"
+        platforms = targeting.get("publisher_platforms", []) if isinstance(targeting, dict) else []
+        if not platforms:
+            return "All Platforms (Auto)"
+        s = set(p.lower() for p in platforms)
+        if s == {"facebook"}:
+            return "Facebook"
+        if s == {"instagram"}:
+            return "Instagram"
+        if "facebook" in s and "instagram" in s:
+            return "Facebook + Instagram"
+        return " + ".join(p.capitalize() for p in sorted(s))
+
+    agg: Dict[str, Dict] = {}
+    for r in rows:
+        label = _platform_label(r.targeting)
+        if label not in agg:
+            agg[label] = {"spend": 0.0, "clicks": 0, "leads": 0}
+        agg[label]["spend"] += float(r.spend or 0)
+        agg[label]["clicks"] += int(r.clicks or 0)
+        agg[label]["leads"] += extract_leads_from_actions(r.actions)
+
+    total_leads = sum(v["leads"] for v in agg.values()) or 1
+    return [
+        {
+            "platform": label,
+            "spend": round(v["spend"], 2),
+            "clicks": v["clicks"],
+            "leads": v["leads"],
+            "cpl": round(v["spend"] / v["leads"], 2) if v["leads"] > 0 else 0,
+            "pct_total": round(v["leads"] / total_leads * 100, 1),
+        }
+        for label, v in sorted(agg.items(), key=lambda x: -x[1]["spend"])
+    ]
+
+
 # =============================================================================
 # Geographic Demographics Endpoints (DB-backed — from adset targeting)
 # =============================================================================

@@ -17,7 +17,8 @@ import {
   UserCheck,
   AlertTriangle,
   Image,
-  X
+  X,
+  Globe
 } from 'lucide-react'
 import {
   LineChart,
@@ -90,6 +91,7 @@ export interface MetaAdsApiService {
   getVideoCreativeAnalysis?(accountId: string, videoId: string, days?: number): Promise<VideoPerformance>
   getRadiusBandPerformance(options?: MetaApiOptions): Promise<RadiusBandPerformance[]>
   getDMAPerformance(options?: MetaApiOptions): Promise<DMAPerformance[]>
+  getPerformanceByPlatform(options?: MetaApiOptions): Promise<DemographicPerformance[]>
   exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
   getPacingData(accountId?: string): Promise<CampaignPacingData[]>
 }
@@ -164,6 +166,7 @@ export const MetaDashboard = ({
   const [cityPerformance, setCityPerformance] = useState<CityPerformance[]>([])
   const [radiusBandPerformance, setRadiusBandPerformance] = useState<RadiusBandPerformance[]>([])
   const [dmaPerformance, setDmaPerformance] = useState<DMAPerformance[]>([])
+  const [platformPerformance, setPlatformPerformance] = useState<DemographicPerformance[]>([])
   const [selectedState, setSelectedState] = useState<string | null>(null)
 
   // Data state - Creative
@@ -300,12 +303,14 @@ export const MetaDashboard = ({
         setCityPerformance(cities)
 
         // Fetch new geo drill-down data independently (don't break existing data if these fail)
-        const [radiusBands, dmas] = await Promise.all([
+        const [radiusBands, dmas, platforms] = await Promise.all([
           api.getRadiusBandPerformance(options).catch(() => [] as RadiusBandPerformance[]),
-          api.getDMAPerformance(options).catch(() => [] as DMAPerformance[])
+          api.getDMAPerformance(options).catch(() => [] as DMAPerformance[]),
+          api.getPerformanceByPlatform(options).catch(() => [] as DemographicPerformance[]),
         ])
         setRadiusBandPerformance(radiusBands)
         setDmaPerformance(dmas)
+        setPlatformPerformance(platforms)
       } else if (activeTab === 'creative') {
         const [cta, quality, dow] = await Promise.all([
           api.getPerformanceByCTA(options),
@@ -641,6 +646,7 @@ export const MetaDashboard = ({
                 cityPerformance={cityPerformance}
                 radiusBandPerformance={radiusBandPerformance}
                 dmaPerformance={dmaPerformance}
+                platformPerformance={platformPerformance}
                 selectedState={selectedState}
                 onStateClick={setSelectedState}
                 hiddenSections={hiddenSections}
@@ -1176,6 +1182,7 @@ interface AudienceTabProps {
   cityPerformance: CityPerformance[]
   radiusBandPerformance: RadiusBandPerformance[]
   dmaPerformance: DMAPerformance[]
+  platformPerformance: DemographicPerformance[]
   selectedState: string | null
   onStateClick: (stateCode: string | null) => void
   hiddenSections?: string[]
@@ -1195,7 +1202,7 @@ const STATE_NAMES: Record<string, string> = {
   VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming'
 }
 
-const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance, radiusBandPerformance, dmaPerformance, selectedState, onStateClick, hiddenSections = [] }: AudienceTabProps) => {
+const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, interestPerformance, locationPerformance, statePerformance, cityPerformance, radiusBandPerformance, dmaPerformance, platformPerformance, selectedState, onStateClick, hiddenSections = [] }: AudienceTabProps) => {
   const hide = (section: string) => hiddenSections.includes(section)
   return (
     <div className="space-y-6">
@@ -1361,6 +1368,46 @@ const AudienceTab = ({ agePerformance, genderPerformance, ageGenderHeatmap, inte
           </div>
         </div>
       </div>
+
+      {/* Publisher Platform Breakdown */}
+      {platformPerformance.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-emerald-500/30 shadow-lg shadow-emerald-500/5">
+          <div className="px-6 py-4 border-b border-emerald-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/20 flex items-center justify-center border border-emerald-500/30">
+              <Globe className="w-5 h-5 text-emerald-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Performance by Platform</h3>
+              <p className="text-xs text-gray-400 mt-0.5">Derived from adset targeting — Facebook vs Instagram split</p>
+            </div>
+          </div>
+          <div className="p-6 space-y-3">
+            {platformPerformance.map((p, i) => {
+              const maxSpend = Math.max(...platformPerformance.map(x => x.spend))
+              const barPct = maxSpend > 0 ? (p.spend / maxSpend) * 100 : 0
+              return (
+                <div key={i} className="space-y-1">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-white">{p.segment}</span>
+                    <div className="flex items-center gap-4 text-gray-300">
+                      <span>${p.spend.toLocaleString(undefined, { maximumFractionDigits: 0 })} spend</span>
+                      <span className="text-emerald-400 font-semibold">{p.leads} leads</span>
+                      <span className="text-gray-400">${p.cpl.toFixed(2)} CPL</span>
+                      <span className="text-gray-500 w-10 text-right">{p.percentage}%</span>
+                    </div>
+                  </div>
+                  <div className="h-2 bg-navy-700/50 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-500"
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* By Interest */}
