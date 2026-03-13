@@ -26,7 +26,8 @@ import type {
   MetaAccount,
   MetaApiOptions,
   RadiusBandPerformance,
-  DMAPerformance
+  DMAPerformance,
+  CampaignPacingData
 } from './metaAdsApi'
 import { apiFetch } from './apiFetch'
 
@@ -51,7 +52,8 @@ export type {
   MetaAccount,
   MetaApiOptions,
   RadiusBandPerformance,
-  DMAPerformance
+  DMAPerformance,
+  CampaignPacingData
 } from './metaAdsApi'
 
 // Video creative analysis response from /ai/analyze-video/{account_id}/{video_id}
@@ -340,6 +342,19 @@ class SaaSMetaAdsApiService {
       impressions: c.impressions,
       clicks: c.clicks
     }))
+  }
+
+  async getPacingData(accountId?: string): Promise<CampaignPacingData[]> {
+    const params = new URLSearchParams()
+    if (accountId) params.append('account_id', accountId)
+    const url = `${SAAS_BASE_URL}/campaigns/pacing?${params.toString()}`
+    const token = saasApi.getToken()
+    const response = await apiFetch(url, {
+      method: 'GET',
+      headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    })
+    if (!response.ok) throw new Error(`Failed to fetch pacing data: ${response.statusText}`)
+    return await response.json()
   }
 
   async getTopAdsByLeads(options: MetaApiOptions = {}, _limit: number = 10): Promise<MetaAd[]> {

@@ -55,7 +55,8 @@ import type {
   RadiusBandPerformance,
   DMAPerformance,
   MetaAccount,
-  MetaApiOptions
+  MetaApiOptions,
+  CampaignPacingData
 } from '../services/metaAdsApi'
 import type { VideoPerformance } from '../services/saasMetaAdsApi'
 import { USMapChart } from '../components/USMapChart'
@@ -88,6 +89,7 @@ export interface MetaAdsApiService {
   getRadiusBandPerformance(options?: MetaApiOptions): Promise<RadiusBandPerformance[]>
   getDMAPerformance(options?: MetaApiOptions): Promise<DMAPerformance[]>
   exportCampaignsToCSV(campaigns: MetaCampaign[], filename?: string): void
+  getPacingData(accountId?: string): Promise<CampaignPacingData[]>
 }
 
 export interface MetaDashboardProps {
@@ -145,6 +147,7 @@ export const MetaDashboard = ({
 
   // Data state - Campaigns & Ads
   const [campaigns, setCampaigns] = useState<MetaCampaign[]>([])
+  const [pacingData, setPacingData] = useState<CampaignPacingData[]>([])
   const [topAdsByLeads, setTopAdsByLeads] = useState<MetaAd[]>([])
   const [topAdsByEfficiency, setTopAdsByEfficiency] = useState<MetaAd[]>([])
   const [problemAds, setProblemAds] = useState<ProblemAd[]>([])
@@ -263,16 +266,18 @@ export const MetaDashboard = ({
         setTimeSeries(timeSeriesData)
         setTopCampaigns(topCampaignsData)
       } else if (activeTab === 'campaigns') {
-        const [campaignsData, topLeads, topEfficiency, problems] = await Promise.all([
+        const [campaignsData, topLeads, topEfficiency, problems, pacing] = await Promise.all([
           api.getCampaigns(options),
           api.getTopAdsByLeads(options),
           api.getTopAdsByEfficiency(options),
-          api.getProblemAds(options)
+          api.getProblemAds(options),
+          api.getPacingData(selectedAccountId ?? undefined).catch(() => [] as CampaignPacingData[])
         ])
         setCampaigns(campaignsData)
         setTopAdsByLeads(topLeads)
         setTopAdsByEfficiency(topEfficiency)
         setProblemAds(problems)
+        setPacingData(pacing)
       } else if (activeTab === 'audience') {
         const [age, gender, heatmap, interests, locations, states, cities] = await Promise.all([
           api.getPerformanceByAge(options),
@@ -612,6 +617,7 @@ export const MetaDashboard = ({
             {activeTab === 'campaigns' && (
               <CampaignsTab
                 campaigns={campaigns}
+                pacingData={pacingData}
                 topAdsByLeads={topAdsByLeads}
                 topAdsByEfficiency={topAdsByEfficiency}
                 problemAds={problemAds}
@@ -864,15 +870,116 @@ const ExecutiveSummaryTab = ({ kpis, funnel, timeSeries, topCampaigns }: Executi
 
 interface CampaignsTabProps {
   campaigns: MetaCampaign[]
+  pacingData: CampaignPacingData[]
   topAdsByLeads: MetaAd[]
   topAdsByEfficiency: MetaAd[]
   problemAds: ProblemAd[]
   apiService: MetaAdsApiService
 }
 
-const CampaignsTab = ({ campaigns, topAdsByLeads, topAdsByEfficiency, problemAds, apiService }: CampaignsTabProps) => {
+const PACING_STATUS_CONFIG: Record<string, { label: string; barColor: string; badgeClass: string }> = {
+  on_track:    { label: 'On Track',    barColor: '#10b981', badgeClass: 'bg-green-500/20 text-green-400 border-green-500/30' },
+  underpacing: { label: 'Underpacing', barColor: '#f59e0b', badgeClass: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30' },
+  overpacing:  { label: 'Overpacing',  barColor: '#ef4444', badgeClass: 'bg-red-500/20 text-red-400 border-red-500/30' },
+  no_budget:   { label: 'No Budget',   barColor: '#6b7280', badgeClass: 'bg-gray-500/20 text-gray-400 border-gray-500/30' },
+  paused:      { label: 'Paused',      barColor: '#6b7280', badgeClass: 'bg-gray-500/20 text-gray-400 border-gray-500/30' },
+}
+
+const CampaignsTab = ({ campaigns, pacingData, topAdsByLeads, topAdsByEfficiency, problemAds, apiService }: CampaignsTabProps) => {
+  // Active campaigns shown in main list; paused collapsed below
+  const activePacing = pacingData.filter(c => c.pacing_status !== 'paused')
+  const pausedPacing = pacingData.filter(c => c.pacing_status === 'paused')
+  const dataLabel = pacingData[0]?.data_label ?? 'Latest'
+  const multipleAccounts = new Set(pacingData.map(c => c.account_id)).size > 1
+
   return (
     <div className="space-y-6">
+      {/* Budget Pacing */}
+      {pacingData.length > 0 && (
+        <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-purple-500/30 shadow-lg shadow-purple-500/5">
+          <div className="px-6 py-4 border-b border-purple-500/20 flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center border border-purple-500/30">
+              <DollarSign className="w-5 h-5 text-purple-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-white">Budget Pacing — {dataLabel}</h3>
+              <p className="text-xs text-gray-400">Spend per campaign vs daily budget · Budget data synced from Meta</p>
+            </div>
+          </div>
+          <div className="p-6 space-y-3">
+            {activePacing.map((c) => {
+              const cfg = PACING_STATUS_CONFIG[c.pacing_status] ?? PACING_STATUS_CONFIG.no_budget
+              const hasBudget = c.budget_type !== 'none' && c.budget_amount > 0
+              const barPct = hasBudget ? Math.min(c.pacing_pct, 120) : 100 // solid bar when no budget
+              return (
+                <div key={c.campaign_id} className="bg-navy-700/40 rounded-xl p-4 border border-navy-500/20 hover:border-purple-500/30 transition-colors">
+                  <div className="flex items-center justify-between mb-2 gap-4">
+                    <div className="flex flex-col min-w-0 flex-1">
+                      <span className="text-white text-sm font-medium truncate">{c.campaign_name}</span>
+                      {multipleAccounts && c.account_name && (
+                        <span className="text-xs text-gray-500 truncate">{c.account_name}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-gray-400 text-xs">
+                        {formatCurrency(c.today_spend)}{hasBudget ? ` / ${formatCurrency(c.budget_amount)}` : ''}
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${cfg.badgeClass}`}>
+                        {cfg.label}
+                      </span>
+                    </div>
+                  </div>
+                  {/* Progress bar */}
+                  <div className="relative h-2.5 bg-navy-600/60 rounded-full overflow-hidden">
+                    {/* Expected spend marker (time-of-day line) */}
+                    {c.budget_type === 'daily' && c.expected_pct > 0 && (
+                      <div
+                        className="absolute top-0 bottom-0 w-0.5 bg-white/40 z-10"
+                        style={{ left: `${Math.min(c.expected_pct, 100)}%` }}
+                      />
+                    )}
+                    {/* Actual spend bar */}
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${barPct}%`, backgroundColor: cfg.barColor }}
+                    />
+                  </div>
+                  <div className="flex justify-between mt-1.5 text-xs text-gray-500">
+                    <span>{c.pacing_pct.toFixed(1)}% spent</span>
+                    {c.budget_type === 'daily' && c.expected_pct > 0 && (
+                      <span>{c.expected_pct.toFixed(1)}% expected at this hour</span>
+                    )}
+                    <span className="uppercase tracking-wide text-gray-600">{c.budget_type}</span>
+                  </div>
+                </div>
+              )
+            })}
+
+            {/* Collapsed paused section */}
+            {pausedPacing.length > 0 && (
+              <details className="mt-2">
+                <summary className="text-xs text-gray-500 cursor-pointer hover:text-gray-300 transition-colors select-none">
+                  {pausedPacing.length} paused campaign{pausedPacing.length !== 1 ? 's' : ''}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {pausedPacing.map((c: CampaignPacingData) => {
+                    const cfg = PACING_STATUS_CONFIG[c.pacing_status] ?? PACING_STATUS_CONFIG.paused
+                    return (
+                      <div key={c.campaign_id} className="flex items-center justify-between px-4 py-2 bg-navy-700/20 rounded-lg border border-navy-500/10">
+                        <span className="text-gray-400 text-sm truncate flex-1">{c.campaign_name}</span>
+                        <span className={`ml-4 px-2.5 py-0.5 rounded-full text-xs font-semibold border shrink-0 ${cfg.badgeClass}`}>
+                          {cfg.label}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </details>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Campaign Comparison */}
       <div className="bg-gradient-to-br from-navy-800/90 to-navy-900/90 backdrop-blur-xl rounded-2xl border-2 border-cyan-500/30 shadow-lg shadow-cyan-500/5">
         <div className="px-6 py-4 border-b border-cyan-500/20 flex items-center justify-between">
