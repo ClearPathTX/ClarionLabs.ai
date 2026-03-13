@@ -526,10 +526,19 @@ def _is_call_notes_query(message: str) -> bool:
 
     # SECONDARY keywords (lower confidence - need context)
     secondary_keywords = [
-        r'\btreatment\b', r'\blead\b', r'\bfacility\b'
+        r'\btreatment\b', r'\bleads?\b', r'\bfacility\b'
     ]
 
     has_secondary = any(re.search(pattern, message_lower) for pattern in secondary_keywords)
+
+    # Meta-safe secondary keywords: "lead/leads" combined with Meta context = Meta Ads metric,
+    # NOT a call notes signal. Only treatment/facility remain as call notes indicators when
+    # Meta keywords are present.
+    meta_safe_secondary_keywords = [
+        r'\btreatment\b', r'\bfacility\b'
+    ]
+
+    has_meta_safe_secondary = any(re.search(pattern, message_lower) for pattern in meta_safe_secondary_keywords)
 
     # Decision logic:
 
